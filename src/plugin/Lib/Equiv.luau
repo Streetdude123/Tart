@@ -87,26 +87,29 @@ local function deepCopy(value: any, seen: { [any]: any }?): any
 end
 
 -- Returns nil when equal, otherwise a path plus what differed.
-local function diff(a: any, b: any, tolerance: number, path: string, seen: { [any]: boolean }): string?
+local function diff(a: any, b: any, tolerance: number, path: string, seen: { [any]: { [any]: boolean } }): string?
 	local ka, kb = typeof(a), typeof(b)
 	if ka ~= kb then
 		return `{path}: {ka} vs {kb} ({describe(a)} vs {describe(b)})`
 	end
 	if ka == "number" then
-		if a ~= a and b ~= b then
+		if a == b or (a ~= a and b ~= b) then
 			return nil
 		end
 		local scale = math.max(math.abs(a), math.abs(b), 1)
-		if math.abs(a - b) > tolerance * scale then
-			return `{path}: {a} vs {b}`
-		end
-		return nil
-	end
-	if ka == "table" then
-		if a == b or seen[a] then
+		-- NaN is never within a tolerance, and everything is within an infinite one.
+		if scale < math.huge and math.abs(a - b) <= tolerance * scale then
 			return nil
 		end
-		seen[a] = true
+		return `{path}: {a} vs {b}`
+	end
+	if ka == "table" then
+		local met = seen[a] or {}
+		if a == b or met[b] then
+			return nil
+		end
+		seen[a] = met
+		met[b] = true
 		for key, entry in a do
 			local problem = diff(entry, b[key], tolerance, `{path}.{tostring(key)}`, seen)
 			if problem then
@@ -131,8 +134,7 @@ end
 
 -- Script paths and line numbers differ between the original and a candidate module by
 -- construction, so they can't be part of "the same error".
-local function stripLocation(message: any): string
-	local text = tostring(message)
+local function stripLocation(text: string): string
 	return (string.gsub(text, "^[%w%._:%- ]-:%d+: ", ""))
 end
 
@@ -194,15 +196,18 @@ local function compareOne(
 			input = label,
 			kind = "outcome",
 			detail = if oldOk
-				then `old returned {describe(oldOut[1])}, new errored: {stripLocation(newOut[1])}`
-				else `old errored: {stripLocation(oldOut[1])}, new returned {describe(newOut[1])}`,
+				then `old returned {describe(oldOut[1])}, new errored: {describe(newOut[1])}`
+				else `old errored: {describe(oldOut[1])}, new returned {describe(newOut[1])}`,
 		})
 		return
 	end
 	if not oldOk then
-		local oldMessage, newMessage = stripLocation(oldOut[1]), stripLocation(newOut[1])
-		if oldMessage ~= newMessage then
-			table.insert(mismatches, { input = label, kind = "error", detail = `"{oldMessage}" vs "{newMessage}"` })
+		local oldError, newError = oldOut[1], newOut[1]
+		if type(oldError) == "string" then oldError = stripLocation(oldError) end
+		if type(newError) == "string" then newError = stripLocation(newError) end
+		local problem = diff(oldError, newError, tolerance, "error", {})
+		if problem then
+			table.insert(mismatches, { input = label, kind = "error", detail = problem })
 		end
 		return
 	end

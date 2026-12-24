@@ -15,6 +15,7 @@ local RunService = game:GetService("RunService")
 local Handover = require(script.Parent.Handover)
 local Invokes = require(script.Parent.Invokes)
 local Path = require(script.Parent.Parent.Path)
+local Query = require(script.Parent.Query)
 local Failure = require(script.Parent.Parent.Exec.Failure)
 local Serialize = require(script.Parent.Parent.Exec.Serialize)
 
@@ -241,6 +242,13 @@ end
 -- Every remote under `root`, plus any added later, so a remote created after the watch started
 -- still gets seen. Returns how many it watches there and what to know about the rest.
 function Remotes.WatchAll(root: Instance): (number, string?)
+	if root == game then
+		local everywhere = 0
+		for _, service in Query.Services() do
+			everywhere += (Remotes.WatchAll(service))
+		end
+		return everywhere, notes()
+	end
 	if not roots[root] then
 		roots[root] = {
 			root.DescendantAdded:Connect(function(descendant: Instance)

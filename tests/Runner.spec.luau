@@ -81,4 +81,12 @@ Spec["a deadline crosses to another clock with the time that is left"] = functio
 	assert(Deadline.Send(Deadline.In(nil)) == nil and not Deadline.Passed(Deadline.Receive(nil)))
 end
 
+Spec["a waitUntil that forgot its return is told so"] = function()
+	local function waitFor(waitUntil: () -> ...any): string
+		return select(2, load().Run(function() end, { deadline = Deadline.In(0.05), waitUntil = waitUntil }))
+	end
+	assert(string.find(waitFor(function() end), "it never returned anything, so check that it says 'return'", 1, true))
+	assert(not string.find(waitFor(function() return nil end), "says 'return'", 1, true))
+end
+
 return Spec

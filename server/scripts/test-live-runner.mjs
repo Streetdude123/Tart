@@ -52,9 +52,12 @@ async function live(t, args, { name = "GizmoLiveFixture.rbxl", linkLinger = 0, o
 	await listening(box.port);
 	const setup = { root, port: String(box.port), token, linkLinger, windows: [{ name, placeId: 0 }] };
 	studio = spawn("lune", ["run", "tests/sim/Studio", JSON.stringify(setup)], { cwd: root });
+	// The plugin's own warnings say why a connection dropped, such as this machine being out of ports.
+	let warnings = "";
+	studio.stdout.on("data", (chunk) => (warnings += String(chunk).split("\n").filter((line) => line.includes('"warn"')).join("\n")));
 	const code = await exited;
 	const results = Object.fromEntries([...output.matchAll(/^(pass|FAIL|skip) {2}([\w-]+(?: \w+)*) {2,}(.*)$/gm)].map(([, status, check, value]) => [check, { status, value }]));
-	return { code, output, results };
+	return { code, output: `${output}\n${warnings}`, results };
 }
 
 const statuses = (results) => Object.fromEntries(Object.entries(results).map(([name, { status }]) => [name, status]));

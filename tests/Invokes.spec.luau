@@ -354,7 +354,7 @@ end
 local SCRIPT = "r.OnServerInvoke = function(player, x)\n\tprint(x)\nend"
 
 -- InvokeWatch in an edit window: `refuse` is the line Studio won't take, `failure` what the start says.
-local function edit(scripts: { any }, options: { refuse: number?, failure: string?, crashes: boolean? }): (any, any)
+local function edit(scripts: { any }, options: { refuse: number?, failure: string?, crashes: boolean?, moves: boolean? }): (any, any)
 	local studio: any = { set = {}, atStart = 0, awaited = {} }
 	local function count(): number
 		local total = 0
@@ -368,8 +368,9 @@ local function edit(scripts: { any }, options: { refuse: number?, failure: strin
 	local debugger = {
 		AddBreakpoint = function(_: any, instance: any, point: any): any
 			assert(point.ContinueExecution == true and point.LogMessage)
-			studio.set[`{instance.name}:{point.Line}`] = true
-			return { Verified = point.Line ~= options.refuse, Line = point.Line, Message = "no" }
+			local line = if options.moves then point.Line + 1 else point.Line
+			studio.set[`{instance.name}:{line}`] = true
+			return { Verified = point.Line ~= options.refuse, Line = line, Message = "no" }
 		end,
 		RemoveBreakpoint = function(_: any, instance: any, line: number)
 			studio.set[`{instance.name}:{line}`] = nil
@@ -524,6 +525,22 @@ Spec["a start that raises takes its logpoints back too, and a finished one never
 	studio.set["Shop:2"] = true
 	watch.Remove()
 	assert(studio.count() == 1, "a breakpoint the user set afterwards was taken away")
+end
+
+Spec["a logpoint Studio moved is taken back, and every script left out is named"] = function()
+	local watch, studio = edit({ container("Shop", SCRIPT) }, { moves = true })
+	local ok, problem = pcall(watch.Playtest)
+	assert(not ok and string.find(problem, "Shop:1: .*Studio moved it to line 2"), problem)
+	assert(studio.count() == 0)
+
+	local locked = container("Locked", "")
+	locked.Source = nil
+	setmetatable(locked, { __index = function()
+		error("no access")
+	end })
+	watch = edit({ container("Shop", SCRIPT), container("Table", "return { OnServerInvoke = h }"), locked }, {})
+	local answer = watch.Playtest()
+	assert(string.find(answer, "Table:1: ", 1, true) and string.find(answer, "Locked: its source can't be read", 1, true), answer)
 end
 
 return Spec

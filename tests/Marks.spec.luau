@@ -75,7 +75,7 @@ end
 
 type Break = { Line: number, Condition: string, ContinueExecution: boolean }
 
-local function profile(arguments: any, play: (world: any, hit: (line: number) -> ()) -> (), source: string?, options: { isWatched: boolean?, slides: { [number]: number }?, isClient: boolean?, folder: string? }?): (string, any, { [number]: boolean })
+local function profile(arguments: any, play: (world: any, hit: (line: number) -> ()) -> (), source: string?, options: { isWatched: boolean?, slides: { [number]: number }?, isClient: boolean?, folder: string?, refuses: number? }?): (string, any, { [number]: boolean })
 	local given: any = options or {}
 	local slides: { [number]: number } = given.slides or {}
 	local ever: { [number]: boolean } = {}
@@ -88,6 +88,7 @@ local function profile(arguments: any, play: (world: any, hit: (line: number) ->
 		pluginServices = {
 			ScriptDebuggerService = {
 				AddBreakpoint = function(_: any, _: any, wanted: Break): any
+					if wanted.Line == given.refuses then error("no such line") end
 					local line = slides[wanted.Line] or wanted.Line
 					set[line] = wanted
 					ever[line] = true
@@ -134,6 +135,7 @@ local function profile(arguments: any, play: (world: any, hit: (line: number) ->
 	assert(most > 0, `no breakpoint was set: {reply.content[1].text}`)
 	assert(next(set) == nil, "breakpoints were left in the game")
 	assert(shop.Source == (source or SHOP), "the script was changed")
+	assert(world.inGame("return _G.__GIZMO_Mark == nil"), "the hook was left in the game")
 	return reply.content[1].text, reply, ever
 end
 
@@ -184,7 +186,7 @@ Spec["a mark that slides within its function counts there, and one that slides p
 		hit(4)
 	end, nil, { slides = { [3] = 4 } })
 	expectContains(body, "  2  6.0  6.0  3.000  price:2")
-	body = profile({ autoSections = { SHOP_PATH } }, function() end, nil, { slides = { [3] = 7 } })
+	body = profile({ autoSections = { SHOP_PATH } }, function() end, nil, { slides = { [3] = 6 } })
 	expectContains(body, "? (line 3 has no code a breakpoint can sit on)")
 end
 
@@ -247,6 +249,22 @@ Spec["times add up by run and by frame, and each reading starts from nothing"] =
 	assert(after.count == 0 and after.total == 0 and after.unfinished == 0)
 	marks.Close()
 	assert(G.__GIZMO_Mark == nil and beat == nil)
+end
+
+Spec["a breakpoint Studio refuses with an error takes the others back and says why"] = function()
+	local body, reply = profile({ autoSections = { SHOP_PATH } }, function() end, nil, { refuses = 7 })
+	assert(reply.isError)
+	expectContains(body, "couldn't set breakpoints: ")
+	expectContains(body, "no such line")
+end
+
+Spec["a run that returned early is named by the line that can"] = function()
+	local source = "local function f(x)\n\tif x then\n\t\treturn\n\tend\n\tg()\n\th()\nend"
+	local section = { script = SHOP_PATH, fromLine = 2, toLine = 5, label = "early" }
+	local body = profile({ sections = { section } }, function(_, hit)
+		hit(2)
+	end, source)
+	expectContains(body, "1 more returned (line 3 can) or errored before the end")
 end
 
 return Spec

@@ -28,6 +28,8 @@ test("a bad strip is refused and drops the frame", () => {
 	assert.match(send(0, 6), failed); // too many rows
 	assert.match(receiveFrame({ ...strip("bad", 5, 0, 1, 0), width: 99999 }), failed);
 	assert.equal(send(0, 1), "more");
+	assert.match(send(1, 0), failed); // no rows
+	assert.equal(send(0, 1), "more");
 	assert.match(send(3, 1), failed); // skipped rows
 	assert.match(send(1, 1), failed); // already dropped
 });

@@ -31,7 +31,7 @@ local function newWorld(links: boolean): any
 	local tagged: { [any]: boolean } = {}
 	local listeners: { any } = {}
 	local fields: any = { Source = "return 'old'" }
-	local state: any = { atStart = nil, atLink = nil, writable = true, serverUp = false, tagged = tagged }
+	local state: any = { atStart = nil, atLink = nil, writable = true, starts = 0, listening = 0, tagged = tagged }
 	local instance = setmetatable({}, {
 		__index = function(_: any, key: string): any
 			if key == "IsA" then
@@ -59,6 +59,8 @@ local function newWorld(links: boolean): any
 		end,
 		Start = function(): string?
 			state.atStart = fields.Source
+			state.starts += 1
+			if state.onStart then state.onStart() end
 			if links then
 				task.delay(0.05, function()
 					for _, listen in listeners do
@@ -71,6 +73,7 @@ local function newWorld(links: boolean): any
 		Await = function(): string?
 			task.wait(0.3)
 			state.atServer = state.atServer or fields.Source
+			if state.serverProblem then return state.serverProblem end
 			return if links then nil else "Studio couldn't start the playtest"
 		end,
 	}
@@ -84,7 +87,10 @@ local function newWorld(links: boolean): any
 						return { Connected = {
 							Connect = function(_: any, listen: any): any
 								table.insert(listeners, listen)
-								return { Disconnect = function() end }
+								state.listening += 1
+								return { Disconnect = function()
+									state.listening -= 1
+								end }
 							end,
 						} }
 					end
@@ -120,6 +126,7 @@ Spec["the test starts on the replacement, and Studio has the original back befor
 	assert(string.sub(state.atStart, 1, 12) == "return 'new'", state.atStart)
 	assert(state.atServer == "return 'old'", "the restore waited for the server")
 	assert(state.fields.Source == "return 'old'" and next(state.tagged) == nil)
+	assert(state.listening == 0, "it still listens for tests")
 end
 
 Spec["a test that never starts leaves the original"] = function()
@@ -229,6 +236,53 @@ Spec["apply_fix puts the file back, stops the test and says why, whichever step 
 		assert(string.find(said, expected, 1, true) and string.find(said, "^NOT applied"), said)
 		assert(#seen.written == 2 and seen.written[2] == "return 1\n-- \"old\"" and seen.stopped == 1, expected)
 	end
+end
+
+Spec["an original is found behind a replacement that holds one of its own"] = function()
+	local inner = Original.Attach("return 1", "return 2") :: string
+	assert(Original.Read(Original.Attach(`{inner}\nreturn 3`, "return 4") :: string) == "return 4")
+end
+
+Spec["when one script can't be replaced, none is and no test starts"] = function()
+	local folder = { ClassName = "Folder", IsA = function(): boolean
+		return false
+	end, GetFullName = function(): string
+		return "ServerScriptService.Stuff"
+	end }
+	local cases: { [string]: (any) -> { any } } = {
+		["ServerScriptService.Stuff is a Folder, not a script"] = function(state)
+			return { { instance = state.instance, source = "return 'new'" }, { instance = folder, source = "return 1" } }
+		end,
+		["don't fit in one script together"] = function(state)
+			return { { instance = state.instance, source = string.rep("a", 199_990) } }
+		end,
+		["couldn't write ServerScriptService.Shop"] = function(state)
+			state.writable = false
+			return { { instance = state.instance, source = "return 'new'" } }
+		end,
+	}
+	for expected, replacements in cases do
+		local state = newWorld(true)
+		local problem = state.Swap.Start(replacements(state), 1)
+		assert(problem and string.find(problem, expected, 1, true), `{expected}: {problem}`)
+		assert(state.fields.Source == "return 'old'" and next(state.tagged) == nil and state.starts == 0, expected)
+	end
+end
+
+Spec["an original Studio won't take back after the start is said"] = function()
+	local state = newWorld(true)
+	function state.onStart()
+		state.writable = false
+	end
+	local problem = start(state)
+	assert(problem and string.find(problem, "wouldn't take back the original Source of ServerScriptService.Shop", 1, true), problem)
+	assert(next(state.tagged) ~= nil, "nothing would find it again")
+end
+
+Spec["a server that never comes up is said once the original is back"] = function()
+	local state = newWorld(true)
+	state.serverProblem = "it crashed"
+	assert(start(state) == "the server never came up (it crashed)" and state.fields.Source == "return 'old'")
 end
 
 return Spec

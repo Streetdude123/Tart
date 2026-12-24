@@ -156,14 +156,13 @@ Spec["bytes that aren't UTF-8 are escaped where a message is encoded, and nothin
 	assert(params.note == "caf\u{e9}" and params.raw == "a\\255b" and params.list[1] == "\\254", session.sent[2])
 end
 
--- Dispatch alone, with every message that reached the connection. `held` runs what it deferred.
+-- Dispatch alone, with every message that reached the connection.
 local function dispatcher(run: (arguments: any, call: any) -> any)
 	local sent: { any } = {}
-	local held: { any } = {}
 	local open: boolean = true
 	local dispatch = loadPlugin("Bridge/Dispatch", {
 		modules = { Deadline = Deadline, Registry = { byName = { tool = { Run = run } } } },
-		globals = { task = { defer = function(...: any) table.insert(held, table.pack(...)) end } },
+		globals = { task = { spawn = resume } },
 	})
 	local refusal: string? = nil
 	local function send(message: any): (boolean, string?, number?)
@@ -188,11 +187,6 @@ local function dispatcher(run: (arguments: any, call: any) -> any)
 			dispatch.Handle(send, { id = id, method = "tool/call", params = full })
 		end,
 		cancel = function(id: any) dispatch.Handle(send, { method = "tool/cancel", params = { id = id } }) end,
-		runHeld = function()
-			while #held > 0 do
-				resume(table.unpack(table.remove(held, 1) :: any))
-			end
-		end,
 	}
 end
 
@@ -249,7 +243,6 @@ Spec["an answer that can't be sent still says the libraries arrived"] = function
 	end)
 	plugin.refuseNext("too big")
 	plugin.call("a-1")
-	plugin.runHeld()
 	assert(plugin.sent[1].result.isError and plugin.sent[1].result.libsSynced == true)
 end
 
@@ -262,9 +255,7 @@ Spec["a call asked for twice runs once, and the second gets the first answer"] =
 		return coroutine.yield()
 	end)
 	plugin.call("a-1")
-	plugin.runHeld()
 	plugin.call("a-1")
-	plugin.runHeld()
 
 	-- It finishes while there's no connection, so the answer waits to be asked for.
 	plugin.open(false)
@@ -272,7 +263,6 @@ Spec["a call asked for twice runs once, and the second gets the first answer"] =
 	assert(#plugin.sent == 0)
 	plugin.open(true)
 	plugin.call("a-1", { again = true })
-	plugin.runHeld()
 	assert(runs == 1 and #plugin.sent == 1 and plugin.sent[1].result.content[1].text == "first")
 
 end
@@ -281,7 +271,6 @@ Spec["a call asked for again runs only if it never got here"] = function()
 	local plugin = dispatcher(function(): string return "ran" end)
 	local function answerTo(id: string, again: any): string
 		plugin.call(id, { again = again })
-		plugin.runHeld()
 		return plugin.sent[#plugin.sent].result.content[1].text
 	end
 	local unsure = "may or may not have run"
@@ -303,16 +292,13 @@ Spec["it remembers a bounded number of calls, only small answers, and no older s
 	for index = 1, 60 do
 		plugin.call(`a-{index}`)
 		plugin.call(index)
-		plugin.runHeld()
 	end
 	size = 100 * 1024
 	plugin.call("a-61")
-	plugin.runHeld()
 	assert(#plugin.sent == 121)
 
 	local function answerTo(id: string): string
 		plugin.call(id, { again = "here" })
-		plugin.runHeld()
 		return plugin.sent[#plugin.sent].result.content[1].text
 	end
 	assert(string.find(answerTo("a-61"), "too large to keep", 1, true))
@@ -320,19 +306,16 @@ Spec["it remembers a bounded number of calls, only small answers, and no older s
 	assert(string.find(answerTo("a-11"), "no longer knows", 1, true))
 end
 
-Spec["a call cancelled before it starts never runs, and one that's running is out of time"] = function()
+Spec["a call with no time left never runs, and cancelling one that's running puts it out of time"] = function()
 	local deadlines: { any } = {}
 	local plugin = dispatcher(function(_: any, call: any): string
 		table.insert(deadlines, call.deadline)
 		return coroutine.yield()
 	end)
-	plugin.call("a-1", { remainingMs = 5000 })
-	plugin.cancel("a-1")
-	plugin.runHeld()
+	plugin.call("a-1", { remainingMs = 0 })
 	assert(#deadlines == 0 and string.find(plugin.sent[1].result.content[1].text, "Code did not run", 1, true))
 
 	plugin.call("a-2", { remainingMs = 5000 })
-	plugin.runHeld()
 	assert(deadlines[1].limit == 5 and not Deadline.Passed(deadlines[1]))
 	local before: number = #plugin.sent
 	plugin.cancel("a-2")
@@ -343,7 +326,6 @@ Spec["a call cancelled before it starts never runs, and one that's running is ou
 
 	-- An older server sends no time, which is no limit.
 	plugin.call("a-3")
-	plugin.runHeld()
 	assert(deadlines[2].limit == math.huge)
 end
 

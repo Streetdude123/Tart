@@ -378,13 +378,11 @@ async function picture(run, name, args) {
 function needsView(check) {
 	return {
 		...check,
-		async run(run) {
-			run.canCapture ??= run.studio.probe("can_capture", { ...PLAYER, ...IN_PLUGIN_VM });
-			if (!(await run.canCapture)) {
-				return { skip: "StudioCaptureService:CanCaptureScreenshot() is false: pass --allow-capture and accept Studio's prompt, and keep the test's view visible" };
-			}
-			return check.run(run);
-		},
+		run: (run) =>
+			check.run(run).catch((err) => {
+				if (!/needs the user's OK/.test(err.message)) throw err;
+				return { skip: "Studio asks before a plugin may take pictures: pass --allow-capture and accept its prompt" };
+			}),
 	};
 }
 
@@ -400,7 +398,7 @@ function boardCameras(height, count) {
 const screenshots = [
 	{
 		name: "player-view",
-		proves: "UICaptureMode.All gives exactly the player's view, HUD included",
+		proves: "a capture with nothing asked is exactly the player's view, HUD included",
 		async run(run) {
 			const { width, height } = await viewState(run);
 			const shot = await picture(run, "player-view", {});
@@ -415,7 +413,7 @@ const screenshots = [
 	},
 	{
 		name: "custom-camera",
-		proves: "a posed camera is what gets drawn, and UICaptureMode.None leaves the HUD out without touching it",
+		proves: "a posed camera is what gets drawn, with the HUD left out and untouched",
 		async run(run) {
 			const before = await viewState(run);
 			const shot = await picture(run, "custom-camera", atRedWall);
@@ -457,6 +455,20 @@ const screenshots = [
 		},
 	},
 ].map(needsView);
+
+const editView = needsView({
+	name: "edit-view",
+	proves: "six cameras of the edit place come back in one sheet, and Studio's camera stays where it was",
+	async run(run) {
+		const pose = () => run.studio.luau("return tostring(workspace.CurrentCamera.CFrame)");
+		const before = await pose();
+		const cameras = Array.from({ length: 6 }, (_, index) => ({ ...atRedWall.cameras[0], name: `red ${index + 1}` }));
+		const asked = Date.now();
+		const shot = await picture(run, "edit-view", { context: "plugin", player: undefined, cameras });
+		const took = Date.now() - asked;
+		return { ok: shot.red === undefined || (shot.red > 0.6 && before === (await pose())), value: `${percent(shot.red ?? 0)} red wall, ${shot.width}x${shot.height} in ${ms(took)}: ${shot.path}` };
+	},
+});
 
 const editMode = async (studio) => ((await studio.probe("edit_mode")) ? "active" : "not active");
 const howLinksArrived = (arrivals) => (!(arrivals.length >= 2) ? "couldn't ask: nobody saw the links arrive" : arrivals.at(-1) - arrivals[0] > 0.02 ? "one at a time" : "together");
@@ -620,6 +632,18 @@ const twoClients = [
 			};
 		},
 	},
+	needsView({
+		name: "two-views",
+		proves: "pictures of both clients taken at once each show their own window",
+		async run(run) {
+			const [one, two] = await Promise.all([picture(run, "client-1", atRedWall), picture(run, "client-2", { player: 2 })]);
+			if (one.hud === undefined) return { skip: `saved ${one.path} and ${two.path}; no PowerShell here to measure them` };
+			return {
+				ok: one.red > 0.6 && one.hud < 0.001 && two.hud > 0.001,
+				value: `client 1 posed: ${percent(one.red)} red wall, ${percent(one.hud)} HUD; client 2 as played: ${percent(two.hud)} HUD: ${one.path}, ${two.path}`,
+			};
+		},
+	}),
 	{
 		name: "two-stop",
 		proves: "ending a multiplayer test closes the server's and both clients' windows",
@@ -682,7 +706,7 @@ async function startWith(run, players, start = () => run.studio.start(players > 
 }
 
 export const phases = [
-	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherGizmo, ...edit, ...editConnections] },
+	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherGizmo, ...edit, editView, ...editConnections] },
 	{
 		name: "solo",
 		opens: "Play Solo in the fixture window, started and stopped once per --starts",

@@ -46,7 +46,6 @@ type World = {
 type Options = {
 	running: boolean?,
 	client: boolean?,
-	method: string?,
 	answer: string?,
 	failShot: number?,
 	width: number?,
@@ -127,7 +126,12 @@ local function studio(options: Options): World
 	end
 
 	local services: any = {
-		CoreGui = {},
+		CaptureService = {
+			TakeScreenshotCaptureAsync = function(_: any, done: any, how: any): ()
+				table.insert(seen, { ui = how.UICaptureMode, CFrame = camera.CFrame, FieldOfView = camera.FieldOfView, selected = #selection })
+				task.delay(0.005, done, "Success")
+			end,
+		},
 		EncodingService = {
 			Base64Encode = function(_: any, data: buffer): buffer return buffer.fromstring(tostring(buffer.len(data))) end,
 			CompressBuffer = function(_: any, data: buffer): buffer return data end,
@@ -149,6 +153,7 @@ local function studio(options: Options): World
 			CanCaptureScreenshot = function(): boolean return options.permission == nil end,
 			RequestScreenshotPermissionAsync = function(): boolean
 				if options.permission == "unsupported" then error("Feature not supported yet.") end
+				if options.permission == "broken" then error("the dialog fell over") end
 				return options.permission == "granted"
 			end,
 			CaptureScreenshot = function(_: any, how: any): any
@@ -164,7 +169,8 @@ local function studio(options: Options): World
 			Post = function(directive: any): (boolean, string)
 				table.insert(posts, directive)
 				task.wait()
-				if directive.kind == "capture_method" then return true, options.method or "tiles" end
+				if directive.kind == "capture_method" then return true, "tiles" end
+				if directive.asked then return true, if #posts <= 2 then "again" else "ok:812" end
 				return true, options.answer or "ok:"
 			end,
 		},
@@ -185,6 +191,7 @@ local function studio(options: Options): World
 		ResamplerMode = { Default = "Default" },
 		StudioCaptureScreenshotFormat = { RGBA8 = "RGBA8" },
 		StudioCaptureBufferStatus = { Ready = "Ready", Error = "Error" },
+		ScreenshotCaptureResult = { Success = "Success" },
 		UICaptureMode = { None = "none", All = "all" },
 		CompressionAlgorithm = {},
 	}
@@ -199,6 +206,7 @@ local function studio(options: Options): World
 		Vector3 = Vector3,
 		Vector2 = { new = function(x: number, y: number): any return { X = x, Y = y } end },
 		task = task,
+		DateTime = { now = function(): any return { UnixTimestampMillis = os.clock() * 1000 } end },
 	}
 	local function run(name: string): any
 		local source = string.gsub(fs.readFile(`src/plugin/{name}.luau`), "local FRAME_TIMEOUT = 5", "local FRAME_TIMEOUT = 0.1")
@@ -333,10 +341,28 @@ end
 
 function Spec.PermissionIsAskedForOnceAndRefusalExplained()
 	expect("granted", studio({ permission = "granted" }).Tool.Run({}).isError, nil)
-	for permission, words in { denied = "Ask them to allow it", unsupported = "Feature not supported yet" } do
-		local result = studio({ permission = permission }).Tool.Run({})
+	for permission, words in { denied = "Ask them to allow it", broken = "the dialog fell over" } do
+		local world = studio({ permission = permission })
+		local result = world.Tool.Run({})
+		expect("nothing taken another way", #world.seen, 0)
 		assert(result.isError and string.find(result.content[1].text, words), result.content[1].text)
 	end
+end
+
+function Spec.AStudioThatCannotAskYetTakesThePictureItself()
+	local world = studio({ running = true, permission = "unsupported" })
+	local result, resultJob = world.Tool.Run({ context = "client", cameras = CAMERAS })
+	assert(not result.isError, result.content[1].text)
+	expect("both", table.concat(resultJob.angles, "|"), "door|door 2")
+	expect("one retaken, two kept", #world.seen, 3)
+	expect("HUD out", world.seen[3].ui, "none")
+	expect("from the pose", world.seen[3].CFrame.Y, 50)
+	expect("its process, once known", world.posts[4].process, "812")
+	expect("camera back", world.camera.CFrame.Y, 2)
+
+	local seen = studio({ running = true, permission = "unsupported" })
+	seen.Tool.Run({ context = "client" })
+	expect("HUD in", seen.seen[1].ui, "all")
 end
 
 function Spec.NoViewIsOneClearLine()

@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { Script } from "node:vm";
+import { getQuickJS, type QuickJSHandle } from "quickjs-emscripten";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { RequestLimits, untilAborted, type CallLimits } from "../limits.js";
 import { runPlaytestOnce } from "../playtest-run.js";
 import { markCleanup } from "./cleanup.js";
+import { dice } from "./dice.js";
 import { pluginTools } from "./plugin-tools.js";
 import { codeModeService } from "./service.js";
 
@@ -123,29 +126,65 @@ it("a cancelled playtest run stops the playtest and runs no further step", async
 	}
 });
 
-describe("markCleanup", () => {
-	const count = (code: string) => markCleanup(code).split("__cleanup__(1)").length - 1;
+describe("markCleanup", async () => {
+	const vm = (await getQuickJS()).newContext();
+	const wrapped = (code: string) => `(function (__cleanup__, note) {\n${code}\n})`;
+	const count = (marked: string) => marked.split("__cleanup__(1)").length - 1;
+	const mark = (code: string) => markCleanup(wrapped(code), (source) => {
+		const { error, value } = vm.evalCode(source) as { error?: QuickJSHandle; value?: QuickJSHandle };
+		value?.dispose();
+		return error?.consume((handle) => String((vm.dump(handle) as Error).message));
+	});
 	const run = (code: string) => {
 		const depths: number[] = [];
 		let depth = 0;
-		const result = new Function("__cleanup__", "note", markCleanup(code))((change: number) => (depth += change), () => depths.push(depth)) as unknown;
+		const main = new Script(mark(code)).runInThisContext() as (cleanup: (change: number) => void, note: () => void) => unknown;
+		const result = main((change) => void (depth += change), () => depths.push(depth));
 		assert.equal(depth, 0);
 		return { result, depths };
 	};
 
 	it("finds the blocks and only the blocks, and changes nothing the script computes", () => {
-		assert.deepEqual(run("try { note(); } finally { note(); try { note() } finally /* why */ { note(); } note(); } note(); return 1"), { result: 1, depths: [0, 1, 1, 2, 1, 0] });
+		assert.deepEqual(run("try { note(); } finally { note(); try { note() } finally /* why { */ { note(); } note(); } note(); return 1"), { result: 1, depths: [0, 1, 1, 2, 1, 0] });
 		assert.deepEqual(run("for (const x of [1, 2]) { try { continue } finally { if (x === 2) { note(); return `a${{ b: `}${x}` }.b}` } } }"), { result: "a}2", depths: [1] });
+		assert.deepEqual(run("let n = 1; const s = n++ / 2; const t = 'a/b'; if (n) /'/.test(t); try {} finally { note(); if (n) /}/.test(t) } note(); return s + t"), { result: "0.5a/b", depths: [1, 0] });
 		for (const code of [
 			"return 'finally { x' + \"finally { \\\" }\" + `finally { \\` ${'finally {'} }`",
 			"// finally {\n/* finally { */ return 1",
 			"return [/finally {/.test('finally {'), /[/}]finally {/.source, 8 / 2 / 1, 'a'.length / 1]",
+			"let n = 1; return n++ / 2 + '/' + 'finally { x }'",
 			"const o = { finally: 1, finally2() { return 2 } }; return [o.finally, o.finally2()]",
-		]) {
-			assert.equal(count(code), 0, code);
-			assert.equal(markCleanup(code), code);
+		]) assert.equal(mark(code), wrapped(code));
+		assert.equal(mark("try {\n} finally {\n}\n").split("\n").length, 6);
+	});
+
+	it("leaves every script computing what it did, whatever surrounds its cleanup", () => {
+		const rolls = dice(7);
+		const texts = ["1", "'}'", '"finally {"', "`}${ `{` }finally { }`", "/[}/]finally {/.source", "/'/.source", "(n++ / 2)", "{ a: { b: 1 } }.a", "(() => { try { return 1 } finally { n++ } })()", "[1, 2].map((x) => { return x / 2 / 1 })", "class { static a = '}'; b() { return 1 } }.a"];
+		const value = () => `(${rolls.pick(texts)})`;
+		const statement = (depth: number): string => {
+			const inside = () => Array.from({ length: Math.floor(rolls.next() * 3) }, () => statement(depth - 1)).join(rolls.pick(["\n", " "]));
+			const plain = [
+				() => `out.push(${value()});`, () => "// } finally {\n", () => "/* finally { ' */", () => `if (n) /["'\`}]/.test('x');`, () => "n++;", () => `{ let x = ${value()}; out.push(x) }`,
+			];
+			const nested = [
+				() => `try { ${inside()} } finally { note(); ${inside()} }`,
+				() => `try { ${inside()} throw ${value()} } catch { ${inside()} } finally // {\n { note(); ${inside()} }`,
+				() => `a${depth}: for (const i of [1, 2]) { try { ${inside()} continue a${depth}; } finally { note(); ${inside()} ${rolls.pick(["", `break a${depth};`])} } }`,
+				() => `if (n % 2) { ${inside()} } else { ${inside()} }`,
+				() => `switch (n % 2) { case 0: { ${inside()} } default: ${inside()} }`,
+			];
+			return rolls.pick(depth > 0 ? [...plain, ...nested, ...nested] : plain)();
+		};
+		let blocks = 0;
+		for (let round = 0; round < 120; round++) {
+			const code = `let n = ${round}; const out = [];\n${statement(3)}\n${statement(3)}\nreturn JSON.stringify([n, out]);`;
+			const plain = (new Script(wrapped(code)).runInThisContext() as (...args: unknown[]) => unknown)(undefined, () => {});
+			const { result, depths } = run(code);
+			assert.equal(result, plain, code);
+			assert.ok(depths.every((depth) => depth > 0), `${depths}\n${mark(code)}`);
+			blocks += count(mark(code));
 		}
-		assert.equal(count("const f = (a) => a / 2; try {} finally { f(1) / 2 } const s = `${1}finally {`; try {} finally {}"), 2);
-		assert.equal(markCleanup("try {\n} finally {\n}\n").split("\n").length, 4);
+		assert.ok(blocks > 150, `only ${blocks} blocks`);
 	});
 });

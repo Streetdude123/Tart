@@ -305,22 +305,20 @@ class Sandbox {
 
 	/** The script as a function, or what is wrong with it. */
 	private compile(code: string): QuickJSHandle | string {
-		let problem: string | undefined;
-		// The marked script comes first. If marking broke it, it still runs, only without cleanup after a cancel.
-		for (const source of new Set([markCleanup(code), code])) {
-			// Raw JS first; Node's type stripper only runs when QuickJS rejects the syntax.
-			const wrapped = wrapScript(source);
-			for (const attempt of [() => wrapped, () => stripTsFallback(wrapped)]) {
-				const script = attempt();
-				if (script === undefined) continue;
-				const evaluated = this.vm.evalCode(script, "gizmo-script.js");
-				if (!evaluated.error) return evaluated.value;
-				const message = formatQuickJsError(this.vm, evaluated.error);
-				if (!message.startsWith("SyntaxError:")) return message;
-				problem ??= message;
-			}
-		}
-		return problem!;
+		// Raw JS first; Node's type stripper only runs when QuickJS rejects the syntax.
+		let source: string | undefined = wrapScript(code);
+		const problem = this.check(source);
+		if (problem !== undefined) source = stripTsFallback(source);
+		if (problem !== undefined && (source === undefined || this.check(source) !== undefined)) return problem;
+		return this.vm.unwrapResult(this.vm.evalCode(markCleanup(source!, (changed) => this.check(changed)), "gizmo-script.js"));
+	}
+
+	/** What the parser has against `source`, which is a lone function expression, so evaluating it runs nothing. */
+	private check(source: string): string | undefined {
+		const evaluated = this.vm.evalCode(source, "gizmo-script.js");
+		if (evaluated.error) return formatQuickJsError(this.vm, evaluated.error);
+		evaluated.value.dispose();
+		return undefined;
 	}
 
 	/** Over time, code gets a moment to reach its `finally`, and there as long as the cleanup may take. */

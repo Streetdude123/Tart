@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { Deadline } from "./deadline.js";
+import { dice } from "./dice.js";
 import { QuickJsExecutor } from "./executor.js";
 import { printReturn, renderReturn } from "./render.js";
 
@@ -106,17 +107,6 @@ const AWKWARD = [
 	"[1,2]", "[]", "{}", '{"text":"hi"}', '{"a":1', "{cols:[\"a\"],rows:[\n[1]]}", '"quoted"', "string(3):\nabc", "Map([])", "Set([1])", "[info] started",
 	"{ Name = 1 }", "done\n[output]\n  [info] x", "[console]\nx", "[note] y", "a\n…[8000/9000 chars", "tab\there", "Ω \u2028 é", "line one\nline two\n", "<circular>", "$",
 ];
-
-/** A repeatable source of choices, so a failure can be run again from its seed. */
-function dice(seed: number) {
-	let state = seed;
-	const next = () => {
-		state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-		return state / 2 ** 32;
-	};
-	const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
-	return { next, pick };
-}
 
 type Dice = ReturnType<typeof dice>;
 const KEYS = ["path", "size", "text", "data", "ok", "value", "logs", "cols", "rows", "prefix", "images", "$", "v", "__proto__", "a b", "1"];

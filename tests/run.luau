@@ -27,6 +27,7 @@ local SPECS: { [string]: Spec } = {
 	Samples = require("./Samples.spec"),
 	SceneLint = require("./SceneLint.spec"),
 	Serialize = require("./Serialize.spec"),
+	Session = require("./Session.spec"),
 	Settle = require("./Settle.spec"),
 	Runner = require("./Runner.spec"),
 	Shortening = require("./Shortening.spec"),

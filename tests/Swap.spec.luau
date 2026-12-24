@@ -148,9 +148,10 @@ Spec["an original that can't be put back is said, and tried again next time"] = 
 	assert(#state.Swap.Recover() == 1)
 end
 
-Spec["apply_fix gives the previous version to the test, never to the edit place"] = function()
+-- `answers` replaces what a tool replies, by its name and the VM it ran in.
+local function applyFix(answers: { [string]: any }?): (any, any)
+	local seen: any = { calls = {}, written = {}, stopped = 0 }
 	local source = "return 1\n-- \"old\""
-	local calls: { any } = {}
 	local ApplyFix = loadPlugin("Tools/ApplyFix", {
 		modules = {
 			Path = {
@@ -164,7 +165,9 @@ Spec["apply_fix gives the previous version to the test, never to the edit place"
 					}
 				end,
 			},
-			Session = {},
+			Session = { Stop = function()
+				seen.stopped += 1
+			end },
 			Swap = {
 				ReadSource = function(): string
 					return source
@@ -177,17 +180,25 @@ Spec["apply_fix gives the previous version to the test, never to the edit place"
 				Request = function(_: any, asked: any): (boolean, any)
 					local previous = source
 					source = asked.source
+					table.insert(seen.written, source)
 					return true, { file = "Shop.luau", previous = previous }
 				end,
 				Invoke = function(name: string, arguments: any): (boolean, any)
-					table.insert(calls, arguments)
+					table.insert(seen.calls, arguments)
+					local given = (answers or {})[`{name} {arguments.vm or ""}`]
+					if given then return given[1], given[2] end
 					local reply = if name == "get_logs" then "no log lines" else "returned: true"
 					return true, { content = { { type = "text", text = reply } } }
 				end,
 			},
 		},
 	})
-	local reply = ApplyFix.Run({ script = "Shop", source = "return 2", check = "return true" })
+	return ApplyFix.Run({ script = "Shop", source = "return 2", check = "return true" }), seen
+end
+
+Spec["apply_fix gives the previous version to the test, never to the edit place"] = function()
+	local reply, seen = applyFix()
+	local calls = seen.calls
 	assert(not reply.isError, reply.content[1].text)
 	assert(calls[1].context == "server" and calls[1].vm == "plugin" and calls[2].code == "return true")
 	local made: any = nil
@@ -200,6 +211,24 @@ Spec["apply_fix gives the previous version to the test, never to the edit place"
 		},
 	} :: any)()
 	assert(made.Name == "__GIZMO_Previous_Shop" and made.Source == "return 1\n-- \"old\"")
+end
+
+Spec["apply_fix puts the file back, stops the test and says why, whichever step fails"] = function()
+	local refused = { content = { { type = "text", text = "no room" } }, isError = true }
+	local cases: { [string]: { any } } = {
+		["given the previous version: no room"] = { "run_luau plugin", { true, refused } },
+		["given the previous version: gone"] = { "run_luau plugin", { false, "gone" } },
+		["the check couldn't run: gone"] = { "run_luau game", { false, "gone" } },
+		["the check didn't pass:\nno room"] = { "run_luau game", { true, refused } },
+		["logged errors after the restart:\nno room"] = { "get_logs ", { true, refused } },
+	}
+	for expected, case in cases do
+		local reply, seen = applyFix({ [case[1]] = case[2] })
+		assert(reply and reply.isError, `{expected}: no error`)
+		local said = reply.content[1].text
+		assert(string.find(said, expected, 1, true) and string.find(said, "^NOT applied"), said)
+		assert(#seen.written == 2 and seen.written[2] == "return 1\n-- \"old\"" and seen.stopped == 1, expected)
+	end
 end
 
 return Spec

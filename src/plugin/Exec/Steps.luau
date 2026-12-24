@@ -67,6 +67,13 @@ local function cut(name: string): Cut
 	return if top() == name then "made" else "empty"
 end
 
+-- Whatever changed since the last step is this one's.
+local function cutFor(open: Open): Cut
+	local made: Cut = cut(open.name)
+	if made == "made" then open.left = true end
+	return made
+end
+
 local function title(code: string): string
 	local line: string = string.match(code, "^[%s%-]*([^\r\n]*)") or ""
 	if #line <= TITLE_LENGTH then return line end
@@ -126,9 +133,7 @@ local function finishCut(open: Open)
 		end)
 		return
 	end
-	local made: Cut = cut(open.name)
-	open.left = open.left or made == "made"
-	open.refused = made == "refused"
+	open.refused = cutFor(open) == "refused"
 end
 
 -- Begins a step for `code`, or returns nil inside code that already has one.
@@ -155,7 +160,7 @@ function Steps.Begin(code: string): Step?
 		if wouldLoseRedo() then
 			open.changed = watch()
 		elseif latest then
-			latest.left = cut(latest.name) == "made" or latest.left
+			cutFor(latest)
 		else
 			cut(`Changes before {open.name}`)
 		end
@@ -240,7 +245,7 @@ function Steps.Undo(): string
 	if not History then error("only the edit session has undo steps", 2) end
 	local latest: Open? = running[#running]
 	-- An edit of the code that asks is its own last step.
-	if latest and not latest.isOwn and not latest.changed then latest.left = cut(latest.name) == "made" or latest.left end
+	if latest and not latest.isOwn and not latest.changed then cutFor(latest) end
 	local name: string? = top()
 	if not name or not string.find(name, "^Tart %d+:") then
 		error(if name then `the last undo step is "{name}", which isn't an agent's` else "there is nothing to undo", 2)
@@ -248,7 +253,7 @@ function Steps.Undo(): string
 	local ok: boolean, problem: any = pcall(History.Undo, History)
 	if not ok then error(problem, 2) end
 	undoneHere = name
-	return name :: string
+	return name
 end
 
 return Steps

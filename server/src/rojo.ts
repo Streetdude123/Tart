@@ -2,10 +2,16 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { log } from "./config.js";
 
+/** The names from the service down: a name can hold a dot, so a dotted path can't be taken apart again. */
+export type Names = string[];
+
+export function isNames(value: unknown): value is Names {
+	return Array.isArray(value) && value.every((name) => typeof name === "string");
+}
+
 /** One script as Studio currently has it. */
 export interface ScriptHash {
-	/** DataModel path, the way GetFullName writes it: "ReplicatedStorage.Shared.Hello". */
-	path: string;
+	path: Names;
 	className: string;
 	hash: number;
 }
@@ -66,7 +72,7 @@ function findProject(): string | undefined {
  * The `$path` mounts out of a Rojo project, which is all that's needed to answer "does Studio
  * still agree with the repo". Nothing else in the project file matters here.
  */
-class RojoMap {
+export class RojoMap {
 	private readonly mounts: Mount[] = [];
 
 	constructor(readonly projectPath: string) {
@@ -85,6 +91,8 @@ class RojoMap {
 			if (key.startsWith("$")) continue;
 			this.collect(child as Record<string, unknown>, [...prefix, key]);
 		}
+		// A mount inside another one is what Rojo syncs there.
+		this.mounts.sort((a, b) => b.prefix.length - a.prefix.length);
 	}
 
 	get isEmpty(): boolean {
@@ -92,12 +100,13 @@ class RojoMap {
 	}
 
 	/** The disk file backing a DataModel path, or undefined when Rojo doesn't manage it. */
-	fileFor(path: string, className: string): string | undefined {
-		const segments = path.split(".");
+	fileFor(path: Names, className: string): string | undefined {
+		// An instance can be called "..", and a file outside the project is not Rojo's.
+		if (path.some((name) => /[\\/]|^\.*$/.test(name))) return undefined;
 		for (const mount of this.mounts) {
-			if (!startsWith(segments, mount.prefix)) continue;
+			if (!startsWith(path, mount.prefix)) continue;
 
-			const rest = segments.slice(mount.prefix.length);
+			const rest = path.slice(mount.prefix.length);
 			const base = join(mount.dir, ...rest);
 			for (const suffix of SUFFIXES[className] ?? MODULE_SUFFIXES) {
 				if (existsSync(base + suffix)) return base + suffix;
@@ -110,38 +119,39 @@ class RojoMap {
 		return undefined;
 	}
 
-	private managed(path: string): boolean {
-		const segments = path.split(".");
-		return this.mounts.some((mount) => startsWith(segments, mount.prefix));
+	private managed(path: Names): boolean {
+		return this.mounts.some((mount) => startsWith(path, mount.prefix));
 	}
 
 	/** Every DataModel path Rojo would sync, so a file Studio never received shows up too. */
-	private expected(): Map<string, string> {
-		const out = new Map<string, string>();
+	private expected(): { path: Names; file: string }[] {
+		const out: { path: Names; file: string }[] = [];
 		for (const mount of this.mounts) walk(mount.dir, mount.prefix, out);
 		return out;
 	}
 
-	compare(scripts: ScriptHash[]): Drift[] {
+	/** `root` is what Studio looked under, so only the files that belong there are missed. */
+	compare(scripts: ScriptHash[], root: Names = []): Drift[] {
 		const drift: Drift[] = [];
 		const seen = new Set<string>();
 
 		for (const script of scripts) {
 			if (!this.managed(script.path)) continue;
-			seen.add(script.path);
+			seen.add(JSON.stringify(script.path));
 
 			const file = this.fileFor(script.path, script.className);
 			if (!file) {
-				drift.push({ path: script.path, problem: "not on disk" });
+				drift.push({ path: script.path.join("."), problem: "not on disk" });
 				continue;
 			}
 			if (fnv1a(normalize(readFileSync(file, "utf8"))) !== script.hash) {
-				drift.push({ path: script.path, file, problem: "differs" });
+				drift.push({ path: script.path.join("."), file, problem: "differs" });
 			}
 		}
 
-		for (const [path, file] of this.expected()) {
-			if (!seen.has(path)) drift.push({ path, file, problem: "not in studio" });
+		for (const { path, file } of this.expected()) {
+			if (seen.has(JSON.stringify(path)) || !root.every((name, index) => path[index] === name)) continue;
+			drift.push({ path: path.join("."), file, problem: "not in studio" });
 		}
 		return drift;
 	}
@@ -153,7 +163,7 @@ function startsWith(segments: string[], prefix: string[]): boolean {
 
 const SCRIPT_FILE = /^(.*?)(\.server|\.client)?\.luau?$/;
 
-function walk(dir: string, prefix: string[], out: Map<string, string>): void {
+function walk(dir: string, prefix: string[], out: { path: Names; file: string }[]): void {
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
 		const full = join(dir, entry.name);
 		if (entry.isDirectory()) {
@@ -163,8 +173,8 @@ function walk(dir: string, prefix: string[], out: Map<string, string>): void {
 		const match = SCRIPT_FILE.exec(entry.name);
 		if (!match) continue;
 		// init.luau names the folder it sits in, not a child of it.
-		const path = match[1] === "init" ? prefix : [...prefix, match[1]];
-		if (path.length > 0) out.set(path.join("."), full);
+		const path = match[1] === "init" ? prefix : [...prefix, match[1] ?? ""];
+		if (path.length > 0) out.push({ path, file: full });
 	}
 }
 

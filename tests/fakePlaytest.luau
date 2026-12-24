@@ -7,6 +7,7 @@
 -- - tables cross a BindableFunction as copies, and only plain arrays or string-keyed ones survive
 --   (https://create.roblox.com/docs/scripting/events/bindable#argument-limitations)
 -- - writing Source needs a plugin
+-- - a function's environment holds the script it came from, and any script of the same VM may read it
 
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
@@ -35,8 +36,27 @@ return function(options: Options?): any
 	local world: any = { notes = {} :: { string }, ctx = {} :: { [string]: any }, bridgeCalls = {} :: { any }, sent = {} :: { string }, logged = {} :: { any } }
 	local execute: (instance: any, vm: Vm) -> any
 
+	-- Deferred, which is what a new place has.
+	local function signal(): any
+		local heard: { [any]: boolean } = {}
+		return {
+			Connect = function(_: any, listen: any): any
+				heard[listen] = true
+				return { Disconnect = function() heard[listen] = nil end }
+			end,
+			Fire = function(_: any, ...: any)
+				for listen in heard do
+					task.defer(listen, ...)
+				end
+			end,
+		}
+	end
+
 	local function new(className: string, vm: Vm): any
 		local fields: any = { ClassName = className, Name = className }
+		for _, name in { "ChildAdded", "ChildRemoved", "DescendantAdded" } do
+			fields[name] = signal()
+		end
 		local self = setmetatable({ children = {}, attributes = {}, fields = fields }, {
 			__index = function(self: any, key: string): any
 				if methods[key] then return methods[key] end
@@ -47,10 +67,23 @@ return function(options: Options?): any
 					error("The current thread cannot write 'Source' (lacking capability PluginOrOpenCloud)")
 				end
 				if key == "Parent" then
-					if fields.Parent then table.remove(fields.Parent.children, table.find(fields.Parent.children, self)) end
+					if fields.Parent then
+						table.remove(fields.Parent.children, table.find(fields.Parent.children, self))
+						fields.Parent.fields.ChildRemoved:Fire(self)
+					end
 					if value then table.insert(value.children, self) end
 				end
 				fields[key] = value
+				if key == "Parent" and value then
+					value.fields.ChildAdded:Fire(self)
+					local above: any = value
+					while above do
+						for _, added in { self, table.unpack(self:GetDescendants()) } do
+							above.fields.DescendantAdded:Fire(added)
+						end
+						above = above.fields.Parent
+					end
+				end
 				if key == "Parent" and value and className == (if isServer then "Script" else "LocalScript") then
 					task.defer(execute, self, running)
 				end
@@ -66,6 +99,14 @@ return function(options: Options?): any
 	end
 	function methods.GetChildren(self: any): any
 		return table.clone(self.children)
+	end
+	function methods.GetDescendants(self: any): any
+		local found: { any } = {}
+		for _, child in self.children do
+			table.insert(found, child)
+			table.move(child:GetDescendants(), 1, #child:GetDescendants(), #found + 1, found)
+		end
+		return found
 	end
 	function methods.IsA(self: any, class: string): boolean
 		return self.fields.ClassName == class or class == "LuaSourceContainer" and self.fields.Source ~= nil
@@ -141,6 +182,9 @@ return function(options: Options?): any
 	local shared: any = setmetatable({
 		ReplicatedStorage = replicated,
 		HttpService = {
+			GenerateGUID = function(): string
+				return `guid-{math.random(1, 1e9)}`
+			end,
 			JSONEncode = function(_: any, value: any): string
 				return serde.encode("json", value)
 			end,
@@ -246,6 +290,7 @@ return function(options: Options?): any
 				return if type(value) == "table" and rawget(value, "fields") then "Instance" else typeof(value)
 			end,
 			require = load,
+			getfenv = getfenv,
 		}
 		for name, value in Roblox :: any do
 			if environment[name] == nil then environment[name] = value end

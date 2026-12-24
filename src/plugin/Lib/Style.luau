@@ -7,7 +7,29 @@
 -- the selector, which was never the problem. StyleRule.SelectorError is the same shape of trap in
 -- the other direction: the message is there to read, but nothing makes you read it.
 
+local CollectionService = game:GetService("CollectionService")
+
+local TOKEN_HOPS = 8
+
 local Style = {}
+
+-- The part of a selector that is about the instance itself: "Frame.Card#Shop:Hover".
+export type Compound = {
+	className: string?,
+	tags: { string },
+	name: string?,
+	-- It only holds now and then, for a state (`:Hover`) or a query (`@Wide`).
+	isConditional: boolean,
+}
+
+-- One selector of one rule, with what it nests in and each side of a comma apart.
+export type Selected = {
+	rule: StyleRule,
+	selector: string,
+	compound: Compound,
+	-- The phantom it makes ("UICorner") instead of styling the instance itself.
+	phantom: string?,
+}
 
 -- Instance.new is the only honest way to ask "does this class have this property". A probe costs
 -- one instance that's thrown away immediately, and the answer is exact.
@@ -108,6 +130,83 @@ function Style.Sheets(instance: Instance): { StyleSheet }
 		node = node.Parent
 	end
 	return out
+end
+
+local function readSelector(rule: StyleRule, selector: string): Selected
+	local base, phantom = string.match(selector, "^(.-)%s*::%s*(%w.*)$")
+	local own = string.match(base or selector, "([^%s>]*)%s*$") :: string
+	local plain, conditions = string.gsub(own, "[:@][%w_]+", "")
+	local compound: Compound = {
+		className = string.match(plain, "^%a%w*"),
+		tags = {},
+		name = string.match(plain, "#([%w_%-]+)"),
+		isConditional = conditions > 0,
+	}
+	for tag in string.gmatch(plain, "%.([%w_%-]+)") do
+		table.insert(compound.tags, tag)
+	end
+	return { rule = rule, selector = selector, compound = compound, phantom = phantom }
+end
+
+-- Every selector in the sheets, the weakest priority first. A rule inside a rule adds to the outer one's selector.
+function Style.Rules(sheets: { StyleSheet }): { Selected }
+	local out: { Selected } = {}
+	local orderOf: { [Selected]: number } = {}
+	local function walk(parent: Instance, outer: { string })
+		for _, child in parent:GetChildren() do
+			if not child:IsA("StyleRule") then
+				walk(child, outer)
+				continue
+			end
+			local full: { string } = {}
+			for _, own in string.split(child.Selector, ",") do
+				own = string.match(own, "^%s*(.-)%s*$") :: string
+				for _, before in outer do
+					-- Only a class name can't follow on directly.
+					local gap = if before ~= "" and string.find(own, "^[%w>]") then " " else ""
+					table.insert(full, `{before}{gap}{own}`)
+				end
+			end
+			for _, selector in full do
+				local selected = readSelector(child, selector)
+				table.insert(out, selected)
+				orderOf[selected] = #out
+			end
+			walk(child, full)
+		end
+	end
+	for _, sheet in sheets do
+		walk(sheet, { "" })
+	end
+	table.sort(out, function(a, b)
+		if a.rule.Priority ~= b.rule.Priority then return a.rule.Priority < b.rule.Priority end
+		return orderOf[a] < orderOf[b]
+	end)
+	return out
+end
+
+-- Whether the instance has the class, tags and name a selector asks for. What it says about ancestors isn't checked.
+function Style.Fits(compound: Compound, instance: Instance): boolean
+	if compound.className and not instance:IsA(compound.className) then return false end
+	if compound.name and instance.Name ~= compound.name then return false end
+	for _, tag in compound.tags do
+		if not CollectionService:HasTag(instance, tag) then return false end
+	end
+	return true
+end
+
+-- What a "$Token" stands for in these sheets, which can be another token. Nil when none of them has it.
+function Style.Resolve(value: any, sheets: { StyleSheet }): any
+	for _ = 1, TOKEN_HOPS do
+		if type(value) ~= "string" or string.sub(value, 1, 1) ~= "$" then return value end
+		local name: string = string.sub(value, 2)
+		value = nil
+		for _, sheet in sheets do
+			value = sheet:GetAttribute(name)
+			if value ~= nil then break end
+		end
+	end
+	return nil
 end
 
 return Style

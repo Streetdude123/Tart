@@ -62,7 +62,7 @@
           "type": "integer"
         },
         "root": {
-          "description": "Dotted path to the UI root. Defaults to StarterGui.GizmoStory.",
+          "description": "Dotted path to the UI root; what's inside it counts, less what is hidden. Defaults to the mounted story.",
           "type": "string"
         }
       },
@@ -353,7 +353,7 @@
     }
   },
   {
-    "description": "Explains what StyleSheet rules did to one instance. For each property: the value set directly on the instance, the value the rules resolved (GetStyled), the class default, and every rule in the linked sheets that sets that property (selector, priority, stored value, SelectorError). Also lists the instance's tags, since `.Name` is a tag and `#Name` is the instance name. A direct value that isn't the class default beats every rule; a rule whose stored value is the class default may not reach a playtest client. Run it with context client to see what the player actually gets.",
+    "description": "Explains what StyleSheet rules did to one instance. For each property: its value, whether that comes from the instance, a rule or the class default, and the rules in the linked sheets that set it and whose selector fits the instance's class, tags and name ([priority] selector = value; ancestors and states aren't checked). Rules that don't fit are counted, and listed when properties names one. Also lists SelectorErrors and the instance's tags, since `.Name` is a tag and `#Name` is the instance name. A direct value that isn't the class default beats every rule; a rule whose stored value is the class default may not reach a playtest client. Run it with context client to see what the player actually gets.",
     "inputSchema": {
       "properties": {
         "context": {
@@ -396,7 +396,7 @@
     "timeoutMs": 15000
   },
   {
-    "description": "Static pass over every script under a root for the shapes that cost frame time, ranked by how often they'd run: tree walks, Instance.new/Clone, string building and physics queries inside Heartbeat/RenderStepped/Touched handlers or loops; polling while-true loops; legacy wait/spawn; deep game.X.Y.Z paths and require inside functions; connections made per run. Reads Studio's Source, so it sees Studio-only scripts too. No playtest needed. It's a shortlist for profile_scripts, not a verdict -- a high finding in code that runs once a match is fine. Skips anything tagged excludeLOC.",
+    "description": "Static pass over every script under a root for the shapes that cost frame time, ranked by how often they'd run: tree walks, Instance.new/Clone, string building and physics queries inside Heartbeat/RenderStepped/Touched handlers or loops; polling while-true loops; legacy wait/spawn; deep game.X.Y.Z paths and require inside functions; connections made per run. Follows handlers and what they call by name within a script. Reads Studio's Source, so it sees Studio-only scripts too. No playtest needed. It's a shortlist for profile_scripts, not a verdict -- a high finding in code that runs once a match is fine. Skips anything tagged excludeLOC.",
     "inputSchema": {
       "properties": {
         "maxResults": {
@@ -467,7 +467,7 @@
           "type": "array"
         },
         "story": {
-          "description": "Dotted path to the component module or folder, e.g. StarterPlayer.StarterPlayerScripts.Client.UI.HexStat; its *.story child is mounted. A dotted path can't name the story itself (its name has a dot).",
+          "description": "Dotted path to the *.story module, or to the component or folder that holds it, e.g. StarterPlayer.StarterPlayerScripts.Client.UI.HexStat.",
           "type": "string"
         }
       },

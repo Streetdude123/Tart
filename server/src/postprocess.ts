@@ -81,17 +81,19 @@ interface Outcome {
 	text: string;
 	png?: Buffer;
 	mimeType?: string;
+	/** The job was the whole call, and it wasn't done. */
+	failed?: boolean;
 }
 
 /** Publishes a PNG as a Roblox Image asset: one Render wrote earlier, or pixels sent along. */
 async function uploadDirective(directive: Directive): Promise<Outcome> {
-	if (typeof directive.name !== "string") return { text: "[nothing to upload]" };
+	if (typeof directive.name !== "string") return { text: "[nothing to upload]", failed: true };
 
 	let png: Buffer;
 	let file: string;
 	if (typeof directive.file === "string") {
 		const path = outputPath({ name: directive.file }, "images", "canvas", "png");
-		if (!existsSync(path)) return { text: `[no image at ${path} -- render it first]` };
+		if (!existsSync(path)) return { text: `[no image at ${path} -- render it first]`, failed: true };
 		png = readFileSync(path);
 		file = path;
 	} else if (typeof directive.pixels === "string") {
@@ -99,10 +101,10 @@ async function uploadDirective(directive: Directive): Promise<Outcome> {
 		file = outputPath(directive, "images", "canvas", "png");
 		writeFileSync(file, png);
 	} else {
-		return { text: `[upload needs a file name or pixels]` };
+		return { text: `[upload needs a file name or pixels]`, failed: true };
 	}
 	const small = directive.allowSmall === true ? undefined : tooSmall(png);
-	if (small) return { text: `[not uploaded: ${small}]` };
+	if (small) return { text: `[not uploaded: ${small}]`, failed: true };
 
 	try {
 		const id = await uploadImage(png, {
@@ -112,9 +114,9 @@ async function uploadDirective(directive: Directive): Promise<Outcome> {
 			groupId: typeof directive.groupId === "number" ? directive.groupId : undefined,
 		});
 		rememberAsset(id, file);
-		return { text: `[uploaded as rbxassetid://${id}]`, png };
+		return { text: `[uploaded as rbxassetid://${id}]` };
 	} catch (err) {
-		return { text: `[upload failed: ${(err as Error).message}]` };
+		return { text: `[upload failed: ${(err as Error).message}]`, failed: true };
 	}
 }
 
@@ -205,5 +207,5 @@ export async function settle(tool: string, result: ToolResult): Promise<ToolResu
 	if (outcome.png && outcome.png.length <= INLINE_LIMIT) {
 		content.push({ type: "image", data: outcome.png.toString("base64"), mimeType: outcome.mimeType ?? "image/png" });
 	}
-	return { ...rest, content };
+	return { ...rest, content, ...(outcome.failed ? { isError: true } : {}) };
 }

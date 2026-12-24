@@ -102,8 +102,12 @@ function Tool.Run(arguments: {
 	end
 
 	if type(arguments.file) == "string" and arguments.file ~= "" then
-		job.file = arguments.file
-		job.name = arguments.name or arguments.file
+		local file: string = string.gsub(arguments.file, "%.png$", "")
+		if #file > 64 or string.find(file, "[^%w_%-]") then
+			return fail(`file is a name under ~/.gizmo/images (letters, digits, _ and -), not "{arguments.file}"`)
+		end
+		job.file = file
+		job.name = arguments.name or file
 	elseif type(arguments.root) == "string" and arguments.root ~= "" then
 		local found, problem = Path.Resolve(arguments.root)
 		if not found then
@@ -122,6 +126,9 @@ function Tool.Run(arguments: {
 		if not image then
 			return fail(`{found:GetFullName()} isn't an EditableImage or an image label showing one`)
 		end
+		if not job.allowSmall then
+			return fail(`{found:GetFullName()} is {image.Size.X}x{image.Size.Y}, and assets should be 4096px on the long side: upload a file, or pass allowSmall = true`)
+		end
 		local pixels = Canvas.Base64Pixels(image)
 		if not pixels then
 			return fail(
@@ -136,11 +143,8 @@ function Tool.Run(arguments: {
 		return fail("give `file` (a PNG gizmo.Render wrote) or `root` (an image in the place)")
 	end
 
-	local what = if job.file then `~/.gizmo/images/{job.file}.png` else arguments.root
 	local who = if job.groupId then `group {job.groupId}` else `user {job.userId}`
-	return {
-		content = { { type = "text", text = `uploading {what} as "{job.name}" owned by {who}` } },
-	}, job
+	return { content = { { type = "text", text = `"{job.name}" for {who}` } } }, job
 end
 
 return Tool

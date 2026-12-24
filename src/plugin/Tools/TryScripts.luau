@@ -68,7 +68,6 @@ function Tool.Run(arguments: { scripts: { { script: string, source: string } }?,
 	end
 
 	local replacements: { Swap.Replacement } = {}
-	local names = {}
 	for index, entry in scripts do
 		if type(entry.source) ~= "string" or entry.source == "" then
 			return text(`script {index} needs a source`, true)
@@ -82,7 +81,6 @@ function Tool.Run(arguments: { scripts: { { script: string, source: string } }?,
 			return text(unreadable, true)
 		end
 		table.insert(replacements, { instance = instance, source = entry.source })
-		table.insert(names, instance:GetFullName())
 	end
 
 	local failure, restarted = Swap.Start(replacements, arguments.players or 1)
@@ -90,17 +88,10 @@ function Tool.Run(arguments: { scripts: { { script: string, source: string } }?,
 		return text(failure, true)
 	end
 
-	local lines = {
-		`Playtest running with replacement Source in {#replacements} script(s):`,
-		"  " .. table.concat(names, "\n  "),
-		"",
-		"Studio, the place and disk all still hold the originals. Tell the user to play it; stop "
-			.. 'the playtest with playtest { action = "stop" } to go back to the original everywhere.',
-	}
-	if restarted then
-		table.insert(lines, "(a playtest was already running and was restarted)")
-	end
-	return text(table.concat(lines, "\n"))
+	return text(
+		`playtest {if restarted then "restarted" else "running"} with {#replacements} script(s) replaced. The place and disk hold the originals: `
+			.. "stopping the playtest is the revert."
+	)
 end
 
 return Tool

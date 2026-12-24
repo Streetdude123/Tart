@@ -102,6 +102,13 @@ local function hasUnsavedEdits(instance: Instance, source: string): boolean
 end
 
 local function start(replacements: { Replacement }, players: number): (string?, boolean)
+	-- The second one would keep the first as its original, and that is what would be put back.
+	local given: { [Instance]: boolean } = {}
+	for _, replacement in replacements do
+		if given[replacement.instance] then return `{replacement.instance:GetFullName()} is given twice`, false end
+		given[replacement.instance] = true
+	end
+
 	local restarted = false
 	if Session.IsRunning() then
 		local failure: string? = Session.Stop()

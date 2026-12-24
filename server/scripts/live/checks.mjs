@@ -12,6 +12,7 @@ import { measurePicture } from "./pictures.mjs";
 import { median, ms, sleep } from "./studio.mjs";
 import { runErrors } from "./run-errors.mjs";
 import { styles } from "./styles.mjs";
+import { undo } from "./undo.mjs";
 
 const BIG_STRING_CHUNKS = 196_608;
 const HAND_START_WAIT_MS = 30_000;
@@ -763,5 +764,6 @@ export const phases = [
 	},
 	{ name: "errors", opens: "Play Solo three times, once with a script of the check's own that throws", checks: runErrors },
 	{ name: "server-off", opens: "Play Solo four times, each losing the server on the way", checks: [serverOff] },
+	{ name: "undo", opens: "nothing, but it makes and undoes steps in the fixture window", onRequest: true, checks: undo },
 	{ name: "by-hand", opens: "whatever you start: it asks you to press Play", onRequest: true, checks: byHand },
 ];

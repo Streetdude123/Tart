@@ -1,10 +1,6 @@
 // What an agent's undo steps (src/plugin/Exec/Steps.luau) take for granted, and whether they hold in a real edit window.
-//   node server/scripts/live/undo.mjs [--only undo-facts,undo-step] [--port N --home DIR]
 
-import { pathToFileURL } from "node:url";
-import { parseArgs } from "node:util";
-import { REPO, preparedBuild } from "./build.mjs";
-import { Studio, median, sleep } from "./studio.mjs";
+import { median, sleep } from "./studio.mjs";
 
 const PARTS = 50;
 const COST_CALLS = 200;
@@ -48,7 +44,7 @@ function check(name, proves, job) {
 	return {
 		name,
 		proves,
-		async run({ studio, tell = () => {} }) {
+		async run({ studio, tell }) {
 			const state = (args = {}) => studio.probe("undo_state", { args });
 			const run = (code, options = {}) => studio.run(
 				`const reply = await studio.run_luau({ code: luau, ...${JSON.stringify(options)} }).catch((err) => ({ text: String(err.message ?? err) })); return reply.text ?? JSON.stringify(reply.data ?? null);`, code);
@@ -70,11 +66,10 @@ export const undo = [
 	{
 		name: "undo-facts",
 		proves: "ChangeHistoryService does what Steps.luau stands on; every CHANGE line says what to build instead",
-		async run({ studio, tell = () => {} }) {
-			const answers = await studio.probe("undo_history", { timeoutSeconds: 30 });
+		async run({ studio, tell }) {
+			const { emptyMs, ...answers } = await studio.probe("undo_history", { timeoutSeconds: 30 });
 			answers.swapUnrecorded = (await studio.probe("undo")).after;
-			const { emptyMs, ...rest } = answers;
-			const explained = Object.keys(QUESTIONS).map((name) => explain(name, String(rest[name])));
+			const explained = Object.keys(QUESTIONS).map((name) => explain(name, String(answers[name])));
 			for (const { mark, line } of explained) tell(`${mark.padEnd(8)}  ${line}`);
 			const cheap = emptyMs <= MOST_EMPTY_MS;
 			tell(`${cheap ? "as built" : "CHANGE"}  emptyMs: ${emptyMs.toFixed(3)} -> ${cheap ? "a read can afford its two recordings" : "drop the separating recording, and rollback with it"}`);
@@ -202,7 +197,7 @@ export const undo = [
 	{
 		name: "undo-cost",
 		proves: `a step adds under ${MOST_ADDED_MS} ms to a call that reads and to one that edits`,
-		async run({ studio, tell = () => {} }) {
+		async run({ studio, tell }) {
 			const times = {};
 			await studio.probe("undo_state", { args: { clear: true } });
 			try {
@@ -234,24 +229,3 @@ export const undo = [
 		},
 	},
 ];
-
-async function main() {
-	const { values } = parseArgs({ options: { port: { type: "string" }, home: { type: "string" }, only: { type: "string" } } });
-	const only = values.only?.split(",");
-	const build = values.port ? { port: Number(values.port), home: values.home, dist: `${REPO}/server/dist` } : preparedBuild("this");
-	if (!build) throw new Error("run server/scripts/live/run.mjs --prepare first");
-	const studio = new Studio(build);
-	try {
-		await studio.connect(60_000, () => console.log("waiting for the fixture"));
-		for (const { name, proves, run } of undo.filter((each) => !only || only.includes(each.name))) {
-			const { ok, value } = await run({ studio, tell: (line) => console.log(`      ${line}`) }).catch((err) => ({ ok: false, value: err.message.split("\n").slice(0, 2).join(" ") }));
-			console.log(`${ok ? "pass" : "FAIL"}  ${name.padEnd(16)}  ${value}${ok ? "" : `\n      proves: ${proves}`}`);
-			if (!ok) process.exitCode = 1;
-		}
-		console.log("Not asked: a Rojo sync while a call waits, and apply_fix, which need a synced project.");
-	} finally {
-		await studio.close();
-	}
-}
-
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) await main();

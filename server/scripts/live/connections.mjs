@@ -247,7 +247,7 @@ export const serverOff = {
 			for (let round = 0; round < OFF_ROUNDS && back; round += 1) {
 				// Nobody is there to hear how it went.
 				studio.start().catch(() => {});
-				await sleep(350 * (1 + (round % 4)));
+				await sleep(350 * (1 + round));
 				tap.close();
 				await sleep((TEST_SECONDS + 5) * 1000);
 				await tap.listen();

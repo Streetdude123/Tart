@@ -1,7 +1,7 @@
 --!strict
 
 -- A second plugin, which edits the fixture as Studio's own dragger does: with a recording of its own, whatever Tart is
--- doing. It sleeps in every other place, and answers undo.mjs through a BindableFunction in CoreGui.
+-- doing. It sleeps in every other place, and answers the undo checks through a BindableFunction in CoreGui.
 
 local RunService = game:GetService("RunService")
 if not RunService:IsEdit() then return end

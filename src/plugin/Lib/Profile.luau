@@ -94,6 +94,7 @@ export type Marker = {
 	End: () -> (),
 	Render: (samples: Samples.Samples?) -> string,
 	Remove: () -> (),
+	Notice: () -> string?,
 }
 
 -- One target's outcome: the load line's facts plus the capture's report.

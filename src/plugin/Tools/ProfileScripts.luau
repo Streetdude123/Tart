@@ -261,9 +261,12 @@ local function capture(arguments: any): Result
 	end
 
 	local ran, parts, failed = pcall(measure, arguments, marker)
-	if marker then marker.Remove() end
-	if not ran then return text(tostring(parts), true) end
-	return text(table.concat(parts, "\n\n"), failed)
+	local body = if ran then table.concat(parts, "\n\n") else tostring(parts)
+	if marker then
+		marker.Remove()
+		body ..= if marker.Notice() then `\n\n{marker.Notice()}` else ""
+	end
+	return text(body, failed or not ran)
 end
 
 local function orchestrate(arguments: any): Result

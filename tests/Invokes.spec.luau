@@ -372,12 +372,20 @@ local function edit(scripts: { any }, options: { refuse: number?, failure: strin
 			studio.set[`{instance.name}:{line}`] = true
 			return { Verified = point.Line ~= options.refuse, Line = line, Message = "no" }
 		end,
-		RemoveBreakpoint = function(_: any, instance: any, line: number)
+		RemoveBreakpoint = function(_: any, instance: any, line: number): boolean
+			local was = studio.set[`{instance.name}:{line}`] ~= nil
 			studio.set[`{instance.name}:{line}`] = nil
+			return was
 		end,
 	}
+	local globals = { game = { GetService = function(_: any, name: string): any
+		return if name == "ScriptDebuggerService" then debugger elseif name == "RunService" then { IsEdit = function(): boolean
+			return true
+		end } else name
+	end } }
 	local watch = loadPlugin("Playtest/InvokeWatch", {
 		modules = {
+			Breakpoints = loadPlugin("Playtest/Breakpoints", { globals = globals }),
 			InvokePoints = Game.points,
 			Query = { Find = function(): any
 				return scripts
@@ -398,11 +406,7 @@ local function edit(scripts: { any }, options: { refuse: number?, failure: strin
 				end,
 			},
 		},
-		globals = { game = { GetService = function(_: any, name: string): any
-			return if name == "ScriptDebuggerService" then debugger elseif name == "RunService" then { IsEdit = function(): boolean
-				return true
-			end } else name
-		end } },
+		globals = globals,
 	})
 	return watch, studio
 end
@@ -435,13 +439,15 @@ Spec["a watched start sets its logpoints first and takes them back once the serv
 		container("Loader", "require(123456)"),
 		container("Plain", "print(1)"),
 	}, {})
+	studio.set["Shop:2"] = true
 	local answer = watch.Playtest(2)
 	assert(studio.atStart == 2 and studio.count() == 0)
 	assert(studio.awaited[1] == "0 with 2" and studio.awaited[2] == "2 with 0", table.concat(studio.awaited, ", "))
-	for _, expected in { "1 OnServerInvoke", "a breakpoint of yours", "Gui: ", "Spare: ", "Act: ", "asset 123456" } do
+	for _, expected in { "1 OnServerInvoke", "The user's breakpoint(s) at Shop:2 are gone", "Gui: ", "Spare: ", "Act: ", "asset 123456" } do
 		assert(string.find(answer, expected, 1, true), `{expected} missing in {answer}`)
 	end
 	assert(not string.find(answer, "Plain", 1, true))
+	assert(not string.find(watch.Playtest(2), "are gone", 1, true))
 end
 
 Spec["a client handler keeps its logpoints until the clients are up"] = function()

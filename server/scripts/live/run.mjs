@@ -171,9 +171,9 @@ async function main() {
 	}
 	if (options.bench) {
 		const builds = options.port ? [chosenBuild()] : [chosenBuild("original"), chosenBuild("this")];
-		const results = [];
-		for (const build of builds) results.push([build.label, await withStudio(build, (studio) => bench(studio, say, rounds))]);
-		bench.print(results, say);
+		const together = (left, studios) =>
+			left.length === 0 ? bench(studios, say, rounds) : withStudio(left[0], (studio) => together(left.slice(1), [...studios, [left[0].label, studio]]));
+		bench.print(await together(builds, []), say);
 		return;
 	}
 	const chosen = selectedPhases();

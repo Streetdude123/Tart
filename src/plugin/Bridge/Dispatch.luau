@@ -143,8 +143,7 @@ local function start(send: Send, id: any, params: any)
 		return
 	end
 	local call = remember(id, params.name, Deadline.In(params.remainingMs / 1000))
-	-- Deferred, so a cancel that arrived right behind it is heard first.
-	task.defer(runTool, send, id, call, params.name, params.arguments)
+	task.spawn(runTool, send, id, call, params.name, params.arguments)
 end
 
 function Dispatch.Handle(send: Send, message: { [string]: any })

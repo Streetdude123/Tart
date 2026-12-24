@@ -73,6 +73,32 @@ Spec["a range that can return early says so"] = function()
 	assert(range.stop == 6 and range.returnsAt == 3)
 end
 
+-- `work` is a local function that's timed to its `return`, and `body` is what calls it.
+local function inlined(body: string): any
+	return MarkLines.Section(`local function work()\n\tgo()\n\treturn 1\nend\n{body}`, 2, 2)
+end
+
+Spec["a range that ends a local function also ends right after each call, for when Luau inlines it"] = function()
+	local cases: { [string]: { number } } = {
+		["work()\nnext()"] = { 6 },
+		["local x: number = work()\nif x then\n\twork()\nend\nnext()"] = { 6, 9 },
+		["while true do\n\twork()\n\tnext()\nend"] = { 7 },
+		-- Some call has no line of its own after it, so a run could be timed to another one's.
+		["work()\nnext()\nprint(work())"] = {},
+		["work()\nnext(work)"] = {},
+		["for _ = 1, 2 do\n\twork()\nend\nnext()"] = {},
+		["work() next()"] = {},
+		["return work()"] = {},
+		["local x = 1 + work()\nnext()"] = {},
+	}
+	for body, lines in cases do
+		local range = inlined(body)
+		assert(range.inlines == "work")
+		assert(table.concat(range.afterCalls, ",") == table.concat(lines, ","), `{body}: {table.concat(range.afterCalls, ",")}`)
+	end
+	assert(#MarkLines.Section(SHOP, 7, 9).afterCalls == 0)
+end
+
 type Break = { Line: number, Condition: string, ContinueExecution: boolean }
 
 local function profile(arguments: any, play: (world: any, hit: (line: number) -> ()) -> (), source: string?, options: { isWatched: boolean?, slides: { [number]: number }?, isClient: boolean?, folder: string?, refuses: number?, unverified: number?, theirs: number? }?, cancelAfter: number?): (string, any, { [number]: boolean })
@@ -212,6 +238,15 @@ Spec["sections are timed, and a run that never reaches the end is counted apart"
 	end)
 	expectContains(body, "loop: 1 runs, total ")
 	expectContains(body, "1 more yielded or errored before the end")
+end
+
+Spec["a local function's range that never ends, or that no sample caught, may have been inlined"] = function()
+	local source = "local function work()\n\tgo()\n\treturn 1\nend\nprint(work())"
+	local body = profile({ autoSections = { "ServerScriptService.Shop" }, sections = { { script = "ServerScriptService.Shop", fromLine = 2, toLine = 2, label = "w" } } }, function(_, hit)
+		hit(2)
+	end, source)
+	expectContains(body, "w: never ran to its end; 1 more yielded or errored before the end, untimed, or Luau inlined work into its caller")
+	expectContains(body, "work:1 *")
 end
 
 Spec["a script that isn't there is an error before anything is set"] = function()

@@ -2,8 +2,9 @@
 
 -- Starts a playtest that records RemoteFunction calls, from the edit window.
 --
--- It works by logpoints set just before the start and removed once the test has them: they run from the
--- game's first line, long before a plugin loads there, and no script's text is ever touched.
+-- It works by logpoints set just before the start: they run from the game's first line, long before a plugin
+-- loads there, and no script's text is ever touched. They stay until the test ends, because taking one back in
+-- the edit window takes it out of the running test too.
 
 local RunService = game:GetService("RunService")
 
@@ -98,22 +99,18 @@ local function setAll(points: Breakpoints.Breakpoints): Set
 	return set
 end
 
-local function start(players: number): string
+local function start(points: Breakpoints.Breakpoints, players: number, over: () -> ()): string
 	local failure = Session.Stop()
 	if failure then error(failure, 0) end
 	InvokeWatch.Remove()
 
-	local points = Breakpoints.new()
 	placed = points
 	local set = setAll(points)
 	local notice = points.Notice()
 	local missed = (if #set.notWatched > 0 then `\nNot watched:\n  {some(set.notWatched)}` else "") .. (if notice then `\n{notice}` else "")
 	if set.lines == 0 then error(`no RemoteFunction handler here can be watched, so no playtest was started{missed}`, 0) end
 
-	failure = Session.Start(players)
-	-- A client gets its breakpoints when it starts, which is after the server is up.
-	if not failure then failure = Session.Await(if set.onClient > 0 then players else 0) end
-	InvokeWatch.Remove()
+	failure = Session.Start(players, over)
 	if not failure then failure = Session.Await(players) end
 	Session.EndIfCancelled()
 	if failure then error(failure, 0) end
@@ -126,16 +123,20 @@ end
 function InvokeWatch.Playtest(players: number?): string
 	if not RunService:IsEdit() then error("this starts a playtest, so call it from edit", 0) end
 	local ok, answer, done = false, nil :: any, false
-	-- Its own thread, so a caller that gives up or is cancelled can't leave the logpoints behind.
 	local scope = Scope.Current()
+	-- Its own thread, so a caller that gives up or is cancelled can't leave the logpoints behind.
 	task.spawn(function()
 		local own = Scope.Root(Deadline.In(nil), 0)
 		Scope.Adopt(own)
-		Scope.Cleanup(InvokeWatch.Remove)
+		-- Its own points, since the next watched test may have set others by the time this one is over.
+		local points = Breakpoints.new()
+		Scope.Cleanup(points.Clear)
 		-- Shares its deadline, so a cancel still ends the wait.
 		if scope then Scope.Adopt(scope) end
-		ok, answer = pcall(start, math.clamp(players or 1, 1, 8))
-		Scope.Clean(own)
+		ok, answer = pcall(start, points, math.clamp(players or 1, 1, 8), function()
+			Scope.Clean(own)
+		end)
+		if not ok then Scope.Clean(own) end
 		done = true
 	end)
 	while not done do

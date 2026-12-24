@@ -684,10 +684,10 @@ A bad token, version or tool list is also refused with an error reply to your `s
 that reply:
 
 - **Refused by a reply** — a configuration problem. Stop, say why, and make the user act. Retrying won't start working.
-- **Closed without one** — the server stopped, restarted or isn't there yet. Retry with backoff, and don't give up.
+- **Closed without one** — the server stopped, restarted or isn't there yet. Retry every few seconds, and don't give up.
 
 A supersede (`4000`) arrives after a good handshake, so two Studio windows sharing a `sessionId` take it from each other
-again and again. Let the backoff keep growing while connections drop within a few seconds, and start it over only after
+again and again. Wait longer each time while connections drop within a few seconds, and start it over only after
 one has lasted.
 
 Generate the `sessionId` per window and never persist it and this stays theoretical — it's only

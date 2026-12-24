@@ -20,6 +20,7 @@ function WebSocket.Dial(url: string, handlers: Transport.Handlers): (Transport.C
 
 	-- Closing a socket fires Closed on it, which must not count against the one that replaces it.
 	local current = true
+	local isOpen = false
 	local connection = {} :: Transport.Connection
 
 	function connection.send(frames: { string }): (boolean, string?)
@@ -41,6 +42,7 @@ function WebSocket.Dial(url: string, handlers: Transport.Handlers): (Transport.C
 
 	socket.Opened:Connect(function()
 		if current then
+			isOpen = true
 			handlers.opened(connection)
 		end
 	end)
@@ -50,7 +52,8 @@ function WebSocket.Dial(url: string, handlers: Transport.Handlers): (Transport.C
 		end
 	end)
 	socket.Error:Connect(function(status: number, reason: string)
-		if current then
+		-- One that never opened is a server that isn't running, which the panel shows and every retry would repeat.
+		if current and isOpen then
 			warn(`[Gizmo] socket error {status}: {reason}`)
 		end
 	end)

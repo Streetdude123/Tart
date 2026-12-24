@@ -3,7 +3,7 @@
 -- `luau`, with `code`
 --   return (await gizmo.run_luau({ code: luau, context: "plugin", format: "json", timeoutSeconds: 60 })).data.value
 -- For the edit session, set CONTEXTS to { "plugin" }.
--- Pass: lost = 0 in each context. settleMs is what the lines cost, and should be about one frame.
+-- Pass: lost = 0 in each context, and callMs is about two frames: one until the code starts, one for its lines.
 
 local CONTEXTS = { "server", "client" }
 local ROUNDS = 500

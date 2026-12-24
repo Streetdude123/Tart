@@ -28,10 +28,13 @@ Spec["a playtest Studio won't start is an error at once, and the server hears it
 			end }
 		end } },
 	})
-	local failure = Session.Start(1)
+	local overs = 0
+	local failure = Session.Start(1, function()
+		overs += 1
+	end)
 	assert(failure and string.find(failure, "Studio couldn't start the playtest: .*already playing"), failure)
 	task.wait()
-	assert(test == nil and ended.id == "t1" and ended.reason == failure)
+	assert(overs == 1 and test == nil and ended.id == "t1" and ended.reason == failure)
 end
 
 return Spec

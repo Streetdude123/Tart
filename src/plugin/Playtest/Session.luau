@@ -35,7 +35,8 @@ function Session.Await(clients: number, named: { number }?): (string?, number?)
 	return if peers.ready then nil else peers.reason, peers.player
 end
 
-function Session.Start(players: number): string?
+-- `over` runs when the test ends, or when Studio wouldn't start it.
+function Session.Start(players: number, over: (() -> ())?): string?
 	local test, refused = Bridge.Test("start", { players = players })
 	if not test then
 		return refused
@@ -58,6 +59,7 @@ function Session.Start(players: number): string?
 		else
 			failure = `Studio couldn't start the playtest: {problem}`
 		end
+		if over then over() end
 		Bridge.SetTest(nil)
 		-- Anyone still waiting for this test to come up hears it now rather than timing out.
 		Bridge.Test("ended", { id = test.id, reason = failure })

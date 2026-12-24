@@ -21,13 +21,14 @@ local function callIn(options: frames.Options, code: (world: World) -> ()): ({ a
 	local Scope = loadPlugin("Exec/Scope", { globals = globals })
 	local Runner = loadPlugin("Exec/Runner", { globals = globals })
 	local Settle = loadPlugin("Log/Settle", {
-		modules = { Buffer = world.buffer },
+		modules = { Buffer = world.buffer, Bridge = world.bridge },
 		globals = { task = world.task, game = { GetService = function(): any
 			return world.runService
 		end } },
 	})
 	world.settle = Settle
 	world.log("print", "from before the call")
+	world.step()
 	local lines: { any }? = nil
 	world.arrive(function()
 		Scope.Adopt(Scope.Root(Deadline.In(nil), 3))
@@ -46,7 +47,7 @@ local function callIn(options: frames.Options, code: (world: World) -> ()): ({ a
 		assert(world.frame < 20, "it never returned")
 		world.step()
 	end
-	local took = world.frame - 1
+	local took = world.frame - 2
 	world.step()
 	world.step()
 	assert(world.connections() == 0, "it still listens")
@@ -59,6 +60,10 @@ local STUDIOS: { [string]: frames.Options } = {
 	playtest = { playtest = true },
 	playtestWaitsLast = { playtest = true, waitsLast = true },
 	paused = { playtest = true, paused = true },
+}
+local CUT_OFF: { [string]: frames.Options } = {
+	edit = { noServer = true },
+	playtest = { playtest = true, waitsLast = true, noServer = true },
 }
 
 local function texts(lines: { any }): string
@@ -94,12 +99,31 @@ end
 
 local NOISE = "print:direct warn:careful print:sold error:broken print:signalled print:nested"
 
-Spec["code that doesn't wait has every line back one frame after its message"] = function()
+Spec["code that doesn't wait has every line back in the frame its message came in"] = function()
 	for name, studio in STUDIOS do
 		local lines, took = callIn(studio, noise)
 		assert(texts(lines) == NOISE, `{name}: {texts(lines)}`)
-		assert(took == 1, `{name}: took {took} frames`)
+		assert(took == 0, `{name}: took {took} frames`)
 	end
+end
+
+Spec["a call whose server is gone still gets every line, from the frames that pass"] = function()
+	for name, studio in CUT_OFF do
+		local lines, took = callIn(studio, noise)
+		assert(texts(lines) == NOISE, `{name}: {texts(lines)}`)
+		assert(took <= 2, `{name}: took {took} frames`)
+	end
+end
+
+Spec["a line printed as deep as deferred events may nest is caught"] = function()
+	local lines = callIn({}, function(world)
+		local function deeper(left: number)
+			if left == 0 then return world.log("print", "deep") end
+			world.task.defer(deeper, left - 1)
+		end
+		deeper(10)
+	end)
+	assert(texts(lines) == "print:deep", texts(lines))
 end
 
 -- How it waits, and how many frames later than its message that lets it end.
@@ -133,40 +157,19 @@ local WAITS: { [string]: (world: World) -> () } = {
 	end,
 }
 
-Spec["code that waits has every line back too, at most two frames after it ends"] = function()
+Spec["code that waits has every line back too, at most a frame after it ends"] = function()
 	for name, studio in STUDIOS do
 		for how, wait in WAITS do
 			local endedIn = 0
 			local lines, took = callIn(studio, function(world)
 				wait(world)
 				noise(world)
-				endedIn = world.frame - 1
+				endedIn = world.frame - 2
 			end)
 			assert(texts(lines) == NOISE, `{name}, {how}: {texts(lines)}`)
-			assert(took - endedIn <= 2, `{name}, {how}: {took - endedIn} frames after it ended`)
+			assert(took - endedIn <= 1, `{name}, {how}: {took - endedIn} frames after it ended`)
 		end
 	end
-end
-
-Spec["an answer that arrives costs one frame, not two"] = function()
-	for name, studio in STUDIOS do
-		local _, took = callIn(studio, function(world)
-			world.http()
-			world.log("print", "x")
-		end)
-		assert(took == 2, `{name}: {took}`)
-	end
-end
-
-Spec["the stand-in loses the line of code that starts in the arrivals step and waits for one signal"] = function()
-	local world = frames({})
-	world.arrive(function()
-		world.log("print", "early")
-	end)
-	world.step()
-	assert(world.buffer.written == 0)
-	world.step()
-	assert(world.buffer.written == 1)
 end
 
 Spec["what the code raises is raised once its lines are in"] = function()

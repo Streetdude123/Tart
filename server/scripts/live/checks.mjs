@@ -15,7 +15,7 @@ const BIG_STRING_CHUNKS = 196_608;
 const HAND_START_WAIT_MS = 30_000;
 const SETTLE_ROUNDS = 8;
 // To the next frame, where the code starts, and one more for its lines.
-const MOST_CALL_FRAMES = 2.5;
+const MOST_CALL_FRAMES = 1.9;
 const LATE_BY_AT_MOST_MS = 1_500;
 const CANCELLED_WITHIN_SECONDS = 1;
 const RAN_OUT = /time.?out|timed out|still running|took longer/i;
@@ -301,7 +301,7 @@ const readMark = `return game:GetService("RunService"):GetAttribute("LiveAgent")
 solo.push(
 	{
 		name: "settle-in-test",
-		proves: "run_luau in a test's server and client returns every line its code printed, within two frames",
+		proves: "run_luau in a test's server and client returns every line its code printed, and in less than two frames",
 		async run({ studio, rounds }) {
 			const source = rounds ? settleRounds({ ROUNDS: rounds, WAITING_ROUNDS: Math.ceil(rounds / 5) }) : settleSource;
 			const reports = await studio.luau(source, { timeoutSeconds: 60 });

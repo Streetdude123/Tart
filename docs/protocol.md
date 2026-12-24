@@ -613,6 +613,11 @@ Luau asks for the rest with a request of its own, such as `gizmo.Render`:
 The reply is `{ "outcome": "[wrote the image to ...]" }`. The kinds are `REQUESTS` in the same file. Names can't hold
 a path. Any DataModel may ask, but only the edit session may upload.
 
+### `echo`
+
+`{ "method": "echo" }` has no params and gets an empty reply at once. The plugin asks for one after a snippet has run,
+because Studio takes in a message only once the lines printed before it are delivered.
+
 ### The API key
 
 Only an MCP client's own `upload_image` call can set it. The server stores it and doesn't pass it to Studio, and

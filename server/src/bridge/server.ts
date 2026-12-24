@@ -191,6 +191,12 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 			return;
 		}
 
+		// The plugin only wants a message to arrive. See Log/Settle.luau.
+		if (msg.method === "echo") {
+			replyOk(socket, msg);
+			return;
+		}
+
 		if (msg.method === "updates/check") {
 			replyOk(socket, msg, await updatesState());
 			return;

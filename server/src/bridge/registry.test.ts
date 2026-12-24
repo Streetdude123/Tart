@@ -125,6 +125,20 @@ it("a number belongs to the client that has it: one that left takes it along, an
 	assert.equal(await test.peer("client", 3), reloaded);
 });
 
+it("a player's name reaches the client that player is on, whatever its number, and one nobody has says who is where", async () => {
+	const test = new Playtest(true);
+	test.expect(2);
+	const named = (session: Session, name: string) => Object.assign(session, { call: async () => ({ content: [], structuredContent: { ok: true, value: name, logs: [] } }) });
+	const [one, two] = [named(client("one", 1), "Player2"), named(client("two", 2), "Player1")];
+	test.join(Object.assign(client("server", 0), { role: "server" as const }), 0);
+	test.join(one, 0);
+	const late = test.called("Player1");
+	test.join(two, 0);
+	assert.equal(await late, two);
+	assert.equal(await test.called("Player2"), one);
+	assert.equal(await test.called("Bob"), 'no player here is called "Bob"; client 1 is Player2, client 2 is Player1');
+});
+
 it("a call for a client on its way back waits as long as the test does, or until its caller goes", async (t) => {
 	t.after(() => mock.timers.reset());
 	mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });

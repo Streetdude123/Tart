@@ -90,7 +90,6 @@ test("the live runner checks edit and a solo test, starts it as often as asked, 
 		"profile-counts": "FAIL",
 		"captured-arguments": "FAIL",
 		"player-view": "FAIL",
-		"clean after tools": "pass",
 		"clean after the run": "pass",
 	}, output);
 	assert.match(results["stop-is-true"].value, /^3 stops, 0 with links left/);
@@ -127,6 +126,7 @@ test("two clients are told apart, and a test started by hand is found and stoppe
 		"bridge-killed": "pass",
 		"two-leaves-nothing": "pass",
 		"two-attach": "pass",
+		"two-named": "pass",
 		"two-reach": "pass",
 		// The sim has nothing to take a picture of.
 		"two-views": "FAIL",

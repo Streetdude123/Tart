@@ -656,6 +656,18 @@ const twoClients = [
 		},
 	},
 	{
+		name: "two-named",
+		proves: "a client can be asked for by its player's name, and one nobody has is refused with who is where",
+		async run({ studio }) {
+			const whoIs = (player) => studio.luau('return game:GetService("Players").LocalPlayer.Name', { context: "client", player });
+			const startedAt = performance.now();
+			const found = [await whoIs("Player2"), await whoIs("Player1")];
+			const took = performance.now() - startedAt;
+			const refusal = await whoIs("Nobody").catch((err) => firstLine(err.message));
+			return { ok: found.join() === "Player2,Player1" && /client 1 is \w+, client 2 is \w+/.test(refusal), value: `reached ${found.join(" and ")} in ${ms(took)}; ${refusal}` };
+		},
+	},
+	{
 		name: "two-reach",
 		proves: "run_luau with player 1 and player 2 lands in two different clients of the same server",
 		async run({ studio }) {

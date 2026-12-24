@@ -19,6 +19,15 @@ const REJOIN_MS = 10_000;
 const CLOSING_MS = 5_000;
 const STOP_TIMEOUT_MS = 30_000;
 
+const NAME_CODE = 'local players = game:GetService("Players") while not players.LocalPlayer do task.wait() end return players.LocalPlayer.Name';
+
+/** Empty for one that can't say. */
+async function nameOf(client: Session): Promise<string> {
+	const reply = await client.call("run_luau", { code: NAME_CODE, format: "json", _quiet: true }).catch(() => undefined);
+	const value = reply?.structuredContent?.value;
+	return typeof value === "string" && !reply?.isError ? value : "";
+}
+
 /**
  * One playtest, from start to end. A Studio window runs at most one, and everything that asks about it
  * (status, waiting, stopping, routing, a timeline deciding whether to reuse it) asks this.
@@ -154,6 +163,20 @@ export class Playtest {
 		};
 		await this.waitFor(() => signal?.aborted || find() !== undefined || !this.mayCome(player), signal);
 		return find() ?? (context === "server" ? "the playtest's server isn't connected" : this.absence(player));
+	}
+
+	/** The client whose player has this name. Numbers go by who came first, so only the client itself can say. */
+	async called(name: string, signal?: AbortSignal): Promise<Session | string> {
+		const names = new Map<Session, string>();
+		for (;;) {
+			await Promise.all(this.clients.filter((client) => !names.has(client)).map(async (client) => names.set(client, await nameOf(client))));
+			const found = this.clients.find((client) => names.get(client) === name);
+			if (found) return found;
+			await this.waitFor(() => signal?.aborted || this.clients.some((client) => !names.has(client)) || !this.mayCome(), signal);
+			if (!signal?.aborted && this.clients.some((client) => !names.has(client))) continue;
+			const open = this.clients.map((client) => `client ${client.player} is ${names.get(client) || "still loading"}`);
+			return `no player here is called ${JSON.stringify(name)}; ${open.join(", ") || "no client is open"}`;
+		}
 	}
 
 	/** Whether client `player`, or any DataModel at all, is still on its way. */

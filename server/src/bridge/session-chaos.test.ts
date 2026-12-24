@@ -592,8 +592,8 @@ test("a replaced connection that closes later doesn't lose the calls it left", a
 	await answer;
 });
 
-test("a client named instead of numbered is refused, rather than run the code in another one", async () => {
-	const { target, problem } = await routeFor({} as Session, { context: "client", player: "Player2" });
+test("a player that is neither a number nor a name is refused, rather than run the code in another one", async () => {
+	const { target, problem } = await routeFor({} as Session, { context: "client", player: 1.5 });
 	assert.equal(target, undefined);
-	assert.match(problem!, /number, 1 for the first, not "Player2"/);
+	assert.match(problem!, /or its player's name, not 1\.5/);
 });

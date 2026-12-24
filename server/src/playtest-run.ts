@@ -18,21 +18,21 @@ const DEFAULT_RUN_TIMEOUT_SECONDS = 20;
 const MAX_RUN_TIMEOUT_SECONDS = 60;
 
 const RUN_EXTRA_PROPERTIES: Record<string, unknown> = {
-	server: { type: "string", description: "Luau to run on server (action: run)." },
-	client: { type: "string", description: "Luau to run on client 1 (action: run)." },
-	waitUntil: { type: "string", description: "Read-only Luau condition before server/client runs (action: run)." },
+	server: { type: "string", description: "Luau to run on server." },
+	client: { type: "string", description: "Luau to run on client 1." },
+	waitUntil: { type: "string", description: "Read-only Luau condition before server/client runs." },
 	timeoutSeconds: {
 		type: "number",
-		description: `Limit for each of server and client (action: run). Defaults to ${DEFAULT_RUN_TIMEOUT_SECONDS}, max ${MAX_RUN_TIMEOUT_SECONDS}.`,
+		description: `Limit for each of server and client. Defaults to ${DEFAULT_RUN_TIMEOUT_SECONDS}, max ${MAX_RUN_TIMEOUT_SECONDS}.`,
 		minimum: 1,
 		maximum: MAX_RUN_TIMEOUT_SECONDS,
 	},
-	format: { type: "string", enum: ["text", "json"], description: "text (default outside execute) or json, with what each side returned under data.server and data.client (action: run)." },
-	logs: { type: "boolean", description: "Return server and client logs before stopping (action: run)." },
+	format: { type: "string", enum: ["text", "json"], description: "json gives data.server and data.client." },
+	logs: { type: "boolean", description: "Return server and client logs before stopping." },
 };
 
 const RUN_DESCRIPTION_SUFFIX =
-	" action: run starts a playtest, runs optional server/client Luau and/or collects server+client logs (logs:true), and stops cleanly in one call.";
+	" action: run, which all arguments from server on are for, starts a playtest, runs the server then the client Luau, and stops cleanly in one call.";
 
 export function extendPlaytestTool(tool: Tool): Tool {
 	const schema = tool.inputSchema;

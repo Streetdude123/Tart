@@ -16,6 +16,8 @@
 local RunService: RunService = game:GetService("RunService")
 local CoreGui = game:GetService("CoreGui")
 
+local Runner = require(script.Parent.Runner)
+
 local FOLDER_NAME = "GIZMO_Exec"
 local DEFAULT_TIMEOUT = 10
 
@@ -47,8 +49,8 @@ end
 local INJECTION_DENIED = "Studio won't let Gizmo create scripts, so run_luau can't work. Open the "
 	.. "Plugins ribbon, click Plugin Management, and allow script injection for Gizmo."
 
--- Returns a ModuleScript holding `source`, parented into the scratch folder.
-function Inject.Module(source: string): (ModuleScript?, string?)
+-- Returns a ModuleScript holding `source`, in the scratch folder unless `parent` says otherwise.
+function Inject.Module(source: string, parent: Instance?): (ModuleScript?, string?)
 	counter += 1
 	local ok, created = pcall(function()
 		local module = Instance.new("ModuleScript")
@@ -61,7 +63,7 @@ function Inject.Module(source: string): (ModuleScript?, string?)
 	end
 
 	local module = created :: ModuleScript
-	module.Parent = folder()
+	module.Parent = parent or folder()
 	return module, nil
 end
 
@@ -91,55 +93,55 @@ function Inject.Compile(source: string, parameters: string?): (((...any) -> ...a
 	return chunk :: any, nil
 end
 
+-- A `require` for snippets that remembers the first game module it was given while the game is
+-- running, because the plugin gets its own copy of that module and nothing else says so. The second
+-- return names the module, or nil.
+function Inject.WatchedRequire(): ((target: any) -> any, () -> string?)
+	local copied: string? = nil
+	if RunService:IsEdit() then
+		return require :: any, function(): string?
+			return nil
+		end
+	end
+
+	local root: Instance = script.Parent.Parent
+	local function watched(target: any): any
+		if not copied and typeof(target) == "Instance" and target:IsDescendantOf(game) then
+			local isOurs: boolean = target:IsDescendantOf(root)
+				or target:IsDescendantOf(folder())
+				or string.sub(target.Name, 1, 8) == "__GIZMO_"
+			if not isOurs then copied = target:GetFullName() end
+		end
+		return (require :: any)(target)
+	end
+	return watched, function(): string?
+		return copied
+	end
+end
+
 -- Returns ok plus either the snippet's return value or the failure text. `env` is handed to the
--- snippet as its `gizmo` argument.
-function Inject.Run(source: string, env: { [string]: any }?, timeout: number?, waitUntil: string?): (boolean, any)
-	local chunk, refusal = Inject.Compile(source)
+-- snippet as its `gizmo` argument, and `requireFunction` stands in for its `require`.
+function Inject.Run(
+	source: string,
+	env: { [string]: any }?,
+	timeout: number?,
+	waitUntil: string?,
+	requireFunction: ((target: any) -> any)?
+): (boolean, any)
+	local chunk, refusal = Inject.Compile(source, "gizmo, require")
 	if not chunk then
 		return false, refusal
 	end
 
 	local predicate: ((...any) -> ...any)? = nil
 	if waitUntil then
-		local condition: ((...any) -> ...any)?, problem: string? = Inject.Compile(waitUntil)
+		local condition: ((...any) -> ...any)?, problem: string? = Inject.Compile(waitUntil, "gizmo, require")
 		if not condition then return false, `waitUntil: {problem}` end
 		predicate = condition
 	end
 
-	local limit: number = timeout or DEFAULT_TIMEOUT
-	local startedAt: number = os.clock()
-	local environment: { [string]: any } = env or {}
-	local waiting: boolean = predicate ~= nil
-	local function run(): any
-		if predicate then
-			while not predicate(environment) do
-				RunService.Heartbeat:Wait()
-			end
-			if os.clock() - startedAt >= limit then error(`waitUntil timed out after {limit}s. Code did not run.`) end
-			waiting = false
-		end
-		return chunk(environment)
-	end
-
-	local ok: boolean, produced: any = false, nil
-	local done: boolean = false
-	local thread: thread = task.spawn(function(): ()
-		ok, produced = pcall(run)
-		done = true
-	end)
-
-	-- A snippet that yields forever would otherwise wedge the plugin until Studio restarts. A
-	-- tight loop with no yield still hangs everything, and nothing in Luau can preempt that.
-	while not done and os.clock() - startedAt < limit do
-		RunService.Heartbeat:Wait()
-	end
-	if not done then
-		pcall(task.cancel, thread)
-		if waiting then return false, `waitUntil timed out after {limit}s. Code did not run.` end
-		return false, `the snippet was still running after {limit}s and was cancelled`
-	end
-
-	return ok, produced
+	local options: Runner.Options = { timeout = timeout or DEFAULT_TIMEOUT, waitUntil = predicate }
+	return Runner.Run(chunk, options, env or {}, requireFunction or require)
 end
 
 return Inject

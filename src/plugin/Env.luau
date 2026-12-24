@@ -82,10 +82,11 @@ function Env.Render(canvas: any, name: string?, options: { upload: boolean?, gro
 	return Bridge.Post(recording)
 end
 
-function Env.Tool(name: string, arguments: { [string]: any }?): (boolean, string)
+-- Returns ok, the tool's text, and its structured data when it sent any (run_luau with format json).
+function Env.Tool(name: string, arguments: { [string]: any }?): (boolean, string, any)
 	local reached, result = Bridge.Invoke(name, arguments, 120)
 	if not reached then
-		return false, tostring(result)
+		return false, tostring(result), nil
 	end
 
 	local parts = {}
@@ -94,7 +95,7 @@ function Env.Tool(name: string, arguments: { [string]: any }?): (boolean, string
 			table.insert(parts, item.text)
 		end
 	end
-	return result.isError ~= true, table.concat(parts, "\n")
+	return result.isError ~= true, table.concat(parts, "\n"), result.structuredContent
 end
 
 -- Built once at load: protects built-ins from accidental overwrite (`gizmo.Find = nil`).
@@ -104,5 +105,6 @@ Env.Proxy = setmetatable({}, {
 		error(`gizmo.{tostring(key)} is built in; use gizmo.state.{tostring(key)}`, 2)
 	end,
 })
+Libs.Env = Env.Proxy
 
 return Env

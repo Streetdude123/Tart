@@ -7,10 +7,13 @@ local process = require("@lune/process")
 type Spec = { [string]: () -> () }
 
 local SPECS: { [string]: Spec } = {
+	GameVm = require("./GameVm.spec"),
+	GameVmInstall = require("./GameVmInstall.spec"),
 	JsonAndScene = require("./JsonAndScene.spec"),
 	Query = require("./Query.spec"),
 	SceneLint = require("./SceneLint.spec"),
 	Serialize = require("./Serialize.spec"),
+	Tools = require("./Tools.spec"),
 }
 
 local passedCount: number = 0

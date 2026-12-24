@@ -537,10 +537,6 @@
         "player": {
           "minimum": 1,
           "type": "integer"
-        },
-        "players": {
-          "minimum": 1,
-          "type": "integer"
         }
       },
       "required": [

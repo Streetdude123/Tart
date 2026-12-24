@@ -16,6 +16,9 @@ local Path = require(script.Parent.Parent.Path)
 local MAX_ERRORS = 5
 local MAX_STOPS = 20
 
+-- The published types lack the debugger's.
+local Enums: any = Enum
+
 type Stop = { Reason: any, ThreadIds: { number }?, ExceptionText: string? }
 
 local Crashes = {}
@@ -27,7 +30,7 @@ local errors, stops = 0, 0
 local joining: RBXScriptConnection? = nil
 
 local function resume(): any
-	return { steppedType = Enum.DebuggerResumeType.Resume }
+	return { steppedType = Enums.DebuggerResumeType.Resume }
 end
 
 local function codeOf(frame: Locals.Frame): string?
@@ -64,7 +67,7 @@ local function quiet()
 	if joining then joining:Disconnect() end
 	joining = nil
 	pcall(function()
-		debugger:SetExceptionBreakMode((Enum :: any).DebugBreakModeType.Never)
+		debugger:SetExceptionBreakMode(Enums.DebugBreakModeType.Never)
 	end)
 end
 
@@ -73,17 +76,17 @@ end
 local function handBack(stop: Stop): any
 	Crashes.Stop()
 	local thread: number? = if stop.ThreadIds then stop.ThreadIds[1] else nil
-	if not thread or stop.Reason == Enum.ScriptStoppedReason.Pause then
+	if not thread or stop.Reason == Enums.ScriptStoppedReason.Pause then
 		task.defer(function()
 			debugger:Pause()
 		end)
 		return resume()
 	end
-	return { steppedType = Enum.DebuggerResumeType.StepOver, threadId = thread }
+	return { steppedType = Enums.DebuggerResumeType.StepOver, threadId = thread }
 end
 
 local function onStopped(stop: Stop): any
-	if stop.Reason ~= Enum.ScriptStoppedReason.Exception then return handBack(stop) end
+	if stop.Reason ~= Enums.ScriptStoppedReason.Exception then return handBack(stop) end
 	stops += 1
 	pcall(read, stop)
 	if errors >= MAX_ERRORS or stops >= MAX_STOPS then quiet() end
@@ -106,7 +109,7 @@ function Crashes.Watch(players: number)
 	if joining or not Crashes.Listen() or #Players:GetPlayers() ~= players then return end
 	joining = Players.PlayerAdded:Connect(quiet)
 	pcall(function()
-		debugger:SetExceptionBreakMode((Enum :: any).DebugBreakModeType.Unhandled)
+		debugger:SetExceptionBreakMode(Enums.DebugBreakModeType.Unhandled)
 	end)
 end
 

@@ -13,6 +13,9 @@ export type Reader = {
 	Code: (frame: Frame) -> string?,
 }
 
+-- The published types lack it.
+local ScopeKind: any = (Enum :: any).ScriptVariableScope
+
 local MAX_FRAMES = 3
 local MAX_NAMES = 6
 local MAX_FIELDS = 4
@@ -26,9 +29,9 @@ local SECRET: { string } = { "token", "secret", "passw", "apikey", "api_key", "p
 local Locals = {}
 
 local function withoutKeys(text: string): string
-	return (string.gsub(text, "[%w%-_%+=]+", function(run: string): string?
+	return (string.gsub(text, "[%w%-_%+=]+", function(run: string): string
 		local isKey = #run >= KEY_LENGTH and string.find(run, "%d") and string.find(run, "%a")
-		return if isKey then `{string.sub(run, 1, 4)}…` else nil
+		return if isKey then `{string.sub(run, 1, 4)}…` else run
 	end))
 end
 
@@ -74,8 +77,8 @@ local function describe(message: string, code: string, variables: { Variable }, 
 		local isUsed = string.find(code, `%f[%w_]{name}%f[^%w_]`) ~= nil
 		local value: string? = nil
 		if variable.Type == "nil" then
-			value = if isUsed and isAboutNil and variable.Scope ~= Enum.ScriptVariableScope.Global then "nil" else nil
-		elseif not isUsed and variable.Scope ~= Enum.ScriptVariableScope.Local or variable.Scope == Enum.ScriptVariableScope.Global then
+			value = if isUsed and isAboutNil and variable.Scope ~= ScopeKind.Global then "nil" else nil
+		elseif not isUsed and variable.Scope ~= ScopeKind.Local or variable.Scope == ScopeKind.Global then
 			continue
 		elseif variable.Type == "table" then
 			value = if isUsed then fieldsOf(variable, reader) else nil

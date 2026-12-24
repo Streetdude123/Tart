@@ -37,7 +37,7 @@ export function stitchContactSheet(directive: Record<string, unknown>): { text: 
 		if (frame) tiles.push({ angle, frame });
 		else missing.push(angle);
 	}
-	if (tiles.length === 0) return { text: "[capture_view produced no frames — check that Roblox Studio is visible and not minimized]" };
+	if (tiles.length === 0) return { text: "[capture_view produced no frames — check that the display is on and Roblox Studio isn't minimized]" };
 
 	try {
 		const sheet = stitchTiles(tiles, maxSide, directive.plain === true);

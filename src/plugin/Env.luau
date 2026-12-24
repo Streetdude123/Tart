@@ -4,6 +4,7 @@
 -- so they all have the same vocabulary whichever DataModel and VM they happen to be running in.
 
 local Bridge = require(script.Parent.Bridge)
+local Drawn = require(script.Parent.Exec.Drawn)
 local Host = require(script.Parent.Exec.Host)
 local Libs = require(script.Parent.Exec.Libs)
 local Reply = require(script.Parent.Exec.Reply)
@@ -32,6 +33,7 @@ local Env: { [string]: any } = {
 	Rows = Query.Rows,
 	Count = Query.Count,
 	Grep = Query.Grep,
+	Drawn = Drawn.Frames,
 	OnEnd = Scope.OnEnd,
 	Undo = Steps.Undo,
 	state = state,

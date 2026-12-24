@@ -68,7 +68,7 @@ Prompts and dispatch recipes, word for word: `references/critic-panel.md`.
 
 - **Stills:** frame `screenshot_ui` like the main ref, then `python -I scripts/pass-sheet.py compare <out> <renders...> --ref <main ref>` for grayscale, phone and side-by-side copies.
 - **Size sweep:** mount at each size, screenshot, then `pass-sheet.py strip <out> <files...> --vertical`.
-- **Motion:** make the effect deterministic (pass the clock in, or expose `Render(view, t)`), draw 6–10 frames, and `pass-sheet.py strip` them labelled with times. Live, use `run_timeline` with screenshots at fixed delays.
+- **Motion:** make the effect deterministic (pass the clock in, or expose `Render(view, t)`), draw 6–10 frames, and `pass-sheet.py strip` them labelled with times. Live, use `run_timeline` with screenshots at fixed delays, 0.07 s or more apart: a window in the background draws 15 times a second.
 - Save under `refs/passes/` with the pass number.
 
 ## Lessons

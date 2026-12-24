@@ -11,7 +11,7 @@ local Scope = loadPlugin("Exec/Scope")
 
 -- Mounts a story as Dispatch would run the tool. `shoot` is what screenshot_ui does. Returns the tool's outcome and
 -- what is in StarterGui afterwards.
-local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?, controls: any?): (boolean, any, { any })
+local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?, controls: any?, place: any?): (boolean, any, { any })
 	local mounted: { any } = {}
 	local starterGui = { FindFirstChild = function(): any
 		return mounted[1]
@@ -24,6 +24,7 @@ local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?
 	local tool = loadPlugin("Tools/MountStory", {
 		modules = {
 			AuditUi = {},
+			Failure = { Text = tostring },
 			Path = { Resolve = function(path: string): any
 				if path == "Card.Card.story" then return story end
 				return { IsA = function(): boolean return false end, GetChildren = function(): any
@@ -40,7 +41,9 @@ local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?
 			UDim2 = roblox.UDim2,
 			Vector2 = roblox.Vector2,
 			Color3 = roblox.Color3,
-			typeof = roblox.typeof or typeof,
+			typeof = function(value: any): string
+				return if type(value) == "table" and value.IsA then "Instance" else (roblox.typeof or typeof)(value)
+			end,
 			Instance = { new = function(class: string): any
 				local created: any = { Destroy = function()
 					table.clear(mounted)
@@ -49,7 +52,9 @@ local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?
 				return created
 			end },
 			game = { GetService = function(_: any, name: string): any
-				return if name == "StarterGui" then starterGui else { FindFirstChild = function() end }
+				return if name == "StarterGui" then starterGui elseif name == "ScriptEditorService" and place
+					then { GetEditorSource = function(_: any, module: any): string return module.Source end }
+					else { FindFirstChild = function(): any return if place then place.Design else nil end }
 			end },
 		},
 	})
@@ -95,6 +100,31 @@ Spec["a control or colour the story can't take is refused, not ignored"] = funct
 	for expected, asked in cases do
 		local ok, reply = mount(picture, nil, asked, { Title = "a", Fill = roblox.Color3.new(1, 0, 0) })
 		assert(ok and reply.isError and string.find(reply.content[1].text, expected, 1, true), reply.content and reply.content[1].text or reply)
+	end
+end
+
+-- A place whose Design module holds `source`, and whose modules load as Studio's do.
+local function design(source: string, helper: string?): any
+	local function module(name: string, text: string): any
+		return { Name = name, Source = text, IsA = function() return true end, GetFullName = function(): string return `Kit.{name}` end }
+	end
+	local made = module("Design", source)
+	made.Parent = { FindFirstChild = function(_: any, name: string): any return if name == "Helper" then made.Helper else made end }
+	made.Helper = module("Helper", helper or "")
+	made.Helper.Parent = made.Parent
+	return { Design = made }
+end
+
+Spec["a picture without its styles says so, and why"] = function()
+	for source, why in {
+		["error('no tokens')"] = "no tokens",
+		["return { Link = function() error('no sheet') end }"] = "no sheet",
+		["return require('./Helper')"] = "requires itself",
+	} do
+		local ok, reply = mount(picture, nil, nil, nil, design(source, "return require('./Design')"))
+		assert(ok, reply)
+		local text: string = reply.content[1].text
+		assert(string.find(text, "without ReplicatedStorage.Design", 1, true) and string.find(text, why, 1, true), text)
 	end
 end
 

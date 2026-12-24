@@ -58,9 +58,11 @@ The same calls timed in Studio, one at a time:
 | | Gizmo | Tart |
 |---|---:|---:|
 | `run_luau` | 50 ms | **17 ms** |
-| `capture_view` | 2,037 ms | **696 ms** |
+| `capture_view`, 4 views | 2,037 ms | **696 ms**, or 1,800 ms \* |
 | Stopping a playtest | 1,535 ms | **1,094 ms** |
 | Starting a playtest | 2,217 ms | 2,073 ms |
+
+\* Where Studio refuses `StudioCaptureService` to plugins ("Feature not supported yet"), as the one measured here did later the same day, Tart takes its pictures the older way: 1,800 ms with Studio in the background, where it draws 15 times a second, and 1,000 ms in front.
 
 ### Gizmo against other bridges
 

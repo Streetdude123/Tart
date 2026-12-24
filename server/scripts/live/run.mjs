@@ -5,16 +5,18 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { bench } from "./bench.mjs";
+import { Bridge } from "./bridge.mjs";
 import { FIXTURE_FILE, ORIGINAL, OUT, REPO, prepare, preparedBuild } from "./build.mjs";
 import { phases } from "./checks.mjs";
 import { FACTS_FILE, Facts } from "./facts.mjs";
 import { Refused, Studio } from "./studio.mjs";
+import { Summary, estimate, spoken } from "./summary.mjs";
 
 const USAGE = `node server/scripts/live/run.mjs [options]
   --prepare         build the fixture place and the test plugins, then say what to install; needs no Studio
   --list            every check, what it proves and what each phase opens
   --only a,b        these checks or phases (${phases.map((phase) => phase.name).join(", ")})
-  --starts N        solo starts to measure (10)
+  --starts N        solo starts to measure (5)
   --rounds N        calls of each kind in --bench (40), and plain rounds in settle-in-test (500)
   --allow-capture   ask Studio for screenshot permission first; someone has to click Allow
   --record FILE     save the facts checks' answers, with the Studio version, over the ones in FILE
@@ -29,7 +31,7 @@ const { values: options } = parseArgs({
 		prepare: { type: "boolean" },
 		list: { type: "boolean" },
 		only: { type: "string" },
-		starts: { type: "string", default: "10" },
+		starts: { type: "string", default: "5" },
 		rounds: { type: "string" },
 		"allow-capture": { type: "boolean" },
 		record: { type: "string" },
@@ -48,7 +50,7 @@ const rounds = options.rounds && Number(options.rounds);
 const firstLines = (err) => err.message.split("\n").slice(0, 2).join(" ");
 
 function selectedPhases() {
-	if (!options.only) return phases;
+	if (!options.only) return phases.filter((phase) => !phase.onRequest);
 	const wanted = new Set(options.only.split(",").map((name) => name.trim()));
 	const known = new Set(phases.flatMap((phase) => [phase.name, ...phase.checks.map((check) => check.name)]));
 	const unknown = [...wanted].filter((name) => !known.has(name));
@@ -59,42 +61,47 @@ function selectedPhases() {
 }
 
 /** One line per check, printed as soon as it's known. Only a pass keeps quiet about what it proves. */
-function report(tally, check, status, value) {
-	tally[status] += 1;
+function report(summary, check, status, value) {
+	summary.add(status, check.name, value);
 	say(`${status.padEnd(4)}  ${check.name.padEnd(20)}  ${String(value).replaceAll("\n", " ")}`);
 	if (status !== "pass") say(`      ${"".padEnd(20)}  proves: ${check.proves}`);
 }
 
-async function runChecks(studio, chosen, build) {
+async function runChecks(studio, chosen, build, bridge) {
 	const out = join(OUT, "pictures");
 	mkdirSync(out, { recursive: true });
 	const facts = new Facts();
-	const tally = { pass: 0, FAIL: 0, skip: 0 };
+	const summary = new Summary();
+	const expected = new Map(chosen.map((phase) => [phase, estimate(phase, Number(options.starts))]));
+	const seconds = [...expected.values()].reduce((total, each) => total + each, 0);
+	say(`${chosen.flatMap((phase) => phase.checks).length} checks, about ${spoken(seconds)}`);
+	const wants = (name) => chosen.some((phase) => phase.checks.some((check) => check.name === name));
 	const cleanUp = async (when) => {
 		const { clean, detail } = await studio.cleanUp();
-		if (!clean) tally.FAIL += 1;
+		if (!clean) summary.add("FAIL", `clean after ${when}`, detail);
 		say(`${clean ? "pass" : "FAIL"}  ${`clean after ${when}`.padEnd(20)}  ${detail}`);
 	};
 	try {
 		for (const phase of chosen) {
-			const run = { studio, out, facts, starts: Number(options.starts), rounds, pluginSource: build.plugin, tell: (line) => say(`>>    ${line}`) };
+			const run = { studio, out, facts, starts: Number(options.starts), rounds, pluginSource: build.plugin, wants, tap: bridge.tap, killBridge: () => bridge.kill(), tell: (line) => say(`>>    ${line}`) };
 			const startedAt = performance.now();
 			say(`\n${phase.name}: ${phase.opens}`);
 			let blocked;
 			await phase.prepare?.(run).catch((err) => (blocked = `the playtest didn't start: ${firstLines(err)}`));
 			for (const check of phase.checks) {
 				if (blocked) {
-					report(tally, check, "FAIL", blocked);
+					report(summary, check, "FAIL", blocked);
 					continue;
 				}
 				try {
 					const { ok, value, skip } = await check.run(run);
-					report(tally, check, skip ? "skip" : ok ? "pass" : "FAIL", skip ?? value);
+					report(summary, check, skip ? "skip" : ok ? "pass" : "FAIL", skip ?? value);
 				} catch (err) {
-					report(tally, check, "FAIL", firstLines(err));
+					report(summary, check, "FAIL", firstLines(err));
 				}
 			}
 			if (studio.mayBeRunning) await cleanUp(phase.name);
+			summary.phase(phase.name, (performance.now() - startedAt) / 1000, expected.get(phase));
 			say(`      ${phase.name} took ${((performance.now() - startedAt) / 1000).toFixed(1)} s`);
 			if (studio.mayBeRunning) break;
 		}
@@ -103,13 +110,13 @@ async function runChecks(studio, chosen, build) {
 		await cleanUp("the run");
 	}
 	if (options.record) say(`recorded ${facts.save(options.record, await studio.probe("version"))} facts in ${options.record}`);
-	say(`\n${tally.pass} passed, ${tally.FAIL} failed, ${tally.skip} skipped`);
-	return tally.FAIL === 0;
+	summary.print(say, out);
+	return summary.failed === 0;
 }
 
 /** Connects to the fixture, does the job, and ends any playtest however the job went. */
-async function withStudio(build, job) {
-	const studio = new Studio(build);
+async function withStudio(build, job, bridge) {
+	const studio = new Studio(bridge ? { ...build, port: bridge.port } : build);
 	const interrupted = () => {
 		say("\ninterrupted: ending the playtest");
 		void studio.cleanUp().then(({ clean, detail }) => {
@@ -125,6 +132,7 @@ async function withStudio(build, job) {
 	} finally {
 		process.off("SIGINT", interrupted);
 		await studio.close();
+		await bridge?.close();
 	}
 }
 
@@ -148,7 +156,7 @@ async function main() {
 	if (options.help) return say(USAGE);
 	if (options.list) {
 		for (const phase of phases) {
-			say(`${phase.name}: ${phase.opens}`);
+			say(`${phase.name}: ${phase.opens}; about ${spoken(estimate(phase, Number(options.starts)))}`);
 			for (const check of phase.checks) say(`  ${check.name.padEnd(20)}  ${check.proves}`);
 		}
 		return;
@@ -158,7 +166,7 @@ async function main() {
 		say(`Built from this repo as it is now:\n  place    ${FIXTURE_FILE}`);
 		for (const plugin of plugins) say(`  plugin   ${plugin}`);
 		say("Copy the plugins into Studio's Plugins folder, open the place, then run this again without --prepare.");
-		say("They sleep in every other place. Delete them from the Plugins folder when you're done.");
+		say("They sleep in every other place, and your own Gizmo can stay installed. Delete them from the Plugins folder when you're done.");
 		return;
 	}
 	if (options.bench) {
@@ -170,10 +178,11 @@ async function main() {
 	}
 	const chosen = selectedPhases();
 	const build = chosenBuild("this");
+	const bridge = await Bridge.open(build);
 	const passed = await withStudio(build, async (studio) => {
 		if (options["allow-capture"]) say(`screenshots allowed: ${await studio.probe("ask_capture", { timeoutSeconds: 60 })}`);
-		return runChecks(studio, chosen, build);
-	});
+		return runChecks(studio, chosen, build, bridge);
+	}, bridge);
 	if (!passed) process.exitCode = 1;
 }
 

@@ -3,13 +3,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bench } from "./live/bench.mjs";
-import { rewireEntry } from "./live/build.mjs";
+import { renameShared, rewireEntry } from "./live/build.mjs";
 import { Facts, NOT_RECORDED, readFacts } from "./live/facts.mjs";
 import { sandbox, startClient } from "./harness.mjs";
 
@@ -30,7 +30,7 @@ async function listening(port) {
 }
 
 /** Runs the runner with `args` against one simulated window. `onLine` sees each line it prints. */
-async function live(t, args, { name = "GizmoLiveFixture.rbxl", onLine } = {}) {
+async function live(t, args, { name = "GizmoLiveFixture.rbxl", onLine, broken } = {}) {
 	const box = await sandbox();
 	const token = randomBytes(32).toString("hex");
 	writeFileSync(join(box.home, "token"), token);
@@ -51,7 +51,7 @@ async function live(t, args, { name = "GizmoLiveFixture.rbxl", onLine } = {}) {
 	const exited = new Promise((resolve) => runner.once("close", resolve));
 
 	await listening(box.port);
-	const setup = { root, port: String(box.port), token, links: true, windows: [{ name, placeId: 0 }] };
+	const setup = { root, port: String(box.port), token, sockets: true, patience: 20, broken, windows: [{ name, placeId: 0 }] };
 	studio = spawn("lune", ["run", "tests/sim/Studio", JSON.stringify(setup)], { cwd: root });
 	// The plugin's own warnings say why a connection dropped, such as this machine being out of ports.
 	let warnings = "";
@@ -70,9 +70,7 @@ test("the live runner checks edit and a solo test, starts it as often as asked, 
 	assert.deepEqual(statuses(results), {
 		...Object.fromEntries(only.split(",").map((name) => [name, "pass"])),
 		// The sim has none of what these need.
-		"remote-functions": "FAIL",
 		"profile-counts": "FAIL",
-		"candidate-swap": "FAIL",
 		"captured-arguments": "FAIL",
 		"player-view": "skip",
 		"clean after tools": "pass",
@@ -106,7 +104,12 @@ test("two clients are told apart, and a test started by hand is found and stoppe
 	});
 	await pressed;
 	assert.deepEqual(statuses(results), {
+		"swap-two": "pass",
 		"facts-two": "pass",
+		"two-sockets": "pass",
+		"window-cut": "pass",
+		"bridge-killed": "pass",
+		"two-leaves-nothing": "pass",
 		"two-attach": "pass",
 		"two-reach": "pass",
 		"two-stop": "skip",
@@ -116,6 +119,37 @@ test("two clients are told apart, and a test started by hand is found and stoppe
 	assert.match(results["hand-started"].value, /started outside Gizmo/);
 	assert.equal(code, 0);
 });
+
+const statusOf = async (t, only, broken) => {
+	const { output, results } = await live(t, ["--only", only.join(","), "--starts", "1"], { broken });
+	const found = statuses(results);
+	return { output, found: Object.fromEntries(only.map((name) => [name, found[name]])) };
+};
+const all = (names, status) => Object.fromEntries(names.map((name) => [name, status]));
+
+const CONNECTIONS = [
+	"other-plugins", "refused-stream", "big-code", "touch", "own-sockets", "cancel-nested", "socket-cut", "slots-full", "solo-leaves-nothing",
+	"remotes-both-ways", "logpoints-gone", "swap-one", "swap-two", "two-sockets", "window-cut", "bridge-killed", "two-leaves-nothing",
+];
+
+test("the connection and engine checks pass against a Studio that works", { skip }, async (t) => {
+	const { output, found } = await statusOf(t, CONNECTIONS);
+	assert.deepEqual(found, all(CONNECTIONS, "pass"), output);
+});
+
+// Each check meets a Studio broken in the one way it is there to notice.
+for (const [broken, only] of [
+	// "drops on 9 MB" fails big-code too, but only after two minutes.
+	[["errors name the URL", "taps press nothing", "the server can't cancel", "runs a call again"], ["refused-stream", "touch", "cancel-nested", "socket-cut"]],
+	[["no own sockets", "streams are taken"], ["other-plugins", "own-sockets", "slots-full", "solo-leaves-nothing", "two-sockets", "two-leaves-nothing"]],
+	[["clients get no logpoints", "breakpoints stay", "Source comes back changed"], ["remotes-both-ways", "logpoints-gone", "swap-one", "swap-two"]],
+	[["clients trade places", "runs a call again"], ["window-cut", "bridge-killed"]],
+]) {
+	test(`checks fail in a Studio where ${broken.join(", ")}`, { skip }, async (t) => {
+		const { output, found } = await statusOf(t, only, broken);
+		assert.deepEqual(found, all(only, "FAIL"), output);
+	});
+}
 
 test("any other place is refused before anything runs in it", { skip }, async (t) => {
 	const { code, output, results } = await live(t, ["--only", "edit"], { name: "Burritos.rbxl" });
@@ -155,6 +189,15 @@ test("--bench marks what got slower or longer, and leaves alone what only wobble
 	assert.match(text, /^wordy .*WORSE: chars \+100%$/m);
 	assert.match(text, /^broken .*WORSE: now fails$/m);
 	assert.match(text, /4 of 6 got worse: median; tail; wordy; broken/);
+});
+
+test("the test plugin shares no name with another Gizmo in the same Studio", () => {
+	const plugin = mkdtempSync(join(tmpdir(), "gizmo-names-"));
+	cpSync(join(root, "src/plugin"), plugin, { recursive: true });
+	renameShared(plugin, "this");
+	const text = readdirSync(plugin, { recursive: true }).filter((name) => name.endsWith(".luau")).map((name) => readFileSync(join(plugin, name), "utf8")).join("\n");
+	assert.match(text, /__GIZMOLIVE_this_/);
+	assert.doesNotMatch(text, /__GIZMO_|"Gizmo(_Panel|Player|ViewLend|ViewTake)"/);
 });
 
 test("the test plugin only wakes in the fixture, and keeps its own server and settings", () => {

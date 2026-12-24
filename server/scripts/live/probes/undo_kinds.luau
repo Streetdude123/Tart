@@ -38,7 +38,6 @@ local kinds = {
 	attribute = { function() folder:SetAttribute("Live", 1) end, function() return folder:GetAttribute("Live") end },
 	tag = { function() folder:AddTag("LiveUndoTag") end, function() return folder:HasTag("LiveUndoTag") end },
 	name = { function() folder.Name = "Renamed" end, function() return folder.Name end },
-	archivable = { function() folder.Archivable = false end, function() return folder.Archivable end },
 	service = { function() Lighting.ClockTime = (Lighting.ClockTime + 3) % 24 end, function() return Lighting.ClockTime end },
 	workspace = { function() workspace.Gravity += 7 end, function() return workspace.Gravity end },
 	pivot = { function() model:PivotTo(far) end, function() return inModel.Position end },

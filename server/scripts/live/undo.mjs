@@ -6,6 +6,9 @@ const PARTS = 50;
 const COST_CALLS = 200;
 const COST_BATCH = 50;
 const MANY = 10_000;
+const MANY_ROUNDS = 9;
+// About 3 is the aim; the rest is how much two medians differ by themselves.
+const MOST_SLOWER_PERCENT = 5;
 const MOST_ADDED_MS = 0.5;
 const MOST_EMPTY_MS = 1;
 const make = (name, count = 1) => `for _ = 1, ${count} do tart.Make("Part", { Name = "${name}" }, game:GetService("ServerStorage").LiveUndoSteps) end`;
@@ -28,12 +31,13 @@ const QUESTIONS = {
 	destroyedBackAfterUndo: ["false", "a run that destroyed something keeps its changes, as built", "drop the count of destroyed instances from Steps.luau"],
 	clearedBackAfterUndo: ["false", "the same goes for ClearAllChildren", "ClearAllChildren comes back, so only Destroy() needs saying"],
 	unparentedBackAfterUndo: ["true", "Parent = nil is the undoable way to remove", "removals never come back: say so in the reply"],
-	sourceBackAfterUndo: ["false", "Source isn't tracked: Ctrl+Z can't bring a try_scripts replacement back, and apply_fix leaves no step", "Source is tracked: record the swap and apply_fix, and drop WAYS_TO_SOURCE from Steps.luau"],
+	sourceBackAfterUndo: ["false", "Source isn't tracked: Ctrl+Z can't bring a try_scripts replacement back, and apply_fix leaves no step", "Source is tracked: record the swap and apply_fix, and drop Source from WAYS_TO_UNTRACKED in Steps.luau"],
 	signals: [undefined, "whether this place hears of a change at once; the other kind only the specs cover"],
 	destroyedRefusesParent: ["true", "a destroyed instance is told by its locked Parent, as built", "tell it another way in Steps.luau"],
 	removalsHeard: ["true", "each instance of a destroyed tree is heard, and where it was, as built", "count the tree another way in Steps.luau"],
 	movesHeardAsRemovals: [undefined, "either is fine: what is still in the place isn't counted"],
 	sourceHeard: ["true", "a set Source is heard, as built", "compare the Source of scripts, or refuse to roll back any code that can set it"],
+	archivableBackAfterUndo: ["false", "setting Archivable counts as lost, as built", "drop Archivable from WAYS_TO_UNTRACKED in Steps.luau"],
 	unarchivableMovedOutComesBack: ["false", "what isn't Archivable stays out, and counts as lost, as built", "drop the untracked count from Steps.luau"],
 	unarchivableTracked: ["false", "a mount_story preview stays out of the history, as built", "previews leave a step again: take them out as Steps.Passing does"],
 	tagPutBackLeavesStep: ["true", "try_scripts has to take its tag out of the history, as built", "Steps.Passing isn't needed"],
@@ -248,6 +252,11 @@ export const undo = [
 				}
 				const inside = await studio.probe("undo_recording", { args: { on: true, rounds: COST_CALLS } });
 				const wrong = [];
+				for (const [job, { on, off }] of Object.entries(await studio.probe("undo_recording", { args: { on: true, many: MANY, rounds: MANY_ROUNDS }, timeoutSeconds: 60 }))) {
+					const slower = (on / off - 1) * 100;
+					tell(`${job} ${MANY} parts: ${on.toFixed(1)} ms with steps, ${off.toFixed(1)} without (${slower.toFixed(1)}%)`);
+					if (slower > MOST_SLOWER_PERCENT && !job.includes("Source")) wrong.push(`${job} ${MANY} parts is ${slower.toFixed(1)}% slower`);
+				}
 				for (const kind of ["read", "edit"]) {
 					const [on, off] = [times[`${kind} true`], times[`${kind} false`]].map(median);
 					tell(`${kind}: p50 ${on.toFixed(2)} ms with steps, ${off.toFixed(2)} without, ${times[`${kind} true`].length} calls each; inside Studio ${inside[kind].on.toFixed(3)} and ${inside[kind].off.toFixed(3)}`);

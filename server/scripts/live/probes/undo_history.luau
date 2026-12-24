@@ -137,9 +137,11 @@ ask("destroyedRefusesParent", function()
 	local inside, moved = add("Inside", box), add("Moved")
 	box:Destroy()
 	moved.Parent = nil
-	local elsewhere = Instance.new("Folder")
-	local function takes(instance) return pcall(function() instance.Parent = elsewhere end) end
-	return not takes(box) and not takes(inside) and takes(moved)
+	local function isLocked(instance)
+		local _, problem = pcall(function() instance.Parent = instance end)
+		return string.find(problem, "is locked", 1, true) ~= nil
+	end
+	return isLocked(box) and isLocked(inside) and not isLocked(moved) and moved.Parent == nil
 end)
 local isImmediate = false
 local event = Instance.new("BindableEvent")
@@ -179,6 +181,13 @@ ask("sourceHeard", function()
 	task.wait()
 	connection:Disconnect()
 	return heard
+end)
+ask("archivableBackAfterUndo", function()
+	local part = add("Part")
+	record(nothing)
+	local name = record(function() part.Archivable = false end)
+	if top() == name then History:Undo() end
+	return part.Archivable
 end)
 ask("unarchivableMovedOutComesBack", function()
 	local part = Instance.new("Part")

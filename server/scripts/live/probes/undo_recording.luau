@@ -4,7 +4,7 @@ local dispatch = getfenv(tart.state.live.Dispatch.Handle).script
 local Exec = dispatch.Parent.Parent.Exec
 local Runner, Steps, Deadline = require(Exec.Runner), require(Exec.Steps), require(Exec.Deadline)
 local took = {}
-if ARGS.rounds then
+if ARGS.rounds and not ARGS.many then
 	local home = game:GetService("ServerStorage").LiveUndoSteps
 	local jobs = {
 		read = function() return 1 end,
@@ -28,40 +28,42 @@ if ARGS.rounds then
 	end
 end
 if ARGS.many then
-	local ways = {
-		{ "removing", "home:ClearAllChildren()" },
-		{ "removing, in code that names Source,", "home:ClearAllChildren()", " -- Source" },
-		{ "removing, then failing,", "home:ClearAllChildren() error('on purpose')" },
-	}
 	local home = Instance.new("Folder")
 	home.Name = "Many"
 	home.Parent = game:GetService("ServerStorage").LiveUndoSteps
 	local function build()
-		for _ = 1, ARGS.many do Instance.new("Part", home) end
+		for _ = 1, ARGS.many do
+			local part = Instance.new("Part")
+			part.Name = "Many"
+			part.Anchored = true
+			part.Parent = home
+		end
 	end
-	local function timed(job, code)
+	local function clear() home:ClearAllChildren() end
+	local function move()
+		for _, part in home:GetChildren() do part.Position += Vector3.yAxis end
+	end
+	-- With what the run leaves to do right after its reply.
+	local function timed(each, job, code)
 		local startedAt = os.clock()
 		task.spawn(function() Runner.Run(job, { deadline = Deadline.In(30), code = code }) end)
-		local spent = (os.clock() - startedAt) * 1000
-		task.wait(0.2)
-		return spent
+		task.defer(coroutine.running())
+		coroutine.yield()
+		table.insert(each, (os.clock() - startedAt) * 1000)
 	end
-	took.making, took["making, in code that names Source,"] = {}, {}
-	for name, record in { on = Steps.Begin, off = false } do
-		Runner.Record = record or nil
-		took.making[name] = timed(build, "build")
-		home:ClearAllChildren()
-		took["making, in code that names Source,"][name] = timed(build, "Source")
-		home:ClearAllChildren()
-		for _, way in ways do
-			build()
-			task.wait(0.2)
-			took[way[1]] = took[way[1]] or {}
-			took[way[1]][name] = timed(function()
-				home:ClearAllChildren()
-				if string.find(way[2], "error") then error("on purpose") end
-			end, way[2] .. (way[3] or ""))
-			home:ClearAllChildren()
+	local jobs = { { "making", build, "build" }, { "moving", move, "move" }, { "moving, in code that names Source,", move, "Source" }, { "removing", clear, "clear" } }
+	for _, job in jobs do took[job[1]] = { on = {}, off = {} } end
+	for round = 1, ARGS.rounds do
+		for _, name in if round % 2 == 0 then { "on", "off" } else { "off", "on" } do
+			Runner.Record = if name == "on" then Steps.Begin else nil
+			for _, job in jobs do timed(took[job[1]][name], job[2], job[3]) end
+			task.wait()
+		end
+	end
+	for _, each in took do
+		for name, list in each do
+			table.sort(list)
+			each[name] = list[#list // 2 + 1]
 		end
 	end
 end

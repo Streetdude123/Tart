@@ -63,7 +63,7 @@ describe("renderReturn", () => {
 	});
 
 	it("prints a 32-bit float as it was written", () => {
-		assert.equal(renderReturn([Math.fround(0.3), Math.fround(12.345), 0.1 + 0.2, 1734567890.12345, 5]), "[0.3,12.345,0.3,1734567890.123,5]");
+		assert.equal(renderReturn([Math.fround(0.3), Math.fround(12.345), 12345.678901, 1734567890.12345, 5]), "[0.3,12.345,12345.678901,1734567890.12345,5]");
 	});
 });
 

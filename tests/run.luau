@@ -14,6 +14,7 @@ local SPECS: { [string]: Spec } = {
 	GameVm = require("./GameVm.spec"),
 	Handover = require("./Handover.spec"),
 	Invokes = require("./Invokes.spec"),
+	Links = require("./Links.spec"),
 	JsonAndScene = require("./JsonAndScene.spec"),
 	LibCache = require("./LibCache.spec"),
 	Marks = require("./Marks.spec"),

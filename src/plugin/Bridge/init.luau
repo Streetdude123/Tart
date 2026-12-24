@@ -1,12 +1,13 @@
 --!strict
 --!optimize 2
 
--- The socket. Opens one WebStreamClient, handshakes, keeps it alive, and hands tool/call
--- messages to Dispatch.
+-- The conversation with the Gizmo server. Opens one connection, handshakes, keeps it alive, and hands
+-- tool/call messages to Dispatch.
 --
 -- Bridge.Init(toolFolder, settings)   settings: { GetPlaceGuid: () -> string }
--- Bridge.Connect(port, token, as)     as: { role, alsoClient, claim, onLinked } -- the edit session omits it
+-- Bridge.Connect(port, token, as)     as: which playtest DataModel this is, and how it connects -- the edit session omits it
 -- Bridge.Disconnect()                 deliberate; stops retrying
+-- Bridge.Unload()                     disconnects and lets go of everything a reloaded plugin will want
 -- Bridge.OnStatus(fn)                 fn(signal, word, line) -- drives the Panel
 -- Bridge.OnUpdates(fn)               fn(state) -- what the server can update, pushed on connect
 -- Bridge.CheckUpdates()              asks again; same state comes back
@@ -19,7 +20,8 @@
 --
 -- One Studio window runs several of these. The plugin loads into the edit DataModel and, while a
 -- playtest is on, into the test server and every test client as well -- same code, different role
--- in the handshake. That is how a call for a live context reaches a real running game.
+-- in the handshake. That is how a call for a live context reaches a real running game. How each one
+-- reaches the server is Bridge/Transport's business; the edit session also relays for the others.
 --
 -- The reconnect rule is not the one in docs/protocol.md. That table says to skip retrying on
 -- close codes 1008 and 4000, but WebStreamClient's Closed event carries no arguments at all, so
@@ -33,9 +35,13 @@ local HttpService = game:GetService("HttpService")
 
 local ContextStore = require(script.ContextStore)
 local Dispatch = require(script.Dispatch)
+local Links = require(script.Links)
 local PlaceIdentity = require(script.PlaceIdentity)
 local Registry = require(script.Registry)
+local Relay = require(script.Relay)
 local Serialize = require(script.Parent.Exec.Serialize)
+local Transport = require(script.Transport)
+local WebSocket = require(script.Transport.WebSocket)
 local Wire = require(script.Wire)
 
 local PROTOCOL_VERSION = 3
@@ -45,34 +51,37 @@ local BACKOFF_MAX = 30
 local PEER_BACKOFF_MAX = 5
 -- The one refusal worth retrying: the window this playtest belongs to isn't connected, or isn't clear, yet.
 local NO_SESSION = -32003
--- Keeps one request well short of any limit HttpService puts on a body.
-local MAX_BATCH_BYTES = 512 * 1024
 -- A supersede (close 4000) also lands after a good handshake, so two Studio windows sharing a
 -- sessionId would retry each other forever. Dropping out after a few near-instant closes ends
 -- that without needing the close code we can't read.
 local FLAP_WINDOW = 10
 local FLAP_LIMIT = 4
+local OLD_SERVER = "the running Gizmo server is older than this plugin; restart it"
 
 local Bridge = {}
 
 -- Which playtest a DataModel is in, and which window runs it.
 export type Link = { linkId: string, testId: string }
 
+-- How a playtest DataModel says which one it is and how it reaches the server.
+export type Peer = {
+	role: string,
+	transport: Transport.Transport,
+	alsoClient: boolean?,
+	-- Which of the test's players this is, when Studio numbered them.
+	player: (() -> number?)?,
+	-- What it already knows of where it belongs, and who hears what the server settled on.
+	claim: (() -> Link?)?,
+	onLinked: ((link: Link) -> ())?,
+}
+
 local state = {
-	socket = nil :: any,
-	httpMode = false,
-	httpGeneration = 0,
-	httpSending = false,
-	-- Names one HTTP connection. The server takes a hello only as a connection's first message, so each needs its own.
-	httpKey = "",
-	-- An older server reads one message per request.
-	canBatch = false,
+	transport = WebSocket :: Transport.Transport,
+	connection = nil :: Transport.Connection?,
 	sessionId = HttpService:GenerateGUID(false),
 	port = nil :: string?,
 	token = nil :: string?,
-	-- The reconnect decision hangs off this pair: opened means the socket reached the server at
-	-- all, handshakeOk means the server accepted the session.
-	opened = false,
+	-- The server accepted the session.
 	handshakeOk = false,
 	helloId = 0,
 	nextId = 1,
@@ -82,15 +91,13 @@ local state = {
 	flaps = 0,
 	role = "plugin",
 	link = nil :: Link?,
-	alsoClient = false,
-	claim = nil :: (() -> Link?)?,
-	onLinked = nil :: ((link: Link) -> ())?,
+	as = nil :: Peer?,
 	refusals = 0,
 	refusedForNow = false,
+	-- On the edit session: it passes messages on for its playtests.
+	relaying = false,
 	-- On the edit session: the playtest it is in the middle of running.
 	testId = nil :: string?,
-	-- Assigned by the server: 0 for a test server, 1+ for each test client.
-	peerIndex = nil :: number?,
 	server = {} :: Wire.Server,
 	onUpdates = nil :: ((state: any) -> ())?,
 	toolFolder = nil :: Instance?,
@@ -101,110 +108,12 @@ local state = {
 -- Replies we're still waiting on, keyed by the id we sent. Only Bridge.Request puts anything in
 -- here; tool/call goes the other direction.
 local pending: { [number]: (ok: boolean, payload: any) -> () } = {}
-local httpOutbox: { string } = {}
--- Who to tell when a queued frame never reaches the server; they would otherwise wait out a timeout.
-local onLost: { [string]: ((reason: string) -> ())? } = {}
 local handleRawMessage: (raw: string) -> ()
-local flushHttpOutbox: () -> ()
 
 local function report(signal: string, word: string, line: string)
 	if state.onStatus then
 		state.onStatus(signal, word, line)
 	end
-end
-
-local function httpRequest(method: string, path: string, body: string?): (boolean, { StatusCode: number, Body: string }?)
-	local port = state.port
-	local token = state.token
-	if not port or not token then
-		return false, nil
-	end
-	local headers: { [string]: string } = {
-		["X-GIZMO-Token"] = token,
-		["X-GIZMO-Session"] = state.httpKey,
-	}
-	if body ~= nil then
-		headers["Content-Type"] = "application/json"
-	end
-	local ok, response = pcall(HttpService.RequestAsync, HttpService, {
-		Url = `http://localhost:{port}{path}`,
-		Method = method,
-		Headers = headers,
-		Body = body,
-	})
-	if not ok then
-		warn(`[Gizmo] HTTP {method} {path} error: {response}`)
-		return false, nil
-	end
-	if response.StatusCode ~= 200 then
-		warn(`[Gizmo] HTTP {method} {path} status {response.StatusCode}: {response.Body}`)
-	end
-	return true, response
-end
-
--- Returns whether the server still holds this connection open.
-local function deliverHttpPayload(responseBody: string): boolean
-	local ok, parsed = pcall(HttpService.JSONDecode, HttpService, responseBody)
-	if not ok or type(parsed) ~= "table" or type(parsed.messages) ~= "table" then
-		return true
-	end
-	for _, raw in parsed.messages do
-		if type(raw) == "string" then
-			handleRawMessage(raw)
-		end
-	end
-	return parsed.open ~= false
-end
-
--- One message per line: JSONEncode never writes a raw newline.
-local function takeHttpBatch(): string
-	local batch = { table.remove(httpOutbox, 1) :: string }
-	local size = #batch[1]
-	while state.canBatch and #httpOutbox > 0 and size + #httpOutbox[1] < MAX_BATCH_BYTES do
-		local encoded = table.remove(httpOutbox, 1) :: string
-		size += #encoded + 1
-		table.insert(batch, encoded)
-	end
-	return table.concat(batch, "\n")
-end
-
-local function settleFrames(body: string, lostTo: string?)
-	for frame in string.gmatch(body, "[^\n]+") do
-		local lost = onLost[frame]
-		onLost[frame] = nil
-		if lost and lostTo then
-			-- A body HttpService refuses fails before the sender has begun to wait.
-			task.defer(lost, lostTo)
-		end
-	end
-end
-
-function flushHttpOutbox()
-	if state.httpSending then
-		return
-	end
-	state.httpSending = true
-	local gen = state.httpGeneration
-	-- Deferred, so everything one event sends leaves in one request.
-	task.defer(function()
-		while state.httpMode and state.wantConnected and state.httpGeneration == gen and #httpOutbox > 0 do
-			local body = takeHttpBatch()
-			local ok, response = httpRequest("POST", "/peer/send", body)
-			if ok and response and response.StatusCode == 200 then
-				settleFrames(body)
-				deliverHttpPayload(response.Body)
-			else
-				settleFrames(body, if response then `the server answered {response.StatusCode}` else "the request failed; Studio's output says why")
-			end
-		end
-		if state.httpGeneration ~= gen then
-			return
-		end
-		state.httpSending = false
-		if state.httpMode and state.wantConnected and state.httpGeneration == gen and #httpOutbox > 0 then
-			flushHttpOutbox()
-		end
-	end)
 end
 
 local function encode(message: { [string]: any }): (boolean, string)
@@ -218,72 +127,41 @@ end
 
 -- A silent failure means Claude waits out the whole timeout for a reply that never comes, so the
 -- reason goes back to the caller, or to `lost` when the message only fails on its way.
-local function send(message: { [string]: any }, lost: ((reason: string) -> ())?): (boolean, string?)
+local function send(message: { [string]: any }, lost: ((reason: string) -> ...any)?): (boolean, string?, number?)
 	local ok, encoded = encode(message)
 	if not ok then
 		return false, encoded
 	end
-	local frames, problem = Wire.Frames(encoded, if state.httpMode then "http" else "websocket", state.server)
+	local frames, problem = Wire.Frames(encoded, state.transport.kind, state.server)
 	if not frames then
 		return false, problem
 	end
-
-	if state.httpMode then
-		if not state.wantConnected then
-			return false, "socket is closed"
-		end
-		for _, frame in frames do
-			onLost[frame] = lost
-			table.insert(httpOutbox, frame)
-		end
-		flushHttpOutbox()
-		return true, nil
+	local connection = state.connection
+	if not connection then
+		return false, "socket is closed", #encoded
 	end
-
-	local socket = state.socket
-	if not socket then
-		return false, "socket is closed"
-	end
-
-	for _, frame in frames do
-		local sent, failure = pcall(socket.Send, socket, frame)
-		if not sent then
-			return false, tostring(failure)
-		end
-	end
-	return true, nil
+	local sent, failure = connection.send(frames, lost)
+	return sent, failure, #encoded
 end
 
-local function closeSocket()
-	if state.httpMode then
-		state.httpGeneration += 1
-		table.clear(httpOutbox)
-		table.clear(onLost)
-		state.httpSending = false
-		local port = state.port
-		local token = state.token
-		local key = state.httpKey
-		if port and token then
-			task.spawn(function()
-				pcall(HttpService.RequestAsync, HttpService, {
-					Url = `http://localhost:{port}/peer/close?session={key}`,
-					Method = "POST",
-					Headers = { ["X-GIZMO-Token"] = token, ["X-GIZMO-Session"] = key },
-					Body = "",
-				})
-			end)
-		end
+-- Everything that ends with the connection, whoever ended it.
+local function lose()
+	state.handshakeOk = false
+	Relay.Down()
+	for _, waiting in table.clone(pending) do
+		waiting(false, "the connection to the Gizmo server dropped")
+	end
+end
+
+local function closeConnection()
+	local connection = state.connection
+	if not connection then
 		return
 	end
-	local socket = state.socket
-	if not socket then
-		return
-	end
-	state.socket = nil
-	-- Six live stream clients per session, so the old one goes before a new one opens.
-	pcall(function()
-		socket:Close()
-	end)
+	-- Studio allows a few live stream clients, so the old one goes before a new one opens.
+	state.connection = nil
+	connection.close()
+	lose()
 end
 
 local scheduleRetry: () -> ()
@@ -294,13 +172,10 @@ local function nextDelay(): number
 	return delay
 end
 
-local function dropPending()
-	for _, waiting in pending do
-		waiting(false, "the connection to the Gizmo server dropped")
-	end
-end
-
 function handleRawMessage(raw: string)
+	if Relay.Receive(raw) then
+		return
+	end
 	local decoded, message = pcall(HttpService.JSONDecode, HttpService, raw)
 	if not decoded then
 		warn(`[Gizmo] server sent something that wasn't JSON: {message}`)
@@ -332,7 +207,7 @@ function handleRawMessage(raw: string)
 			end
 			-- Wrong token or wrong protocol version. Retrying can't fix either.
 			state.wantConnected = false
-			closeSocket()
+			closeConnection()
 			return
 		end
 		state.handshakeOk = true
@@ -340,13 +215,22 @@ function handleRawMessage(raw: string)
 		state.flaps = 0
 		state.refusals = 0
 		local result = message.result or {}
-		state.peerIndex = result.peerIndex
-		state.canBatch = result.batch == true
 		state.server = result
+		local connection = state.connection :: Transport.Connection
+		connection.batch = result.batch == true
 		if result.linkId and result.testId then
 			state.link = { linkId = result.linkId, testId = result.testId }
-			if state.onLinked then
-				state.onLinked(state.link :: Link)
+			if state.as and state.as.onLinked then
+				state.as.onLinked(state.link :: Link)
+			end
+		end
+		if state.role == "plugin" and Links.supported then
+			if result.relay then
+				Relay.Up(function(frame: string)
+					connection.send({ frame })
+				end)
+			else
+				warn(`[Gizmo] this window's playtests can't be reached: {OLD_SERVER}.`)
 			end
 		end
 		local count = #Registry.definitions
@@ -376,16 +260,33 @@ function handleRawMessage(raw: string)
 end
 
 local function buildHello(): { [string]: any }?
+	state.helloId = state.nextId
+	state.nextId += 1
 	local folder = state.toolFolder
 	if not folder then
 		report("Fault", "not set up", "Bridge.Init was never called with a tool folder.")
 		return nil
 	end
 	Registry.Collect(folder)
+	local as = state.as
+	if as and as.transport.kind == "link" then
+		-- The window has said the rest: its token, its place, and the tools, which are the same plugin's.
+		return {
+			jsonrpc = "2.0",
+			id = state.helloId,
+			method = "session/hello",
+			params = {
+				sessionId = state.sessionId,
+				role = as.role,
+				alsoClient = as.alsoClient,
+				player = if as.player then as.player() else nil,
+				uptime = time(),
+				calls = Dispatch.Known(),
+			},
+		}
+	end
 	local placeId, placeName = PlaceIdentity.For(game.PlaceId, game.Name, state.getPlaceGuid)
-	state.helloId = state.nextId
-	state.nextId += 1
-	local link = state.link or (state.claim and state.claim())
+	local link = state.link or (as and as.claim and as.claim())
 	return {
 		jsonrpc = "2.0",
 		id = state.helloId,
@@ -400,72 +301,53 @@ local function buildHello(): { [string]: any }?
 			role = state.role,
 			linkId = if link then link.linkId else nil,
 			testId = if link then link.testId else state.testId,
-			uptime = if state.role == "plugin" then nil else time(),
-			alsoClient = state.alsoClient,
+			uptime = if as then time() else nil,
+			alsoClient = as ~= nil and as.alsoClient == true,
+			calls = Dispatch.Known(),
 		},
 	}
 end
 
-local function openHttpPeer()
-	state.httpMode = true
-	state.httpGeneration += 1
-	local gen = state.httpGeneration
-	state.opened = false
-	state.handshakeOk = false
-	table.clear(httpOutbox)
-	state.httpSending = false
+local function onClosed(reached: boolean)
+	local wasLive = state.handshakeOk
+	lose()
+	if state.transport.returns then
+		return
+	end
+	state.connection = nil
 
-	task.spawn(function()
-		while state.wantConnected and state.httpMode and state.httpGeneration == gen do
-			local hello = buildHello()
-			if not hello then
-				return
-			end
-			local okEnc, encoded = pcall(HttpService.JSONEncode, HttpService, hello)
-			if not okEnc then
-				return
-			end
-			state.httpKey = `{state.sessionId}:{state.helloId}`
-			state.canBatch = false
-			table.clear(httpOutbox)
-			local ok, response = httpRequest("POST", "/peer/send", encoded)
-			if not state.wantConnected or state.httpGeneration ~= gen then
-				return
-			end
-			if ok and response and response.StatusCode == 200 then
-				state.opened = true
-				state.connectedAt = os.clock()
-				deliverHttpPayload(response.Body)
-				if state.handshakeOk then
-					while state.wantConnected and state.httpMode and state.httpGeneration == gen and state.handshakeOk do
-						local pollOk, pollRes = httpRequest("GET", `/peer/poll?session={state.httpKey}`, nil)
-						if not state.wantConnected or state.httpGeneration ~= gen then
-							return
-						end
-						if not pollOk or not pollRes or pollRes.StatusCode ~= 200 then
-							break
-						end
-						if not deliverHttpPayload(pollRes.Body) then
-							break
-						end
-					end
-					state.handshakeOk = false
-					state.opened = false
-					dropPending()
-				end
-			end
-			if not state.wantConnected or state.httpGeneration ~= gen then
-				return
-			end
-			task.wait(nextDelay())
-		end
-	end)
+	if not state.wantConnected then
+		report("Idle", "not connected", "Disconnected.")
+		return
+	end
+	-- Never opened: nothing was listening. Common and temporary -- Node restarts constantly
+	-- during development -- so back off and keep trying.
+	if not reached or state.refusedForNow then
+		scheduleRetry()
+		return
+	end
+	if not wasLive then
+		report("Fault", "refused", "Server closed before the handshake. Check the port and token.")
+		state.wantConnected = false
+		return
+	end
+
+	if os.clock() - state.connectedAt < FLAP_WINDOW then
+		state.flaps += 1
+	else
+		state.flaps = 0
+	end
+	if state.flaps >= FLAP_LIMIT then
+		report("Fault", "superseded", "Kept getting dropped -- another Studio window may hold this session.")
+		state.wantConnected = false
+		return
+	end
+
+	scheduleRetry()
 end
 
-local function openSocket()
-	closeSocket()
-	state.opened = false
-	state.handshakeOk = false
+local function openConnection()
+	closeConnection()
 	state.refusedForNow = false
 
 	local port = state.port
@@ -476,94 +358,29 @@ local function openSocket()
 	end
 
 	report("Work", "connecting", `Connecting to ws://127.0.0.1:{port}`)
+	state.connectedAt = os.clock()
 
-	-- No Origin header: the server refuses any connection carrying one, because a webpage can
-	-- reach localhost and a plugin never sends it.
-	local ok, socket = pcall(function()
-		return HttpService:CreateWebStreamClient(Enum.WebStreamClientType.WebSocket, {
-			Url = `ws://127.0.0.1:{port}`,
-		})
-	end)
-	if not ok then
+	local connection, problem = state.transport.Dial({ port = port, token = token }, {
+		opened = function(connection: Transport.Connection)
+			state.connection = connection
+			local hello = buildHello()
+			if hello then
+				send(hello)
+			end
+		end,
+		received = function(raw: string)
+			handleRawMessage(raw)
+		end,
+		closed = onClosed,
+	})
+	if not connection then
 		-- usually studio's stream client cap, which frees up as other sockets close, so keep trying
-		warn(`[Gizmo] could not open a socket: {socket}`)
-		report("Fault", "failed", `Could not open a socket: {socket}`)
+		warn(`[Gizmo] {problem}`)
+		report("Fault", "failed", problem :: string)
 		scheduleRetry()
 		return
 	end
-
-	state.socket = socket
-	state.connectedAt = os.clock()
-
-	-- Every handler below ignores a socket that is no longer the current one. Replacing a socket
-	-- fires Closed on the old one, and without this that stale event would schedule a retry
-	-- alongside the connection that just replaced it.
-	socket.Opened:Connect(function()
-		if socket ~= state.socket then
-			return
-		end
-		state.opened = true
-		local hello = buildHello()
-		if hello then
-			send(hello)
-		end
-	end)
-
-	socket.MessageReceived:Connect(function(raw: string)
-		if socket ~= state.socket then
-			return
-		end
-		handleRawMessage(raw)
-	end)
-
-	socket.Error:Connect(function(status: number, reason: string)
-		if socket ~= state.socket then
-			return
-		end
-		warn(`[Gizmo] socket error {status}: {reason}`)
-	end)
-
-	socket.Closed:Connect(function()
-		-- No close code here -- see the note at the top of the file.
-		if socket ~= state.socket then
-			return
-		end
-
-		local wasOpen, wasLive = state.opened, state.handshakeOk
-		state.socket = nil
-		dropPending()
-		state.opened = false
-		state.handshakeOk = false
-
-		if not state.wantConnected then
-			report("Idle", "not connected", "Disconnected.")
-			return
-		end
-		-- Never opened: nothing was listening. Common and temporary -- Node restarts constantly
-		-- during development -- so back off and keep trying.
-		if not wasOpen or state.refusedForNow then
-			scheduleRetry()
-			return
-		end
-		if not wasLive then
-			report("Fault", "refused", "Server closed before the handshake. Check the port and token.")
-			state.wantConnected = false
-			return
-		end
-
-		if os.clock() - state.connectedAt < FLAP_WINDOW then
-			state.flaps += 1
-		else
-			state.flaps = 0
-		end
-		if state.flaps >= FLAP_LIMIT then
-			report("Fault", "superseded", "Kept getting dropped -- another Studio window may hold this session.")
-			state.wantConnected = false
-			return
-		end
-
-		scheduleRetry()
-	end)
+	state.connection = connection
 end
 
 function scheduleRetry()
@@ -571,8 +388,8 @@ function scheduleRetry()
 	report("Work", "reconnecting", `Lost the server. Retrying in {delay}s.`)
 
 	task.delay(delay, function()
-		if state.wantConnected and not state.socket then
-			openSocket()
+		if state.wantConnected and not state.connection then
+			openConnection()
 		end
 	end)
 end
@@ -640,9 +457,9 @@ function Bridge.Request(method: string, params: { [string]: any }, timeout: numb
 	return request(method, params, timeout or 15)
 end
 
--- Not asked over HTTP: whether that answers within a frame hasn't been measured.
+-- Only asked over a socket of its own: a link takes a frame each way, which is no quicker than waiting two.
 function Bridge.Ping(): boolean
-	return not state.httpMode and (Bridge.Request("bridge/ping", {}, 1))
+	return state.transport.kind == "websocket" and (Bridge.Request("bridge/ping", {}, 1))
 end
 
 function Bridge.Init(toolFolder: Instance, settings: { GetPlaceGuid: () -> string })
@@ -686,41 +503,32 @@ function Bridge.ApplyUpdate(kind: "server" | "plugin", id: string): (boolean, st
 end
 
 -- `as` is how a playtest DataModel says which one it is. The edit session leaves it out.
--- `claim` gives what it already knows of where it belongs, and `onLinked` hears what the server settled on.
-function Bridge.Connect(
-	port: string,
-	token: string,
-	as: {
-		role: string,
-		alsoClient: boolean?,
-		claim: (() -> Link?)?,
-		onLinked: ((link: Link) -> ())?,
-	}?
-)
+function Bridge.Connect(port: string, token: string, as: Peer?)
 	state.port = port
 	state.token = token
 	if as then
+		state.as = as
 		state.role = as.role
-		state.claim = as.claim
-		state.alsoClient = as.alsoClient == true
-		state.onLinked = as.onLinked
+		state.transport = as.transport
+	elseif Links.supported and not state.relaying then
+		state.relaying = true
+		Relay.Start(state.sessionId)
 	end
 	state.wantConnected = true
 	state.backoff = BACKOFF_START
 	state.flaps = 0
-	if state.role == "server" then
-		-- Playtest server peers use HTTP long-polling (zero WebStreamClient slots; HttpService is server-only).
-		openHttpPeer()
-		return
-	end
-	state.httpMode = false
-	openSocket()
+	openConnection()
 end
 
 function Bridge.Disconnect()
 	state.wantConnected = false
-	closeSocket()
+	closeConnection()
 	report("Idle", "not connected", "Disconnected.")
+end
+
+function Bridge.Unload()
+	Bridge.Disconnect()
+	Relay.Stop()
 end
 
 function Bridge.Connection(): {
@@ -728,16 +536,14 @@ function Bridge.Connection(): {
 	token: string?,
 	sessionId: string,
 	role: string,
-	peerIndex: number?,
-	transport: "http" | "websocket",
+	transport: string,
 }
 	return {
 		port = state.port,
 		token = state.token,
 		sessionId = state.sessionId,
 		role = state.role,
-		peerIndex = state.peerIndex,
-		transport = if state.httpMode then "http" else "websocket",
+		transport = state.transport.kind,
 	}
 end
 
@@ -748,12 +554,15 @@ end
 
 -- Waits as long as the server does: it holds the playtest's deadline, and a dropped connection ends the wait.
 function Bridge.Test(action: string, params: { [string]: any }?): (any?, string?)
+	if state.relaying and state.handshakeOk and not state.server.relay then
+		return nil, OLD_SERVER
+	end
 	local ok, payload = request(`test/{action}`, params or {})
 	if ok then
 		return payload, nil
 	end
 	if string.find(payload, "unknown method", 1, true) then
-		return nil, "the running Gizmo server is older than this plugin; restart it"
+		return nil, OLD_SERVER
 	end
 	return nil, payload
 end

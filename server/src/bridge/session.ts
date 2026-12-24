@@ -1,7 +1,8 @@
-import { randomBytes } from "node:crypto";
 import type { WebSocket } from "ws";
 import { config, log } from "../config.js";
+import { GizmoError, OpenCall } from "./calls.js";
 import { SharedContext } from "./context.js";
+import type { LinkedPeers } from "./links.js";
 import type { Playtest } from "./playtest.js";
 import {
 	GizmoCloseCode,
@@ -16,35 +17,15 @@ import {
 	type ToolResult,
 } from "../protocol.js";
 
-class GizmoError extends Error {
-	constructor(readonly code: GizmoErrorCode, message: string) {
-		super(message);
-	}
-}
-
 export interface ProgressUpdate {
 	progress: number;
 	total?: number;
 	message?: string;
 }
 
-// A plugin answers on whichever connection is open when it finishes, which may be a later one, or another bridge's.
-// So an id names one call for good: no two connections or processes ever hand out the same one.
-const ID_PREFIX = randomBytes(4).toString("hex");
-let callsMade = 0;
-
-interface PendingCall {
-	name: string;
-	resolve: (result: ToolResult) => void;
-	reject: (err: Error) => void;
-	timer: NodeJS.Timeout;
-	timeoutMs: number;
-	onProgress?: (update: ProgressUpdate) => void;
-}
-
 /** One connected Studio window. */
 export class Session {
-	private readonly pending = new Map<string, PendingCall>();
+	private pending = new Map<string, OpenCall>();
 	private closed = false;
 
 	/** Bumped by the plugin whenever it changes the place. */
@@ -63,6 +44,10 @@ export class Session {
 	alsoClient = false;
 	/** Set on an edit session: its latest playtest, running or over. */
 	test?: Playtest;
+	/** Set on an edit session that relays for its playtest's DataModels. */
+	links?: LinkedPeers;
+	/** Set on a peer whose number isn't just its turn to connect: clients are numbered from the lowest. */
+	seat?: number;
 	/** Only the edit session's copy is ever used — peers reach it through their linkId. */
 	context = new SharedContext();
 	/** Libraries already shipped to this DataModel (name -> sha256 prefix), so unchanged libs aren't resent. */
@@ -102,32 +87,21 @@ export class Session {
 			return Promise.reject(new GizmoError(GizmoErrorCode.SessionClosed, `session for ${this.placeName} is closed`));
 		}
 
-		callsMade += 1;
-		const id = `${ID_PREFIX}-${callsMade}`;
 		const timeoutMs = this.getTool(name)?.timeoutMs ?? config.callTimeoutMs;
-
 		return new Promise<ToolResult>((resolve, reject) => {
-			const call: PendingCall = {
-				name,
-				resolve,
-				reject,
-				timeoutMs,
-				timer: this.startTimer(id, timeoutMs),
-			};
-			if (onProgress) call.onProgress = onProgress;
-
-			this.pending.set(id, call);
-			this.socket.send(JSON.stringify({ jsonrpc: "2.0", id, method: "tool/call", params: { name, arguments: args } }));
+			this.sendCall(new OpenCall(name, args, timeoutMs, this.pending, resolve, reject, onProgress));
 		});
 	}
 
-	private startTimer(id: string, timeoutMs: number): NodeJS.Timeout {
-		return setTimeout(() => {
-			const call = this.pending.get(id);
-			if (!call) return;
-			this.pending.delete(id);
-			call.reject(new GizmoError(GizmoErrorCode.Timeout, `${call.name} did not respond within ${timeoutMs}ms`));
-		}, timeoutMs);
+	/** `again` asks only for the answer: a plugin that has forgotten the call by now says so rather than run it. */
+	private sendCall({ id, name, args }: OpenCall, again?: true): void {
+		this.socket.send(JSON.stringify({ jsonrpc: "2.0", id, method: "tool/call", params: { name, arguments: args, again } }));
+	}
+
+	/** Takes over a call from this DataModel's last connection, and asks for it unless its answer is on the way. */
+	resume(call: OpenCall, ask?: "first" | "again"): void {
+		call.move(this.pending);
+		if (ask) this.sendCall(call, ask === "again" || undefined);
 	}
 
 	handleMessage(msg: IncomingMessage): void {
@@ -137,12 +111,9 @@ export class Session {
 
 	/** A tool that reports progress is alive, so its timeout starts over. */
 	handleProgress(params: ProgressParams): void {
-		const id = String(params.id);
-		const call = this.pending.get(id);
+		const call = this.pending.get(String(params.id));
 		if (!call) return;
-
-		clearTimeout(call.timer);
-		call.timer = this.startTimer(id, call.timeoutMs);
+		call.alive();
 
 		const update: ProgressUpdate = { progress: params.progress };
 		if (params.total !== undefined) update.total = params.total;
@@ -151,17 +122,13 @@ export class Session {
 	}
 
 	private settle(response: JsonRpcResponse): void {
-		const id = String(response.id);
-		const call = this.pending.get(id);
+		const call = this.pending.get(String(response.id));
 		if (!call) {
 			log(`ignoring a reply for unknown call ${response.id} from ${this.placeName}`);
 			return;
 		}
-		this.pending.delete(id);
-		clearTimeout(call.timer);
-
 		if (response.error) {
-			call.reject(new GizmoError(response.error.code, response.error.message));
+			call.fail(response.error.code, response.error.message);
 			return;
 		}
 
@@ -169,19 +136,23 @@ export class Session {
 		const revision = (response.result as { revision?: unknown })?.revision;
 		if (typeof revision === "number") this.revision = revision;
 
-		call.resolve(coerceToolResult(response.result));
+		call.succeed(coerceToolResult(response.result));
 	}
 
 	/** Rejects in-flight calls immediately rather than letting them ride out their timeouts. */
 	dispose(reason: string): void {
-		if (this.closed) return;
-		this.closed = true;
+		for (const call of [...this.release().values()]) call.fail(GizmoErrorCode.SessionClosed, reason);
+	}
 
-		for (const call of this.pending.values()) {
-			clearTimeout(call.timer);
-			call.reject(new GizmoError(GizmoErrorCode.SessionClosed, reason));
+	/** Closes it and hands over the calls it hasn't answered, for whoever knows what becomes of them. */
+	release(): Map<string, OpenCall> {
+		if (!this.closed) {
+			this.closed = true;
+			this.links?.closeAll();
 		}
-		this.pending.clear();
+		const calls = this.pending;
+		this.pending = new Map();
+		return calls;
 	}
 
 	closeSocket(code: number = GizmoCloseCode.Superseded, reason = "superseded"): void {

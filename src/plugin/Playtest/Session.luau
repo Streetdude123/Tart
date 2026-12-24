@@ -13,14 +13,14 @@ local function service(): any
 	return game:GetService("StudioTestService")
 end
 
--- Describes the running playtest, or returns nil when there isn't one.
-function Session.Running(): string?
-	local status = Bridge.Test("status")
-	return if status then status.running else nil
+-- Describes the running playtest, or returns nil when there isn't one, and why when that can't be known.
+function Session.Running(): (string?, string?)
+	local status, problem = Bridge.Test("status")
+	return if status then status.running else nil, problem
 end
 
 function Session.IsRunning(): boolean
-	return Session.Running() ~= nil
+	return (Session.Running()) ~= nil
 end
 
 -- Returns why not, when the server and `clients` clients never came up.

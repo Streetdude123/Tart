@@ -7,7 +7,7 @@ local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local serde = require("@lune/serde")
 
-local Serialize = require("../src/plugin/Exec/Serialize")
+local loadBridge = require("./loadBridge")
 local loadPlugin = require("./loadPlugin")
 
 local Spec = {}
@@ -206,35 +206,23 @@ local function connectedBridge(role: string, answer: any): (any, { string })
 			return { StatusCode = 200, Body = serde.encode("json", { messages = { respond(request.Body) } }) }
 		end,
 	}
-	local bridge = loadPlugin("Bridge/init", {
-		modules = {
-			ContextStore = {},
-			Dispatch = {},
-			PlaceIdentity = {
-				For = function(): (string, string)
-					return "1", "Place"
-				end,
-			},
-			Registry = { definitions = {}, Collect = function() end },
-			Serialize = Serialize,
-			Wire = loadPlugin("Bridge/Wire", { modules = { Serialize = Serialize } }),
+	local loaded = loadBridge({
+		ContextStore = {},
+		Dispatch = { Known = function(): any return {} end },
+		PlaceIdentity = {
+			For = function(): (string, string)
+				return "1", "Place"
+			end,
 		},
-		globals = {
-			task = { spawn = resume, delay = function() end },
-			time = os.clock,
-			game = {
-				PlaceId = 1,
-				Name = "Place",
-				GetService = function(): any
-					return http
-				end,
-			},
-			Enum = { WebStreamClientType = {} },
-			warn = error,
-		},
-	})
+		Registry = { definitions = {}, Collect = function() end },
+	}, {
+		task = { spawn = resume, defer = resume, delay = function() end },
+		time = os.clock,
+		warn = error,
+	}, http)
+	local bridge: any = loaded.bridge
 	bridge.Init({}, {})
-	bridge.Connect("1", "token", { role = role })
+	bridge.Connect("1", "token", { role = role, transport = if role == "server" then loaded.transports.Http else loaded.transports.WebSocket })
 	if handlers.Opened then
 		handlers.Opened()
 		handlers.reply()

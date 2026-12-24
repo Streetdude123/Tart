@@ -57,10 +57,10 @@ export class SessionRegistry extends EventEmitter {
 	/** A playtest DataModel joins its window's playtest and not the registry, which would list every tool a second time. */
 	attachLinked(peer: Session, link: LinkedSocket, uptimeSeconds: number): Playtest {
 		const owner = link.window;
-		// A window runs one test at a time, so a second server means the first one's test is over.
-		if (peer.role === "server" && link.test.server && link.test.server.sessionId !== peer.sessionId) {
-			link.test.unlink(link);
-			this.beginTest(owner, false).link(link);
+		if (peer.role === "server") {
+			// Studio links a test's server before its clients, so a second server begins the next test, with all that was linked after it.
+			if ((link.test.serverNumber ?? link.number) !== link.number) this.beginTest(owner, false, undefined, link.test.linkedFrom(link));
+			link.test.serverNumber = link.number;
 		}
 		const { test } = link;
 		link.peer = peer;
@@ -69,16 +69,21 @@ export class SessionRegistry extends EventEmitter {
 		return test;
 	}
 
-	/** The playtest a DataModel that Studio has just linked to this window is part of. */
+	/** The playtest a DataModel that Studio has just linked to this window is part of, as far as can be told before a server says hello. */
 	openTest(owner: Session): Playtest {
-		return owner.test?.live && !owner.test.closing ? owner.test : this.beginTest(owner, false);
+		const { test } = owner;
+		if (test?.live && !test.closing) return test;
+		// One that hasn't said hello may be the new test's server. If it's the old test's, its link goes in a moment.
+		return this.beginTest(owner, false, undefined, test?.silent);
 	}
 
-	/** Starts a window's next playtest. It can only run one, so whichever it had is over. */
-	beginTest(owner: Session, byTart: boolean, id?: string): Playtest {
+	/** Starts a window's next playtest, with `links` from the one before. It can only run one, so that one is over. */
+	beginTest(owner: Session, byTart: boolean, id?: string, links: LinkedSocket[] = []): Playtest {
+		const next = new Playtest(byTart, id);
+		for (const link of links) next.link(link);
 		owner.test?.end("a newer playtest took its place");
-		owner.test = new Playtest(byTart, id);
-		return owner.test;
+		owner.test = next;
+		return next;
 	}
 
 	add(session: Session): void {

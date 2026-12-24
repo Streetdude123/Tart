@@ -245,7 +245,8 @@ local function runTest(window: any, players: number, multiplayer: boolean): ()
 	local thread = coroutine.running()
 	local test = World.test(window, players, multiplayer)
 	window.test = test
-	function test.finish()
+	-- `lost` is when its first and its last link go, in seconds.
+	function test.finish(lost: { first: number, last: number }?)
 		if done then
 			return
 		end
@@ -260,14 +261,14 @@ local function runTest(window: any, players: number, multiplayer: boolean): ()
 		for index, link in window.linked do
 			link.toEdit.frozen, link.toEdit.mute = true, true
 			local late = if #window.linked > 1 then (index - 1) / (#window.linked - 1) else 1
-			local span = PluginLinks.LOST_AFTER
+			local span = lost or PluginLinks.LOST_AFTER
 			task.delay(span.first + (span.last - span.first) * late, link.lose)
 		end
 		window.linked = {}
 		task.spawn(thread)
 	end
 	function test.endTest()
-		task.defer(test.finish)
+		task.defer(function() test.finish() end)
 	end
 	window.finish, window.endTest = test.finish, test.endTest
 
@@ -280,7 +281,7 @@ local function runTest(window: any, players: number, multiplayer: boolean): ()
 			local service, link = PluginLinks.Spawn(window.links)
 			link.number = number
 			table.insert(window.linked, link)
-			task.wait(LOADS_AFTER)
+			task.wait(if role == "server" then window.serverLoads or LOADS_AFTER else LOADS_AFTER)
 			if done then
 				return
 			end
@@ -332,7 +333,8 @@ for _, spec in config.windows do
 			elseif arguments.press == "multiplayer" then
 				task.spawn(window.testService.ExecuteMultiplayerTestAsync, window.testService, arguments.players)
 			elseif arguments.press == "stop" then
-				window.finish()
+				window.finish(arguments.lost)
+				window.serverLoads = arguments.serverLoads
 			elseif arguments.press == "refuse" then
 				window.refuses = true
 			elseif arguments.press == "stall" then

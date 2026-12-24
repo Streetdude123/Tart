@@ -22,6 +22,10 @@ type Peer = {
 	-- What it must repeat before its frames count.
 	greeting: string,
 	greeted: boolean,
+	-- Set once it's known what it is, whichever connection that was over.
+	role: ("server" | "client")?,
+	-- Tells the server that this is ready, once it's known which test this is a client of.
+	waiting: (() -> ())?,
 	-- Which client it is, once it has said that it is one.
 	player: number?,
 }
@@ -34,7 +38,7 @@ local toServer: ((frame: string) -> ())? = nil
 local name: string = ""
 local linked: number = 0
 local greetings: number = 0
--- Every number a client of the playtest these are part of has had.
+-- Every number a client of the latest playtest has had.
 local players: { number } = {}
 
 local function tell(peer: Peer, text: string)
@@ -46,6 +50,7 @@ local function open(peer: Peer, send: (frame: string) -> ())
 	greetings += 1
 	peer.greeting = `up {name}:{greetings}`
 	peer.greeted = false
+	peer.waiting = nil
 	send(`peer {peer.number} {OPENED}`)
 	tell(peer, peer.greeting)
 end
@@ -68,13 +73,34 @@ local function numberFor(peer: Peer, own: number, studio: number): number
 	return given
 end
 
+-- Studio links a test's server before its clients, so a client waits while the DataModel that may be its server hasn't
+-- said what it is: the last test's can still be linked too.
+local function release()
+	local isUnsure: boolean = false
+	for _, peer in peers do
+		if peer.role ~= "client" then isUnsure = peer.role == nil end
+		local ready = peer.waiting
+		if isUnsure or not ready then continue end
+		peer.waiting = nil
+		ready()
+	end
+end
+
 local function heard(peer: Peer, text: any)
-	local greeting: string?, own: string?, studio: string? = string.match(text, "^(up %S+) ?(%d*) ?(%d*)$")
+	local greeting: string?, own: string?, studio: string?, also: string? = string.match(text, "^(up %S+) ?(%d*) ?(%d*) ?(%a*)$")
 	if greeting then
 		if greeting ~= peer.greeting or not toServer then return end
 		peer.greeted = true
-		local player: string = if own ~= "" then ` {numberFor(peer, tonumber(own) :: number, tonumber(studio) :: number)}` else ""
-		toServer(`peer {peer.number} {READY}{player}`)
+		local isClient: boolean = own ~= ""
+		if not peer.role then
+			peer.role = if isClient and also ~= "server" then "client" else "server"
+			if peer.role == "server" then players = {} end
+		end
+		peer.waiting = function()
+			local player: string = if isClient then ` {numberFor(peer, tonumber(own) :: number, tonumber(studio) :: number)}` else ""
+			if toServer then toServer(`peer {peer.number} {READY}{player}`) end
+		end
+		release()
 	elseif peer.greeted and toServer then
 		toServer(`peer {peer.number} {text}`)
 	end
@@ -82,8 +108,11 @@ end
 
 local function adopt(link: Links.Link): () -> ()
 	linked += 1
-	if #peers == 0 then players = {} end
-	local peer: Peer = { number = linked, link = link, binding = nil, greeting = "", greeted = false, player = nil }
+	-- With no other test's still linked, the first is this one's server, and its clients needn't wait to hear it.
+	local role: "server"? = if #peers == 0 then "server" else nil
+	if role then players = {} end
+	local peer: Peer =
+		{ number = linked, link = link, binding = nil, greeting = "", greeted = false, role = role, waiting = nil, player = nil }
 	table.insert(peers, peer)
 	if toServer then open(peer, toServer) end
 	peer.binding = link:BindToMessage(function(text: any)
@@ -92,6 +121,7 @@ local function adopt(link: Links.Link): () -> ()
 	return function()
 		table.remove(peers, table.find(peers, peer) :: number)
 		if toServer then toServer(`peer {peer.number} {GONE}`) end
+		release()
 	end
 end
 

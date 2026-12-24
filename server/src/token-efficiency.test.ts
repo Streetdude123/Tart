@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { capDirectResult, type ToolService } from "./mcp.js";
 import { codeModeService } from "./codemode/service.js";
@@ -338,6 +340,25 @@ describe("codeModeService token efficiency", () => {
 		assert.equal(await run("await gizmo.get_tree({}); console.log('mine');"), "[console]\nmine");
 		const many = await run("for (let i = 0; i < 30; i++) await gizmo.get_tree({});");
 		assert.match(many, /last 10 of 30 calls/);
+	});
+
+	it("doesn't hold on to every answer of a script that polls", async () => {
+		setFlagsFromString("--expose-gc");
+		const collect = runInNewContext("gc") as () => void;
+		const values: WeakRef<object>[] = [];
+		let held = 0;
+		const { run } = serve(pluginTools, () => {
+			const value = { rows: [1] };
+			values.push(new WeakRef(value));
+			if (values.length === 200) {
+				collect();
+				held = values.filter((made) => made.deref()).length;
+			}
+			return { content: [], structuredContent: { ok: true, value, logs: [] } };
+		});
+		const text = await run("for (let i = 0; i < 200; i++) { await gizmo.run_luau({ code: 'x' }); await new Promise((r) => setTimeout(r, 1)); }");
+		assert.match(text, /last 10 of 200 calls/);
+		assert.ok(held < 60, `${held} still held`);
 	});
 
 	it("a failed call reports its own error, even when the tool list can't be read any more", async () => {

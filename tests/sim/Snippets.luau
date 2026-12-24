@@ -8,7 +8,10 @@ local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local process = require("@lune/process")
 local serde = require("@lune/serde")
+local net = require("@lune/net")
 local task = require("@lune/task")
+
+local DataModel = require("./DataModel")
 
 
 local config: any = serde.decode("json", process.args[1])
@@ -50,7 +53,11 @@ end
 function Snippets.Tools(window: any, role: string, life: any): { any }
 	local logs: { { severity: string, text: string } } = {}
 	local messageOut: { (...any) -> () } = {}
-	local number = if role == "client" then #window.members else nil
+	local number: number? = nil
+	if role == "client" then
+		window.clients += 1
+		number = window.clients
+	end
 
 	local function log(severity: string, text: string, context: any?)
 		-- After the thread that printed has yielded, never during it.
@@ -84,7 +91,7 @@ function Snippets.Tools(window: any, role: string, life: any): { any }
 		return list
 	end
 
-	local marks: { [string]: any } = { LivePluginAt = os.clock(), LiveGameAt = os.clock() + 0.01, LiveSawPlugin = true }
+	local marks: { [string]: any } = { LiveGameAt = os.clock() - 0.6, LivePluginAt = os.clock(), LiveSawPlugin = false }
 	local services: { [string]: any } = {
 		PluginConnectionService = {
 			GetPluginConnectionsOfType = function(_: any, kind: string): { any }
@@ -109,10 +116,26 @@ function Snippets.Tools(window: any, role: string, life: any): { any }
 			end,
 		},
 		StudioCaptureService = { CanCaptureScreenshot = function() return false end },
-		StudioTestService = { EndTest = function() window.finish() end },
+		HttpService = DataModel.HttpService({
+			request = function(options: any): any
+				return net.request({ url = options.Url, method = options.Method, body = options.Body })
+			end,
+		} :: any),
+		StudioTestService = setmetatable({ EndTest = function() window.endTest() end }, { __index = window.testService }),
 		ServerScriptService = node("ServerScriptService"),
 		ReplicatedStorage = node("ReplicatedStorage"),
 	}
+
+	-- An error in a spawned thread is logged, and doesn't reach whoever spawned it.
+	local tasks = setmetatable({}, { __index = DataModel.task }) :: any
+	tasks.spawn = function(fn: any, ...: any): any
+		return task.spawn(function(...: any)
+			local ok, problem = pcall(fn, ...)
+			if not ok then
+				log("error", tostring(problem))
+			end
+		end, ...)
+	end
 
 	local game = {
 		Name = window.name,
@@ -146,8 +169,17 @@ function Snippets.Tools(window: any, role: string, life: any): { any }
 		local environment = {
 			game = game,
 			gizmo = gizmo,
-			task = task,
+			task = tasks,
+			workspace = { GetChildren = function(): { any } return {} end },
 			Enum = enums,
+			version = function(): string return "simulated" end,
+			Instance = {
+				new = function(className: string): any
+					assert(className == "BindableEvent", `the sim has no {className}`)
+					local event = DataModel.Event()
+					return { Event = event, Fire = function(_: any, ...: any) event.Fire(...) end }
+				end,
+			},
 			typeof = typeof,
 			print = function(...: any) log("print", tostring((...))) end,
 			require = function(target: any): any

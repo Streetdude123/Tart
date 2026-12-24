@@ -1,0 +1,59 @@
+// What Studio answered to probes/facts.luau, and what it answered before. tests/ holds the stand-ins to the same file.
+
+import { readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { REPO } from "./build.mjs";
+
+export const FACTS_FILE = join(REPO, "tests", "studio-facts.json");
+export const NOT_RECORDED = "not recorded";
+const COULD_NOT_ASK = "couldn't ask";
+
+export const readFacts = (path = FACTS_FILE) => JSON.parse(readFileSync(path, "utf8"));
+
+export class Facts {
+	#recorded = readFacts();
+	#answers = {};
+
+	/** Takes `answers` in and says how they compare with the recorded ones. */
+	compare(answers) {
+		Object.assign(this.#answers, answers);
+		const changed = [];
+		const counts = { same: 0, fresh: 0 };
+		for (const [name, answer] of Object.entries(answers)) {
+			const before = this.#recorded[name];
+			if (answer.startsWith(COULD_NOT_ASK)) changed.push(`${name}: ${answer}`);
+			else if (before === undefined || before === NOT_RECORDED) counts.fresh += 1;
+			else if (before.answer === answer) counts.same += 1;
+			else changed.push(`${name} was "${before.answer}" on ${before.studio}, now "${answer}"`);
+		}
+		const summary = `${counts.same} as recorded, ${counts.fresh} not recorded before, ${changed.length} different`;
+		return { ok: changed.length === 0, value: [summary, ...changed].join("; ") };
+	}
+
+	/** Writes what Studio answered over what was recorded; facts it wasn't asked stay as they were. */
+	save(path, studio) {
+		const kept = { ...this.#recorded };
+		const answered = Object.entries(this.#answers).filter(([, answer]) => !answer.startsWith(COULD_NOT_ASK));
+		for (const [name, answer] of answered) kept[name] = { answer, studio };
+		const lines = Object.keys(kept).sort().map((name) => {
+			const fact = kept[name];
+			const value = fact === NOT_RECORDED ? JSON.stringify(fact) : `{ "answer": ${JSON.stringify(fact.answer)}, "studio": ${JSON.stringify(fact.studio)} }`;
+			return `\t${JSON.stringify(name)}: ${value}`;
+		});
+		writeFileSync(path, `{\n${lines.join(",\n")}\n}\n`);
+		return answered.length;
+	}
+}
+
+/** Runs `job` with an address that takes any POST whole, so only Studio's own limit can refuse one. */
+export async function withSink(job) {
+	const server = createServer((request, response) => request.resume().once("end", () => response.end("ok")));
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	try {
+		return await job(`http://localhost:${server.address().port}/`);
+	} finally {
+		server.close();
+		server.closeAllConnections();
+	}
+}

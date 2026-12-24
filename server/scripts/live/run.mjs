@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import { bench } from "./bench.mjs";
 import { FIXTURE_FILE, ORIGINAL, OUT, REPO, prepare, preparedBuild } from "./build.mjs";
 import { phases } from "./checks.mjs";
+import { FACTS_FILE, Facts } from "./facts.mjs";
 import { Refused, Studio } from "./studio.mjs";
 
 const USAGE = `node server/scripts/live/run.mjs [options]
@@ -15,6 +16,8 @@ const USAGE = `node server/scripts/live/run.mjs [options]
   --only a,b        these checks or phases (${phases.map((phase) => phase.name).join(", ")})
   --starts N        solo starts to measure (10)
   --allow-capture   ask Studio for screenshot permission first; someone has to click Allow
+  --record FILE     save the facts checks' answers, with the Studio version, over the ones in FILE
+                    (${FACTS_FILE} is what the offline tests read)
   --bench           time the same jobs on the original repo and this one instead
   --wait N          seconds to wait for the fixture to connect (60)
   --original DIR    the repo to compare with (${ORIGINAL})
@@ -27,6 +30,7 @@ const { values: options } = parseArgs({
 		only: { type: "string" },
 		starts: { type: "string", default: "10" },
 		"allow-capture": { type: "boolean" },
+		record: { type: "string" },
 		bench: { type: "boolean" },
 		wait: { type: "string", default: "60" },
 		original: { type: "string", default: ORIGINAL },
@@ -61,6 +65,7 @@ function report(tally, check, status, value) {
 async function runChecks(studio, chosen, build) {
 	const out = join(OUT, "pictures");
 	mkdirSync(out, { recursive: true });
+	const facts = new Facts();
 	const tally = { pass: 0, FAIL: 0, skip: 0 };
 	const cleanUp = async (when) => {
 		const { clean, detail } = await studio.cleanUp();
@@ -69,7 +74,7 @@ async function runChecks(studio, chosen, build) {
 	};
 	try {
 		for (const phase of chosen) {
-			const run = { studio, out, starts: Number(options.starts), pluginSource: build.plugin, tell: (line) => say(`>>    ${line}`) };
+			const run = { studio, out, facts, starts: Number(options.starts), pluginSource: build.plugin, tell: (line) => say(`>>    ${line}`) };
 			const startedAt = performance.now();
 			say(`\n${phase.name}: ${phase.opens}`);
 			let blocked;
@@ -94,6 +99,7 @@ async function runChecks(studio, chosen, build) {
 		say("");
 		await cleanUp("the run");
 	}
+	if (options.record) say(`recorded ${facts.save(options.record, await studio.probe("version"))} facts in ${options.record}`);
 	say(`\n${tally.pass} passed, ${tally.FAIL} failed, ${tally.skip} skipped`);
 	return tally.FAIL === 0;
 }

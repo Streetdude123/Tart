@@ -66,8 +66,14 @@ export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {} } 
 		}
 	});
 
+	child.once("exit", () => {
+		for (const { reject } of waiting.values()) reject(new Error("the server exited before it answered"));
+		waiting.clear();
+	});
+
 	const request = (method, params = {}) =>
 		new Promise((resolve, reject) => {
+			if (child.exitCode !== null || child.signalCode !== null) throw new Error("the server has exited");
 			const id = nextId++;
 			waiting.set(id, { resolve, reject });
 			child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
@@ -88,6 +94,7 @@ export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {} } 
 		execute: (args) => request("tools/call", { name: "execute", arguments: args }),
 		stop: () =>
 			new Promise((resolve) => {
+				if (child.exitCode !== null || child.signalCode !== null) return resolve();
 				child.once("exit", resolve);
 				child.kill();
 			}),

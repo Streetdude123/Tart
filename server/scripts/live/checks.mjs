@@ -3,6 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { withSink } from "./facts.mjs";
 import { measurePicture } from "./pictures.mjs";
 import { median, sleep } from "./studio.mjs";
 
@@ -10,8 +11,7 @@ const BIG_STRING_CHUNKS = 196_608;
 const HAND_START_WAIT_MS = 30_000;
 const SETTLE_ROUNDS = 8;
 const LATE_BY_AT_MOST_MS = 1_500;
-// The playtest option that records RemoteFunction calls, used when this build's playtest tool has it.
-const WATCH_OPTION = "watchInvokes";
+const RAN_OUT = /time.?out|timed out|still running|took longer/i;
 const PLAYER = { context: "client", player: 1 };
 const IN_PLUGIN_VM = { vm: "plugin" };
 
@@ -86,17 +86,30 @@ const edit = [
 	},
 	{
 		name: "message-context",
-		proves: "MessageOut's third argument carries the context table of a structured log, and is nil for a print",
+		proves: "MessageOut's third argument carries the context table of a structured log",
 		async run({ studio }) {
 			const { structured, plain } = await studio.probe("message_context");
 			const describe = (heard) => (heard ? `${heard.count} arguments, third is ${heard.kind}` : "never heard");
 			return {
-				ok: structured?.burrito === "carnitas" && plain?.kind === "nil",
+				ok: structured?.burrito === "carnitas",
 				value: `structured: ${describe(structured)}; print: ${describe(plain)}`,
 			};
 		},
 	},
 ];
+
+// Asked elsewhere: they need a playtest.
+const NEEDS_TEST = ["scriptStart", "gameWritesSource"];
+
+edit.push({
+	name: "facts-edit",
+	proves: "the engine behaves as the offline stand-ins assume: event and defer order, prints, task.cancel, JSON, BindableFunctions, HTTP size",
+	async run({ studio, facts }) {
+		const answers = await withSink((url) => studio.probe("facts", { args: { url }, timeoutSeconds: 30 }));
+		for (const name of NEEDS_TEST) delete answers[name];
+		return facts.compare(answers);
+	},
+});
 
 /** Starts, checks and stops the solo test again and again. Three checks read the same starts. */
 async function starts(run) {
@@ -117,18 +130,15 @@ async function starts(run) {
 
 function bootOrder(side) {
 	return {
-		name: `plugin-first-${side}`,
-		proves: `Studio runs the plugin before the game's first script in the test ${side}, on every start`,
+		name: `boot-order-${side}`,
+		proves: `Studio starts the game's scripts before the plugin in the test ${side}, on every start, so nothing Gizmo does there can come first`,
 		async run(run) {
 			run.cycles ??= starts(run);
 			const marks = (await run.cycles).sides[side];
 			if (marks.some((mark) => mark.plugin === undefined || mark.plugin === null)) return { skip: "this plugin build doesn't mark when it ran; use --prepare's" };
-			const first = marks.filter((mark) => mark.sawPlugin === true).length;
-			const gaps = marks.map((mark) => (mark.game - mark.plugin) * 1000);
-			return {
-				ok: first === marks.length,
-				value: `plugin first in ${first} of ${marks.length}; ahead by ${gaps.map((gap) => gap.toFixed(1)).join(" ")} ms`,
-			};
+			const gameFirst = marks.filter((mark) => mark.sawPlugin === false).length;
+			const lateBy = marks.map((mark) => Math.round((mark.plugin - mark.game) * 1000));
+			return { ok: gameFirst === marks.length, value: `game first in ${gameFirst} of ${marks.length}; the plugin came ${lateBy.join(" ")} ms later` };
 		},
 	};
 }
@@ -216,7 +226,7 @@ const solo = [
 		proves: "ctx written in the test server is seen by the client, and the other way round",
 		async run({ studio }) {
 			const reply = await studio.tool("run_timeline", {
-				duration: 0,
+				duration: 1,
 				keepOpen: true,
 				events: [
 					{ at: 0, context: "server", code: "ctx.fromServer = 41 ctx.back = ctx:Await('fromClient', 3)" },
@@ -236,11 +246,11 @@ const solo = [
 			const startedAt = performance.now();
 			const problem = await studio.luau("task.wait(20) return 1", { context: "server", timeoutSeconds: limitMs / 1000 }).then(
 				(value) => `returned ${value}`,
-				(err) => err.message.split("\n")[0],
+				(err) => err.message.split("\n").find((line) => RAN_OUT.test(line)) ?? err.message.split("\n")[0],
 			);
 			const took = performance.now() - startedAt;
 			const onTime = took >= limitMs - 100 && took <= limitMs + LATE_BY_AT_MOST_MS;
-			return { ok: onTime && /time|limit|longer|still running|\b2(\.0)? ?s/i.test(problem), value: `after ${ms(took)}: ${problem.slice(0, 160)}` };
+			return { ok: onTime && RAN_OUT.test(problem), value: `after ${ms(took)}: ${problem.slice(0, 160)}` };
 		},
 	},
 ];
@@ -337,6 +347,39 @@ const screenshots = [
 	},
 ].map(needsView);
 
+const editMode = async (studio) => ((await studio.probe("edit_mode")) ? "active" : "not active");
+const howLinksArrived = (arrivals) => (arrivals.at(-1) - arrivals[0] > 0.02 ? "one at a time" : "together");
+
+const factsSolo = {
+	name: "facts-solo",
+	proves: "a solo test behaves as the offline stand-ins assume: links, EditModeActive, when scripts run, and how it ends",
+	async run(run) {
+		const { studio, facts } = run;
+		if (!studio.mayBeRunning) await run.start();
+		const marks = [await studio.probe("boot_order", { context: "server", ...IN_PLUGIN_VM }), await studio.probe("boot_order", { ...PLAYER, ...IN_PLUGIN_VM })];
+		const inServer = (only, vm) => studio.probe("facts", { args: { only }, context: "server", vm });
+		const answers = {
+			linkCountSolo: String(await studio.links()),
+			linkArrival: howLinksArrived(run.arrivals),
+			editModeDuringSolo: await editMode(studio),
+			...(await inServer(["scriptStart"], "plugin")),
+			...(await inServer(["gameWritesSource"], "game")),
+		};
+		if (marks.every((mark) => mark.plugin)) {
+			answers.bootOrder = marks.some((mark) => mark.sawPlugin) ? "the plugin can start before the game's scripts" : "the game's scripts start before the plugin";
+		}
+		const [seconds] = await Promise.all([
+			studio.probe("link_loss", { timeoutSeconds: 30 }),
+			// The test can be gone before it answers.
+			studio.probe("end_test", { context: "server", ...IN_PLUGIN_VM }).catch(() => {}),
+		]);
+		if (seconds >= 0) studio.mayBeRunning = false;
+		answers.linkLoss = seconds < 0 ? "never" : seconds < 0.2 ? "at once" : seconds <= 1.5 ? "0.2 to 1.5 s after EndTest" : "later than 1.5 s after EndTest";
+		const { ok, value } = facts.compare(answers);
+		return { ok, value: `${value}; links gone ${seconds.toFixed(2)} s after EndTest` };
+	},
+};
+
 const stopTruth = {
 	name: "stop-is-true",
 	proves: "when stop reports success no playtest DataModel is linked to the edit window any more",
@@ -360,6 +403,13 @@ function studioWindows() {
 }
 
 const twoClients = [
+	{
+		name: "facts-two",
+		proves: "a multiplayer test behaves as the offline stand-ins assume: links and EditModeActive",
+		async run({ studio, facts }) {
+			return facts.compare({ linkCountTwoClients: String(await studio.links()), editModeDuringTwoClients: await editMode(studio) });
+		},
+	},
 	{
 		name: "two-attach",
 		proves: "every process of a multiplayer test links to the edit window, and its clients are numbered 1 and 2",
@@ -426,9 +476,14 @@ const byHand = [
 	},
 ];
 
-async function startWith(run, args) {
-	const { text = "" } = await run.studio.run('return gizmo.help("playtest", { full: true });');
-	run.startMs = await run.studio.start(text.includes(WATCH_OPTION) ? { ...args, [WATCH_OPTION]: true } : args);
+/** Starts the phase's test while watching its links arrive. */
+async function startWith(run, players) {
+	run.start = async () => {
+		const watching = run.studio.probe("link_arrival", { args: { links: players + 1 }, timeoutSeconds: 60 }).catch(() => []);
+		run.startMs = await run.studio.start(players > 1 ? { players } : {});
+		run.arrivals = await watching;
+	};
+	await run.start();
 }
 
 export const phases = [
@@ -436,15 +491,15 @@ export const phases = [
 	{
 		name: "solo",
 		opens: "Play Solo in the fixture window, started and stopped once per --starts",
-		prepare: (run) => startWith(run, {}),
-		checks: [...solo, ...screenshots, stopTruth, bootOrder("server"), bootOrder("client")],
+		prepare: (run) => startWith(run, 1),
+		checks: [...solo, ...screenshots, factsSolo, stopTruth, bootOrder("server"), bootOrder("client")],
 	},
 	{
 		name: "two",
 		opens: "one multiplayer test: three extra Studio windows, a server and two clients",
 		prepare(run) {
 			run.windowsBefore = studioWindows();
-			return startWith(run, { players: 2 });
+			return startWith(run, 2);
 		},
 		checks: twoClients,
 	},

@@ -119,7 +119,7 @@ local function boot(window: any, role: string, pid: number, test: any?, extraToo
 			return if role == "client" then error("unreliable on a client") else (test :: any).args
 		end,
 		EndTest = function()
-			task.delay(0.05, (test :: any).finish)
+			(test :: any).endTest()
 		end,
 	}
 	local load: (path: string) -> any
@@ -139,7 +139,6 @@ local function boot(window: any, role: string, pid: number, test: any?, extraToo
 			["Exec/Inject"] = compiler,
 			["Env"] = {},
 			["Exec/Libs"] = { Sync = function() end, Preload = function() end },
-			["Exec/Serialize"] = { Render = function(value: any): string return serde.encode("json", value) end },
 			["Log/Buffer"] = { written = 0, Since = function() return {} end },
 			["Exec/Host"] = { Explain = function(problem: string): string return problem end },
 			-- The game's VM is this one, so a timeline's context needs no second copy.
@@ -165,7 +164,7 @@ local function boot(window: any, role: string, pid: number, test: any?, extraToo
 			Registry.byName[tool.Definition.name] = tool
 			table.insert(Registry.definitions, tool.Definition)
 		end
-		for _, extra in { extraTools or {}, snippets } do
+		for _, extra in { extraTools or {}, snippets } :: { { any } } do
 			for _, tool in extra do
 				Registry.byName[tool.Definition.name] = tool
 				table.insert(Registry.definitions, tool.Definition)
@@ -181,7 +180,7 @@ local function runTest(window: any, players: number, args: any, ownProcesses: bo
 	local attributes: { [string]: any } = {}
 	local changed = DataModel.Event()
 	local members: { any } = {}
-	window.members, window.endedAt = members, nil
+	window.members, window.clients, window.endedAt = members, 0, nil
 	local done = false
 	local thread = coroutine.running()
 	local test = {
@@ -219,7 +218,11 @@ local function runTest(window: any, players: number, args: any, ownProcesses: bo
 		end
 		task.spawn(thread)
 	end
-	window.finish = test.finish
+	-- Links to a test go 0.4 to 0.9 s after EndTest, measured on Studio 0.751.
+	function test.endTest()
+		task.delay(0.4, test.finish)
+	end
+	window.finish, window.endTest = test.finish, test.endTest
 
 	local function join(role: string)
 		-- A multiplayer test's DataModels are processes the window launched; a solo test's share its own.

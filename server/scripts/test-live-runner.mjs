@@ -3,11 +3,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { rewireEntry } from "./live/build.mjs";
+import { NOT_RECORDED, readFacts } from "./live/facts.mjs";
 import { sandbox, startClient } from "./harness.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url)).replace(/\\/g, "/").replace(/\/$/, "");
@@ -59,7 +61,7 @@ const statuses = (results) => Object.fromEntries(Object.entries(results).map(([n
 
 test("the live runner checks edit and a solo test, starts it as often as asked, and leaves nothing running", { skip }, async (t) => {
 	const only = "nested-prints,list-5000,log-bad-byte,message-context,both-answer,module-state,game-errors,remote-functions,"
-		+ "captured-arguments,big-string,shared-ctx,timeout,player-view,stop-is-true,plugin-first-server,plugin-first-client";
+		+ "captured-arguments,big-string,shared-ctx,timeout,player-view,stop-is-true,boot-order-server,boot-order-client";
 	const { code, output, results } = await live(t, ["--starts", "3", "--only", only]);
 	assert.deepEqual(statuses(results), {
 		...Object.fromEntries(only.split(",").map((name) => [name, "pass"])),
@@ -103,6 +105,7 @@ test("two clients are told apart, and a test started by hand is found and stoppe
 	});
 	await pressed;
 	assert.deepEqual(statuses(results), {
+		"facts-two": "pass",
 		"two-attach": "pass",
 		"two-reach": "pass",
 		"two-stop": "pass",
@@ -136,4 +139,24 @@ test("the test plugin only wakes in the fixture, and keeps its own server and se
 	assert.ok(entry.indexOf("isFixture()") < entry.indexOf("require(script.Bridge)"));
 	assert.doesNotMatch(entry, /GetSetting\("(?!live_)|SetSetting\("(?!live_)/);
 	assert.throws(() => rewireEntry(source.replaceAll('"token"', '"key"'), 8801, "abc"), /update rewireEntry/);
+});
+
+// Kept to what the sim models; tests/Contract.spec.luau holds the other stand-in to the rest.
+const SIM_STANDS_FOR = [
+	"bootOrder", "deferOrder", "deferSelf", "editModeDuringSolo", "editModeDuringTwoClients", "eventOrder", "httpBody1024KB",
+	"httpBodyOver1024KB", "jsonGap", "jsonInfinity", "jsonMixedTable", "linkArrival", "linkCountSolo", "linkCountTwoClients", "linkLoss",
+	"printAfterTwoFrames", "printBeforeYield",
+];
+
+test("the simulated Studio answers as the real one did", { skip }, async (t) => {
+	const saved = join(mkdtempSync(join(tmpdir(), "gizmo-facts-")), "facts.json");
+	const { output } = await live(t, ["--only", "facts-edit,facts-solo,facts-two", "--record", saved]);
+	const [real, simulated] = [readFacts(), readFacts(saved)];
+	const unknown = SIM_STANDS_FOR.filter((name) => real[name] === NOT_RECORDED);
+	for (const name of SIM_STANDS_FOR) {
+		assert.equal(simulated[name].studio, "simulated", `the sim didn't answer ${name}\n${output}`);
+		if (!unknown.includes(name)) assert.equal(simulated[name].answer, real[name].answer, name);
+	}
+	console.log(`sim contract: ${SIM_STANDS_FOR.length - unknown.length} facts match Studio; not recorded, so unproven: ${unknown.join(", ") || "none"}`);
+	if (unknown.length > 0) t.diagnostic(`simulated answers: ${unknown.map((name) => `${name}=${simulated[name].answer}`).join("; ")}`);
 });

@@ -103,8 +103,8 @@ return function(options: Options?): any
 			arguments[index] = cross(arguments[index])
 		end
 		task.spawn(function()
-			local returned = table.pack(self.fields.OnInvoke(table.unpack(arguments, 1, arguments.n)))
-			for index = 1, returned.n do
+			local returned = table.pack(pcall(self.fields.OnInvoke, table.unpack(arguments, 1, arguments.n)))
+			for index = 2, returned.n do
 				returned[index] = cross(returned[index])
 			end
 			results = returned
@@ -112,7 +112,8 @@ return function(options: Options?): any
 		while not results do
 			task.wait()
 		end
-		return table.unpack(results, 1, results.n)
+		if not results[1] then error(results[2], 0) end
+		return table.unpack(results, 2, results.n)
 	end
 
 	local container = new("Folder", plugin)

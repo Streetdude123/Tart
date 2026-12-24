@@ -31,6 +31,8 @@ local WORK_SECONDS = 0.2
 local Scope = {}
 
 local byThread: { [thread]: Scope } = setmetatable({}, { __mode = "k" }) :: any
+-- Every run with something still to undo, for a plugin that is unloaded before they end.
+local owing: { [Scope]: boolean } = {}
 
 local function create(deadline: Deadline, depth: number, call: string?): Scope
 	return {
@@ -162,9 +164,21 @@ function Scope.Cleanup(item: any): () -> ()
 	if not scope or scope.ended then return function() end end
 	local entry = { item = item }
 	table.insert(scope.cleanups, entry)
+	owing[scope] = true
 	return function()
 		local index = table.find(scope.cleanups, entry)
 		if index then table.remove(scope.cleanups, index) end
+		if #scope.cleanups == 0 then owing[scope] = nil end
+	end
+end
+
+-- For what a tool changes in the person's Studio: `undo` runs when the returned function is called, or else when
+-- the run ends or the plugin is unloaded.
+function Scope.Owe(undo: () -> ...any): () -> ...any
+	local callOff = Scope.Cleanup(undo)
+	return function(): ...any
+		callOff()
+		return undo()
 	end
 end
 
@@ -199,6 +213,7 @@ function Scope.Clean(scope: Scope)
 	if not scope.stopped then scope.deadline = Deadline.In(nil) end
 	local cleanups = scope.cleanups
 	scope.cleanups = {}
+	owing[scope] = nil
 	if #cleanups == 0 then return end
 
 	local own = create(Deadline.In(CLEANUP_SECONDS), scope.depth)
@@ -212,6 +227,13 @@ function Scope.Clean(scope: Scope)
 		if not finished.Wait(own.deadline) then warn(`[Gizmo] a cleanup was still running {Deadline.Spent(own.deadline)} and was stopped`) end
 	end
 	Scope.Stop(own)
+end
+
+-- Unloading a plugin ends its threads where they are, so nothing after a wait runs any more.
+function Scope.CleanAll()
+	for scope in table.clone(owing) do
+		task.spawn(Scope.Clean, scope)
+	end
 end
 
 -- For a wait inside a tool's own code, which nothing else can end. Raises when the time is over.

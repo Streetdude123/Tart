@@ -253,7 +253,6 @@ function Tool.Run(arguments: {
 	local load = newLoader()
 	local okRequire, story = Runner.Run(load, { deadline = Scope.Deadline(), what = "the story" }, found)
 	if not okRequire then
-		teardown()
 		return fail(`story failed to load: {story}`)
 	end
 
@@ -273,6 +272,7 @@ function Tool.Run(arguments: {
 	end
 
 	local size = arguments.size or { 1280, 720 }
+	local callOff = Scope.Cleanup(teardown)
 	local gui = Instance.new("ScreenGui")
 	gui.Name = GUI_NAME
 	gui.ResetOnSpawn = false
@@ -305,7 +305,6 @@ function Tool.Run(arguments: {
 
 	local okMount, cleanupOrError = Runner.Run(mountStory, { deadline = Scope.Deadline(), what = "the story" }, story, target, values)
 	if not okMount then
-		teardown()
 		return fail(`story errored while mounting: {cleanupOrError}`)
 	end
 	mounted.cleanup = if type(cleanupOrError) == "function" then cleanupOrError else nil
@@ -338,9 +337,8 @@ function Tool.Run(arguments: {
 		table.insert(summary, `controls: {table.concat(names, ", ")}`)
 	end
 	if arguments.keep then
+		callOff()
 		table.insert(summary, `kept as StarterGui.{GUI_NAME} -- call mount_story again or run_luau to remove it`)
-	else
-		teardown()
 	end
 
 	local header: { type: "text", text: string } = { type = "text", text = table.concat(summary, "\n") }

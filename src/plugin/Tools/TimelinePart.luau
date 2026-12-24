@@ -88,7 +88,7 @@ local function runEvents(arguments: Arguments): Result
 		Bridge.CtxNote(`[{request.origin}] {text}`)
 	end
 
-	local outcome, logged = Settle.Run(function(): { succeeded: boolean, report: string }
+	local outcome, logged, gone = Settle.Run(function(): { succeeded: boolean, report: string }
 		local called: boolean, succeeded: any, report: any =
 			pcall(if RunService:IsEdit() then Part.Run else runInGame, request, prepare)
 		return if called
@@ -98,6 +98,7 @@ local function runEvents(arguments: Arguments): Result
 
 	-- Output goes back as context notes rather than in this reply, because run_timeline reads the
 	-- context and never sees the individual replies.
+	if gone > 0 then note(`... {gone} earlier lines of output are lost`) end
 	for index, entry in logged do
 		if index > MAX_LOG_LINES then
 			note(`... and {#logged - MAX_LOG_LINES} more lines of output`)

@@ -286,6 +286,7 @@ function Tool.Run(arguments: Arguments): Result
 
 	local blocks: { string } = {}
 	local resolvedCount = 0
+	local resolvedGame = false
 	for _, rootPath in listRootPaths(arguments) do
 		if type(rootPath) ~= "string" then
 			return failure("roots must be a list of dotted paths")
@@ -301,6 +302,7 @@ function Tool.Run(arguments: Arguments): Result
 			root = found
 		end
 		resolvedCount += 1
+		resolvedGame = resolvedGame or root == game
 
 		if className then
 			local maxDepth: number? = if arguments.depth then state.depth else nil
@@ -320,6 +322,13 @@ function Tool.Run(arguments: Arguments): Result
 		return failure(table.concat(blocks, "\n"))
 	end
 
+	if resolvedGame then
+		local unknown: { string } = {}
+		for _, service in Query.UnknownServices() do
+			table.insert(unknown, `{service.ClassName}{unlisted(#service:GetDescendants())}`)
+		end
+		if #unknown > 0 then table.insert(blocks, `-- not read as part of the place: {table.concat(unknown, ", ")}`) end
+	end
 	if state.skipped > 0 then
 		table.insert(blocks, `-- {state.skipped} more instances past maxNodes {state.maxNodes}; raise it or narrow the root`)
 	end

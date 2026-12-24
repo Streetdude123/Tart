@@ -13,12 +13,16 @@ type Field = {
 }
 
 -- Studio and the engine keep these for themselves: big, mostly unreadable, and never the answer.
+-- Only keeps these from being reported as unknown, so a name missing here costs a line and hides nothing.
 local STUDIO_OWN: { [string]: boolean } = {
+	ControllerService = true;
 	CoreGui = true;
 	CoreGuiConfiguration = true;
 	CorePackages = true;
 	CSGDictionaryService = true;
 	DebuggerManager = true;
+	GuiService = true;
+	MemStorageService = true;
 	MetaBreakpointManager = true;
 	NetworkClient = true;
 	NetworkServer = true;
@@ -30,13 +34,16 @@ local STUDIO_OWN: { [string]: boolean } = {
 	RobloxPluginGuiService = true;
 	RobloxReplicatedStorage = true;
 	RobloxServerStorage = true;
+	ScriptEditorService = true;
 	Stats = true;
 	StudioData = true;
 	StudioService = true;
+	StylingService = true;
+	VisualizationModeService = true;
 }
 
--- The engine adds a couple of hundred services that hold nothing. These are worth naming even then.
-local SHOWN_WHEN_EMPTY: { [string]: boolean } = {
+-- Where a person can put things. The engine adds a couple of hundred other services.
+local PLACE: { [string]: boolean } = {
 	Chat = true;
 	Lighting = true;
 	LocalizationService = true;
@@ -96,21 +103,30 @@ local COMPUTED_FIELDS: { [string]: FieldReader } = {
 	end;
 }
 
-local function isPlaceService(service: Instance): boolean
-	local className: string = service.ClassName
-	return not STUDIO_OWN[className] and (SHOWN_WHEN_EMPTY[className] or #service:GetChildren() > 0)
-end
-
--- The whole place, for every tool. It leaves out what is known to be Studio's rather than listing what is the
--- place's, so a service nobody thought of turns up instead of vanishing.
-function Query.Services(): { Instance }
+local function selectServices(isWanted: (className: string, service: Instance) -> boolean): { Instance }
 	local services: { Instance } = {}
 	for _, service: Instance in game:GetChildren() do
 		-- A service this context may not read can't be the place's.
-		local readable: boolean, isPlace: any = pcall(isPlaceService, service)
-		if readable and isPlace then table.insert(services, service) end
+		local readable: boolean, wanted: any = pcall(function()
+			return isWanted(service.ClassName, service)
+		end)
+		if readable and wanted then table.insert(services, service) end
 	end
 	return services
+end
+
+-- The whole place, for every tool.
+function Query.Services(): { Instance }
+	return selectServices(function(className: string): boolean
+		return PLACE[className] == true
+	end)
+end
+
+-- Services that hold something, and that nobody has said whose they are.
+function Query.UnknownServices(): { Instance }
+	return selectServices(function(className: string, service: Instance): boolean
+		return not PLACE[className] and not STUDIO_OWN[className] and #service:GetChildren() > 0
+	end)
 end
 
 local function resolveRoots(roots: (Instance | { Instance })?): { Instance }

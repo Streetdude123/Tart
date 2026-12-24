@@ -1,4 +1,4 @@
--- ARGS.own: the names STUDIO_OWN lists. ARGS.ours: the services the fixture puts something in, or that always hold something.
+-- ARGS.own: the names STUDIO_OWN lists. ARGS.ours: the names PLACE lists.
 local invalid, missing, absent = {}, {}, 0
 for _, name in ARGS.own do
 	local known, found = pcall(game.FindService, game, name)

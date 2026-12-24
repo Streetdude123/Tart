@@ -162,7 +162,7 @@ Spec["count_lines names its columns once"] = function()
 	expect(text, `1 script(s) under the place: 3 lines, 2 of them code\nlines code class path [hot]\n3 2 Script {place.shop:GetFullName()} [1 connect]`)
 end
 
--- A script in every kind of place: a service nobody listed, one Studio owns, and one tagged to be left out.
+-- A script in every kind of place: a service nobody knows, one Studio owns, and one tagged to be left out.
 local function makeWidePlace(): any
 	local place = makePlace()
 	place.shop.Source = "while true do end -- needle"
@@ -195,7 +195,7 @@ Spec["every tool means the same thing by the whole place"] = function()
 	loadTool("SearchScripts", place, { Bridge = bridge }).Run({ drift = true })
 	replies.drift = table.concat(drifted, "\n")
 	for name, reply in replies do
-		for _, script in { "Shop", "InTestService", "InChat", "InPathfindingService" } do
+		for _, script in { "Shop", "InTestService", "InChat" } do
 			assert(string.find(reply, script, 1, true), `{name} missed {script}:\n{reply}`)
 		end
 		assert(not string.find(reply, "StudioInternals", 1, true), `{name} read Studio's own:\n{reply}`)
@@ -203,6 +203,12 @@ Spec["every tool means the same thing by the whole place"] = function()
 		assert((string.find(reply, "Vendored", 1, true) == nil) == leavesOutTagged, `{name}:\n{reply}`)
 		assert(not leavesOutTagged or string.find(reply, "1 script(s) tagged excludeLOC left out", 1, true), reply)
 	end
+end
+
+Spec["get_tree names a service that holds something and isn't known to be the place's"] = function()
+	local text: string = textOf(loadTool("GetTree", makeWidePlace()).Run({ depth = 1 }))
+	assert(string.find(text, "-- not read as part of the place: PathfindingService +1", 1, true), text)
+	assert(not string.find(text, "CoreGui", 1, true), text)
 end
 
 Spec["a script or folder asked for by name is read whatever its own tag"] = function()

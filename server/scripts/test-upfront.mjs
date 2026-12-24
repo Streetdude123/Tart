@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
 import test from "node:test";
-import { connectPlugin, pluginTools, sandbox, startClient } from "./harness.mjs";
+import { connectPlugin, pluginTools, sandbox, startClient, textOf } from "./harness.mjs";
 
 /** Characters every agent pays in every session: the tool list plus the server's instructions. */
 const UPFRONT_BUDGET = 2_800;
@@ -17,7 +17,6 @@ async function withServer(t, options) {
 	return { box, client, welcome: await client.initialize() };
 }
 
-const textOf = (result) => result.content.map((block) => block.text ?? "").join("\n");
 const listBytes = async (client) => JSON.stringify((await client.request("tools/list")).tools);
 
 test("the up-front text stays under budget and names every tool", async (t) => {

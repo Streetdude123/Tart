@@ -3,6 +3,7 @@
 -- Counting and timing with breakpoints. The stand-in debugger copies what check-marks.luau measures: a
 -- breakpoint keeps its condition, replaces an earlier one on its line, and slides off a line without code.
 
+local expectContains = require("./expectContains")
 local task = require("@lune/task")
 
 local fakePlaytest = require("./fakePlaytest")
@@ -28,10 +29,6 @@ end
 Shop.Quick = function() return 1 end
 return Shop
 ]]
-
-local function expectContains(text: any, expected: string)
-	assert(type(text) == "string" and string.find(text, expected, 1, true), `expected {expected} in: {text}`)
-end
 
 Spec["a function is counted on its first line, and one that shares its line says why not"] = function()
 	local price, sell, quick = table.unpack(MarkLines.Functions(SHOP))

@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { connectPlugin, pluginTools, sandbox, startClient } from "./harness.mjs";
+import { connectPlugin, pluginTools, sandbox, startClient, textOf, wait } from "./harness.mjs";
 
 async function withServer(t, env = {}) {
 	const box = await sandbox();
@@ -12,7 +12,6 @@ async function withServer(t, env = {}) {
 		box.remove();
 	});
 	await client.initialize();
-	const textOf = (result) => result.content.map((block) => block.text ?? "").join("\n");
 	const run = async (code) => textOf(await client.execute({ code }));
 	const direct = async (name, args) => textOf(await client.request("tools/call", { name, arguments: args }));
 	const open = (from, options = {}) =>
@@ -38,7 +37,7 @@ test("a window keeps one handle whatever else opens or closes, and it works ever
 
 	await other.close();
 	// A window hears of its own close before the server does.
-	while ((await run("return gizmo.places();")).includes("Other")) await new Promise((resolve) => setTimeout(resolve, 20));
+	while ((await run("return gizmo.places();")).includes("Other")) await wait(20);
 	assert.deepEqual(JSON.parse(await run("return gizmo.places();")), [handle]);
 	assert.equal(await reach(), "from game");
 });
@@ -126,7 +125,7 @@ test("a drop is known even while closed places stay in the list", async (t) => {
 test("a call made before Studio's first connection waits for it", async (t) => {
 	const { run, open } = await withServer(t);
 	const early = run("return gizmo.get_tree({});");
-	await new Promise((resolve) => setTimeout(resolve, 300));
+	await wait(300);
 	await open("game");
 	assert.equal(await early, "from game");
 });

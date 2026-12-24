@@ -20,6 +20,9 @@ const UNSAVED = { placeId: "00000000-unsaved", placeName: "Unsaved Place" };
 const RETRY_MS = 1_000;
 let nextPlaceId = 1_000;
 
+export const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+export const textOf = (reply) => reply.content.map((block) => block.text ?? "").join("\n");
+
 /** The plugin's own tool definitions, as the snapshot test keeps them. */
 export const pluginTools = JSON.parse(readFileSync(join(SERVER_ROOT, "plugin-tools.json"), "utf8"));
 
@@ -134,7 +137,7 @@ async function openSocket(box) {
 			});
 		} catch (err) {
 			if (Date.now() > deadline) throw err;
-			await new Promise((resolve) => setTimeout(resolve, 20));
+			await wait(20);
 		}
 	}
 }
@@ -248,11 +251,11 @@ async function connectSession(open, hello, onCall, takes = () => false) {
 			return Object.assign(reply, { cancel: () => own.send(JSON.stringify({ jsonrpc: "2.0", method: "tool/cancel", params: { id } })) });
 		},
 		/** Comes back after the bridge itself went away. The plugin tries a second later, and then after two more. */
-		back: (ms = RETRY_MS) => new Promise((resolve) => setTimeout(resolve, ms)).then(connect),
+		back: (ms = RETRY_MS) => wait(ms).then(connect),
 		/** Loses the connection and comes back the way the plugin does: the same session, a second later. */
 		drop: async () => {
 			await close();
-			return { back: new Promise((resolve) => setTimeout(resolve, RETRY_MS)).then(connect) };
+			return { back: wait(RETRY_MS).then(connect) };
 		},
 	};
 }

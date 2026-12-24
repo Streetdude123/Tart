@@ -2,6 +2,7 @@
 
 -- Code sent to a running game, end to end: the plugin's tools on one side, the game's VM on the other.
 
+local expectContains = require("./expectContains")
 local fakePlaytest = require("./fakePlaytest")
 
 local task = require("@lune/task")
@@ -10,10 +11,6 @@ local Spec = {}
 
 local SHOP = "local Shop = { night = 1, queue = { { total = 9 } } } return Shop"
 local LOAD_SHOP = "local Shop = require(game:FindFirstChild('PlayerScripts').Shop) "
-
-local function expectContains(text: any, expected: string)
-	assert(type(text) == "string" and string.find(text, expected, 1, true), `expected {expected} in: {text}`)
-end
 
 local function run(world: any, code: string, more: { [string]: any }?): any
 	local arguments: any = more or {}

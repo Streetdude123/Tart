@@ -2,8 +2,10 @@
 
 -- The edit window's relay and a test DataModel's end of it, over a stand-in for PluginConnectionService.
 
+local serde = require("@lune/serde")
 local task = require("@lune/task")
 local PluginLinks = require("./sim/PluginLinks")
+local loadBridge = require("./loadBridge")
 local loadPlugin = require("./loadPlugin")
 
 local Spec: { [string]: () -> () } = {}
@@ -240,6 +242,67 @@ Spec["a Studio from before the service is recognised without an error"] = functi
 		globals = { game = { GetService = function(): any error("not a service") end } },
 	})
 	assert(links.supported == false and links.CanReach("Edit") == false)
+end
+
+-- What a window waits before each new try when the server accepts it and drops it `seconds` later, over and over.
+-- With `refused`, the server closes before it answers the hello.
+local function waits(seconds: number, times: number, refused: boolean?): { number }
+	local clock: number = 0
+	local waited: { number } = {}
+	local retry: (() -> ())? = nil
+	local handlers: any = nil
+	local connection = {
+		send = function(frames: { string }): boolean
+			if refused then return true end
+			local hello: any = serde.decode("json", frames[1])
+			handlers.received(serde.encode("json", { jsonrpc = "2.0", id = hello.id, result = { ok = true } }))
+			return true
+		end,
+		close = function() end,
+	}
+	local bridge = loadBridge({
+		ContextStore = {},
+		Dispatch = {},
+		PlaceIdentity = { For = function(): (string, string) return "1", "Place" end },
+		Registry = { definitions = {}, Collect = function() end },
+		WebSocket = {
+			returns = false,
+			Dial = function(_: string, given: any): any
+				handlers = given
+				return connection
+			end,
+		},
+	}, {
+		task = {
+			delay = function(wait: number, again: () -> ())
+				table.insert(waited, wait)
+				retry = again
+			end,
+		},
+		os = { clock = function(): number return clock end },
+	}, {
+		GenerateGUID = function(): string return "session" end,
+		JSONEncode = function(_: any, value: any): string return serde.encode("json", value) end,
+		JSONDecode = function(_: any, raw: string): any return serde.decode("json", raw) end,
+	}).bridge
+	bridge.Init({}, {})
+	bridge.Connect("1", "token")
+	for _ = 1, times do
+		handlers.opened(connection)
+		clock += seconds
+		retry = nil
+		handlers.closed()
+		assert(retry, "it gave up")
+		clock += waited[#waited];
+		(retry :: () -> ())()
+	end
+	return waited
+end
+
+Spec["a window never stops dialling, and slows down only while its connections don't last"] = function()
+	same(waits(1, 8) :: any, { 1, 2, 4, 8, 16, 30, 30, 30 } :: any)
+	same(waits(1, 7, true) :: any, { 1, 2, 4, 8, 16, 30, 30 } :: any)
+	same(waits(60, 5) :: any, { 1, 1, 1, 1, 1 } :: any)
 end
 
 return Spec

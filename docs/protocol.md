@@ -702,19 +702,15 @@ Yours to handle — the server never dials out.
 all, so the table above describes what the server sent, not what your plugin can see. Only
 `Error(statusCode, message)` carries anything, and that's for failures while connecting.
 
-What you *can* see is whether the handshake ever succeeded, and that happens to split the table
-the right way:
+A bad token, version or tool list is also refused with an error reply to your `session/hello`, before the close. So go by
+that reply:
 
-- **Closed before the `session/hello` reply** — every `1008` lands here, because a bad token,
-  bad version or non-JSON is refused during the handshake. Treat it as a configuration problem:
-  stop, say why, and make the user act. Retrying won't start working.
-- **Closed after a successful handshake** — the server stopped or the connection blipped. Retry
-  with backoff.
+- **Refused by a reply** — a configuration problem. Stop, say why, and make the user act. Retrying won't start working.
+- **Closed without one** — the server stopped, restarted or isn't there yet. Retry with backoff, and don't give up.
 
-`4000` is the one case that crosses the line: a supersede also arrives after a good handshake,
-so two Studio windows sharing a `sessionId` would retry each other forever. Cap it by counting
-closes that happen within a few seconds of connecting, and give up after a handful. That ends the
-fight without needing the code.
+A supersede (`4000`) arrives after a good handshake, so two Studio windows sharing a `sessionId` take it from each other
+again and again. Let the backoff keep growing while connections drop within a few seconds, and start it over only after
+one has lasted.
 
 Generate the `sessionId` per window and never persist it and this stays theoretical — it's only
 reachable when two windows genuinely share one.

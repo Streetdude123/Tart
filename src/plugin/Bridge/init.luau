@@ -43,9 +43,9 @@ local Wire = require(script.Wire)
 local PROTOCOL_VERSION = 3
 local BACKOFF_START = 1
 local BACKOFF_MAX = 30
--- Two Studio windows sharing a sessionId would take it from each other forever.
-local FLAP_WINDOW = 10
-local FLAP_LIMIT = 4
+-- Retries start over at a second only after a connection that lasted this long. Two windows sharing a sessionId take it
+-- from each other after good handshakes, and would otherwise do so every second.
+local GOOD_SECONDS = 10
 local OLD_SERVER = "the running Gizmo server is older than this plugin; restart it"
 
 local Bridge = {}
@@ -74,7 +74,8 @@ local state = {
 	connectedAt = 0,
 	role = "plugin",
 	as = nil :: Peer?,
-	flaps = 0,
+	-- Connections in a row that didn't last.
+	shortLived = 0,
 	-- On the edit session: it passes messages on for its playtests.
 	relaying = false,
 	-- On the edit session: the playtest it is in the middle of running.
@@ -280,13 +281,9 @@ local function onClosed()
 		return
 	end
 	if wasLive then
-		state.backoff = BACKOFF_START
-		state.flaps = if os.clock() - state.connectedAt < FLAP_WINDOW then state.flaps + 1 else 0
-		if state.flaps >= FLAP_LIMIT then
-			report("Fault", "superseded", "Kept getting dropped -- another Studio window may hold this session.")
-			state.wantConnected = false
-			return
-		end
+		local lasted = os.clock() - state.connectedAt >= GOOD_SECONDS
+		state.shortLived = if lasted then 0 else state.shortLived + 1
+		state.backoff = math.min(BACKOFF_START * 2 ^ math.max(0, state.shortLived - 1), BACKOFF_MAX)
 	end
 	scheduleRetry()
 end
@@ -320,7 +317,10 @@ end
 
 function scheduleRetry()
 	local delay = nextDelay()
-	report("Work", "reconnecting", `Lost the server. Retrying in {delay}s.`)
+	local why = if state.shortLived > 1
+		then "The server keeps dropping this window; another one may hold its session."
+		else "Lost the server."
+	report("Work", "reconnecting", `{why} Retrying in {delay}s.`)
 
 	task.delay(delay, function()
 		if state.wantConnected and not state.connection then
@@ -430,7 +430,7 @@ end
 local function start()
 	state.wantConnected = true
 	state.backoff = BACKOFF_START
-	state.flaps = 0
+	state.shortLived = 0
 	openConnection()
 end
 

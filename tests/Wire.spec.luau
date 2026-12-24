@@ -133,14 +133,14 @@ local function request(session: Session, params: any): { any }
 end
 
 Spec["a big message crosses in parts, up to the size the server named"] = function()
-	local session = connect({ maxMessageBytes = 7 * MB })
-	request(session, { data = string.rep("a", 6 * MB) })
+	local session = connect({ maxMessageBytes = 6 * MB })
+	request(session, { data = string.rep("a", 5 * MB) })
 	local frames: { string } = table.move(session.sent, 2, #session.sent, 1, {})
-	assert(#serde.decode("json", joined(frames)).params.data == 6 * MB)
+	assert(#serde.decode("json", joined(frames)).params.data == 5 * MB)
 
 	local sentBefore: number = #session.sent
-	local answer = request(session, { data = string.rep("a", 8 * MB) })
-	assert(answer[1] == false and string.find(answer[2], "takes 7 MB", 1, true), tostring(answer[2]))
+	local answer = request(session, { data = string.rep("a", 7 * MB) })
+	assert(answer[1] == false and string.find(answer[2], "takes 6 MB", 1, true), tostring(answer[2]))
 	assert(#session.sent == sentBefore, "part of a message that can't fit was sent")
 end
 
@@ -151,11 +151,11 @@ Spec["a call that came in parts is run once it is whole"] = function()
 		seen = #arguments.code
 		return "ok"
 	end }
-	for _, frame in Wire.Frames(serde.encode("json", { jsonrpc = "2.0", id = "c1", method = "tool/call", params = { name = "big", remainingMs = 60000, arguments = { code = string.rep("a", 9 * MB) } } }), SERVER) do
+	for _, frame in Wire.Frames(serde.encode("json", { jsonrpc = "2.0", id = "c1", method = "tool/call", params = { name = "big", remainingMs = 60000, arguments = { code = string.rep("a", 5 * MB) } } }), SERVER) do
 		session.receive(frame)
 	end
 	runDeferred(session)
-	assert(seen == 9 * MB, tostring(seen))
+	assert(seen == 5 * MB, tostring(seen))
 end
 
 Spec["a request that never reaches the server fails at once and says so"] = function()

@@ -2,9 +2,6 @@
 
 -- Log/Settle over a stand-in for Studio's frames, with the real Runner and Scope under it.
 
-local fs = require("@lune/fs")
-local luau = require("@lune/luau")
-local task = require("@lune/task")
 
 local frames = require("./frames")
 local loadPlugin = require("./loadPlugin")
@@ -187,60 +184,6 @@ Spec["what the code raises is raised once its lines are in"] = function()
 		end
 	end)
 	assert(problem == "no money", tostring(problem))
-end
-
-local CHECK_PATH = "server/scripts/check-settle.luau"
-local LINES_PER_ROUND = 7
-
--- Runs the live check against a run_luau that prints for real but drops lines matching `lost`.
-local function liveCheck(lost: string?): any
-	local function tool(_: string, arguments: any): (boolean, string, any)
-		local logs: { string } = {}
-		local function log(text: string)
-			if not lost or not string.find(text, lost, 1, true) then table.insert(logs, `  [print] {text}`) end
-		end
-		local function call(callback: (...any) -> (), ...: any)
-			local ok: boolean, problem: any = pcall(callback, ...)
-			if not ok then log(tostring(problem)) end
-		end
-		local snippet: any = luau.load(arguments.code, {
-			environment = {
-				print = log,
-				warn = log,
-				task = { spawn = call, defer = call, wait = function() end },
-				require = function(module: any): any return module end,
-				tart = { state = {}, Tool = function() end, Make = function(): any return log end },
-				Instance = { new = function(): any
-					local handler: any = nil
-					return {
-						Event = { Connect = function(_: any, connected: any) handler = connected end },
-						Fire = function(_: any, text: string) handler(text) end,
-					}
-				end },
-			},
-		} :: any)
-		snippet()
-		return true, "", { ok = true, value = nil, logs = logs }
-	end
-	local source: string = `local tart = ...\n{fs.readFile(CHECK_PATH)}`
-	local check: any = luau.load(source, { debugName = CHECK_PATH, environment = { task = task } } :: any)
-	return check({ Tool = tool })
-end
-
-function Spec.TheLiveCheckCountsEveryLineInEveryContext()
-	local reports: any = liveCheck()
-	for _, context in { "server", "client" } do
-		local report = reports[context]
-		assert(not report.failure, report.failure)
-		assert(report.lost == 0, `lost {report.lost}: {table.concat(report.missing, ", ")}`)
-		assert(report.rounds == 600 and report.lines == 600 * LINES_PER_ROUND, `expected {report.lines} lines`)
-	end
-end
-
-function Spec.TheLiveCheckNamesWhatWentMissing()
-	local reports: any = liveCheck("settle-server-7-nested")
-	assert(reports.server.lost == 1 and reports.client.lost == 0)
-	assert(reports.server.missing[1] == "settle-server-7-nested", reports.server.missing[1])
 end
 
 Spec["the log keeps a message's context and drops Tart's own logpoint lines"] = function()

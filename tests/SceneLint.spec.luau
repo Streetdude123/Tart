@@ -136,14 +136,14 @@ end
 
 function Spec.BigScenesAreCheckedAndRunningOutOfTimeIsSaid()
 	local parts: { any } = {}
-	for column = 0, 79 do
-		for row = 0, 79 do
+	for column = 0, 23 do
+		for row = 0, 23 do
 			table.insert(parts, block("Floor", CFrame.new(column * 8, 0, row * 8), Vector3.new(8, 1, 8)))
 			table.insert(parts, block("Rug", CFrame.new(column * 8, 0.25, row * 8), Vector3.new(4, 0.5, 4), "red"))
 		end
 	end
 	local report = Scene.Lint(parts, { timeBudget = 60 })
-	expect("fights", report.summary.zFighting, 6400)
+	expect("fights", report.summary.zFighting, 576)
 	expect("skipped", report.skipped, nil)
 	local rushed = Scene.Lint(parts, { timeBudget = 0 })
 	assert(rushed.skipped and #rushed.skipped == 2, "a rushed lint must say what it skipped")

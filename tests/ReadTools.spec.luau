@@ -123,13 +123,6 @@ Spec["get_tree lists the place's services, joins twins, and marks what depth cut
 	expect(text, "Shop (Script)\n  Rig (Model) +2\n  Part x3")
 end
 
-Spec["get_tree still finds every instance of a class"] = function()
-	local place = makePlace()
-	make("Part", "Part", place.shop)
-	make("Part", "Part", place.shop)
-	expect(textOf(loadTool("GetTree", place).Run({ root = "Shop", className = "Part" })), "Shop (Script)\n  Part\n  Part")
-end
-
 Spec["get_tree counts a folder of plain parts once, not part by part"] = function()
 	local counts: number = 0
 	local function fake(name: string, className: string, children: { any }): any

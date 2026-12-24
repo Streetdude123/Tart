@@ -96,6 +96,7 @@ test("define names every library it dropped to make room, and those it kept befo
 	for (let index = 0; index < 32; index++) assert.doesNotMatch(await define({ name: `Lib${index}`, source: "return {}" }), /dropped/);
 	assert.deepEqual(JSON.parse(await define({ name: "Extra", source: "return {}" })).dropped, ["Lib0"]);
 	assert.match(await define({ libs: { Good: "return {}", bad: "return {}" } }), /Invalid library name "bad".*Good.* (was|were) defined/s);
+	assert.match(await define({ name: "GOOD", source: "return {}" }), /differs from "Good" only in case/);
 });
 
 test("run_timeline sends libraries ahead for an assertion once, however the assertion names them", async () => {

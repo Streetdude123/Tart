@@ -155,6 +155,8 @@ async function defineSingleLib(
 		session.shippedLibs.set(name, ""); // the next call tells Studio to drop it
 		return { ok: true, data: { name, deleted: existed } };
 	}
+	const twin = defaultLibStore.twinOf(session.placeId, name);
+	if (twin) return { ok: false, error: `"${name}" differs from "${twin}" only in case. Use that name, or delete it first with source: ""` };
 	const hash = hashSource(source);
 	try {
 		const reply = await session.call("run_luau", {

@@ -131,6 +131,11 @@ export class LibStore {
 		return { ...entry, dropped };
 	}
 
+	/** The library whose file `name` would overwrite on a disk that ignores case. */
+	twinOf(placeId: string, name: string): string | undefined {
+		return [...this.placeMap(placeId).keys()].find((known) => known !== name && known.toLowerCase() === name.toLowerCase());
+	}
+
 	delete(placeId: string, name: string): boolean {
 		const map = this.placeMap(placeId);
 		const existed = map.delete(name);

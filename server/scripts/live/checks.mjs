@@ -512,7 +512,7 @@ const stopTruth = {
 };
 
 /** The process ids of the open ones, or undefined when this machine can't say. */
-function studioWindows() {
+export function studioWindows() {
 	if (process.platform !== "win32") return undefined;
 	const { status, stdout } = spawnSync("tasklist", ["/FI", "IMAGENAME eq RobloxStudioBeta.exe", "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true });
 	return status === 0 ? [...stdout.matchAll(/^"RobloxStudioBeta\.exe","(\d+)"/gm)].map(([, id]) => id) : undefined;
@@ -624,7 +624,7 @@ const twoClients = [
 	{
 		name: "two-stop",
 		proves: "ending a multiplayer test closes the server's and both clients' windows",
-		async run({ studio, windowsBefore }) {
+		async run({ studio, windowsBefore, studioWindows }) {
 			// By id, because the person may open or close a window of their own meanwhile.
 			const opened = studioWindows()?.filter((id) => !windowsBefore?.includes(id)) ?? [];
 			const left = () => (studioWindows() ?? []).filter((id) => opened.includes(id)).length;
@@ -698,7 +698,7 @@ export const phases = [
 		name: "two",
 		opens: "one multiplayer test: three extra Studio windows, a server and two clients",
 		prepare(run) {
-			run.windowsBefore = studioWindows();
+			run.windowsBefore = run.studioWindows();
 			return startWith(run, 2, run.wants("swap-two") ? () => startBySwap(run) : undefined);
 		},
 		checks: [swapTwo, ...twoClients.slice(0, -1), ...twoConnections, twoClients.at(-1), leavesNothing("two-leaves-nothing")],

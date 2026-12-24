@@ -10,9 +10,6 @@ local Serialize = require(script.Parent.Parent.Exec.Serialize)
 local MAX_PLAYERS = 8
 local MAX_DURATION = 60
 local MAX_EVENTS = 200
-local PEER_TIMEOUT = 90
--- An open test's clients are attached already, unless it was started a moment ago.
-local REUSE_TIMEOUT = 5
 
 type Result = {
 	content: { { type: "text", text: string } },
@@ -221,7 +218,7 @@ function Tool.Run(arguments: {
 	end
 
 	if needsGame then
-		local shortfall = Session.Await(clients, if reused then REUSE_TIMEOUT else PEER_TIMEOUT)
+		local shortfall = Session.Await(clients)
 		if shortfall and reused then
 			return text(
 				`this timeline needs the server and {clients} client(s), but the open playtest falls short: {shortfall}. `
@@ -266,13 +263,9 @@ function Tool.Run(arguments: {
 		end)
 	end
 
-	local deadline = os.clock() + duration + 90
-	while running > 0 and os.clock() < deadline do
+	-- Each invoke has its own limit, so this always ends.
+	while running > 0 do
 		task.wait()
-	end
-	if running > 0 then
-		table.insert(failed, `{running} context(s)`)
-		table.insert(failures, `{running} context(s) never finished`)
 	end
 
 	local snapshot = Bridge.CtxSnapshot()

@@ -3,9 +3,6 @@
 local Session = require(script.Parent.Parent.Playtest.Session)
 
 local MAX_PLAYERS = 8
--- A solo test attaches in a second or two; a cold launch of 8 clients runs close to a minute.
-local SOLO_BOOT = 20
-local MULTIPLAYER_BOOT = 90
 
 type Result = {
 	content: { { type: "text", text: string } },
@@ -75,7 +72,7 @@ function Tool.Run(arguments: { action: string?, players: number? }): Result
 		return text(failure, true)
 	end
 
-	local missing = Session.Await(players, if players == 1 then SOLO_BOOT else MULTIPLAYER_BOOT)
+	local missing = Session.Await(players)
 	if missing then
 		return text(`Playtest started, but {missing}. Studio's Output has any [Gizmo] warnings.`, true)
 	end

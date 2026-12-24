@@ -21,6 +21,7 @@ import { runPostProcess, settle } from "../postprocess.js";
 import { rojoMap, type ScriptHash } from "../rojo.js";
 import { readLedger, writeLedger } from "../ledger.js";
 import { readFileSync, writeFileSync } from "node:fs";
+import { callWithLibs } from "../lib-ship.js";
 import { routeFor, ownerOf } from "./routing.js";
 import { Session, type ProgressUpdate } from "./session.js";
 import type { SessionRegistry } from "./registry.js";
@@ -149,6 +150,11 @@ function attach(socket: WebSocket, request: HttpRequest, registry: SessionRegist
 
 		if (msg.method.startsWith("test/")) {
 			void handleTest(socket, msg, session, registry);
+			return;
+		}
+
+		if (msg.method === "bridge/ping") {
+			replyOk(socket, msg);
 			return;
 		}
 
@@ -383,6 +389,8 @@ async function handleHello(
 	session.pid = registry.processes.pidOf(request);
 	if (typeof params.testId === "string") session.testId = params.testId;
 
+	// The plugin can't see this process's settings, so it is told how much one message may hold.
+	const welcome = { protocolVersion: PROTOCOL_VERSION, maxMessageBytes: config.maxMessageBytes };
 	if (params.role === "server" || params.role === "client") {
 		session.alsoClient = params.alsoClient === true;
 		session.role = params.role;
@@ -400,19 +408,21 @@ async function handleHello(
 		}
 		accept(session);
 		replyOk(socket, msg, {
-			protocolVersion: PROTOCOL_VERSION,
+			...welcome,
 			// The index is how a client learns which player it is; nothing in a DataModel can tell it.
 			peerIndex: attached.index,
 			linkId: attached.owner.sessionId,
 			testId: attached.test.id,
 			batch: true,
 		});
+		catchUp(session, attached.owner);
 		return;
 	}
 
 	accept(session);
 	registry.add(session);
-	replyOk(socket, msg, { protocolVersion: PROTOCOL_VERSION });
+	replyOk(socket, msg, welcome);
+	catchUp(session, session);
 
 	// Report, never install: the panel shows what's available and the person decides. The same
 	// state answers `updates/check` whenever the panel asks again.
@@ -446,7 +456,7 @@ async function updatesState() {
 
 /** The edit session starting, asking about, or reporting the end of its window's playtest — see bridge/playtest.ts. */
 async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Session, registry: SessionRegistry): Promise<void> {
-	const { method, params } = msg as JsonRpcRequest<{ id?: unknown; reason?: unknown; clients?: unknown; timeoutMs?: unknown }>;
+	const { method, params } = msg as JsonRpcRequest<{ id?: unknown; reason?: unknown; players?: unknown; clients?: unknown }>;
 	if (window.role !== "plugin") {
 		replyError(socket, msg, GizmoErrorCode.InvalidRequest, "only the edit session runs playtests");
 		return;
@@ -459,11 +469,15 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 				replyError(socket, msg, GizmoErrorCode.InvalidRequest, `a playtest is already running (${test.describe()})`);
 				return;
 			}
-			replyOk(socket, msg, { id: registry.beginTest(window, true).id });
+			{
+				const started = registry.beginTest(window, true);
+				started.expect(typeof params?.players === "number" ? params.players : 1);
+				replyOk(socket, msg, { id: started.id });
+			}
 			return;
 		case "test/ended":
-			// Without an id it means whichever one is running.
-			if (params?.id === undefined || params.id === test?.id) {
+			// Without an id the window saw a test end that it didn't start.
+			if (params?.id === undefined ? !test?.byGizmo : params.id === test?.id) {
 				test?.end(typeof params?.reason === "string" ? params.reason : "the playtest ended");
 			}
 			replyOk(socket, msg);
@@ -472,11 +486,11 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 			replyOk(socket, msg, { running: test?.describe() });
 			return;
 		case "test/await":
-			if (typeof params?.clients !== "number" || typeof params.timeoutMs !== "number") {
-				replyError(socket, msg, GizmoErrorCode.InvalidParams, "test/await needs clients and timeoutMs");
+			if (typeof params?.clients !== "number") {
+				replyError(socket, msg, GizmoErrorCode.InvalidParams, "test/await needs clients");
 				return;
 			}
-			replyOk(socket, msg, { ...(test ? await test.ready(params.clients, params.timeoutMs) : { ready: false, reason: window.test?.ended ?? "no playtest is running" }) });
+			replyOk(socket, msg, { ...(test ? await test.ready(params.clients) : { ready: false, reason: window.test?.ended ?? "no playtest is running" }) });
 			return;
 		case "test/stop":
 			replyOk(socket, msg, { problem: await test?.stop() });
@@ -490,10 +504,18 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
  * The timeline's shared context. Every DataModel in a playtest reaches it through here, because
  * the socket is the only thing they have in common — see bridge/context.ts.
  */
-function publishContext(owner: Session, method: "ctx/set" | "ctx/clear", seq: number, key?: string, value?: unknown): void {
-	const message = JSON.stringify({ jsonrpc: "2.0", method, params: { key, value, seq } });
+function publishContext(owner: Session, method: "ctx/set" | "ctx/clear", params: object, except?: Session): void {
+	const message = JSON.stringify({ jsonrpc: "2.0", method, params });
 	const peers = new Set([owner, owner.peers.server, ...owner.peers.clients]);
-	for (const peer of peers) peer?.sendContextUpdate(message);
+	// The writer has the value already, and its reply says where in the order it landed.
+	for (const peer of peers) if (peer !== except) peer?.sendContextUpdate(message);
+}
+
+/** Whatever a session missed before it connected, so its own copy of the context is always whole. */
+function catchUp(session: Session, owner: Session): void {
+	for (const { method, params } of owner.context.history()) {
+		session.sendContextUpdate(JSON.stringify({ jsonrpc: "2.0", method, params }));
+	}
 }
 
 function handleContext(
@@ -523,14 +545,9 @@ function handleContext(
 				replyError(socket, msg, GizmoErrorCode.InvalidParams, "ctx/set needs a key");
 				return;
 			}
-			publishContext(
-				owner,
-				"ctx/set",
-				context.set(params.key, params.value, params.from ?? caller.role, params.at ?? 0),
-				params.key,
-				params.value,
-			);
-			replyOk(socket, msg);
+			const seq = context.set(params.key, params.value, params.from ?? caller.role, params.at ?? 0);
+			publishContext(owner, "ctx/set", { key: params.key, value: params.value, seq }, caller);
+			replyOk(socket, msg, { seq });
 			return;
 		case "ctx/get":
 			replyOk(socket, msg, { value: typeof params.key === "string" ? context.get(params.key) : undefined });
@@ -540,7 +557,7 @@ function handleContext(
 			replyOk(socket, msg);
 			return;
 		case "ctx/clear":
-			publishContext(owner, "ctx/clear", context.clear());
+			publishContext(owner, "ctx/clear", { seq: context.clear() });
 			replyOk(socket, msg);
 			return;
 		case "ctx/snapshot":
@@ -592,7 +609,7 @@ async function invokeTool(
 	try {
 		// Through the same finishing pass as a direct MCP call, so a snippet that draws a Canvas
 		// gets the PNG written whichever side asked for the tool.
-		const result = await settle(await target.call(params.name, { ...args, __depth: depth + 1 }));
+		const result = await settle(await callWithLibs(owner, target, params.name, { ...args, __depth: depth + 1 }));
 		replyOk(socket, msg, { result });
 	} catch (err) {
 		replyError(socket, msg, GizmoErrorCode.InternalError, (err as Error).message);

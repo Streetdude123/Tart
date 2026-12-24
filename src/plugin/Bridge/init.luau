@@ -12,8 +12,10 @@
 -- Bridge.CheckUpdates()              asks again; same state comes back
 -- Bridge.ApplyUpdate(kind, id)       the person clicked Update; applies only the commit / sha named
 -- Bridge.Invoke(name, arguments)      call another tool, in any context, through the server
--- Bridge.Test(action, params, timeout) starts, asks about or ends this window's playtest, which the server keeps
+-- Bridge.Test(action, params)         starts, asks about or ends this window's playtest, which the server keeps
+-- Bridge.Ping()                       one empty round trip; false when it didn't complete
 -- Bridge.Ctx*                         the timeline's shared context, which the server holds
+-- Bridge.OnContext(fn)                fn(key, value) for each change another DataModel makes to it, nil when cleared
 --
 -- One Studio window runs several of these. The plugin loads into the edit DataModel and, while a
 -- playtest is on, into the test server and every test client as well -- same code, different role
@@ -48,6 +50,8 @@ local MAX_BATCH_BYTES = 512 * 1024
 -- that without needing the close code we can't read.
 local FLAP_WINDOW = 10
 local FLAP_LIMIT = 4
+-- What a server that doesn't say so accepts.
+local DEFAULT_MAX_MESSAGE_BYTES = 8 * 1024 * 1024
 
 local Bridge = {}
 
@@ -87,6 +91,7 @@ local state = {
 	testId = nil :: string?,
 	-- Assigned by the server: 0 for a test server, 1+ for each test client.
 	peerIndex = nil :: number?,
+	maxMessageBytes = DEFAULT_MAX_MESSAGE_BYTES,
 	onUpdates = nil :: ((state: any) -> ())?,
 	toolFolder = nil :: Instance?,
 	getPlaceGuid = nil :: (() -> string)?,
@@ -209,8 +214,8 @@ local function send(message: { [string]: any }): (boolean, string?)
 		return false, "socket is closed"
 	end
 
-	socket:Send(encoded)
-	return true, nil
+	local sent, failure = pcall(socket.Send, socket, encoded)
+	return sent, if sent then nil else tostring(failure)
 end
 
 local function closeSocket()
@@ -297,10 +302,10 @@ function handleRawMessage(raw: string)
 		state.backoff = BACKOFF_START
 		state.flaps = 0
 		state.refusals = 0
-		ContextStore.complete = false
 		local result = message.result or {}
 		state.peerIndex = result.peerIndex
 		state.canBatch = result.batch == true
+		state.maxMessageBytes = result.maxMessageBytes or DEFAULT_MAX_MESSAGE_BYTES
 		if result.linkId and result.testId then
 			state.link = { linkId = result.linkId, testId = result.testId }
 			if state.onLinked then
@@ -323,8 +328,6 @@ function handleRawMessage(raw: string)
 
 	if message.method == "ctx/clear" then
 		ContextStore.Clear(message.params and message.params.seq)
-		-- Every write after a clear is broadcast, so from here on the local copy misses nothing.
-		ContextStore.complete = true
 		return
 	end
 	if message.method == "ctx/set" then
@@ -540,36 +543,64 @@ end
 -- Asks the server a question and waits for the answer. The server can reach the filesystem and
 -- the plugin can't, which is the only reason this direction exists.
 --
--- Yields, so it can only be called from a tool's own thread -- Dispatch spawns one per call, so
--- blocking here holds up that call and nothing else on the socket.
-function Bridge.Request(method: string, params: { [string]: any }, timeout: number?): (boolean, any)
+-- Calls `answered` once, with the reply or with why there won't be one.
+local function ask(method: string, params: { [string]: any }, timeout: number?, answered: (ok: boolean, payload: any) -> ())
 	if not state.handshakeOk then
-		return false, "not connected to the Gizmo server"
+		answered(false, "not connected to the Gizmo server")
+		return
 	end
 
 	local id = state.nextId
 	state.nextId += 1
-	local thread = coroutine.running()
-
 	pending[id] = function(ok: boolean, payload: any)
 		pending[id] = nil
-		task.spawn(thread, ok, payload)
+		answered(ok, payload)
 	end
 
 	local sent, failure = send({ jsonrpc = "2.0", id = id, method = method, params = params })
 	if not sent then
-		pending[id] = nil
-		return false, failure :: any
+		pending[id](false, failure)
+		return
 	end
 
-	task.delay(timeout or 15, function()
+	if not timeout then
+		return
+	end
+	task.delay(timeout, function()
 		local waiting = pending[id]
 		if waiting then
 			waiting(false, `the server didn't answer {method} in time`)
 		end
 	end)
+end
 
+-- Yields, so it can only be called from a tool's own thread -- Dispatch spawns one per call, so
+-- blocking here holds up that call and nothing else on the socket.
+local function request(method: string, params: { [string]: any }, timeout: number?): (boolean, any)
+	local thread = coroutine.running()
+	local early: { any }? = nil
+	local waiting = false
+	ask(method, params, timeout, function(ok: boolean, payload: any)
+		if waiting then
+			task.spawn(thread, ok, payload)
+		else
+			early = { ok, payload }
+		end
+	end)
+	if early then
+		return early[1], early[2]
+	end
+	waiting = true
 	return coroutine.yield()
+end
+
+function Bridge.Request(method: string, params: { [string]: any }, timeout: number?): (boolean, any)
+	return request(method, params, timeout or 15)
+end
+
+-- Not asked over HTTP: whether that answers within a frame hasn't been measured.
+function Bridge.Ping(): boolean
+	return not state.httpMode and (Bridge.Request("bridge/ping", {}, 1))
 end
 
 function Bridge.Init(toolFolder: Instance, settings: { GetPlaceGuid: () -> string })
@@ -656,6 +687,7 @@ function Bridge.Connection(): {
 	sessionId: string,
 	role: string,
 	peerIndex: number?,
+	maxMessageBytes: number,
 	transport: "http" | "websocket",
 }
 	return {
@@ -664,6 +696,7 @@ function Bridge.Connection(): {
 		sessionId = state.sessionId,
 		role = state.role,
 		peerIndex = state.peerIndex,
+		maxMessageBytes = state.maxMessageBytes,
 		transport = if state.httpMode then "http" else "websocket",
 	}
 end
@@ -673,8 +706,9 @@ function Bridge.SetTest(testId: string?)
 	state.testId = testId
 end
 
-function Bridge.Test(action: string, params: { [string]: any }?, timeout: number?): (any?, string?)
-	local ok, payload = Bridge.Request(`test/{action}`, params or {}, timeout)
+-- Waits as long as the server does: it holds the playtest's deadline, and a dropped connection ends the wait.
+function Bridge.Test(action: string, params: { [string]: any }?): (any?, string?)
+	local ok, payload = request(`test/{action}`, params or {})
 	if ok then
 		return payload, nil
 	end
@@ -715,28 +749,30 @@ function Bridge.CtxSet(key: string, value: any, from: string): ()
 	if not state.handshakeOk then error("timeline disconnected") end
 	if type(key) ~= "string" then error("timeline keys must be strings") end
 
-	-- metamethods cannot yield. this notification precedes the event reply on the same socket
-	local sent: boolean, failure: string? = send({
-		jsonrpc = "2.0";
-		method = "ctx/set";
-		params = { key = key, value = value, from = from };
-	})
-	if not sent then error(`couldn't set ctx.{key}: {failure}`) end
-	ContextStore.Set(key, value)
+	local settle = ContextStore.Write(key, value)
+	local refused: string? = nil
+	-- Nothing may yield inside a metamethod, so the write's place in the order is learned later.
+	ask("ctx/set", { key = key, value = value, from = from }, 15, function(ok: boolean, payload: any)
+		if not ok then refused = payload end
+		settle(if ok then payload.seq else nil)
+	end)
+	if refused then error(`couldn't set ctx.{key}: {refused}`) end
 end
 
 function Bridge.CtxRead(key: string): any
 	return ContextStore.values[key]
 end
 
-function Bridge.CtxGet(key: string): any
-	local ok: boolean, payload: any = Bridge.Request("ctx/get", { key = key }, 5)
-	if not ok then return nil end
-	if ContextStore.values[key] == nil then ContextStore.Set(key, payload.value) end
-	return payload.value
+-- Everything this DataModel knows of the context, its own writes included.
+function Bridge.CtxValues(): { [string]: any }
+	return ContextStore.values
 end
 
--- Writes arrive on their own, so this only asks when the value may predate this connection's copy.
+function Bridge.OnContext(fn: (key: string, value: any) -> ())
+	ContextStore.OnChange(fn)
+end
+
+-- Asks the server nothing: every write arrives here, and so does whatever came before this connection.
 function Bridge.CtxAwait(key: string, timeout: number): any
 	local value = ContextStore.values[key]
 	if value ~= nil then
@@ -755,9 +791,6 @@ function Bridge.CtxAwait(key: string, timeout: number): any
 		task.spawn(thread, result)
 	end
 	cancel = ContextStore.OnNext(key, settle)
-	if not ContextStore.complete then
-		task.spawn(Bridge.CtxGet, key)
-	end
 	task.delay(timeout, settle, nil)
 	return coroutine.yield()
 end

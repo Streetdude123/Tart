@@ -11,14 +11,31 @@ const properties = {
 	count: { type: "boolean" },
 };
 
+/** Where to read: the server routes on these, they never reach the generated Luau. */
+const ROUTING = {
+	context: { type: "string", enum: ["plugin", "server", "client"], description: "Which DataModel. Defaults to plugin, the edit session." },
+	player: { type: "integer", description: "Which test client, 1-based, with context client." },
+};
+
 export function queryTool(name: string): Tool {
 	return {
 		name,
-		description: "Prefer for Edit reads. Dotted root or roots, scope defaults to descendants. Filter by class (IsA), exclude subtrees by path. Return fields (properties, path, lines) for up to 60 matches plus total, or count:true for totals by class.",
-		inputSchema: { type: "object", properties, additionalProperties: false },
+		description:
+			"Reads instances without writing Luau. Dotted root or roots, scope defaults to descendants. Filter by class (IsA), exclude subtrees by path. Return fields (properties, path, lines) for up to 60 matches plus total, or count:true for totals by class.",
+		inputSchema: { type: "object", properties: { ...properties, ...ROUTING }, additionalProperties: false },
 		annotations: { readOnlyHint: true },
 		_meta: { "anthropic/alwaysLoad": true },
 	};
+}
+
+/** The run_luau call that answers a query. The generated Luau never logs, hence `_quiet`. */
+export function queryCall(args: Record<string, unknown>): Record<string, unknown> {
+	const { context, player, format, ...query } = args;
+	return { code: queryCode(query), _quiet: true, ...compact({ context, player, format }) };
+}
+
+function compact(fields: Record<string, unknown>): Record<string, unknown> {
+	return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
 }
 
 function literal(value: unknown): string {
@@ -41,8 +58,10 @@ export function queryCode(args: Record<string, unknown>): string {
 	if (args.count && args.fields !== undefined) throw new Error("Use count or fields.");
 	const scope = args.scope === undefined ? "descendants" : args.scope;
 	if (scope !== "descendants" && scope !== "children" && scope !== "self") throw new Error("Invalid scope.");
+	// game:GetDescendants() is mostly Studio's own CoreGui, so an unnamed root means the place's services.
+	const wholePlace = args.root === undefined && args.roots === undefined && scope === "descendants";
 	const roots = args.roots === undefined ? [args.root === undefined ? "game" : args.root] : args.roots;
-	const source = scope === "self" ? "{root}" : scope === "children" ? "root:GetChildren()" : "root:GetDescendants()";
+	const source = wholePlace ? "gizmo.Find()" : scope === "self" ? "{root}" : scope === "children" ? "root:GetChildren()" : "root:GetDescendants()";
 	const filter = args.class === undefined ? "" : `if not instance:IsA(${literal(args.class)}) then continue end`;
 	const excluded = args.exclude === undefined ? "{}" : list(args.exclude);
 	const fields = list(args.fields === undefined ? ["path", "ClassName"] : args.fields);

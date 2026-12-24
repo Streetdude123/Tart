@@ -143,8 +143,8 @@ test("HTTP peer attaches to edit session, handles tool calls via long-poll, and 
 		body: lines.join("\n"),
 	});
 	const answers = (await batchRes.json()).messages.map((raw) => JSON.parse(raw));
-	assert.deepEqual(answers.map((message) => message.id ?? message.method), ["ctx/set", 10, 11, 12]);
-	assert.equal(answers[2].result.value, 5);
+	assert.deepEqual(answers.map((message) => message.id ?? message.method), [10, 11, 12]);
+	assert.equal(answers[1].result.value, 5);
 	assert.equal(pollEnded, false);
 
 	// A peer whose poll drops is gone at once

@@ -1,0 +1,315 @@
+--!strict
+
+local fs = require("@lune/fs")
+local luau = require("@lune/luau")
+local roblox: any = require("@lune/roblox")
+local task = require("@lune/task")
+local CameraHold = require("../src/plugin/Capture/CameraHold")
+
+local CFrame: any = roblox.CFrame
+local Vector3: any = roblox.Vector3
+
+local Spec: { [string]: () -> () } = {}
+
+local function expect(label: string, actual: any, wanted: any): ()
+	assert(actual == wanted, `{label}: expected {wanted}, got {actual}`)
+end
+
+local function signal(): any
+	local handlers: { [any]: any } = {}
+	return {
+		Fire = function(...: any): ()
+			for _, handler in table.clone(handlers) do
+				handler(...)
+			end
+		end,
+		Connect = function(_: any, handler: any): any
+			local key = {}
+			handlers[key] = handler
+			return { Disconnect = function() handlers[key] = nil end }
+		end,
+		Wait = function() task.wait() end,
+	}
+end
+
+type World = {
+	Tool: any,
+	posts: { any },
+	seen: { any },
+	camera: any,
+	scales: { string },
+	selection: { any },
+	bindings: () -> number,
+}
+
+type Options = {
+	running: boolean?,
+	client: boolean?,
+	method: string?,
+	transport: string?,
+	failShot: number?,
+	width: number?,
+	still: boolean?,
+	permission: string?,
+}
+
+-- A Studio small enough to step by hand: a camera, a render step, a game that moves the camera.
+local function studio(options: Options): World
+	local posts: { any } = {}
+	local seen: { any } = {}
+	local scales: { string } = {}
+	local selection: { any } = { "a part" }
+	local renderStepped, heartbeat = signal(), signal()
+	local bound: { [string]: { priority: number, run: () -> () } } = {}
+	local width = options.width or 320
+
+	local stored: any = {
+		CFrame = CFrame.new(1, 2, 3), Focus = CFrame.new(0, 0, 0), FieldOfView = 70, CameraType = "Custom",
+	}
+	local changed: { [string]: any } = {}
+	local camera: any = setmetatable({}, {
+		__index = function(_: any, key: string): any
+			if key == "GetPropertyChangedSignal" then
+				return function(_: any, property: string): any
+					changed[property] = changed[property] or signal()
+					return changed[property]
+				end
+			end
+			return stored[key]
+		end,
+		__newindex = function(_: any, key: string, value: any): ()
+			stored[key] = value
+			if changed[key] then changed[key].Fire() end
+		end,
+	})
+
+	local workspace: any = {
+		CurrentCamera = camera,
+		GetDescendants = function(): { any } return {} end,
+		GetFullName = function(): string return "Workspace" end,
+		IsA = function(): boolean return false end,
+	}
+
+	local function frame(): ()
+		if options.still then heartbeat.Fire() return end
+		local order: { any } = {}
+		for _, binding in bound do table.insert(order, binding) end
+		if options.running then
+			table.insert(order, { priority = 200, run = function()
+				camera.CFrame = camera.CFrame * CFrame.new(1, 0, 0)
+			end })
+		end
+		table.sort(order, function(a: any, b: any): boolean return a.priority < b.priority end)
+		for _, step in order do step.run() end
+		renderStepped.Fire()
+		heartbeat.Fire()
+	end
+
+	-- Like the engine's: the picture is only there some frames after it was asked for.
+	local function picture(size: any, failure: string?): any
+		local readyAt = os.clock() + 0.005
+		return setmetatable({
+			Resolution = size,
+			GetErrors = function(): { string } return { failure :: string } end,
+			GetBuffer = function(): buffer return buffer.create(size.X * size.Y * 4) end,
+			ScaleAsync = function(_: any, _: any, newSize: any): any
+				table.insert(scales, `{newSize.X}x{newSize.Y}`)
+				return picture(newSize)
+			end,
+		}, { __index = function(_: any, key: string): any
+			if key ~= "BufferStatus" then return nil end
+			return if os.clock() < readyAt then "Pending" elseif failure then "Error" else "Ready"
+		end })
+	end
+
+	local services: any = {
+		CoreGui = {},
+		EncodingService = {
+			Base64Encode = function(_: any, data: buffer): buffer return buffer.fromstring(tostring(buffer.len(data))) end,
+			CompressBuffer = function(_: any, data: buffer): buffer return data end,
+		},
+		HttpService = { GenerateGUID = function(): string return "0123-4567-89ab-cdef" end },
+		RunService = {
+			RenderStepped = renderStepped,
+			Heartbeat = { Wait = function(): () frame() task.wait() end },
+			IsRunning = function(): boolean return options.running == true end,
+			IsClient = function(): boolean return options.client ~= false end,
+			BindToRenderStep = function(_: any, name: string, priority: number, run: () -> ()): () bound[name] = { priority = priority, run = run } end,
+			UnbindFromRenderStep = function(_: any, name: string): () bound[name] = nil end,
+		},
+		Selection = {
+			Get = function(): { any } return selection end,
+			Set = function(_: any, parts: { any }): () selection = parts end,
+		},
+		StudioCaptureService = {
+			CanCaptureScreenshot = function(): boolean return options.permission == nil end,
+			RequestScreenshotPermissionAsync = function(): boolean
+				if options.permission == "unsupported" then error("Feature not supported yet.") end
+				return options.permission == "granted"
+			end,
+			CaptureScreenshot = function(_: any, how: any): any
+				table.insert(seen, { ui = how.UICaptureMode, CFrame = camera.CFrame, FieldOfView = camera.FieldOfView, selected = #selection })
+				return picture({ X = width, Y = width * 9 // 16 }, if options.failShot == #seen then "lens cap" else nil)
+			end,
+		},
+	}
+
+	local modules: any = {
+		Bridge = {
+			Connection = function(): any return { transport = options.transport } end,
+			Post = function(directive: any): (boolean, string)
+				table.insert(posts, directive)
+				task.wait()
+				if directive.kind == "capture_method" then return true, options.method or "tiles" end
+				local last = directive.offset + tonumber(directive.pixels) >= directive.total
+				return true, if last then "ok:" else "more"
+			end,
+		},
+		CameraHold = CameraHold,
+		Path = { Resolve = function(): (any, string) return nil, "no such path" end },
+		Session = { IsRunning = function(): boolean return options.still == true end },
+	}
+	local folder: any = setmetatable({}, { __index = function(_: any, name: string): any return modules[name] end })
+	modules.Capture = folder
+	modules.Playtest = folder
+	modules.Parent = folder
+	local enum: any = {
+		CameraType = { Scriptable = "Scriptable" },
+		RenderPriority = { First = { Value = 0 }, Last = { Value = 2000 } },
+		ResamplerMode = { Default = "Default" },
+		StudioCaptureScreenshotFormat = { RGBA8 = "RGBA8" },
+		StudioCaptureBufferStatus = { Ready = "Ready", Error = "Error" },
+		UICaptureMode = { None = "none", All = "all" },
+		CompressionAlgorithm = {},
+	}
+
+	local environment: any = {
+		script = { Parent = folder },
+		require = function(module: any): any return module end,
+		game = { Name = "Place", GetService = function(_: any, name: string): any return services[name] or error(`no {name}`) end },
+		workspace = workspace,
+		Enum = enum,
+		CFrame = CFrame,
+		Vector3 = Vector3,
+		Vector2 = { new = function(x: number, y: number): any return { X = x, Y = y } end },
+		task = task,
+	}
+	local function run(name: string): any
+		local source = string.gsub(fs.readFile(`src/plugin/{name}.luau`), "local FRAME_TIMEOUT = 5", "local FRAME_TIMEOUT = 0.1")
+		return (luau.load :: any)(source, { debugName = name, environment = environment })()
+	end
+	modules.View = run("Capture/View")
+	local Tool = run("Tools/CaptureView")
+	return {
+		Tool = Tool, posts = posts, seen = seen, camera = camera, scales = scales,
+		selection = selection,
+		bindings = function(): number
+			local count = 0
+			for _ in bound do count += 1 end
+			return count
+		end,
+	}
+end
+
+local CAMERAS = {
+	{ name = "door", pos = { 0, 5, 0 }, lookAt = { 0, 5, -10 }, fov = 40 },
+	{ name = "door", pos = { 0, 50, 0 }, lookAt = { 0, 5, -10 } },
+}
+
+function Spec.AClientWithNothingAskedShowsWhatThePlayerSees()
+	local world = studio({ running = true })
+	local result = world.Tool.Run({ context = "client" })
+	assert(not result.isError, result.content[1].text)
+	expect("one shot", #world.seen, 1)
+	expect("HUD in it", world.seen[1].ui, "all")
+	expect("never held", world.camera.CFrame.Y, 2)
+	expect("unmarked", result.postProcess.plain, true)
+end
+
+function Spec.PosedViewsOfARunningGameLeaveTheHudOutAndGiveTheCameraBack()
+	local world = studio({ running = true })
+	local result = world.Tool.Run({ context = "client", cameras = CAMERAS })
+	assert(not result.isError, result.content[1].text)
+	expect("repeated name", table.concat(result.postProcess.angles, "|"), "door|door 2")
+	for index, height in { 5, 50 } do
+		expect(`shot {index} HUD`, world.seen[index].ui, "none")
+		expect(`shot {index} selection`, world.seen[index].selected, 0)
+		expect(`shot {index} from the pose`, world.seen[index].CFrame.Y, height)
+	end
+	expect("fov", `{world.seen[1].FieldOfView} {world.seen[2].FieldOfView}`, "40 70")
+
+	-- The game slides its camera one stud per frame and must never have started from a pose.
+	expect("own height kept", world.camera.CFrame.Y, 2)
+	assert(world.camera.CFrame.X > 4, "the game's own movement was lost")
+	expect("own fov", world.camera.FieldOfView, 70)
+	expect("own type", world.camera.CameraType, "Custom")
+	expect("nothing left bound", world.bindings(), 0)
+end
+
+function Spec.AnErrorMidwayStillRestoresTheView()
+	local world = studio({ running = true, failShot = 2 })
+	local result = world.Tool.Run({ context = "client", cameras = CAMERAS })
+	assert(not result.isError, "the first view should survive")
+	assert(string.find(result.content[1].text, "door 2: .*lens cap"), result.content[1].text)
+	expect("camera back", world.camera.CFrame.Y, 2)
+	expect("nothing left bound", world.bindings(), 0)
+
+	-- The view must be free for the next caller too.
+	local retry = world.Tool.Run({ context = "client", cameras = CAMERAS })
+	expect("second run", #retry.postProcess.angles, 2)
+end
+
+function Spec.TheEditCameraComesBackAsItWas()
+	local world = studio({})
+	local result = world.Tool.Run({})
+	expect("four angles", table.concat(result.postProcess.angles, "|"), "iso|front|left|back")
+	expect("sheet width", result.postProcess.maxSide, 1568)
+	expect("camera", world.camera.CFrame, CFrame.new(1, 2, 3))
+	expect("type", world.camera.CameraType, "Custom")
+end
+
+function Spec.StudioHalvesDownToTheTileSoNoPixelIsSkipped()
+	local world = studio({ width = 2560 })
+	world.Tool.Run({ angles = { "iso" }, maxSide = 784 })
+	expect("half a sheet", table.concat(world.scales, " "), "1568x882 784x441")
+	world = studio({ width = 2560 })
+	world.Tool.Run({ angles = { "iso" }, maxSide = 384 })
+	expect("one small view", table.concat(world.scales, " "), "1536x864 768x432 384x216")
+	world = studio({ width = 320 })
+	world.Tool.Run({ angles = { "iso" } })
+	expect("never upscaled", #world.scales, 0)
+end
+
+function Spec.PermissionIsAskedForOnceAndRefusalExplained()
+	expect("granted", studio({ permission = "granted" }).Tool.Run({}).isError, nil)
+	for permission, words in { denied = "Ask them to allow it", unsupported = "Feature not supported yet" } do
+		local result = studio({ permission = permission }).Tool.Run({})
+		assert(result.isError and string.find(result.content[1].text, words), result.content[1].text)
+	end
+end
+
+function Spec.NoViewIsOneClearLine()
+	local server = studio({ running = true, client = false }).Tool.Run({ context = "server" })
+	assert(server.isError and string.find(server.content[1].text, "use context client"), server.content[1].text)
+	local covered = studio({ still = true }).Tool.Run({})
+	assert(covered.isError and string.find(covered.content[1].text, "playtest is running"), covered.content[1].text)
+	local old = studio({ method = "pixels" }).Tool.Run({})
+	assert(old.isError and string.find(old.content[1].text, "newer Gizmo server"), old.content[1].text)
+end
+
+function Spec.PartsFitTheTransport()
+	for transport, limit in { websocket = 3 * 1024 * 1024, http = 700 * 1024, missing = 3 * 1024 * 1024 } do
+		local world = studio({ running = true, width = 1600, transport = if transport == "missing" then nil else transport })
+		world.Tool.Run({ maxSide = 8000 })
+		local sent, largest = 0, 0
+		for _, post in world.posts do
+			local size = tonumber(post.pixels) or 0
+			sent += size
+			largest = math.max(largest, size)
+		end
+		expect(`{transport} sends every byte`, sent, 1600 * 900 * 4)
+		expect(`{transport} largest part`, largest, limit)
+	end
+end
+
+return Spec

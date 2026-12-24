@@ -7,6 +7,7 @@ export interface ErrorHintContext {
 	code?: string;
 	tools?: readonly string[];
 	toolName?: string;
+	signature?: string;
 }
 
 const BUILTIN_GIZMO_METHODS = ["status", "help", "out", "places", "place"] as const;
@@ -57,7 +58,7 @@ const ERROR_HINTS: readonly ErrorHint[] = [
 
 const LUAU_SYNTAX_RE = /\b(?:local\s+\w+|elseif\b|then\b|end\b)|--\[\[|\bfor\s+\w+(?:\s*,\s*\w+)?\s+in\b/;
 const MODULE_SYNTAX_RE = /(?:^|\n)\s*(?:import|export)\s+/;
-const UNAWAITED_GIZMO_RE = /(?<!await\s)(?<!return\s)\bgizmo\.(?!place\b|places\b)\w+\s*\(/;
+const UNAWAITED_GIZMO_RE = /(?<!await\s)(?<!return\s)\bgizmo\.(?!place\b)\w+\s*\(/;
 const PARAM_ERROR_RE = /missing required|invalid param|must be a|unknown action|expected .* got/i;
 
 /** Normalizes a tool name by stripping underscores and lowercasing so `runLuau` matches `run_luau`. */
@@ -98,6 +99,7 @@ function dynamicHint(message: string, ctx?: ErrorHintContext): string | undefine
 	}
 
 	if (ctx?.toolName && PARAM_ERROR_RE.test(message)) {
+		if (ctx.signature) return `The call is gizmo.${ctx.signature}`;
 		return `Call \`await gizmo.help("${ctx.toolName}")\` to check its exact parameter names and types.`;
 	}
 

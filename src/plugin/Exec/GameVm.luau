@@ -10,119 +10,85 @@
 --
 -- The fix is a short-lived Script living in the game, exposing a BindableFunction. The plugin
 -- hands it a ModuleScript and the `require` happens on the game's side of the fence, against the
--- game's cache. Only strings come back: a BindableFunction copies tables and chokes on functions,
--- and a module table is usually full of functions, so it's rendered to text before it crosses.
+-- game's cache. What runs over there is GameBridge.luau.
 --
 -- Everything here is created at runtime inside a playtest DataModel, so it disappears when the
 -- playtest stops. Nothing touches the saved place.
 
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local ServerScriptService = game:GetService("ServerScriptService")
 
 local Inject = require(script.Parent.Inject)
 local Libs = require(script.Parent.Libs)
+local Runner = require(script.Parent.Runner)
 
 local BRIDGE_NAME = "__GIZMO_GameBridge"
 local INVOKE_NAME = "__GIZMO_GameInvoke"
-local SERIALIZE_NAME = "__GIZMO_Serialize"
 local LIBS_FOLDER_NAME = "__GIZMO_Libs"
 -- Also copied in: an equivalence checker that game-VM snippets can require to compare two live
 -- functions. See Lib/Equiv.
 local EQUIV_NAME = "__GIZMO_Equiv"
 local READY_TIMEOUT = 5
+-- The bridge enforces the snippet's own limit; this only catches a bridge that stopped answering.
+local REPLY_GRACE = 2
 
 local GameVm = {}
 
+export type Options = {
+	timeoutSeconds: number?,
+	waitUntil: string?,
+	-- text or json skips building the other; nil builds both.
+	format: string?,
+}
+
+-- Copied in as children of the bridge script, under these names.
+local PARTS: { [string]: LuaSourceContainer } = {
+	GameBridge = script.Parent.GameBridge,
+	LibCache = script.Parent.LibCache,
+	Query = script.Parent.Parent.Lib.Query,
+	Runner = script.Parent.Runner,
+	Serialize = script.Parent.Serialize,
+}
+
 local BRIDGE_SOURCE = string.format(
 	[[
+local HttpService = game:GetService("HttpService")
 local here = script.Parent
-local Serialize = require(here:WaitForChild("%s"))
-local libsFolder = here:FindFirstChild("%s")
-
-local bridgeState = {}
-local libCache = {}
-local libTable = {}
-
-local gameEnv = setmetatable({}, {
-	__index = {
-		state = bridgeState,
-		lib = libTable,
-		Serialize = Serialize,
-		reset = function()
-			table.clear(bridgeState)
-			table.clear(libCache)
-			table.clear(libTable)
-		end,
-	},
-	__newindex = function(_, key)
-		error("gizmo." .. tostring(key) .. " is built in; use gizmo.state." .. tostring(key), 2)
+local invoke = require(script.GameBridge)({
+	LibCache = require(script.LibCache),
+	Query = require(script.Query),
+	Runner = require(script.Runner),
+	Serialize = require(script.Serialize),
+	Load = function(module)
+		return require(module)
+	end,
+	Encode = function(value)
+		return HttpService:JSONEncode(value)
+	end,
+	Libs = function()
+		local present = {}
+		local folder = here:FindFirstChild("%s")
+		for _, child in if folder then folder:GetChildren() else {} do
+			present[child:GetAttribute("GizmoLibName")] = { hash = child:GetAttribute("GizmoHash"), module = child }
+		end
+		return present
 	end,
 })
-
-local function syncLibs()
-	libsFolder = here:FindFirstChild("%s")
-	if not libsFolder then return end
-	local active = {}
-	for _, child in libsFolder:GetChildren() do
-		if child:IsA("ModuleScript") then
-			local libName = child:GetAttribute("GizmoLibName") or child.Name
-			local libHash = child:GetAttribute("GizmoHash") or ""
-			active[libName] = true
-			local cached = libCache[libName]
-			if not cached or cached.hash ~= libHash then
-				local okFn, fn = pcall(require, child)
-				if not okFn then error("lib " .. tostring(libName) .. ": " .. tostring(fn)) end
-				local okVal, val = pcall(fn, gameEnv)
-				if not okVal then error("lib " .. tostring(libName) .. ": " .. tostring(val)) end
-				libCache[libName] = { hash = libHash, value = val }
-				libTable[libName] = val
-			end
-		end
-	end
-	for name in libCache do
-		if not active[name] then
-			libCache[name] = nil
-			libTable[name] = nil
-		end
-	end
-end
-
-local previous = here:FindFirstChild("%s")
-if previous then
-	previous:Destroy()
-end
-
 local bindable = Instance.new("BindableFunction")
 bindable.Name = "%s"
 bindable.Archivable = false
+bindable.OnInvoke = invoke
 bindable.Parent = here
-
-bindable.OnInvoke = function(payload)
-	if typeof(payload) ~= "Instance" or not payload:IsA("ModuleScript") then
-		return { ok = false, text = "payload must be a ModuleScript" }
-	end
-	local okSync, syncErr = pcall(syncLibs)
-	if not okSync then
-		return { ok = false, text = tostring(syncErr) }
-	end
-	local okLoad, chunk = pcall(require, payload)
-	if not okLoad then
-		return { ok = false, text = tostring(chunk) }
-	end
-	local ok, value = pcall(chunk, gameEnv)
-	return { ok = ok, text = if ok then Serialize.Render(value) else tostring(value) }
-end
 ]],
-	SERIALIZE_NAME,
 	LIBS_FOLDER_NAME,
-	LIBS_FOLDER_NAME,
-	INVOKE_NAME,
 	INVOKE_NAME
 )
 
 -- Server code goes in ServerScriptService; client code goes in this player's PlayerScripts, which
 -- is the only container on a client where a LocalScript created at runtime will actually run.
+-- Snippets go here too: game scripts can't see CoreGui, where the plugin's own scratch folder is.
 local function container(): (Instance?, string?)
 	if RunService:IsServer() then
 		return ServerScriptService, nil
@@ -135,49 +101,56 @@ local function container(): (Instance?, string?)
 	return scripts, if scripts then nil else "this client has no PlayerScripts yet"
 end
 
-local function ensure(): (BindableFunction?, string?)
+local function copyModule(name: string, original: LuaSourceContainer, parent: Instance)
+	local copy = Instance.new("ModuleScript")
+	copy.Name = name
+	copy.Source = (original :: ModuleScript).Source
+	copy.Archivable = false
+	copy.Parent = parent
+end
+
+local function install(parent: Instance)
+	for _, name in { BRIDGE_NAME, INVOKE_NAME, EQUIV_NAME } do
+		local previous = parent:FindFirstChild(name)
+		if previous then
+			previous:Destroy()
+		end
+	end
+	copyModule(EQUIV_NAME, script.Parent.Parent.Lib.Equiv, parent)
+
+	local bridge: any = Instance.new(if RunService:IsServer() then "Script" else "LocalScript")
+	bridge.Name = BRIDGE_NAME
+	bridge.Source = BRIDGE_SOURCE
+	bridge.Archivable = false
+	for name, original in PARTS do
+		copyModule(name, original, bridge)
+	end
+	-- Last, because parenting is what starts the script.
+	bridge.Parent = parent
+end
+
+-- Remembered rather than looked up, so a plugin update mid-playtest replaces the old bridge.
+local installedIn: Instance? = nil
+
+local function ensure(): (BindableFunction?, Instance?, string?)
 	if RunService:IsEdit() then
-		return nil,
+		return nil, nil,
 			"there's no game VM in edit mode -- this needs a playtest. Start one with the playtest "
 				.. "tool, or use the plugin context, which runs in Studio itself."
 	end
 
 	local parent, problem = container()
 	if not parent then
-		return nil, problem
+		return nil, nil, problem
 	end
 
-	local existing = parent:FindFirstChild(INVOKE_NAME)
-	if existing and existing:IsA("BindableFunction") then
-		return existing, nil
-	end
-
-	local ok, failure = pcall(function()
-		local previous = parent:FindFirstChild(BRIDGE_NAME)
-		if previous then
-			previous:Destroy()
+	if installedIn ~= parent or not parent:FindFirstChild(BRIDGE_NAME) then
+		installedIn = parent
+		local ok, failure = pcall(install :: any, parent)
+		if not ok then
+			installedIn = nil
+			return nil, nil, `couldn't install the game bridge: {failure}`
 		end
-
-		local serializer = Instance.new("ModuleScript")
-		serializer.Name = SERIALIZE_NAME
-		serializer.Source = (script.Parent.Serialize :: ModuleScript).Source
-		serializer.Archivable = false
-		serializer.Parent = parent
-
-		local equiv = Instance.new("ModuleScript")
-		equiv.Name = EQUIV_NAME
-		equiv.Source = (script.Parent.Parent.Lib.Equiv :: ModuleScript).Source
-		equiv.Archivable = false
-		equiv.Parent = parent
-
-		local bridge: any = Instance.new(if RunService:IsServer() then "Script" else "LocalScript")
-		bridge.Name = BRIDGE_NAME
-		bridge.Source = BRIDGE_SOURCE
-		bridge.Archivable = false
-		bridge.Parent = parent
-	end)
-	if not ok then
-		return nil, `couldn't install the game bridge: {failure}`
 	end
 
 	-- The bridge is an ordinary game script, so it starts on its own schedule, not ours.
@@ -185,19 +158,22 @@ local function ensure(): (BindableFunction?, string?)
 	repeat
 		local bindable = parent:FindFirstChild(INVOKE_NAME)
 		if bindable and bindable:IsA("BindableFunction") then
-			return bindable, nil
+			return bindable, parent, nil
 		end
 		task.wait()
 	until os.clock() >= deadline
 
-	return nil, "the game bridge script never started -- is the playtest actually running?"
+	installedIn = nil
+	return nil, nil, "the game bridge script never started -- is the playtest actually running?"
 end
 
 local libCounter = 0
 
 local function syncGameLibs(parent: Instance)
+	local sources = Libs.Sources()
 	local folder = parent:FindFirstChild(LIBS_FOLDER_NAME)
 	if not folder then
+		if next(sources) == nil then return end
 		local created = Instance.new("Folder")
 		created.Name = LIBS_FOLDER_NAME
 		created.Archivable = false
@@ -205,96 +181,109 @@ local function syncGameLibs(parent: Instance)
 		folder = created
 	end
 
-	local sources = Libs.Sources()
-	local existingByLib: { [string]: ModuleScript } = {}
+	local current: { [string]: boolean } = {}
 	for _, child in (folder :: Instance):GetChildren() do
-		if child:IsA("ModuleScript") then
-			local libName = child:GetAttribute("GizmoLibName")
-			if type(libName) == "string" then
-				existingByLib[libName] = child
-			end
+		local name = child:GetAttribute("GizmoLibName") :: string
+		local entry = sources[name]
+		if entry and entry.hash == child:GetAttribute("GizmoHash") then
+			current[name] = true
+		else
+			child:Destroy()
 		end
 	end
 
 	for name, entry in sources do
-		local existing = existingByLib[name]
-		if existing and existing:GetAttribute("GizmoHash") == entry.hash then
+		if current[name] then
 			continue
-		end
-		if existing then
-			existing:Destroy()
 		end
 		libCounter += 1
 		local mod = Instance.new("ModuleScript")
 		mod.Name = `{name}_{libCounter}`
-		mod.Source = `return function(gizmo) {entry.source}\nend`
+		mod.Source = `return function(gizmo) {entry.payload}\nend`
 		mod.Archivable = false
 		mod:SetAttribute("GizmoLibName", name)
 		mod:SetAttribute("GizmoHash", entry.hash)
 		mod.Parent = folder
 	end
-
-	for name, existing in existingByLib do
-		if not sources[name] then
-			existing:Destroy()
-		end
-	end
 end
 
--- Returns ok plus the rendered result. The snippet runs as a function body, so `return` works.
-function GameVm.Run(source: string): (boolean, string)
-	local bindable, problem = ensure()
+local function invokeBridge(source: string, options: Options, scratch: { Instance }): (boolean, any)
+	local bindable, parent, problem = ensure()
 	if not bindable then
-		return false, problem :: string
+		return false, problem
+	end
+	syncGameLibs(parent :: Instance)
+
+	local function snippet(body: string): ModuleScript
+		local module, refusal = Inject.Module(`return function(gizmo) {body}\nend`, parent)
+		if not module then error(refusal, 0) end
+		table.insert(scratch, module)
+		return module
 	end
 
-	local parent = container()
-	if parent then
-		pcall(syncGameLibs, parent)
-	end
+	local limit = options.timeoutSeconds
+	local request = {
+		timeout = limit,
+		waitUntil = if options.waitUntil then snippet(options.waitUntil) else nil,
+		format = options.format,
+		libs = Libs.Mentioned(`{source}\n{options.waitUntil or ""}`),
+	}
+	local module = snippet(source)
+	return Runner.Run(function(): any
+		return (bindable :: BindableFunction):Invoke(module, request)
+	end, { timeout = if limit then limit + REPLY_GRACE else nil })
+end
 
-	local module, refusal = Inject.Module(`return function(gizmo) {source}\nend`)
-	if not module then
-		return false, refusal :: string
-	end
-
-	local ok, reply = pcall(function()
-		return bindable:Invoke(module)
-	end)
-	pcall(function()
+-- Returns ok, the rendered result, and the same result as plain data (tables, strings, numbers and
+-- booleans). The snippet runs as a function body, so `return` works. No timeout means no limit.
+function GameVm.Run(source: string, options: Options?): (boolean, string, any)
+	local scratch: { Instance } = {}
+	local called, ok, reply = pcall(invokeBridge, source, options or {}, scratch)
+	for _, module in scratch do
 		module:Destroy()
-	end)
+	end
 
+	if not called then
+		return false, `the game bridge refused the call: {ok}`, nil
+	end
 	if not ok then
-		return false, `the game bridge refused the call: {reply}`
+		return false, tostring(reply), nil
 	end
 	if type(reply) ~= "table" then
-		return false, "the game bridge answered with something unreadable"
+		return false, "the game bridge answered with something unreadable", nil
 	end
-	return reply.ok == true, tostring(reply.text)
+	local data = if reply.data then HttpService:JSONDecode(reply.data).value else nil
+	return reply.ok == true, reply.text or "", data
 end
 
--- The reason this module exists: requires the module the *game* holds, with whatever state it has
--- built up by now, and renders it. `path` is a dotted DataModel path.
-function GameVm.Require(path: string): (boolean, string)
+-- Reads the module the *game* holds, with whatever state it has built up by now. `path` is a dotted
+-- DataModel path; `field` a dotted path inside the module's table, so one value costs one value.
+function GameVm.Require(path: string, field: string?): (boolean, string, any)
 	if type(path) ~= "string" or path == "" then
-		return false, 'Require takes a dotted path, like "ReplicatedStorage.Modules.Combat"'
+		return false, 'Require takes a dotted path, like "ReplicatedStorage.Modules.Combat"', nil
 	end
 
 	-- Resolved on the game's side rather than here, so a path pointing at something only the
 	-- server can see still works.
 	return GameVm.Run(table.concat({
-		`local path = {string.format("%q", path)}`,
+		`local path, field = {string.format("%q", path)}, {string.format("%q", field or "")}`,
 		"local current = game",
 		'for segment in string.gmatch(path, "[^%.]+") do',
 		"	local found = current:FindFirstChild(segment)",
 		"	if not found and current == game then",
 		"		found = (pcall(game.GetService, game, segment)) and game:GetService(segment) or nil",
 		"	end",
-		'	if not found then error("nothing at " .. path) end',
+		'	if not found then error("nothing at " .. path, 0) end',
 		"	current = found",
 		"end",
-		"return require(current)",
+		"local value = require(current)",
+		'for key in string.gmatch(field, "[^%.]+") do',
+		'	if type(value) ~= "table" then error(`no {key} in {field}: its parent is a {typeof(value)}`, 0) end',
+		"	local item = value[key]",
+		"	if item == nil then item = value[tonumber(key)] end",
+		"	value = item",
+		"end",
+		"return value",
 	}, "\n"))
 end
 

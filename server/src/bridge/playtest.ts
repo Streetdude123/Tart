@@ -7,7 +7,10 @@ export interface PeerWait {
 	reason?: string;
 }
 
-const BOOT_TIMEOUT_MS = 20_000;
+/** A solo test attaches in a second or two; a cold launch of 8 clients runs close to a minute. */
+const BOOT_MS = { solo: 20_000, multiplayer: 90_000 };
+/** How long a DataModel that dropped out may take to reconnect. */
+const REJOIN_MS = 10_000;
 const STOP_TIMEOUT_MS = 30_000;
 
 /**
@@ -23,6 +26,9 @@ export class Playtest {
 	/** Set once it's over, to what ended it. */
 	ended?: string;
 	private startedAt = Date.now();
+	/** When whoever is still missing isn't coming. The one deadline for everyone who waits on this test. */
+	private upBy = Date.now() + BOOT_MS.solo;
+	private players?: number;
 	private readonly watchers = new Set<() => void>();
 
 	constructor(
@@ -32,6 +38,12 @@ export class Playtest {
 
 	get live(): boolean {
 		return this.ended === undefined;
+	}
+
+	/** Says how many clients are being launched, which for a test a person started isn't known. */
+	expect(players: number): void {
+		this.players = players;
+		this.upBy = Math.max(this.upBy, Date.now() + (players > 1 ? BOOT_MS.multiplayer : BOOT_MS.solo));
 	}
 
 	/** Returns the peer's index: 0 for the server, 1-based for a client. A reconnecting DataModel gets its place back. */
@@ -56,6 +68,7 @@ export class Playtest {
 		// a payload aimed at "the only client" still lands.
 		const index = this.clients.indexOf(peer);
 		if (index >= 0) this.clients.splice(index, 1);
+		this.upBy = Math.max(this.upBy, Date.now() + REJOIN_MS);
 		if (!this.byGizmo && !this.server && this.clients.length === 0) this.end("every DataModel in it closed");
 		else this.changed();
 	}
@@ -79,20 +92,24 @@ export class Playtest {
 		return this.byGizmo ? age : `${age}, started outside Gizmo`;
 	}
 
-	/** Resolves once the server and `clients` clients are attached, or it ends, or time runs out. */
-	async ready(clients: number, timeoutMs: number): Promise<PeerWait> {
+	/** Resolves once the server and `clients` clients are attached, or it ends, or nobody else is coming. */
+	async ready(clients: number): Promise<PeerWait> {
 		const up = () => this.server !== undefined && this.clients.length >= clients;
-		await this.until(() => up() || !this.live, timeoutMs);
+		const short = this.players !== undefined && clients > this.players;
+		if (short && !up()) return { ready: false, reason: `it was started with ${this.players} client(s)` };
+		const settled = () => up() || !this.live;
+		// Asked again after each wait, because a reconnecting DataModel moves the deadline.
+		while (!settled() && Date.now() < this.upBy) await this.until(settled, this.upBy - Date.now());
 		if (!this.live) return { ready: false, reason: this.ended };
 		if (up()) return { ready: true };
-		const short = clients - this.clients.length;
-		const missing = [this.server ? "" : "the server", short > 0 ? `${short} of ${clients} client(s)` : ""];
-		return { ready: false, reason: `${missing.filter(Boolean).join(" and ")} hasn't connected after ${timeoutMs / 1000}s` };
+		const absent = clients - this.clients.length;
+		const missing = [this.server ? "" : "the server", absent > 0 ? `${absent} of ${clients} client(s)` : ""];
+		return { ready: false, reason: `${missing.filter(Boolean).join(" and ")} hasn't connected` };
 	}
 
 	/** Ends it from inside, which is the only place Studio allows that, and returns why if it's still going. */
 	async stop(): Promise<string | undefined> {
-		const booted = await this.ready(0, BOOT_TIMEOUT_MS);
+		const booted = await this.ready(0);
 		const { server } = this;
 		if (!this.live) return undefined;
 		if (!server) return `Gizmo can't reach this playtest (${booted.reason}), so press Stop in Studio`;

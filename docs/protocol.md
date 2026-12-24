@@ -102,8 +102,10 @@ Must be your **first** message, within 5 seconds of connecting, or the socket cl
 The server replies:
 
 ```json
-{ "jsonrpc": "2.0", "id": 1, "result": { "ok": true, "protocolVersion": 3 } }
+{ "jsonrpc": "2.0", "id": 1, "result": { "ok": true, "protocolVersion": 3, "maxMessageBytes": 8388608 } }
 ```
+
+`maxMessageBytes` is the largest single message this server takes. An older server leaves it out.
 
 **`protocolVersion` is required and must be `3`.** A mismatch is refused at the handshake
 with an error naming both versions (`plugin speaks v2, this server speaks v3`) rather than
@@ -346,10 +348,10 @@ edit session drives it:
 
 | method | params | result |
 |---|---|---|
-| `test/start` | — | `id`, or an error describing the one already running |
-| `test/ended` | `id?`, `reason?` | `ok`. Without an `id` it means whichever is running |
+| `test/start` | `players` | `id`, or an error describing the one already running |
+| `test/ended` | `id?`, `reason?` | `ok`. Without an `id` it means one a person started |
 | `test/status` | — | `running`: its age and clients as text, absent when there isn't one |
-| `test/await` | `clients`, `timeoutMs` | `ready`, and `reason` when it isn't |
+| `test/await` | `clients` | `ready`, and `reason` when it isn't. The playtest knows how long its DataModels may take |
 | `test/stop` | — | once it's over: `problem` when it couldn't be ended |
 
 Only the window can see its own test end, so it calls `test/ended` when the call that started the test
@@ -407,20 +409,21 @@ advertised to the MCP client.
 
 | method | params | result |
 |---|---|---|
-| `ctx/set` | `key`, `value`, `from` | `ok` |
+| `ctx/set` | `key`, `value`, `from` | `seq` |
 | `ctx/get` | `key` | `value` |
 | `ctx/note` | `text` | `ok` |
 | `ctx/clear` | — | `ok` |
 | `ctx/snapshot` | — | `values`, `writes`, `notes` |
 
-Broadcasts carry a `seq` that only grows. An HTTP peer can receive two out of order, so it skips one older
-than what it has. Values cross as JSON. The plugin sends a `ctx/set` notification before its event reply on the
-same socket. The server records writes in arrival order and broadcasts `ctx/set` and `ctx/clear`
-to the edit session and its peers, once per connection. Requests with an id still receive a reply.
+A write is broadcast to every session but its writer, whose reply carries its `seq` instead. `seq` only grows,
+and says which of two writes is newer: an HTTP peer can receive them out of order, and a writer can hear another's
+while its own is on the way. Values cross as JSON. The plugin sends `ctx/set` before its event's reply on the same connection, and
+`ctx/note` as a notification, so neither holds an event up. The server records writes in arrival order. A
+`ctx/clear` is broadcast to every session, whoever asked for it.
 
 Luau table access cannot yield. Field reads use the local copy, which includes the calling
-peer's own writes immediately. Use `ctx:Await` for a cross-peer dependency; it wakes on the broadcast,
-and asks the server only when the connection is newer than the last `ctx/clear`. The final assertion
+peer's own writes immediately. Use `ctx:Await` for a cross-peer dependency; it wakes on the broadcast.
+A session that connects late is sent the same broadcasts it missed. The final assertion
 reads `ctx/snapshot` after every context returns.
 
 ## 9. `source/drift` — the plugin asking the server
@@ -507,6 +510,13 @@ The server re-reads the bundled file and writes it only if its sha still matches
 `{ "destination": "<path>" }`, or an `InvalidParams` error when the bytes changed since the offer,
 nothing is pending, or the request didn't come from the edit session. See
 [`plugin-updates.md`](plugin-updates.md).
+
+## 9d. `bridge/ping` — an empty round trip
+
+`bridge/ping {}` is answered with `{ "ok": true }` and does nothing else. `LogService.MessageOut` fires
+only after the printing thread yields, up to two `task.wait()`s later, and two round trips are usually
+shorter, so the plugin uses it to wait for a snippet's last output. An older server answers with `-32601`,
+and a playtest server's HTTP connection doesn't ask; both wait two frames instead.
 
 ## 10. `postProcess` — asking the server to finish a result
 

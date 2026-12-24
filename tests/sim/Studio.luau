@@ -104,6 +104,9 @@ local compiler = {
 		end)
 		return if ok then run else nil, if ok then nil else tostring(run)
 	end,
+	WatchedRequire = function(): (any, () -> string?)
+		return nil, function() return nil end
+	end,
 }
 
 local function boot(window: any, role: string, pid: number, test: any?, extraTools: { any }?): any
@@ -133,6 +136,7 @@ local function boot(window: any, role: string, pid: number, test: any?, extraToo
 		overrides = {
 			["Exec/Inject"] = compiler,
 			["Env"] = {},
+			["Exec/Libs"] = { Sync = function() end, Preload = function() end },
 			["Exec/Serialize"] = { Render = function(value: any): string return serde.encode("json", value) end },
 			["Log/Buffer"] = { written = 0, Since = function() return {} end },
 			["Exec/GameVm"] = {},

@@ -365,10 +365,18 @@ local function jsonNumber(value: number): any
 	return value
 end
 
+-- One string that isn't UTF-8 makes JSONEncode refuse the whole reply.
+local function jsonString(value: string): string
+	return if utf8.len(value) then value else `<{#value} bytes, not UTF-8>`
+end
+
 local function toJson(value: any, depth: number, open: { [any]: boolean }): any
 	local kind: string = typeof(value)
-	if kind == "nil" or kind == "boolean" or kind == "string" then
+	if kind == "nil" or kind == "boolean" then
 		return value
+	end
+	if kind == "string" then
+		return jsonString(value)
 	end
 	if kind == "number" then
 		return jsonNumber(value)
@@ -442,7 +450,7 @@ local function toJson(value: any, depth: number, open: { [any]: boolean }): any
 				out.__truncated = `+{totalKeys - JSON_MAX_ELEMENTS} more keys`
 				break
 			end
-			out[tostring(key)] = toJson(item, depth + 1, open)
+			out[jsonString(tostring(key))] = toJson(item, depth + 1, open)
 		end
 	end
 

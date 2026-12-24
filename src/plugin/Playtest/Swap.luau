@@ -14,14 +14,12 @@
 
 local Session = require(script.Parent.Session)
 
-local PEER_TIMEOUT = 90
-
 local Swap = {}
 
 export type Replacement = { instance: Instance, source: string }
 
 function Swap.WaitFor(context: string, player: number?): string?
-	local problem = Session.Await(if context == "client" then player or 1 else 0, PEER_TIMEOUT)
+	local problem = Session.Await(if context == "client" then player or 1 else 0)
 	return if problem then `the {context} never came up ({problem})` else nil
 end
 

@@ -1,0 +1,1128 @@
+[
+  {
+    "description": "Applies a candidate to the real script: writes the file Rojo syncs it from, waits for Studio to pick it up, restarts the playtest, and runs your `check` in the game VM with the previous version available as ServerStorage.__GIZMO_Previous_<Name> for an Equiv.Check against the live one. If the sync never lands, the check errors or returns anything but true, or the server logs an error, the old file is written back and the reply says why. On success the playtest stays up running the applied code -- hand it to the user. Only call this after the user has said yes.",
+    "inputSchema": {
+      "properties": {
+        "check": {
+          "description": "Luau body run in the game VM after the restart. Return true to pass; anything else (a string, an Equiv result's text) fails and reverts. `require(game.ServerStorage.__GIZMO_Previous_<Name>)` is the old module; `require(game.ServerScriptService.<path>.__GIZMO_Equiv)` next to the game bridge has Equiv.Check. Optional but strongly encouraged.",
+          "type": "string"
+        },
+        "players": {
+          "description": "Players for the playtest. Defaults to 1.",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "script": {
+          "description": "Dotted path, like \"ServerScriptService.Combat\".",
+          "type": "string"
+        },
+        "source": {
+          "description": "The complete new Source.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "script",
+        "source"
+      ],
+      "type": "object"
+    },
+    "name": "apply_fix",
+    "tags": {
+      "destructive": true,
+      "title": "Apply Fix"
+    },
+    "timeoutMs": 240000
+  },
+  {
+    "description": "Scores a mounted UI tree for the tells of generated-looking UI and fails the ones over their limit: strokeAndCorner (share of boxes with both a border stroke and a corner), lightRim (border strokes lighter than their fill; the selected state is the only place for one), radiusTiers (one corner radius on every rounded box), flatShare (boxes with no gradient, shadow or painted plate), heavyText (share of labels at Bold or heavier), heavySmallText (bold on the smaller half of the text), fontFamilies, centeredBody (multi-line text centred). Reads styled values and `::` phantom rules from the linked sheets. Run after mount_story keep=true, or with context client on a playtest. Limits are defaults; pass the ones refs/spec.md sets.",
+    "inputSchema": {
+      "properties": {
+        "context": {
+          "description": "Which DataModel. Defaults to plugin.",
+          "enum": [
+            "plugin",
+            "server",
+            "client"
+          ],
+          "type": "string"
+        },
+        "limits": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "description": "Overrides by check name, e.g. {\"flatShare\":0.8}.",
+          "type": "object"
+        },
+        "player": {
+          "description": "Which test client, 1-based. Only meaningful with context client.",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "root": {
+          "description": "Dotted path to the UI root. Defaults to StarterGui.GizmoStory.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "audit_ui",
+    "tags": {
+      "readOnly": true,
+      "title": "Audit UI"
+    },
+    "timeoutMs": 20000
+  },
+  {
+    "description": "Captures 1-6 views (preset angles around a target OR custom cameras) into ONE labeled JPEG contact sheet, then restores the camera. context client captures the running game with its HUD hidden; without target, angles or cameras it is exactly what the player sees. Studio must not be minimized.",
+    "example": "gizmo.capture_view({cameras: [{name: \"front\", pos: [0,120,300], lookAt: [0,80,0]}], maxSide: 2048})",
+    "inputSchema": {
+      "properties": {
+        "angles": {
+          "description": "Preset angles around target (default [\"iso\",\"front\",\"left\",\"back\"]). Also: ne, nw.",
+          "items": {
+            "enum": [
+              "iso",
+              "front",
+              "back",
+              "left",
+              "right",
+              "top"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cameras": {
+          "description": "Custom shots (max 6), good for interiors and close-ups. Overrides angles.",
+          "items": {
+            "properties": {
+              "fov": {
+                "type": "number"
+              },
+              "lookAt": {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              "name": {
+                "type": "string"
+              },
+              "pos": {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "name",
+              "pos",
+              "lookAt"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "context": {
+          "description": "Which DataModel. Defaults to plugin, the edit view. server has no view.",
+          "enum": [
+            "plugin",
+            "server",
+            "client"
+          ],
+          "type": "string"
+        },
+        "maxSide": {
+          "description": "Max sheet width in pixels (default 1568, or 2048 past four views; never upscales the viewport).",
+          "maximum": 8000,
+          "minimum": 384,
+          "type": "integer"
+        },
+        "player": {
+          "description": "Which test client, 1-based.",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "target": {
+          "description": "Optional dotted path to a Model, BasePart, or Folder (defaults to Workspace).",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "capture_view",
+    "tags": {
+      "readOnly": true,
+      "title": "Capture 3D Contact Sheet"
+    },
+    "timeoutMs": 60000
+  },
+  {
+    "description": "Lines of code for every script under a root, biggest first, with totals and a hot column (per-frame connections, while-true loops, connect count) since a 40-line Heartbeat handler outranks a 2000-line shop. Skips any script tagged excludeLOC and anything under an instance with that tag -- tag LibMP, vendored libraries and the Gizmo plugin itself so they don't dominate the list. This is the first step of a performance pass: the long scripts are where the frame time usually is, so read the top of this list and hand the suspects to profile_scripts.",
+    "inputSchema": {
+      "properties": {
+        "maxResults": {
+          "description": "How many scripts to list. Defaults to 50. Totals always cover everything.",
+          "maximum": 500,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "minLines": {
+          "description": "Leave out scripts shorter than this. Defaults to 0.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "root": {
+          "description": "Dotted path to count under, like \"ServerScriptService\". Defaults to the whole place.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "count_lines",
+    "tags": {
+      "idempotent": true,
+      "readOnly": true,
+      "title": "Count Lines"
+    }
+  },
+  {
+    "description": "Saves part of the open place as a .rbxm at ~/.gizmo/files/<name>.rbxm. Pass `service` to export every child of a service (Workspace, Lighting, ...). Duplicate names are fine, and Terrain, Camera and non-Archivable children are skipped. Or pass `paths` for exact instances. Use it to take Studio-only content, like a map, out to tools that read .rbxm files. Changes nothing in the place.",
+    "inputSchema": {
+      "properties": {
+        "name": {
+          "description": "File name without extension: letters, digits, _ and -, up to 64.",
+          "type": "string"
+        },
+        "paths": {
+          "description": "Dotted paths of the instances to export, like \"Workspace.Map\".",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "service": {
+          "description": "Export all children of this service, e.g. Workspace or ReplicatedStorage.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "name": "export_rbxm",
+    "outputSchema": {
+      "properties": {
+        "bytes": {
+          "description": "Size of the .rbxm in bytes.",
+          "type": "integer"
+        },
+        "roots": {
+          "description": "How many root instances went into the file.",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "tags": {
+      "external": true,
+      "readOnly": true,
+      "title": "Export rbxm"
+    },
+    "timeoutMs": 60000
+  },
+  {
+    "description": "Reads Studio's output window from a buffer the plugin has been filling since it loaded. This is how you see an error thrown by the place's own scripts -- run_luau only ever shows you output from its own snippet.",
+    "inputSchema": {
+      "properties": {
+        "context": {
+          "description": "Whose output window. During a playtest the game's own prints and errors are in server and client, not plugin (Studio's edit session, the default).",
+          "enum": [
+            "plugin",
+            "server",
+            "client"
+          ],
+          "type": "string"
+        },
+        "count": {
+          "description": "How many of the most recent lines to return. Defaults to 50.",
+          "maximum": 300,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "match": {
+          "description": "Only lines matching this Luau string pattern (not a regex).",
+          "type": "string"
+        },
+        "player": {
+          "description": "Which test client, 1-based. Only meaningful with context client.",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "raw": {
+          "description": "One full line per message. By default a time covers the lines after it, plain prints have no [level], #N repeats an earlier message, and an error's stack is one line, innermost call first.",
+          "type": "boolean"
+        },
+        "severity": {
+          "description": "Only lines at this level. Defaults to everything.",
+          "enum": [
+            "print",
+            "info",
+            "warn",
+            "error"
+          ],
+          "type": "string"
+        },
+        "sinceSeconds": {
+          "description": "Only lines logged in the last this many seconds.",
+          "minimum": 1,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_logs",
+    "tags": {
+      "readOnly": true,
+      "title": "Get Logs"
+    }
+  },
+  {
+    "description": "Lists what's under an instance, as an indented tree of name and class. Takes a root so you can look at one model instead of the whole place, or roots to read several in one call; the default depth is shallow on purpose. Use the className filter to answer 'where are the Motor6Ds' without reading everything in between. A name without a class is its class, +N counts children below depth, and similar siblings share a line.",
+    "inputSchema": {
+      "properties": {
+        "className": {
+          "description": "Only list instances that IsA this class. Their ancestors are still shown so the paths make sense.",
+          "type": "string"
+        },
+        "context": {
+          "description": "Which DataModel: plugin (default) is the edit session, server and client a running playtest.",
+          "enum": [
+            "plugin",
+            "server",
+            "client"
+          ],
+          "type": "string"
+        },
+        "depth": {
+          "description": "How many levels below the root to show. Defaults to 3.",
+          "maximum": 20,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "maxNodes": {
+          "description": "Stop after this many instances. Defaults to 300.",
+          "maximum": 2000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "player": {
+          "description": "Which test client, 1-based, with context client.",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "root": {
+          "description": "Dotted path to start from, like \"Workspace.Rig\". Defaults to the place's own services.",
+          "type": "string"
+        },
+        "roots": {
+          "description": "Several dotted paths, each listed as its own tree, in place of root. maxNodes is shared.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_tree",
+    "tags": {
+      "idempotent": true,
+      "readOnly": true,
+      "title": "Get Tree"
+    }
+  },
+  {
+    "description": "Explains what StyleSheet rules did to one instance. For each property: the value set directly on the instance, the value the rules resolved (GetStyled), the class default, and every rule in the linked sheets that sets that property (selector, priority, stored value, SelectorError). Also lists the instance's tags, since `.Name` is a tag and `#Name` is the instance name. A direct value that isn't the class default beats every rule; a rule whose stored value is the class default may not reach a playtest client. Run it with context client to see what the player actually gets.",
+    "inputSchema": {
+      "properties": {
+        "context": {
+          "description": "Which DataModel. Defaults to plugin.",
+          "enum": [
+            "plugin",
+            "server",
+            "client"
+          ],
+          "type": "string"
+        },
+        "player": {
+          "description": "Which test client, 1-based. Only meaningful with context client.",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "properties": {
+          "description": "Property names to explain. Defaults to the common visual ones.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "root": {
+          "description": "Dotted path to the GuiObject to inspect.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root"
+      ],
+      "type": "object"
+    },
+    "name": "inspect_style",
+    "tags": {
+      "readOnly": true,
+      "title": "Inspect Style"
+    },
+    "timeoutMs": 15000
+  },
+  {
+    "description": "Static pass over every script under a root for the shapes that cost frame time, ranked by how often they'd run: tree walks, Instance.new/Clone, string building and physics queries inside Heartbeat/RenderStepped/Touched handlers or loops; polling while-true loops; legacy wait/spawn; deep game.X.Y.Z paths and require inside functions; connections made per run. Reads Studio's Source, so it sees Studio-only scripts too. No playtest needed. It's a shortlist for profile_scripts, not a verdict -- a high finding in code that runs once a match is fine. Skips anything tagged excludeLOC.",
+    "inputSchema": {
+      "properties": {
+        "maxResults": {
+          "description": "Findings to list. Defaults to 60.",
+          "maximum": 400,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "minSeverity": {
+          "description": "Lowest severity to list. Defaults to medium.",
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ],
+          "type": "string"
+        },
+        "root": {
+          "description": "Dotted path to scan under, like \"ServerScriptService\". Defaults to game.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "lint_hotpaths",
+    "tags": {
+      "idempotent": true,
+      "readOnly": true,
+      "title": "Lint Hot Paths"
+    },
+    "timeoutMs": 60000
+  },
+  {
+    "description": "Mounts a UI Labs story (a *.story ModuleScript) into a ScreenGui under StarterGui with the given control values and returns a screenshot_ui picture of it. Handles Vide stories ({ vide, story, controls }), generic stories ({ render, controls }) and function stories. Every module the story requires is loaded from source (like UI Labs' hot reloader), so a just-synced edit is what runs. ReplicatedStorage.Design is linked when it exists. Unless keep is set, the mount is torn down after the screenshot; with keep the ScreenGui stays as StarterGui.GizmoStory for inspect_style and run_luau probes. audit = true folds audit_ui into the same call; screenshot = false skips the picture.",
+    "inputSchema": {
+      "properties": {
+        "audit": {
+          "description": "Also run audit_ui on the mount and include its report.",
+          "type": "boolean"
+        },
+        "background": {
+          "description": "Target frame colour as \"r,g,b\" 0-255. Defaults to the story's `background` field, else a dark grey.",
+          "type": "string"
+        },
+        "controls": {
+          "description": "Control values to override the story's defaults, keyed by control name.",
+          "type": "object"
+        },
+        "keep": {
+          "description": "Leave the mount in StarterGui.GizmoStory after the screenshot.",
+          "type": "boolean"
+        },
+        "scale": {
+          "description": "Screenshot scale 0.1-1, passed to screenshot_ui.",
+          "maximum": 1,
+          "minimum": 0.1,
+          "type": "number"
+        },
+        "screenshot": {
+          "description": "Set false to skip the picture, e.g. for an audit-only check.",
+          "type": "boolean"
+        },
+        "size": {
+          "description": "Target frame size in pixels [w, h]. Defaults to [1280, 720].",
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "story": {
+          "description": "Dotted path to the component module or folder, e.g. StarterPlayer.StarterPlayerScripts.Client.UI.HexStat; its *.story child is mounted. A dotted path can't name the story itself (its name has a dot).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "story"
+      ],
+      "type": "object"
+    },
+    "name": "mount_story",
+    "tags": {
+      "title": "Mount Story"
+    },
+    "timeoutMs": 60000
+  },
+  {
+    "description": "Per-place record of the optimization pass, stored by the Gizmo server under ~/.gizmo/optimization/<place>.json. read lists every script touched so far with its status and numbers; write merges fields into one script's entry (status: profiled | proposed | tried | applied | rejected | skipped, plus whatever else is worth keeping -- worst frame before/after, the fix in one line, why it was rejected); clear removes an entry. Read it before starting a pass and write it before moving to the next script, so the final report can total what the pass saved.",
+    "inputSchema": {
+      "properties": {
+        "action": {
+          "enum": [
+            "read",
+            "write",
+            "clear"
+          ],
+          "type": "string"
+        },
+        "entry": {
+          "additionalProperties": true,
+          "description": "Fields to merge for write. Free-form; `status` and `summary` are the ones the listing shows.",
+          "type": "object"
+        },
+        "script": {
+          "description": "Dotted path of the script the entry is about (write/clear).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "name": "optimization_ledger",
+    "tags": {
+      "idempotent": true,
+      "title": "Optimization Ledger"
+    }
+  },
+  {
+    "description": "Internal. Ends the playtest it runs in.",
+    "inputSchema": {
+      "properties": {
+        "action": {
+          "enum": [
+            "stop"
+          ],
+          "type": "string"
+        },
+        "context": {
+          "enum": [
+            "plugin",
+            "server",
+            "client"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "name": "peer",
+    "tags": {
+      "internal": true,
+      "title": "Peer"
+    }
+  },
+  {
+    "description": "Starts, stops or reports on a live playtest, and leaves it running between calls. While one is open, run_luau with context server or client runs inside the real game instead of paying to start one each time, and run_timeline uses it rather than launching its own. One player gets Play Solo, which is much quicker to start; two or more gets a real multiplayer test. start returns once the server and every client are reachable, so the next call can target them. One playtest per Studio window.",
+    "inputSchema": {
+      "properties": {
+        "action": {
+          "description": "start opens a playtest, stop ends it, status says what's running.",
+          "enum": [
+            "start",
+            "stop",
+            "status"
+          ],
+          "type": "string"
+        },
+        "players": {
+          "description": "How many test clients to launch. Defaults to 1, max 8.",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "name": "playtest",
+    "tags": {
+      "destructive": true,
+      "title": "Playtest"
+    },
+    "timeoutMs": 120000
+  },
+  {
+    "description": "Prints a message to the Studio output window.",
+    "inputSchema": {
+      "properties": {
+        "message": {
+          "description": "The text to print.",
+          "type": "string"
+        },
+        "times": {
+          "description": "How many times to print it. Defaults to 1.",
+          "maximum": 10,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
+    },
+    "name": "print",
+    "outputSchema": {
+      "properties": {
+        "printed": {
+          "description": "How many lines were printed.",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "tags": {
+      "idempotent": true,
+      "internal": true,
+      "readOnly": true,
+      "title": "Print"
+    }
+  },
+  {
+    "description": "Profiles the live game with the MicroProfiler. Two modes, usable together: `observe` captures the game running on its own for N seconds (the real-load baseline -- what actually costs frame time while someone plays), and `targets` hammer specific functions thousands of times with fake data. Reports your labels with per-call, allocation-per-call and worst-frame numbers, the top scopes by self time across every thread, the slowest frames and what filled them, and the Luau heap delta. Each target is a `setup` Luau body that runs once in the game's own VM (so require() returns the live module with its real state) and returns the function to hammer; the tool wraps every call in debug.profilebegin(label). `sections` additionally brackets line ranges inside scripts with profilebegin/profileend so a slow loop inside a function shows up as its own scope, and `autoSections` does that for every named function in a script at once -- the edits live only in the playtest, never the place. Needs LibMP in the place (pass installLibMP to insert it). Starts a playtest if none is running; if sections are given and one is already running, restarts it so the instrumented code is what runs. Each capture is also written to disk as a .gprx dump for LibMP under Lute. Batch: put every function you want numbers for in one call's targets, and for old-vs-new comparisons or anything that also needs setup, output checks or state reads, call gizmo.Profile.Hammer from a run_timeline server event instead so the whole pass is one call. Load the gizmo-optimization skill before using this.",
+    "inputSchema": {
+      "properties": {
+        "autoSections": {
+          "description": "Scripts to instrument function-by-function: every named function gets its own scope, labelled <ScriptName>.<function>. The fastest way from \"this script is slow\" to \"it's this function\".",
+          "items": {
+            "description": "Dotted path, like \"ServerScriptService.Combat\".",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "dump": {
+          "description": "Write each capture to ~/.gizmo/profiles/<name>-<label>.gprx. Defaults to true.",
+          "type": "boolean"
+        },
+        "frameLimit": {
+          "description": "Frames the profiler keeps, 8-256. Defaults to 128. More frames, bigger dump.",
+          "maximum": 256,
+          "minimum": 8,
+          "type": "integer"
+        },
+        "installLibMP": {
+          "description": "Insert LibMP from the Creator Store into ReplicatedStorage if it isn't there.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Dump file prefix. Defaults to a timestamp.",
+          "type": "string"
+        },
+        "observe": {
+          "description": "Capture the game as it runs, no hammering. Drive it yourself (play, or a client timeline event) during the window. Runs before any targets.",
+          "properties": {
+            "seconds": {
+              "description": "How long to watch. Defaults to 3; 256 frames is the cap.",
+              "minimum": 0.5,
+              "type": "number"
+            }
+          },
+          "type": "object"
+        },
+        "player": {
+          "description": "Which test client, 1-based, when where is client.",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "players": {
+          "description": "Players for the playtest this starts, if it has to. Defaults to 1.",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "sections": {
+          "description": "Line ranges to wrap in debug.profilebegin(label)/profileend() while the run happens. Lines are 1-based and inclusive, in the script's current Source. Pick whole statements: a range that ends inside a block or contains an early return reads wrong.",
+          "items": {
+            "properties": {
+              "fromLine": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "label": {
+                "type": "string"
+              },
+              "script": {
+                "description": "Dotted path, like \"ServerScriptService.Combat\".",
+                "type": "string"
+              },
+              "toLine": {
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "script",
+              "fromLine",
+              "toLine",
+              "label"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "targets": {
+          "description": "What to hammer. Each runs as its own capture, one after another. Optional when observe is given.",
+          "items": {
+            "properties": {
+              "calls": {
+                "description": "How many calls. Defaults to 500. Stops early when seconds runs out.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "label": {
+                "description": "Scope name in the profiler. Keep it short and unique, like Combat.ResolveHit.",
+                "type": "string"
+              },
+              "perFrame": {
+                "description": "Calls per frame before yielding. Defaults to calls / (seconds * 60), which spreads them evenly.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "seconds": {
+                "description": "Spread the calls over this long. Defaults to 2 -- the capture only holds frameLimit frames (~2s at 60fps), so longer loads lose their start.",
+                "minimum": 0.1,
+                "type": "number"
+              },
+              "setup": {
+                "description": "Luau body. Runs once, in the game VM by default, and must `return` the function to call. Build fake arguments here. The function gets the call index (1..calls) as its only argument, so it can vary its data.",
+                "type": "string"
+              },
+              "warmup": {
+                "description": "Calls thrown away first so lazy init isn't in the numbers. Defaults to 5.",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "label",
+              "setup"
+            ],
+            "type": "object"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "type": "array"
+        },
+        "top": {
+          "description": "How many scopes to list by self time. Defaults to 15.",
+          "maximum": 60,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "vm": {
+          "description": "game (default) runs setup in the game's VM, sharing the require cache with the running scripts. plugin runs it in Gizmo's VM with `gizmo` in scope -- fresh module copies, so only for pure functions.",
+          "enum": [
+            "game",
+            "plugin"
+          ],
+          "type": "string"
+        },
+        "where": {
+          "description": "Which live context runs the load. Defaults to server.",
+          "enum": [
+            "server",
+            "client"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "profile_scripts",
+    "tags": {
+      "destructive": true,
+      "title": "Profile Scripts"
+    },
+    "timeoutMs": 240000
+  },
+  {
+    "description": "Runs Luau and returns what it returned plus anything it printed. Return plain values, not JSON: tables, Instances and datatypes print as Luau, lists of similar tables print as compact rows, and a repeated path prefix is named once (P1). context picks the DataModel: plugin is Studio's edit session, server and client are a live playtest (start one with the playtest tool first). vm = game shares the running game's require cache, the only way to see the state a module has built up. Helpers on `gizmo`: Find(roots?, classOrPredicate?) lists descendants, of the place's services by default; Rows(instances, {\"Name\", \"path\", \"lines\", label = function(instance)}) gives one row per instance, nil where a property is missing; Count(instances) counts by ClassName; Grep(scriptOrSource, luaPattern) returns \"line: text\" matches; Tool(name, args) calls another Gizmo tool. Example: return gizmo.Rows(gizmo.Find(nil, \"LuaSourceContainer\"), {\"path\", \"ClassName\", \"lines\"}). To get bytes onto disk without printing them, return { postProcess = { kind = \"file\", name = \"x\", ext = \"bin\", data = <base64 string> } } and the server writes ~/.gizmo/files/x.bin (ext: bin, json, txt, csv, obj, glb, gltf, rbxm).",
+    "example": "gizmo.run_luau({code: \"return gizmo.Count(gizmo.Find(workspace))\"})",
+    "inputSchema": {
+      "properties": {
+        "code": {
+          "description": "Luau source. Runs as a function body, so `return` works and is how you get a value back.",
+          "type": "string"
+        },
+        "context": {
+          "description": "Which DataModel. Defaults to plugin.",
+          "enum": [
+            "plugin",
+            "server",
+            "client"
+          ],
+          "type": "string"
+        },
+        "format": {
+          "description": "text (default) or json. json returns structuredContent {ok, value, logs, truncated?} for programmatic filtering.",
+          "enum": [
+            "text",
+            "json"
+          ],
+          "type": "string"
+        },
+        "player": {
+          "description": "Which test client, 1-based. Only meaningful with context client.",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "timeoutSeconds": {
+          "description": "Give up after this long. Defaults to 10, max 60.",
+          "maximum": 60,
+          "minimum": 1,
+          "type": "number"
+        },
+        "vm": {
+          "description": "plugin (default) or game. game shares the running scripts' require cache, so require(SomeModule) hands back the live one rather than a fresh copy. Needs a playtest.",
+          "enum": [
+            "plugin",
+            "game"
+          ],
+          "type": "string"
+        },
+        "waitUntil": {
+          "description": "Optional read-only Luau body. Return truthy when ready, then code runs once. Shares timeoutSeconds.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "type": "object"
+    },
+    "name": "run_luau",
+    "tags": {
+      "destructive": true,
+      "title": "Run Luau"
+    },
+    "timeoutMs": 70000
+  },
+  {
+    "description": "Runs a batched test: one list of Luau snippets, each with a time and a context, fired on a shared clock across Studio itself, a real server and real clients, ending in an assertion. Contexts share ctx -- write ctx.thing = 1 anywhere and read ctx.thing anywhere else, or ctx:Await(\"thing\", 2) to wait for it rather than hope. Every event also gets gizmo: gizmo.Tool calls any other Gizmo tool in any context, gizmo.Game.Require reads a live module's real state, gizmo.Remotes watches remote traffic, gizmo.Exploit replays the game's own remote traffic with its arguments broken and abuses remotes you flag, gizmo.Bench times a function under load. Client events also get input, for real keys and clicks. Starts its own playtest if one isn't already open.",
+    "inputSchema": {
+      "properties": {
+        "assertion": {
+          "description": "Luau run in Studio at the end, with ctx in scope. Return true to pass.",
+          "type": "string"
+        },
+        "duration": {
+          "description": "Seconds to keep running after the last event, so trailing effects land.",
+          "maximum": 60,
+          "minimum": 0,
+          "type": "number"
+        },
+        "events": {
+          "description": "What happens and when.",
+          "items": {
+            "properties": {
+              "at": {
+                "description": "Seconds after the start.",
+                "minimum": 0,
+                "type": "number"
+              },
+              "blocking": {
+                "description": "Hold the schedule until this finishes. For setup steps.",
+                "type": "boolean"
+              },
+              "code": {
+                "description": "Luau. Runs as a function body with ctx, input and gizmo in scope.",
+                "type": "string"
+              },
+              "context": {
+                "description": "plugin is Studio's edit session; server and client are the live game.",
+                "enum": [
+                  "plugin",
+                  "server",
+                  "client"
+                ],
+                "type": "string"
+              },
+              "label": {
+                "description": "Name for the log.",
+                "type": "string"
+              },
+              "player": {
+                "description": "Which client, 1-based. Client events only; defaults to 1.",
+                "maximum": 8,
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "at",
+              "context",
+              "code"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "keepOpen": {
+          "description": "Leave the playtest running afterwards instead of stopping it.",
+          "type": "boolean"
+        },
+        "players": {
+          "description": "Test clients to launch, if a playtest isn't already open. Defaults to 1.",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "events"
+      ],
+      "type": "object"
+    },
+    "name": "run_timeline",
+    "tags": {
+      "destructive": true,
+      "title": "Run Timeline"
+    },
+    "timeoutMs": 300000
+  },
+  {
+    "description": "Draws a ScreenGui (or any GuiObject) as a PNG so you can look at the layout instead of reading AbsolutePosition numbers. Reads styled values, so StyleSheet rules show. Boxes, strokes, gradients, corners and rotation are exact; text is a bitmap font (check overflow with TextFits, not by eye); EditableImage icons and assets that upload_image published are real pixels, other asset images a tinted placeholder, ViewportFrames a box naming their contents. context plugin draws StarterGui as Studio lays it out; context client draws the player's live PlayerGui.",
+    "inputSchema": {
+      "properties": {
+        "context": {
+          "description": "Which DataModel. Defaults to plugin.",
+          "enum": [
+            "plugin",
+            "server",
+            "client"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "File name, letters digits underscore hyphen. Defaults to a timestamp.",
+          "type": "string"
+        },
+        "player": {
+          "description": "Which test client, 1-based. Only meaningful with context client.",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "root": {
+          "description": "Dotted path to a ScreenGui, GuiObject, or a container of ScreenGuis. Defaults to StarterGui in the edit session and the local PlayerGui in a client.",
+          "type": "string"
+        },
+        "scale": {
+          "description": "Output pixels per screen pixel, 0.1 to 1. Defaults to whatever fits the longer side into 1024.",
+          "maximum": 1,
+          "minimum": 0.1,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "name": "screenshot_ui",
+    "tags": {
+      "readOnly": true,
+      "title": "Screenshot UI"
+    },
+    "timeoutMs": 60000
+  },
+  {
+    "description": "Searches the source of every script under a root and returns the matching lines with their paths. The pattern is a Luau string pattern, not a regex -- use %w and %s, and escape a literal dot as %.. Reads what Studio currently has, which isn't always what's on disk -- pass drift = true instead of a pattern to get the list of scripts where the two disagree.",
+    "inputSchema": {
+      "properties": {
+        "contextLines": {
+          "description": "Lines of surrounding source to show around each hit. Defaults to 0.",
+          "maximum": 10,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "drift": {
+          "description": "Skip searching and instead report every script whose source no longer matches the file Rojo syncs it from. Answers \"is Studio showing me the same code as the repo\" in one call.",
+          "type": "boolean"
+        },
+        "maxResults": {
+          "description": "Stop after this many matching lines. Defaults to 40.",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "pattern": {
+          "description": "Luau string pattern to search for. Required unless drift is set.",
+          "type": "string"
+        },
+        "root": {
+          "description": "Dotted path to search under, like \"ServerScriptService\". Defaults to the whole place.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "search_scripts",
+    "tags": {
+      "idempotent": true,
+      "readOnly": true,
+      "title": "Search Scripts"
+    }
+  },
+  {
+    "description": "Internal. Runs one context's share of a timeline.",
+    "inputSchema": {
+      "properties": {
+        "context": {
+          "enum": [
+            "plugin",
+            "server",
+            "client"
+          ],
+          "type": "string"
+        },
+        "duration": {
+          "type": "number"
+        },
+        "events": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "player": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "events"
+      ],
+      "type": "object"
+    },
+    "name": "timeline_part",
+    "tags": {
+      "internal": true,
+      "title": "Timeline Part"
+    },
+    "timeoutMs": 300000
+  },
+  {
+    "description": "Starts a playtest that runs the Source you pass in place of the named scripts -- for handing the user a candidate fix to play before anything is applied. The swap happens only for the seconds the playtest takes to boot; Studio's Source is back to the original before this returns, nothing is saved and nothing reaches disk. Stopping the playtest (playtest { action = \"stop\" }, or the user's Stop button) is the revert. A playtest already running is stopped and restarted. Batch every script the fix touches into one call; pass the whole Source, not a diff.",
+    "inputSchema": {
+      "properties": {
+        "players": {
+          "description": "Test clients to launch. Defaults to 1 (Play Solo).",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "scripts": {
+          "items": {
+            "properties": {
+              "script": {
+                "description": "Dotted path, like \"ServerScriptService.Combat\".",
+                "type": "string"
+              },
+              "source": {
+                "description": "The complete replacement Source.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "script",
+              "source"
+            ],
+            "type": "object"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "scripts"
+      ],
+      "type": "object"
+    },
+    "name": "try_scripts",
+    "tags": {
+      "destructive": true,
+      "title": "Try Scripts"
+    },
+    "timeoutMs": 150000
+  },
+  {
+    "description": "Uploads an image as a Roblox Image asset and returns its rbxassetid, so the picture can be used at runtime without EditableImage. Give it either `file`, the name of a PNG gizmo.Render already wrote under ~/.gizmo/images, or `root`, a dotted path to an ImageLabel/ImageButton showing an EditableImage (or the EditableImage itself). `owner` is the Studio user by default; pass a group id to upload there. First-time setup: pass `apiKey` once (an Open Cloud key with the assets read/write scope for that user or group) and it's remembered in ~/.gizmo/roblox-api-key. Moderation runs after upload, so the id is usable at once and the picture appears a little later. Images must be 4096px on the long side (Roblox downsamples; small uploads look blurry) unless allowSmall is set. Every id is remembered in ~/.gizmo/images/assets.json so screenshot_ui can draw the real picture.",
+    "inputSchema": {
+      "properties": {
+        "allowSmall": {
+          "description": "Upload even when the long side is under 4096px. Assets are meant to be exported at 4K and downsampled by Roblox, so this is refused by default.",
+          "type": "boolean"
+        },
+        "apiKey": {
+          "description": "Open Cloud API key to remember for every later upload. Only needed once.",
+          "type": "string"
+        },
+        "description": {
+          "description": "Asset description.",
+          "type": "string"
+        },
+        "file": {
+          "description": "Name of a PNG under ~/.gizmo/images, without the extension -- what you gave gizmo.Render.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Asset display name. Defaults to the file or instance name.",
+          "type": "string"
+        },
+        "owner": {
+          "description": "\"user\" (default: whoever is logged into Studio) or a group id like \"12345678\".",
+          "type": "string"
+        },
+        "root": {
+          "description": "Dotted path to an ImageLabel, ImageButton or EditableImage in the place.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "upload_image",
+    "tags": {
+      "external": true,
+      "title": "Upload Image"
+    },
+    "timeoutMs": 90000
+  }
+]

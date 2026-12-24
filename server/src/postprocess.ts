@@ -133,7 +133,7 @@ async function finish(directive: Directive): Promise<Outcome> {
 	if (directive.kind === "gprx") return writeCapture(directive);
 	if (directive.kind === "file") return writeFile(directive);
 	if (directive.kind === "upload") return uploadDirective(directive);
-	if (directive.kind === "capture_method") return { text: captureMethod() };
+	if (directive.kind === "capture_method") return { text: captureMethod(directive) };
 	if (directive.kind === "capture_frame") return { text: await captureStudioFrame(directive) };
 	if (directive.kind === "view") return stitchContactSheet(directive);
 	if (directive.kind !== "png" && directive.kind !== "ui") {

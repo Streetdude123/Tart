@@ -194,4 +194,9 @@ Spec["legend names expand back to the original paths"] = function()
 	end
 end
 
+Spec["bytes that aren't UTF-8 don't stop a value from being encoded"] = function()
+	local value: any = Serialize.ToJsonValue({ raw = "\255\254", fine = "caf\u{e9}" })
+	assert(value.raw == "<2 bytes, not UTF-8>" and value.fine == "caf\u{e9}", value.raw)
+end
+
 return Spec

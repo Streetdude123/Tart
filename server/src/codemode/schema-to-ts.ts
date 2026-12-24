@@ -1,272 +1,187 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import { pluginTools } from "./plugin-tools.js";
 
 type JsonSchema = Record<string, unknown>;
 
-const OMITTED_COMPACT_PARAMS = new Set(["retryKey", "ifRevision"]);
-const MAX_SUMMARY_CHARS = 56;
-const MAX_ENUM_INLINE = 8;
+/** Accepted everywhere but left out of signatures: they matter to retries, not to writing a call. */
+const HIDDEN_PARAMS = new Set(["retryKey", "ifRevision"]);
+const MAX_ENUM_INLINE = 10;
+const MAX_TOOL_SUMMARY = 240;
+const MAX_PARAM_SUMMARY = 110;
+const SHORT_HELP_MAX_CHARS = 1_800;
 
-export interface ParsedToolCatalog {
-	places: string[];
-	baseTools: Tool[];
+export interface Catalog {
+	/** Every live tool by the name the server resolves: bare, or `Place__tool` with two or more places open. */
+	byName: ReadonlyMap<string, Tool>;
+	/** One entry per tool, whatever place it came from, in name order. */
+	baseTools: readonly Tool[];
+	/** Prefixes in use; empty while fewer than two places are open. */
+	places: readonly string[];
+}
+
+export function baseNameOf(toolName: string): string {
+	const separator = toolName.indexOf("__");
+	return separator > 0 ? toolName.slice(separator + 2) : toolName;
 }
 
 /** Splits place-prefixed names (`PlaceA__run_luau`) into unique places and deduplicated base tools. */
-export function parseCatalog(tools: Tool[]): ParsedToolCatalog {
-	const places: string[] = [];
-	const seenPlaces = new Set<string>();
+export function parseCatalog(tools: readonly Tool[]): Catalog {
+	const places = new Set<string>();
 	const baseByName = new Map<string, Tool>();
-
 	for (const tool of tools) {
-		if (tool.name === "gizmo_status") continue;
-		const sep = tool.name.indexOf("__");
-		if (sep > 0) {
-			const place = tool.name.slice(0, sep);
-			const baseName = tool.name.slice(sep + 2);
-			if (!seenPlaces.has(place)) {
-				seenPlaces.add(place);
-				places.push(place);
-			}
-			if (!baseByName.has(baseName)) {
-				baseByName.set(baseName, { ...tool, name: baseName });
-			}
-		} else if (!baseByName.has(tool.name)) {
-			baseByName.set(tool.name, tool);
-		}
+		const name = baseNameOf(tool.name);
+		if (name !== tool.name) places.add(tool.name.slice(0, -name.length - 2));
+		if (!baseByName.has(name)) baseByName.set(name, name === tool.name ? tool : { ...tool, name });
 	}
-
-	places.sort();
-	const baseTools = [...baseByName.values()].sort((a, b) => a.name.localeCompare(b.name));
-	return { places, baseTools };
+	return {
+		byName: new Map(tools.map((tool) => [tool.name, tool])),
+		baseTools: [...baseByName.values()].sort((a, b) => a.name.localeCompare(b.name)),
+		places: [...places].sort(),
+	};
 }
 
-function renderType(schema: unknown, depth: number, compact = false): string {
-	if (!schema || typeof schema !== "object") return "any";
-	const s = schema as JsonSchema;
-
-	if (Array.isArray(s.enum) && s.enum.length > 0) {
-		if (compact && s.enum.length === 3 && s.enum.includes("plugin") && s.enum.includes("server") && s.enum.includes("client")) {
-			return "Ctx";
-		}
-		if (s.enum.length <= MAX_ENUM_INLINE) {
-			return s.enum.map((v) => JSON.stringify(v)).join("|");
-		}
-		return `${s.enum.slice(0, 5).map((v) => JSON.stringify(v)).join("|")}|string`;
-	}
-
-	if (Array.isArray(s.oneOf) || Array.isArray(s.anyOf)) {
-		const variants = (s.oneOf ?? s.anyOf) as unknown[];
-		return variants.map((v) => renderType(v, depth + 1, compact)).join("|");
-	}
-
-	const type = s.type;
-	if (Array.isArray(type)) {
-		return type.map((t) => (t === "integer" ? "number" : String(t))).join("|");
-	}
-
-	switch (type) {
-		case "string":
-			return "string";
-		case "number":
-		case "integer":
-			return "number";
-		case "boolean":
-			return "boolean";
-		case "null":
-			return "null";
-		case "array": {
-			const itemType = renderType(s.items, depth + 1, compact);
-			return itemType.includes("|") ? `(${itemType})[]` : `${itemType}[]`;
-		}
-		case "object": {
-			const props = s.properties as Record<string, unknown> | undefined;
-			if (!props || typeof props !== "object" || depth >= 1) {
-				if (s.additionalProperties && typeof s.additionalProperties === "object") {
-					return `Record<string,${renderType(s.additionalProperties, depth + 1, compact)}>`;
-				}
-				return compact ? "Obj" : "Record<string, any>";
-			}
-			const required = new Set(Array.isArray(s.required) ? (s.required as string[]) : []);
-			const fields = Object.entries(props)
-				.sort(([a], [b]) => a.localeCompare(b))
-				.map(([key, val]) => {
-					const opt = required.has(key) ? "" : "?";
-					return `${key}${opt}:${renderType(val, depth + 1, compact)}`;
-				});
-			return fields.length > 0 ? `{${fields.join(";")}}` : compact ? "Obj" : "Record<string, any>";
-		}
-		default:
-			return "any";
-	}
+function propertiesOf(tool: Tool): [string, JsonSchema][] {
+	const properties = Object.entries((tool.inputSchema?.properties ?? {}) as Record<string, JsonSchema>);
+	const required = requiredOf(tool);
+	const visible = properties.filter(([key]) => !HIDDEN_PARAMS.has(key));
+	return visible.sort(([a], [b]) => Number(required.has(b)) - Number(required.has(a)));
 }
 
-function firstSentence(text: string | undefined): string {
-	if (!text) return "";
+function requiredOf(tool: Tool): ReadonlySet<string> {
+	return new Set(Array.isArray(tool.inputSchema?.required) ? (tool.inputSchema.required as string[]) : []);
+}
+
+/** The parts of a type its name doesn't give away: choices, lists and objects. */
+function typeHint(schema: JsonSchema): string {
+	if (Array.isArray(schema.enum) && schema.enum.length <= MAX_ENUM_INLINE) {
+		return schema.enum.map((choice) => JSON.stringify(choice)).join("|");
+	}
+	if (schema.type === "array") {
+		const item = typeHint((schema.items ?? {}) as JsonSchema) || String((schema.items as JsonSchema)?.type ?? "any");
+		return item.includes("|") ? `(${item})[]` : `${item}[]`;
+	}
+	return schema.type === "object" ? "object" : "";
+}
+
+/** `get_tree({root?,roots?:string[],depth?})`: enough to write a correct call, cheap enough to put in an error. */
+export function signatureOf(tool: Tool, omit: readonly string[] = []): string {
+	const required = requiredOf(tool);
+	const params = propertiesOf(tool)
+		.filter(([key]) => !omit.includes(key))
+		.map(([key, schema]) => {
+			const hint = typeHint(schema);
+			return `${key}${required.has(key) ? "" : "?"}${hint ? `:${hint}` : ""}`;
+		});
+	return `${tool.name}(${params.length > 0 ? `{${params.join(",")}}` : ""})`;
+}
+
+/** Tools worth a full signature up front, with what a call returns. Everything else is a name and `help`. */
+const CORE: { name: string; note: string; omit?: string[] }[] = [
+	{
+		name: "run_luau",
+		omit: ["format"],
+		note: 'data:{ok,value,logs}. In Luau: gizmo.Find(roots?,class) Rows(list,{"Name","path"}) Count(list) Grep(script,pattern) Make(class,props,parent) state lib',
+	},
+	{ name: "query", note: "reads without Luau. data:{total,rows|counts}" },
+	{ name: "playtest", note: "run: start, server then client Luau, logs, stop" },
+	{ name: "capture_view", note: "camera {name,pos,lookAt,fov?}; client with no views: what the player sees" },
+];
+
+/** The API as the agent first sees it. Built from the snapshot, so it is the same text in every session. */
+export function buildDeclaration(isHidden: (tool: string) => boolean): string {
+	const byName = new Map(pluginTools.map((tool) => [tool.name, tool]));
+	const lines = CORE.flatMap(({ name, note, omit }) => {
+		const tool = byName.get(name);
+		return tool && !isHidden(name) ? [`${signatureOf(tool, omit)} // ${note}`] : [];
+	});
+	const others = pluginTools
+		.map((tool) => tool.name)
+		.filter((name) => !isHidden(name) && !CORE.some((core) => core.name === name));
+
+	return [
+		"Await every gizmo.* call: it gives {data?,text?,images?} and throws on failure. Return an `images` entry to see it.",
+		...lines,
+		...(isHidden("define") ? [] : ["define({name,source}) // keep a Luau module for this place as gizmo.lib.<name>; libs() lists them"]),
+		"place(name).<tool>() // needed when several places are open; places() lists them",
+		"out(id,{offset?,limit?,grep?}) // rest of a clipped reply",
+		"status()",
+		`help(name) // arguments of any tool: ${others.join(", ")}`,
+	].join("\n");
+}
+
+function summarize(text: unknown, maxChars: number): string {
+	if (typeof text !== "string") return "";
 	const clean = text.replace(/\s+/g, " ").trim();
-	const dot = clean.search(/\.(\s|$)/);
-	const sentence = dot > 0 ? clean.slice(0, dot + 1) : clean;
-	return sentence.length > MAX_SUMMARY_CHARS ? `${sentence.slice(0, MAX_SUMMARY_CHARS - 1)}…` : sentence;
+	if (clean.length <= maxChars) return clean;
+	const lastStop = Math.max(clean.lastIndexOf(". ", maxChars), clean.slice(0, maxChars).endsWith(".") ? maxChars - 1 : -1);
+	if (lastStop > 0) return clean.slice(0, lastStop + 1);
+	return `${clean.slice(0, clean.lastIndexOf(" ", maxChars - 1))}…`;
 }
 
-function compactArgsSignature(schema: Tool["inputSchema"]): { params: string; optional: boolean } {
-	const props = (schema?.properties ?? {}) as Record<string, unknown>;
-	const required = new Set(Array.isArray(schema?.required) ? (schema.required as string[]) : []);
-	const entries = Object.entries(props)
-		.filter(([key]) => !OMITTED_COMPACT_PARAMS.has(key))
-		.sort(([a], [b]) => a.localeCompare(b));
-	if (entries.length === 0) return { params: "", optional: true };
-
-	const fields = entries.map(([key, val]) => {
-		const opt = required.has(key) ? "" : "?";
-		return `${key}${opt}:${renderType(val, 1, true)}`;
-	});
-	const hasRequired = entries.some(([key]) => required.has(key));
-	return { params: `{${fields.join(";")}}`, optional: !hasRequired };
-}
-
-const CORE_INLINE_TOOLS = new Set(["run_luau", "query", "playtest", "define", "libs", "capture_view"]);
-const INLINE_SUMMARIES: Record<string, string> = {
-	playtest: 'action:"run" starts playtest, runs server then client Luau, returns server+client logs, stops',
-	define: "persist Luau module(s) as gizmo.lib.<Name> ({name,source} or {libs:{A:src,B:src}})",
-	libs: "list persisted gizmo.lib modules for this place",
-	run_luau: "run Luau; gizmo.Make(cls,props,parent), gizmo.lib.<Name>, gizmo.state, gizmo.Scene.Lint(root)",
-	capture_view: "hi-res JPEG contact sheet (max 6 preset angles OR custom cameras:[{name,pos,lookAt,fov?}], maxSide<=8000)",
-};
-const SHORT_HELP_MAX_CHARS = 800;
-
-/**
- * Tiered progressive disclosure declaration embedded in `execute`'s description:
- * - Full compact signatures for core tools (run_luau, query, playtest, status) so 90%+ of tasks run on Turn 1.
- * - 1-line name index for specialized tools (call `search({tool})` for full params on demand).
- */
-export function buildCompactDeclaration(tools: Tool[]): string {
-	const { places, baseTools } = parseCatalog(tools);
-	const core: Tool[] = [];
-	const specialized: Tool[] = [];
-	for (const tool of baseTools) {
-		if (CORE_INLINE_TOOLS.has(tool.name) || baseTools.length <= 5) core.push(tool);
-		else specialized.push(tool);
-	}
-
-	const lines: string[] = [];
-	lines.push('type Ctx="plugin"|"server"|"client";type Res={text?:string;data?:any;images?:{index:number;mimeType:string;bytes:number}[]};');
-	lines.push("// run_luau->{data:{ok,value,logs,truncated?}}; gizmo.lib.<Name> & gizmo.state persist per place (define once)");
-	lines.push("// Return capped at 8k->out(id,{offset?,limit?,grep?}); after building, return gizmo.Scene.Lint(root) (skipped=unchecked)");
-	lines.push("// gizmo.* (async->Promise<Res>):");
-	lines.push("status() // port, places, token");
-	lines.push("help(toolOrQuery?:string,opts?:{full?:boolean}) // docs");
-	lines.push("out(id:string,opts?:{offset?:number;limit?:number;grep?:string}) // read spill");
-	if (places.length > 1) {
-		lines.push(`places():string[] // ${places.join(", ")}`);
-		lines.push("place(name:string) // target a place");
-	}
-	for (const tool of core) {
-		const { params, optional } = compactArgsSignature(tool.inputSchema);
-		const argSpec = params ? `${optional ? "?" : ""}${params}` : "";
-		const summary = INLINE_SUMMARIES[tool.name] ?? firstSentence(tool.description);
-		const comment = summary ? ` // ${summary}` : "";
-		lines.push(`${tool.name}(${argSpec})${comment}`);
-	}
-	if (specialized.length > 0) {
-		lines.push(`// More tools (call gizmo.help("name") for args): ${specialized.map((t) => t.name).join(", ")}`);
-	}
-
-	return lines.join("\n");
-}
-
-function formatDetailedTool(tool: Tool): string {
-	const lines: string[] = [];
-	const flags: string[] = [];
-	if (tool.annotations?.readOnlyHint) flags.push("readOnly");
-	if (tool.annotations?.destructiveHint) flags.push("destructive");
-	if (tool.annotations?.idempotentHint) flags.push("idempotent");
-	const tagSuffix = flags.length > 0 ? ` [${flags.join(", ")}]` : "";
-
-	lines.push(`## gizmo.${tool.name}${tagSuffix}`);
-	if (tool.description) lines.push(tool.description);
-
-	const props = (tool.inputSchema?.properties ?? {}) as Record<string, JsonSchema>;
-	const required = new Set(Array.isArray(tool.inputSchema?.required) ? (tool.inputSchema.required as string[]) : []);
-	const entries = Object.entries(props);
-	if (entries.length > 0) {
-		lines.push("Parameters:");
-		for (const [key, spec] of entries) {
-			const req = required.has(key) ? "required" : "optional";
-			const typeStr = renderType(spec, 0);
-			const desc = typeof spec.description === "string" ? ` — ${spec.description}` : "";
-			const def = spec.default !== undefined ? ` (default: ${JSON.stringify(spec.default)})` : "";
-			lines.push(`  - ${key} (${typeStr}, ${req})${def}${desc}`);
-		}
-	} else {
-		lines.push("Parameters: none");
-	}
-
-	if (tool.outputSchema) {
-		lines.push(`Output schema: ${renderType(tool.outputSchema, 0)}`);
-	}
-	return lines.join("\n");
-}
-
-function formatConciseTool(tool: Tool): string {
-	const { params, optional } = compactArgsSignature(tool.inputSchema);
-	const argSpec = params ? `${optional ? "?" : ""}${params}` : "";
-	const lines: string[] = [];
-	lines.push(`## gizmo.${tool.name}(${argSpec})`);
-	const summary = firstSentence(tool.description);
-	if (summary) lines.push(summary);
-
-	const props = (tool.inputSchema?.properties ?? {}) as Record<string, JsonSchema>;
-	const required = new Set(Array.isArray(tool.inputSchema?.required) ? (tool.inputSchema.required as string[]) : []);
-	const entries = Object.entries(props).filter(([key]) => !OMITTED_COMPACT_PARAMS.has(key));
-	for (const [key, spec] of entries) {
-		const req = required.has(key) ? "req" : "opt";
-		const typeStr = renderType(spec, 0, true);
-		const brief = firstSentence(typeof spec.description === "string" ? spec.description : undefined);
-		lines.push(`- ${key} (${typeStr}, ${req})${brief ? `: ${brief}` : ""}`);
-	}
+function describeTool(tool: Tool, full: boolean): string {
+	const required = requiredOf(tool);
 	const example = (tool as Tool & { example?: string }).example;
-	if (typeof example === "string" && example.length > 0) {
-		lines.push(`Example: ${example}`);
+	const lines = [`gizmo.${signatureOf(tool)}`];
+	const about = full ? tool.description : summarize(tool.description, MAX_TOOL_SUMMARY);
+	if (about) lines.push(about);
+	for (const [key, schema] of propertiesOf(tool)) {
+		const about = full ? schema.description : summarize(schema.description, MAX_PARAM_SUMMARY);
+		const preset = schema.default === undefined ? "" : ` (default ${JSON.stringify(schema.default)})`;
+		if (about || preset) lines.push(`- ${key}${required.has(key) ? "" : "?"}: ${about ?? ""}${preset}`);
 	}
-	lines.push(`(Use gizmo.help("${tool.name}", {full:true}) for complete docs.)`);
-	const out = lines.join("\n");
-	if (out.length <= SHORT_HELP_MAX_CHARS) return out;
-	const footer = `\n…(Use gizmo.help("${tool.name}", {full:true}) for complete docs.)`;
-	return out.slice(0, SHORT_HELP_MAX_CHARS - footer.length) + footer;
+	if (example) lines.push(`Example: ${example}`);
+	const text = lines.join("\n");
+	if (full) return text;
+
+	const more = `gizmo.help("${tool.name}",{full:true})`;
+	if (text.length > SHORT_HELP_MAX_CHARS) return `${text.slice(0, SHORT_HELP_MAX_CHARS)}…\n(rest: ${more})`;
+	return text.includes("…") || about !== tool.description?.replace(/\s+/g, " ").trim() ? `${text}\n(more: ${more})` : text;
 }
 
-/** On-demand documentation lookup backing `gizmo.help`. Concise by default; pass `full: true` for complete text. */
-export function searchCatalog(tools: Tool[], query?: string, toolName?: string, full = false): string {
-	const { places, baseTools } = parseCatalog(tools);
-	const statusTool = tools.find((t) => t.name === "gizmo_status");
-	const searchable: Tool[] = statusTool
-		? [{ ...statusTool, name: "status" }, ...baseTools]
-		: baseTools;
-	const renderTool = full ? formatDetailedTool : formatConciseTool;
+/** Rules only a builder needs, so only a builder pays for them. */
+export const BUILD_GUIDE = `Building in Studio
+- Match what was asked first, then add detail.
+- Parts for big structure. Smooth meshes with real outlines for small or natural shapes, never stacked or stepped primitives.
+- One part where one works, and no gaps at joints.
+- Before a whole scene, list what will be parts and what will be meshes, and ask once whether EditableMesh (uploaded through AssetService) is ok. Use parts if the answer is no or doesn't come. Never install mesh tools.
+- Build one model per call with gizmo.Make(class, props, parent), and keep repeated helpers with gizmo.define.
+- When done, return gizmo.Scene.Lint(root) and fix what it lists (skipped means unchecked), then look at it with gizmo.capture_view({target}).`;
 
-	if (toolName) {
-		const normalized = toolName.replace(/^gizmo\./, "").replace(/^.*__/, "");
-		const exact = searchable.find((t) => t.name === normalized || (normalized === "gizmo_status" && t.name === "status"));
-		if (!exact) {
-			const available = searchable.map((t) => t.name).join(", ");
-			return `No tool named "${toolName}". Available: ${available}`;
-		}
-		return renderTool(exact);
+const TOPICS: Readonly<Record<string, string>> = { build: BUILD_GUIDE, building: BUILD_GUIDE };
+
+/** On-demand documentation behind `gizmo.help`: a tool's name, a topic, or words to look for. */
+export function searchCatalog(tools: readonly Tool[], asked = "", full = false): string {
+	const name = asked.trim().replace(/^gizmo\./, "").replace(/^gizmo_/, "").replace(/\(.*$/, "");
+	const topic = TOPICS[name.toLowerCase()];
+	if (topic) return topic;
+
+	const exact = tools.find((tool) => tool.name === name);
+	if (exact) return describeTool(exact, full);
+	if (name.length === 0) {
+		return [...tools.map((tool) => `${tool.name}: ${summarize(tool.description, MAX_PARAM_SUMMARY)}`), "build: rules for building scenes and models"].join("\n");
 	}
 
-	if (!query || query.trim().length === 0) {
-		const header = places.length > 1 ? `Connected places: ${places.join(", ")}\n\n` : "";
-		return header + searchable.map((t) => `- gizmo.${t.name}: ${firstSentence(t.description)}`).join("\n");
-	}
-
-	const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-	const matches = searchable.filter((tool) => {
-		const haystack = `${tool.name} ${tool.description ?? ""} ${JSON.stringify(tool.inputSchema ?? {})}`.toLowerCase();
-		return terms.every((term) => haystack.includes(term));
+	const terms = asked.toLowerCase().split(/\s+/).filter(Boolean);
+	const matches = tools.filter((tool) => {
+		const text = `${tool.name} ${tool.description ?? ""} ${JSON.stringify(tool.inputSchema ?? {})}`.toLowerCase();
+		return terms.every((term) => text.includes(term));
 	});
+	if (matches.length === 0) return `No tool matches "${asked}". Tools: ${tools.map((tool) => tool.name).join(", ")}`;
+	if (matches.length === 1) return describeTool(matches[0]!, full);
+	return matches.map((tool) => `${signatureOf(tool)}\n  ${summarize(tool.description, MAX_PARAM_SUMMARY)}`).join("\n");
+}
 
-	if (matches.length === 0) {
-		return `No tools matched "${query}". Available: ${searchable.map((t) => t.name).join(", ")}`;
+/** What is wrong with a call, before it reaches Studio. A tool ignores a name it doesn't know, so a typo there reads as a wrong answer. */
+export function findArgumentProblem(tool: Tool, args: Record<string, unknown>): string | undefined {
+	const properties = tool.inputSchema?.properties as Record<string, JsonSchema> | undefined;
+	if (!properties) return undefined;
+
+	for (const [key, value] of Object.entries(args)) {
+		const schema = properties[key];
+		if (!schema) return `has no "${key}"`;
+		if (key === "context" || !Array.isArray(schema.enum) || value === null) continue;
+		if (!schema.enum.includes(value)) return `can't take ${key}: ${JSON.stringify(value)}`;
 	}
-	return matches.map(renderTool).join("\n\n");
+	const missing = [...requiredOf(tool)].filter((key) => args[key] === undefined || args[key] === null);
+	return missing.length > 0 ? `needs ${missing.map((key) => `"${key}"`).join(" and ")}` : undefined;
 }

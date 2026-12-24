@@ -182,7 +182,7 @@ test("a timeline shares ctx across every context, and Await costs no polling", {
 		duration: 1.3,
 		events: [
 			server("ctx.got = ctx:Await('hit', 3)"),
-			server("for i = 1, 20 do ctx:Note('line ' .. i) end"),
+			server("for i = 1, 60 do ctx:Note('line ' .. i) end"),
 			client("task.wait(1) ctx.hit = 7", 2),
 		],
 		assertion: "return ctx.got == 7",
@@ -198,7 +198,7 @@ test("a timeline shares ctx across every context, and Await costs no polling", {
 	assert.match(cut.text, /1 event\(s\) still running at the end/);
 
 	const short = await call(0, "run_timeline", { events: [client("return", 3)] });
-	assert.match(short.text, /needs the server and 3 client\(s\).*1 of 3 client\(s\) hasn't connected/);
+	assert.match(short.text, /needs the server and 3 client\(s\).*it was started with 2 client\(s\)/);
 	assert.equal(short.isError, true);
 });
 

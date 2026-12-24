@@ -167,11 +167,10 @@ export class SessionRegistry extends EventEmitter {
 		return this.sessions.size > 0;
 	}
 
-	/** True while a call is in flight or a playtest is attached, when dropping the sockets would lose work. */
+	/** True while a call is in flight or a playtest is running, when dropping the sockets would lose work. */
 	isBusy(): boolean {
 		return [...this.sessions.values()].some((session) => {
-			const { server, clients } = session.peers;
-			return session.hasPendingCalls || server !== undefined || clients.length > 0;
+			return session.hasPendingCalls || session.test?.live === true;
 		});
 	}
 

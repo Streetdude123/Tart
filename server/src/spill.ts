@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { runInNewContext } from "node:vm";
 
 export const DEFAULT_MAX_RETURN_CHARS = 8_000;
 /** Claude Code moves a result over 50,000 characters into a file. The rest is room for console lines, markers and notices. */
@@ -9,6 +10,7 @@ const MAX_HELD_CHARS = 32_000_000;
 const DEFAULT_SLICE_LIMIT = 7_800;
 const LONG_LINE = 400;
 const MATCH_MARGIN = 120;
+const GREP_MS = 1_000;
 
 export interface Clipped {
 	text: string;
@@ -118,7 +120,14 @@ export class SpillStore {
 
 		const limit = Math.max(1, Math.min(finite(options.limit) ?? DEFAULT_SLICE_LIMIT, MAX_ALLOWED_RETURN_CHARS));
 		if (options.grep) {
-			const found = grepText(full, options.grep);
+			const pattern = options.grep;
+			let found: string[];
+			try {
+				// Some patterns take for ever on some text, and nothing but this can stop one.
+				found = runInNewContext("grep()", { grep: () => grepText(full, pattern) }, { timeout: GREP_MS }) as string[];
+			} catch {
+				return { ok: false, text: `grep "${pattern}" was still matching after ${GREP_MS / 1000}s. Use a simpler pattern` };
+			}
 			if (found.length === 0) return { ok: true, text: `(nothing matched "${options.grep}")` };
 			const { text, left } = clipText(found.join("\n"), limit);
 			return { ok: true, text: left === undefined ? text : `${text}\n…[${left} matching. Use a narrower grep]` };

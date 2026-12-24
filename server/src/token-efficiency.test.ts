@@ -89,6 +89,13 @@ describe("SpillStore", () => {
 		assert.equal(read, text);
 	});
 
+	it("gives up on a grep that would never end", () => {
+		const store = new SpillStore();
+		const id = store.hold(`${"a".repeat(60)}!`);
+		assert.match(store.read(id, { grep: "(a+)+$" }).text, /still matching after 1s/);
+		assert.equal(store.read(id, { grep: "a!" }).ok, true);
+	});
+
 	it("greps one long line by showing what is around each match, with an offset that reads it back", () => {
 		const store = new SpillStore();
 		const json = JSON.stringify(Array.from({ length: 500 }, (_, i) => `Workspace.Part${i}`));

@@ -141,7 +141,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		}
 
 		if (isResponse(msg)) {
-			session.handleMessage(msg);
+			session.handleReply(msg);
 			return;
 		}
 
@@ -524,11 +524,9 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 				replyError(socket, msg, GizmoErrorCode.InvalidRequest, `a playtest is already running (${test.describe()})`);
 				return;
 			}
-			{
-				const started = registry.beginTest(window, true);
-				started.expect(typeof params?.players === "number" ? params.players : 1);
-				replyOk(socket, msg, { id: started.id });
-			}
+			const started = registry.beginTest(window, true);
+			started.expect(typeof params?.players === "number" ? params.players : 1);
+			replyOk(socket, msg, { id: started.id });
 			return;
 		case "test/ended":
 			if (test && params?.id === test.id) {

@@ -10,8 +10,6 @@ import {
 	GizmoCloseCode,
 	GizmoErrorCode,
 	coerceToolResult,
-	isResponse,
-	type IncomingMessage,
 	type JsonRpcResponse,
 	type ProgressParams,
 	type SessionRole,
@@ -133,11 +131,6 @@ export class Session {
 		this.sendCall(call, again);
 	}
 
-	handleMessage(msg: IncomingMessage): void {
-		if (!isResponse(msg)) return;
-		this.settle(msg);
-	}
-
 	/** A tool that reports progress is alive, so its timeout starts over. Its deadline stays. */
 	handleProgress(params: ProgressParams): void {
 		const call = this.pending.get(String(params.id));
@@ -150,7 +143,7 @@ export class Session {
 		call.onProgress?.(update);
 	}
 
-	private settle(response: JsonRpcResponse): void {
+	handleReply(response: JsonRpcResponse): void {
 		const call = this.pending.get(String(response.id));
 		if (!call) {
 			if (this.cancelled.delete(String(response.id))) return;

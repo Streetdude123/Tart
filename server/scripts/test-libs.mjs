@@ -31,7 +31,7 @@ function editSession(id, calls, reply) {
 		const msg = JSON.parse(raw);
 		if (msg.method !== "tool/call") return;
 		calls.push(msg.params);
-		queueMicrotask(() => session.handleMessage({ jsonrpc: "2.0", id: msg.id, result: reply(msg.params) }));
+		queueMicrotask(() => session.handleReply({ jsonrpc: "2.0", id: msg.id, result: reply(msg.params) }));
 	};
 	session = new Session({ readyState: 1, OPEN: 1, send }, id, id, id, tools);
 	return session;

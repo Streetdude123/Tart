@@ -272,7 +272,8 @@ discarded, not misrouted.
 
 `params.remainingMs`, when it's there, is how long the caller will still wait. `tool/cancel { "id": … }` is a
 notification that nobody is waiting any more. A call that hasn't started is answered without running; a running tool is
-told through its `call.deadline`, which it can only heed if it checks. Without `remainingMs` there is no limit.
+told through its `call.deadline`. Code it runs is stopped with every thread it started, and what the code registered
+with `gizmo.OnEnd` still runs. A loop that never yields can't hear a cancel. Without `remainingMs` there is no limit.
 
 ### When the connection drops during a call
 
@@ -438,9 +439,13 @@ thing they all reach.
   "jsonrpc": "2.0",
   "id": 9,
   "method": "tool/invoke",
-  "params": { "name": "get_tree", "arguments": { "root": "Workspace.Arena", "context": "plugin" }, "depth": 0 }
+  "params": { "name": "get_tree", "arguments": { "root": "Workspace.Arena", "context": "plugin" }, "depth": 0, "remainingMs": 8200 }
 }
 ```
+
+`remainingMs` is what's left of the calling tool's own time. A server whose hello reply says `cancelInvoke: true` also
+takes `tool/cancel { "id": 9 }` from the plugin, a notification naming the request, when that tool was cancelled or ran
+out of time: it then cancels the tool it called. A plugin doesn't send it to a server that hasn't said so.
 
 The server resolves the name against the **edit** session's tools (peers resolve through their
 `linkId`), routes on `arguments.context` exactly as an MCP call would, and replies with

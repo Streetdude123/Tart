@@ -21,6 +21,7 @@ local Deadline = require(script.Parent.Deadline)
 local Host = require(script.Parent.Host)
 local Libs = require(script.Parent.Libs)
 local Query = require(script.Parent.Parent.Lib.Query)
+local Scope = require(script.Parent.Scope)
 local Sampler = require(script.Parent.Parent.Lib.Sampler)
 local Snippet = require(script.Parent.Snippet)
 local Wire = require(script.Parent.Wire)
@@ -63,7 +64,13 @@ local function container(): Instance
 	return scripts
 end
 
-local function answerGame(target: string, method: string, ...: any): ...any
+-- The calls the game is working on, by the number the game knows them by.
+local calls: { [string]: Scope.Scope } = {}
+local nextCall: number = 0
+
+local function answerGame(call: string, target: string, method: string, ...: any): ...any
+	-- What a snippet asks for is part of the call that runs it.
+	Scope.Adopt(calls[call] or Scope.Root(Deadline.In(nil), 0))
 	if target == "Bridge" then
 		return Wire.Pack((Bridge :: any)[method](Wire.Unpack((...))))
 	end
@@ -137,17 +144,35 @@ local function ensure(deadline: Deadline.Deadline): Installed
 		else "the game bridge script never started -- is the playtest actually running?", 0)
 end
 
--- Only the game's side watches the clock: two would let a snippet start after its caller gave up.
--- What this watches for is a bridge the game destroyed, whose answer never comes.
-local function invoke(current: Installed, operation: string, ...: any): ...any
-	local packed: string = Wire.Pack(operation, ...)
+-- The game keeps the time itself: two clocks would let a snippet start after its caller gave up. So this
+-- waits for its answer even then, and only watches for a cancel, which the game can't see coming, and for a
+-- bridge the game destroyed, whose answer never comes.
+local function invoke(current: Installed, deadline: Deadline.Deadline, operation: string, ...: any): ...any
+	nextCall += 1
+	local call: string = tostring(nextCall)
+	local scope = Scope.Inner(deadline)
+	calls[call] = scope
+	local header = { call = call, depth = scope.depth, deadline = Deadline.Send(deadline) }
+	local packed: string = Wire.Pack(header, operation, ...)
+	local callOff = Deadline.OnPassed(deadline, function()
+		if Deadline.Cancelled(deadline) then pcall(Wire.Ask, current.toGame, Wire.Pack({}, "Cancel", call)) end
+	end)
+	local function over()
+		callOff()
+		calls[call] = nil
+		Scope.Clean(scope)
+	end
+
 	local done: boolean, ok: boolean, reply: any = false, false, nil
+	-- Not a thread of the caller's run: a stopped caller must still have the game told.
 	task.spawn(function()
 		ok, reply = pcall(Wire.Ask, current.toGame, packed)
+		over()
 		done = true
 	end)
 	while not done do
 		if not current.script.Parent then
+			over()
 			error("the game removed Gizmo's bridge script during this call, so it may not have finished", 0)
 		end
 		task.wait()
@@ -156,7 +181,7 @@ local function invoke(current: Installed, operation: string, ...: any): ...any
 	return Wire.Unpack(reply)
 end
 
-local function syncLibs(current: Installed)
+local function syncLibs(current: Installed, deadline: Deadline.Deadline)
 	local incoming: { [string]: Libs.LibPayload } = {}
 	local deleted: { string } = {}
 	local sources = Libs.Sources()
@@ -177,26 +202,26 @@ local function syncLibs(current: Installed)
 	for _, name in deleted do
 		current.libs[name] = nil
 	end
-	invoke(current, "SyncLibs", incoming, deleted)
+	invoke(current, deadline, "SyncLibs", incoming, deleted)
 end
 
 -- Calls one of GameMain.luau's operations, or anything on the game's `gizmo` by its dotted path.
--- `deadline` is for reaching the game; an operation that takes time is sent one of its own.
+-- `deadline` covers all of it, in the game too.
 -- Arguments and results cross as JSON. Raises when the game can't be reached, or what it raised.
 function GameVm.Call(deadline: Deadline.Deadline, operation: string, ...: any): ...any
 	local current = ensure(deadline)
-	syncLibs(current)
-	return invoke(current, operation, ...)
+	syncLibs(current, deadline)
+	return invoke(current, deadline, operation, ...)
 end
 
 function GameVm.Snippet(request: Snippet.Request): Snippet.Outcome
 	local ok: boolean, outcome: any = pcall(function(): any
 		local current = ensure(request.deadline)
-		syncLibs(current)
+		syncLibs(current, request.deadline)
 		local sent: any = table.clone(request)
-		-- Read last, so getting there came out of the same time.
-		sent.deadline = Deadline.Send(request.deadline)
-		return (invoke(current, "Snippet", sent))
+		-- It crosses with the call.
+		sent.deadline = nil
+		return (invoke(current, request.deadline, "Snippet", sent))
 	end)
 	return if ok then outcome else { ok = false, text = tostring(outcome) }
 end
@@ -208,7 +233,7 @@ function GameVm.Run(source: string, options: Options?): (boolean, string, any)
 	local outcome = GameVm.Snippet({
 		code = source,
 		waitUntil = given.waitUntil,
-		deadline = Deadline.In(given.timeoutSeconds),
+		deadline = Deadline.Within(Scope.Deadline(), given.timeoutSeconds),
 		format = given.format,
 	})
 	return outcome.ok, outcome.text or "", outcome.data
@@ -216,7 +241,7 @@ end
 
 -- Reads a live module, or one dotted `field` of it, by its dotted DataModel path.
 function GameVm.Require(path: string, field: string?): (boolean, string, any)
-	local called: boolean, ok: any, text: any, data: any = pcall(GameVm.Call, Deadline.In(nil), "Game.Require", path, field)
+	local called: boolean, ok: any, text: any, data: any = pcall(GameVm.Call, Scope.Deadline(), "Game.Require", path, field)
 	if not called then return false, tostring(ok), nil end
 	return ok, text, data
 end

@@ -12,6 +12,7 @@ local Buffer = require(script.Parent.Parent.Log.Buffer)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local GameVm = require(script.Parent.Parent.Exec.GameVm)
 local Libs = require(script.Parent.Parent.Exec.Libs)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 local Settle = require(script.Parent.Parent.Log.Settle)
 local Snippet = require(script.Parent.Parent.Exec.Snippet)
 -- Loaded for what snippets see as `gizmo`, which it hands to Libs.
@@ -135,7 +136,7 @@ local function capLoggedLines(logged: { Buffer.Entry }): ({ string }, boolean)
 	return kept, truncated
 end
 
-function Tool.Run(arguments: {
+type Arguments = {
 	code: string?,
 	vm: string?,
 	timeoutSeconds: number?,
@@ -146,8 +147,10 @@ function Tool.Run(arguments: {
 	_defineLib: { name: string, hash: string, source: string }?,
 	-- The server sets this for code it knows can't log, which skips the wait for trailing output.
 	_quiet: boolean?,
-}): Result
-	local deadline = Deadline.In(math.clamp(arguments.timeoutSeconds or 10, 1, MAX_TIMEOUT))
+}
+
+local function run(arguments: Arguments): Result
+	local deadline = Deadline.Within(Scope.Deadline(), math.clamp(arguments.timeoutSeconds or 10, 1, MAX_TIMEOUT))
 
 	-- Server-initiated library definition/compile check
 	local defineLib = arguments._defineLib
@@ -162,8 +165,6 @@ function Tool.Run(arguments: {
 			structuredContent = payload,
 		}
 	end
-
-	Libs.Sync(arguments._libs, arguments._libsDeleted)
 
 	local code = arguments.code
 	if type(code) ~= "string" or code == "" then
@@ -233,6 +234,12 @@ function Tool.Run(arguments: {
 		isError = not ok,
 		postProcess = directive,
 	}
+end
+
+function Tool.Run(arguments: Arguments): Result
+	return Libs.Answer(arguments, function()
+		return run(arguments)
+	end)
 end
 
 return Tool

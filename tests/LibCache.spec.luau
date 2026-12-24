@@ -102,6 +102,36 @@ Spec["a hanging library costs one call its time, then only the snippets that rea
 	assert(cache.Table.Slow == "ready" and cache.Table.User == "ready", "a slow library never became usable")
 end
 
+Spec["a cancel stops a load only when no other call waits for it"] = function()
+	local loads, ended = 0, 0
+	local cache = cacheOf({ Slow = function()
+		loads += 1
+		loadPlugin("Exec/Scope").Cleanup(function()
+			ended += 1
+		end)
+		task.wait(0.1)
+		return loads
+	end })
+	local function cancelledAfter(seconds: number): any
+		local deadline = Deadline.In(nil)
+		task.delay(seconds, Deadline.Cancel, deadline)
+		return deadline
+	end
+	local other: any = "waiting"
+	task.spawn(function()
+		other = cache.Preload({ "Slow" }, Deadline.In(1))
+	end)
+	expectContains(cache.Preload({ "Slow" }, cancelledAfter(0.03)), "when the call was cancelled")
+	task.wait(0.15)
+	assert(other == nil and cache.Table.Slow == 1 and ended == 0)
+
+	cache.Unload()
+	assert(ended == 1, "what the library registered goes with it")
+	cache.Preload({ "Slow" }, cancelledAfter(0.03))
+	assert(loads == 2 and ended == 2)
+	assert(cache.Preload({ "Slow" }, Deadline.In(1)) == nil and cache.Table.Slow == 3)
+end
+
 Spec["a failure is remembered until the library changes or is reset"] = function()
 	local loads = 0
 	local function broken(): any

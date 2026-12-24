@@ -286,17 +286,20 @@ local function orchestrate(arguments: any): Result
 	local context = arguments.where or "server"
 	local client: number? = if context == "client" then arguments.player or 1 else nil
 	local notes: { string } = {}
+	local started = false
 	if not Session.IsRunning() then
 		local failure = Session.Start(math.clamp(arguments.players or 1, client or 1, 8))
 		if failure then
 			return text(failure, true)
 		end
+		started = true
 		table.insert(notes, 'the playtest is still open -- stop it with playtest { action = "stop" } when you\'re done')
 	elseif installed then
 		table.insert(notes, "LibMP is in the place now, but the playtest that was already running started without it")
 	end
 	local notUp = Session.Await(client or 0)
 	if notUp then
+		if started then Session.EndIfCancelled() end
 		return text(`the {context} never came up ({notUp})`, true)
 	end
 
@@ -315,6 +318,7 @@ local function orchestrate(arguments: any): Result
 	}, totalSeconds + 60)
 
 	if not reached then
+		if started then Session.EndIfCancelled() end
 		return text(`couldn't run the profile in the {context}: {tostring(result)}`, true)
 	end
 

@@ -174,7 +174,12 @@ local function boot(window: any, role: string, pid: number, test: any?, extraToo
 		overrides = {
 			["Exec/Inject"] = compiler,
 			["Env"] = {},
-			["Exec/Libs"] = { Sync = function() end, Preload = function() end },
+			["Exec/Libs"] = {
+				Preload = function() end,
+				Answer = function(_: any, run: () -> any): any
+					return run()
+				end,
+			},
 			["Exec/Serialize"] = Serialize,
 			["Log/Buffer"] = { written = 0, Since = function() return {} end },
 			["Exec/Host"] = { Explain = function(problem: string): string return problem end },

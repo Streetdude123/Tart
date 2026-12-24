@@ -10,6 +10,7 @@
 
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Registry = require(script.Parent.Registry)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 
 local Dispatch = {}
 
@@ -33,14 +34,6 @@ local function textResult(text: string, isError: boolean?): { [string]: any }
 		result.isError = true
 	end
 	return result
-end
-
--- How deep the tool on this thread already is. A tool calling another tool passes the count on so
--- the server can tell a chain from a loop. Weak keys so a finished call isn't held alive.
-local depthByThread: { [thread]: number } = setmetatable({}, { __mode = "k" }) :: any
-
-function Dispatch.CurrentDepth(): number
-	return depthByThread[coroutine.running()] or 0
 end
 
 local known: { [string]: Known } = {}
@@ -76,6 +69,8 @@ local function answer(send: Send, id: any, call: Known, name: string, result: an
 	-- True when this reached the connection, which it can when the answer itself was refused.
 	local function explain(reason: string): boolean
 		local why = textResult(`{name} ran, but its result couldn't be sent: {reason}`, true)
+		-- The server would ship them again.
+		if type(result) == "table" then why.libsSynced = result.libsSynced end
 		local sent = send({ jsonrpc = "2.0", id = id, result = why })
 		if sent then
 			call.state, call.result = "finished", why
@@ -94,10 +89,6 @@ local function answer(send: Send, id: any, call: Known, name: string, result: an
 end
 
 local function runTool(send: Send, id: any, call: Known, name: string, arguments: any)
-	depthByThread[coroutine.running()] = if type(arguments) == "table" and type(arguments.__depth) == "number"
-		then arguments.__depth
-		else 0
-
 	if Deadline.Passed(call.deadline) then
 		answer(send, id, call, name, textResult(`{name} was cancelled, or out of time, before it started. Code did not run.`, true))
 		return
@@ -108,7 +99,11 @@ local function runTool(send: Send, id: any, call: Known, name: string, arguments
 		return
 	end
 
+	local depth = if type(arguments) == "table" and type(arguments.__depth) == "number" then arguments.__depth else 0
+	local scope = Scope.Root(call.deadline, depth)
+	Scope.Adopt(scope)
 	local ok, returned = pcall(tool.Run, arguments or {}, { deadline = call.deadline } :: Call)
+	Scope.Clean(scope)
 	if not ok then
 		answer(send, id, call, name, textResult(`{name} errored: {returned}`, true))
 		return
@@ -148,7 +143,7 @@ function Dispatch.Handle(send: Send, message: { [string]: any })
 	if message.method == "tool/cancel" then
 		local call: Known? = known[(message.params or {}).id]
 		if call then
-			call.deadline.endsAt = os.clock()
+			Deadline.Cancel(call.deadline)
 		end
 		return
 	end

@@ -4,9 +4,11 @@ local Bridge = require(script.Parent.Parent.Bridge)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Dispatch = require(script.Parent.Parent.Bridge.Dispatch)
 local Inject = require(script.Parent.Parent.Exec.Inject)
+local Runner = require(script.Parent.Parent.Exec.Runner)
 local Runtime = require(script.Parent.Parent.Timeline.Runtime)
 local Session = require(script.Parent.Parent.Playtest.Session)
 local Report = require(script.Parent.Parent.Timeline.Report)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 local Serialize = require(script.Parent.Parent.Exec.Serialize)
 
 local MAX_PLAYERS = 8
@@ -161,7 +163,7 @@ local function runAssertion(source: string, values: { [string]: any }): (boolean
 	end
 
 	local env = require(script.Parent.Parent.Env)
-	local ok, produced = pcall(run, Runtime.Context("assertion", values), nil, env)
+	local ok, produced = Runner.Run(run, { deadline = Scope.Deadline(), what = "the assertion" }, Runtime.Context("assertion", values), nil, env)
 	if not ok then
 		return false, `the assertion errored: {produced}`
 	end
@@ -242,7 +244,7 @@ function Tool.Run(arguments: {
 	local failed: { string } = {}
 	for _, part in parts do
 		running += 1
-		task.spawn(function()
+		Scope.Task.spawn(function()
 			local reached, result = Bridge.Invoke("timeline_part", {
 				context = part.context,
 				player = part.player,

@@ -1,0 +1,239 @@
+--!strict
+
+-- One run of somebody's code: its deadline, the threads it started, what it wants put back, and how deep in
+-- a chain of tool calls it is. Stopping it stops all of that, and its cleanup runs however it ended.
+--
+-- Found by thread, so a helper deep inside a snippet needs no argument to know whose time it is using.
+-- Code gets Scope.Task and Scope.Coroutine as its `task` and `coroutine`, which is how its threads are known.
+
+local Deadline = require(script.Parent.Deadline)
+
+type Deadline = Deadline.Deadline
+
+export type Scope = {
+	deadline: Deadline,
+	depth: number,
+	-- The plugin's number for this run when it is in the game's VM.
+	call: string?,
+	parent: Scope?,
+	children: { [Scope]: boolean },
+	threads: { [thread]: boolean },
+	cleanups: { { item: any } },
+	stopped: boolean,
+	ended: boolean,
+	breathedAt: number,
+}
+
+local CLEANUP_SECONDS = 10
+-- Long enough to cost a scan little, short enough that a cancel is heard soon and Studio doesn't freeze.
+local WORK_SECONDS = 0.2
+
+local Scope = {}
+
+local byThread: { [thread]: Scope } = setmetatable({}, { __mode = "k" }) :: any
+
+local function create(deadline: Deadline, depth: number, call: string?): Scope
+	return {
+		deadline = deadline,
+		depth = depth,
+		call = call,
+		children = {},
+		-- Weak, or a thread that never ends would keep itself alive through byThread.
+		threads = setmetatable({}, { __mode = "k" }) :: any,
+		cleanups = {},
+		stopped = false,
+		ended = false,
+		breathedAt = os.clock(),
+	}
+end
+
+function Scope.Current(): Scope?
+	return byThread[coroutine.running()]
+end
+
+-- How long whatever is running here may still take.
+function Scope.Deadline(): Deadline
+	local current = Scope.Current()
+	return if current then current.deadline else Deadline.In(nil)
+end
+
+-- So the server can tell a chain of tools from a loop.
+function Scope.Depth(): number
+	local current = Scope.Current()
+	return if current then current.depth else 0
+end
+
+-- For a call that came from outside this VM.
+function Scope.Root(deadline: Deadline, depth: number, call: string?): Scope
+	return create(deadline, depth, call)
+end
+
+-- Part of the run this is called from, and stopped with it.
+function Scope.Inner(deadline: Deadline): Scope
+	local parent = Scope.Current()
+	local scope = create(deadline, if parent then parent.depth else 0, if parent then parent.call else nil)
+	if parent then
+		scope.parent = parent
+		parent.children[scope] = true
+	end
+	return scope
+end
+
+function Scope.Adopt(scope: Scope)
+	byThread[coroutine.running()] = scope
+end
+
+local function left(scope: Scope, thread: thread, ...: any): ...any
+	scope.threads[thread] = nil
+	byThread[thread] = nil
+	return ...
+end
+
+local function owned(fn: any): (any, Scope?)
+	local scope = Scope.Current()
+	if not scope or type(fn) ~= "function" then return fn, scope end
+	if scope.stopped then error("this run was stopped", 0) end
+	return function(...: any): ...any
+		local thread = coroutine.running()
+		byThread[thread] = scope
+		scope.threads[thread] = true
+		return left(scope, thread, fn(...))
+	end, scope
+end
+
+local function keep(scope: Scope?, thread: thread): thread
+	if scope and coroutine.status(thread) ~= "dead" then scope.threads[thread] = true end
+	return thread
+end
+
+local Task: any = table.clone(task :: any)
+function Task.spawn(target: any, ...: any): thread
+	local run, scope = owned(target)
+	return keep(scope, task.spawn(run, ...))
+end
+function Task.defer(target: any, ...: any): thread
+	local run, scope = owned(target)
+	return keep(scope, task.defer(run, ...))
+end
+function Task.delay(seconds: number?, target: any, ...: any): thread
+	local run, scope = owned(target)
+	return keep(scope, task.delay(seconds, run, ...))
+end
+Scope.Task = Task
+
+local Coroutine: any = table.clone(coroutine :: any)
+function Coroutine.create(fn: any): thread
+	local run, scope = owned(fn)
+	return keep(scope, coroutine.create(run))
+end
+function Coroutine.wrap(fn: any): (...any) -> ...any
+	return coroutine.wrap((owned(fn)))
+end
+Scope.Coroutine = Coroutine
+
+function Scope.Spawn(scope: Scope, fn: (...any) -> ...any, ...: any): thread
+	return keep(scope, task.spawn(function(...: any)
+		local thread = coroutine.running()
+		byThread[thread] = scope
+		scope.threads[thread] = true
+		left(scope, thread, fn(...))
+	end, ...))
+end
+
+-- Stops every thread of the run. Returns how many couldn't be, and are still going.
+function Scope.Stop(scope: Scope): number
+	scope.stopped = true
+	local going: number = 0
+	for child in table.clone(scope.children) do
+		going += Scope.Stop(child)
+	end
+	for thread in table.clone(scope.threads) do
+		if thread == coroutine.running() or coroutine.status(thread) == "dead" then continue end
+		if not pcall(task.cancel, thread) then going += 1 end
+	end
+	return going
+end
+
+-- Has `item` undone when the run ends, however it ends: a function is called, a connection disconnected, a
+-- thread cancelled and anything else destroyed. The last one registered goes first. Returns a function that
+-- calls it off.
+function Scope.Cleanup(item: any): () -> ()
+	local scope = Scope.Current()
+	if not scope or scope.ended then return function() end end
+	local entry = { item = item }
+	table.insert(scope.cleanups, entry)
+	return function()
+		local index = table.find(scope.cleanups, entry)
+		if index then table.remove(scope.cleanups, index) end
+	end
+end
+
+-- What code sees as `gizmo.OnEnd`.
+function Scope.OnEnd(item: any): () -> ()
+	local scope = Scope.Current()
+	if not scope or scope.ended then error("OnEnd is for code that is still running, and this run has ended", 2) end
+	return Scope.Cleanup(item)
+end
+
+local function undo(item: any)
+	local kind: string = typeof(item)
+	if kind == "function" then
+		item()
+	elseif kind == "RBXScriptConnection" then
+		item:Disconnect()
+	elseif kind == "thread" then
+		task.cancel(item)
+	else
+		item:Destroy()
+	end
+end
+
+-- Ends the run: does what it registered, on time of its own since the call's may be over. Threads it left
+-- behind go on, and answer to no deadline from here.
+function Scope.Clean(scope: Scope)
+	for child in table.clone(scope.children) do
+		Scope.Clean(child)
+	end
+	if scope.parent then scope.parent.children[scope] = nil end
+	scope.ended = true
+	if not scope.stopped then scope.deadline = Deadline.In(nil) end
+	local cleanups = scope.cleanups
+	scope.cleanups = {}
+	if #cleanups == 0 then return end
+
+	local own = create(Deadline.In(CLEANUP_SECONDS), scope.depth)
+	for index = #cleanups, 1, -1 do
+		local done: boolean = false
+		Scope.Spawn(own, function()
+			local ok: boolean, problem: any = pcall(undo, cleanups[index].item)
+			done = true
+			if not ok then warn(`[Gizmo] a cleanup failed: {problem}`) end
+		end)
+		while not done and not Deadline.Passed(own.deadline) do
+			task.wait()
+		end
+		if not done then warn(`[Gizmo] a cleanup was still running {Deadline.Spent(own.deadline)} and was stopped`) end
+	end
+	Scope.Stop(own)
+end
+
+-- For a wait inside a tool's own code, which nothing else can end. Raises when the time is over.
+function Scope.Wait(seconds: number)
+	local deadline = Scope.Deadline()
+	local endsAt: number = os.clock() + seconds
+	while os.clock() < endsAt do
+		if Deadline.Passed(deadline) then error(`stopped {Deadline.Spent(deadline)}`, 0) end
+		task.wait()
+	end
+end
+
+-- For long work that never waits: lets a frame through now and then, and raises once the time is over.
+function Scope.Breathe()
+	local scope = Scope.Current()
+	if not scope or os.clock() - scope.breathedAt < WORK_SECONDS then return end
+	task.wait()
+	scope.breathedAt = os.clock()
+	if Deadline.Passed(scope.deadline) then error(`stopped {Deadline.Spent(scope.deadline)}`, 0) end
+end
+
+return Scope

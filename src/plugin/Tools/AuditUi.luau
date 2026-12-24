@@ -10,6 +10,7 @@
 local CollectionService = game:GetService("CollectionService")
 
 local Path = require(script.Parent.Parent.Path)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 local Style = require(script.Parent.Parent.Lib.Style)
 
 type Result = {
@@ -251,6 +252,7 @@ local function audit(root: Instance, limits: { [string]: number }): { Check }
 	local surfaces: { Surface } = {}
 	local texts: { GuiObject } = {}
 	for _, descendant in root:GetDescendants() do
+		Scope.Breathe()
 		if not descendant:IsA("GuiObject") then
 			continue
 		end
@@ -319,6 +321,7 @@ local function audit(root: Instance, limits: { [string]: number }): { Check }
 	local multiLine: { GuiObject } = {}
 	local centeredMultiLine: { GuiObject } = {}
 	for _, text in texts do
+		Scope.Breathe()
 		local fontFace: Font? = styled(text, "FontFace")
 		local textSize: number = styled(text, "TextSize") or 14
 		local isHeavy = fontFace ~= nil and fontFace.Weight.Value >= Enum.FontWeight.Bold.Value

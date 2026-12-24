@@ -11,6 +11,7 @@ local Buffer = require(script.Parent.Parent.Log.Buffer)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local GameVm = require(script.Parent.Parent.Exec.GameVm)
 local Libs = require(script.Parent.Parent.Exec.Libs)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 local Settle = require(script.Parent.Parent.Log.Settle)
 local Wire = require(script.Parent.Parent.Exec.Wire)
 local Part = require(script.Parent.Parent.Timeline.Part)
@@ -62,20 +63,22 @@ local function runInGame(request: Part.Request, prepare: Deadline.Deadline): (bo
 		GameVm.Call(prepare, "Seed", Bridge.CtxValues())
 		news.Drained()
 		request.prepare = Deadline.Send(prepare)
-		return GameVm.Call(prepare, "Timeline", request)
+		return GameVm.Call(Scope.Deadline(), "Timeline", request)
 	end)
 	partsInGame -= 1
 	if not ok then error(succeeded, 0) end
 	return succeeded, report
 end
 
-local function runEvents(arguments: { events: any, duration: number?, origin: string? }): Result
+type Arguments = { events: any, duration: number?, origin: string? }
+
+local function runEvents(arguments: Arguments): Result
 	local events = arguments.events
 	if type(events) ~= "table" then
 		return { content = { { type = "text", text = "events must be an array" } }, isError = true }
 	end
 
-	local prepare = Deadline.In(PREPARE_SECONDS)
+	local prepare = Deadline.Within(Scope.Deadline(), PREPARE_SECONDS)
 	local cursor = Buffer.written
 	local request: Part.Request = {
 		events = events,
@@ -107,20 +110,10 @@ local function runEvents(arguments: { events: any, duration: number?, origin: st
 	return { content = { { type = "text", text = report } }, isError = not succeeded }
 end
 
-function Tool.Run(arguments: {
-	events: any,
-	duration: number?,
-	origin: string?,
-	_libs: { [string]: Libs.LibPayload }?,
-	_libsDeleted: { string }?,
-}): Result
-	Libs.Sync(arguments._libs, arguments._libsDeleted)
-	local result = runEvents(arguments)
-	-- Tells the server these libraries arrived; a plugin that ignores them never says so.
-	if arguments._libs or arguments._libsDeleted then
-		result.structuredContent = { libsSynced = true }
-	end
-	return result
+function Tool.Run(arguments: Arguments & Libs.Shipped): Result
+	return Libs.Answer(arguments, function()
+		return runEvents(arguments)
+	end)
 end
 
 return Tool

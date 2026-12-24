@@ -26,6 +26,7 @@ local SPECS: { [string]: Spec } = {
 	Remotes = require("./Remotes.spec"),
 	Samples = require("./Samples.spec"),
 	SceneLint = require("./SceneLint.spec"),
+	Scope = require("./Scope.spec"),
 	Serialize = require("./Serialize.spec"),
 	Settle = require("./Settle.spec"),
 	Runner = require("./Runner.spec"),

@@ -4,7 +4,7 @@
     "inputSchema": {
       "properties": {
         "check": {
-          "description": "Luau body run in the game VM after the restart. Return true to pass; anything else (a string, an Equiv result's text) fails and reverts. `require(game.ServerStorage.__GIZMO_Previous_<Name>)` is the old module; `require(game.ServerScriptService.<path>.__GIZMO_Equiv)` next to the game bridge has Equiv.Check. Optional but strongly encouraged.",
+          "description": "Luau body run in the game VM after the restart. Return true to pass; anything else (a string, an Equiv result's text) fails and reverts. `require(game.ServerStorage.__GIZMO_Previous_<Name>)` is the old module; `gizmo.Equiv.Check` compares the two. Optional but strongly encouraged.",
           "type": "string"
         },
         "players": {

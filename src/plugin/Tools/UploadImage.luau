@@ -11,7 +11,6 @@ local Canvas = require(script.Parent.Parent.Lib.Canvas)
 type Result = {
 	content: { { type: "text", text: string } },
 	isError: boolean?,
-	postProcess: { [string]: any }?,
 }
 
 local Tool = {}
@@ -80,32 +79,26 @@ function Tool.Run(arguments: {
 	name: string?,
 	description: string?,
 	owner: string?,
-	apiKey: string?,
 	allowSmall: boolean?,
-}): Result
-	local directive: { [string]: any } = {
-		kind = "upload",
-		apiKey = arguments.apiKey,
+}): (Result, { [string]: any }?)
+	local job: { [string]: any } = {
 		description = arguments.description,
 		allowSmall = arguments.allowSmall == true,
 	}
 
-	local isKeyOnly = arguments.apiKey ~= nil and (arguments.file or "") == "" and (arguments.root or "") == ""
 	local owner = arguments.owner
-	if isKeyOnly then
-		return { content = {}, postProcess = directive }
-	elseif owner == nil or owner == "" or owner == "user" then
+	if owner == nil or owner == "" or owner == "user" then
 		local userId = studioUserId()
 		if not userId then
 			return fail("couldn't read the Studio user; pass owner as a group id instead")
 		end
-		directive.userId = userId
+		job.userId = userId
 	else
 		local groupId = tonumber(owner)
 		if not groupId then
 			return fail(`owner must be "user" or a group id, not "{owner}"`)
 		end
-		directive.groupId = groupId
+		job.groupId = groupId
 	end
 
 	if type(arguments.file) == "string" and arguments.file ~= "" then
@@ -113,8 +106,8 @@ function Tool.Run(arguments: {
 		if #file > 64 or string.find(file, "[^%w_%-]") then
 			return fail(`file is a name under ~/.gizmo/images (letters, digits, _ and -), not "{arguments.file}"`)
 		end
-		directive.file = file
-		directive.name = arguments.name or file
+		job.file = file
+		job.name = arguments.name or file
 	elseif type(arguments.root) == "string" and arguments.root ~= "" then
 		local found, problem = Path.Resolve(arguments.root)
 		if not found then
@@ -133,7 +126,7 @@ function Tool.Run(arguments: {
 		if not image then
 			return fail(`{found:GetFullName()} isn't an EditableImage or an image label showing one`)
 		end
-		if not directive.allowSmall then
+		if not job.allowSmall then
 			return fail(`{found:GetFullName()} is {image.Size.X}x{image.Size.Y}, and assets should be 4096px on the long side: upload a file, or pass allowSmall = true`)
 		end
 		local pixels = Canvas.Base64Pixels(image)
@@ -142,16 +135,16 @@ function Tool.Run(arguments: {
 				`{found:GetFullName()} is too big to send ({image.Size.X}x{image.Size.Y}); render it with gizmo.Render first and upload the file`
 			)
 		end
-		directive.width = image.Size.X
-		directive.height = image.Size.Y
-		directive.pixels = pixels
-		directive.name = arguments.name or found.Name
+		job.width = image.Size.X
+		job.height = image.Size.Y
+		job.pixels = pixels
+		job.name = arguments.name or found.Name
 	else
 		return fail("give `file` (a PNG gizmo.Render wrote) or `root` (an image in the place)")
 	end
 
-	local who = if directive.groupId then `group {directive.groupId}` else `user {directive.userId}`
-	return { content = { { type = "text", text = `"{directive.name}" for {who}` } }, postProcess = directive }
+	local who = if job.groupId then `group {job.groupId}` else `user {job.userId}`
+	return { content = { { type = "text", text = `"{job.name}" for {who}` } } }, job
 end
 
 return Tool

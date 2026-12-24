@@ -271,6 +271,19 @@ Spec["a call asked for twice runs once, and the second gets the first answer"] =
 
 end
 
+Spec["a tool's job travels beside its result, and comes along when the call is asked for again"] = function()
+	local plugin = dispatcher(function(): (any, any)
+		return { content = {}, job = { name = "returned" } }, { name = "own" }
+	end)
+	for _, again in { false, true } do
+		plugin.call("a-1", { again = again })
+		plugin.runHeld()
+		local reply: any = plugin.sent[#plugin.sent]
+		assert(reply.job.name == "own" and reply.result.job.name == "returned")
+	end
+	assert(#plugin.sent == 2)
+end
+
 Spec["a call asked for again runs only if it never got here"] = function()
 	local plugin = dispatcher(function(): string return "ran" end)
 	local function answerTo(id: string, again: any): string

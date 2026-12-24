@@ -136,7 +136,7 @@ async function openSocket(box) {
 
 /**
  * Connects as a Studio window. Without a `placeName` it is an unsaved place. `onCall` answers tool calls, after the
- * libraries that came along are stored, as in RunLuau.luau. A call it was sent before gets its first answer, as in
+ * libraries that came along are stored, as in RunLuau.luau, and like Tool.Run may answer [result, job]. A call it was sent before gets its first answer, as in
  * Dispatch.luau. `playtest` links a DataModel of a playtest and connects it at the address it is given.
  */
 export async function connectPlugin(box, { placeName, placeId, tools = pluginTools, onCall } = {}) {
@@ -184,8 +184,8 @@ async function connectSession(open, hello, onCall, takes = () => false) {
 		for (const [lib, { source }] of Object.entries(args._libs ?? {})) libs.set(lib, source);
 		for (const lib of args._libsDeleted ?? []) libs.delete(lib);
 		if (args._defineLib) libs.set(args._defineLib.name, args._defineLib.source);
-		const result = (await onCall?.(params)) ?? { content: [{ type: "text", text: "ok" }] };
-		return syncs ? { ...result, libsSynced: true } : result;
+		const [result, job] = [(await onCall?.(params)) ?? { content: [{ type: "text", text: "ok" }] }].flat();
+		return { result: syncs ? { ...result, libsSynced: true } : result, job };
 	};
 
 	const connect = async () => {
@@ -211,7 +211,7 @@ async function connectSession(open, hello, onCall, takes = () => false) {
 				if (message.method !== "tool/call") return;
 				const { id, params } = message;
 				if (!answers.has(id)) answers.set(id, run(id, params));
-				send({ id, result: await answers.get(id) });
+				send({ id, ...(await answers.get(id)) });
 			});
 		});
 		send({ id: 0, method: "session/hello", params: { sessionId, ...hello() } });

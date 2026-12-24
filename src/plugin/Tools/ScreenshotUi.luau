@@ -21,7 +21,6 @@ local DEFAULT_MAX_SIDE = 1024
 type Result = {
 	content: { { type: "text", text: string } },
 	isError: boolean?,
-	postProcess: { [string]: any }?,
 }
 
 type Rect = { x: number, y: number, w: number, h: number }
@@ -277,7 +276,7 @@ local function screenGuisUnder(container: Instance): { ScreenGui }
 	return guis
 end
 
-function Tool.Run(arguments: { root: string?, scale: number?, name: string? }): Result
+function Tool.Run(arguments: { root: string?, scale: number?, name: string? }): (Result, { [string]: any }?)
 	local root: Instance
 	if type(arguments.root) == "string" and arguments.root ~= "" then
 		local found, problem = Path.Resolve(arguments.root)
@@ -403,15 +402,13 @@ function Tool.Run(arguments: { root: string?, scale: number?, name: string? }): 
 				)}x{note}`,
 			},
 		},
-		postProcess = {
-			kind = "ui",
-			name = arguments.name,
-			width = size.X,
-			height = size.Y,
-			scale = scale,
-			rbxm = rbxmEncoded,
-			nodes = state.nodes,
-		},
+	}, {
+		name = arguments.name,
+		width = size.X,
+		height = size.Y,
+		scale = scale,
+		rbxm = rbxmEncoded,
+		nodes = state.nodes,
 	}
 end
 

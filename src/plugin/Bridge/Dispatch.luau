@@ -22,7 +22,7 @@ type Send = (message: { [string]: any }) -> (boolean, string?, number?)
 -- keeps to it stops by itself and still cleans up.
 export type Call = { deadline: Deadline.Deadline }
 
-type Known = { name: string, state: "running" | "finished" | "unkept", result: any?, deadline: Deadline.Deadline }
+type Known = { name: string, state: "running" | "finished" | "unkept", result: any?, job: any?, deadline: Deadline.Deadline }
 
 local REMEMBERED = 50
 -- Together with REMEMBERED, the most memory this takes is a few MB.
@@ -79,12 +79,12 @@ local function remember(id: any, name: string, deadline: Deadline.Deadline): Kno
 	return call
 end
 
-local function answer(send: Send, id: any, call: Known, name: string, result: any)
-	local sent, failure, bytes = send({ jsonrpc = "2.0", id = id, result = result })
+local function answer(send: Send, id: any, call: Known, name: string, result: any, job: any?)
+	local sent, failure, bytes = send({ jsonrpc = "2.0", id = id, result = result, job = job })
 	-- Kept even once sent, because a dying connection takes a message without a word.
 	local kept = bytes ~= nil and (bytes <= KEPT_BYTES or not sent)
 	call.state = if kept then "finished" else "unkept"
-	call.result = if kept then result else nil
+	call.result, call.job = if kept then result else nil, if kept then job else nil
 	if not sent then
 		local why = textResult(`{name} ran, but its result couldn't be sent: {failure}`, true)
 		-- The server would ship them again.
@@ -92,7 +92,7 @@ local function answer(send: Send, id: any, call: Known, name: string, result: an
 			why.libsSynced = result.libsSynced
 		end
 		if send({ jsonrpc = "2.0", id = id, result = why }) then
-			call.state, call.result = "finished", why
+			call.state, call.result, call.job = "finished", why, nil
 		end
 	end
 end
@@ -111,7 +111,8 @@ local function runTool(send: Send, id: any, call: Known, name: string, arguments
 	local depth = if type(arguments) == "table" and type(arguments.__depth) == "number" then arguments.__depth else 0
 	local scope = Scope.Root(call.deadline, depth)
 	Scope.Adopt(scope)
-	local ok, returned = pcall(tool.Run, arguments or {}, { deadline = call.deadline } :: Call)
+	-- Work for the server comes apart from the result, which may hold anything the game or a snippet returned.
+	local ok: boolean, returned: any, job: any = (pcall :: any)(tool.Run, arguments or {}, { deadline = call.deadline } :: Call)
 	Scope.Clean(scope)
 	if not ok then
 		answer(send, id, call, name, textResult(`{name} errored: {returned}`, true))
@@ -121,7 +122,7 @@ local function runTool(send: Send, id: any, call: Known, name: string, arguments
 	-- A non-table result rides the server's documented shorthand; a table goes through untouched
 	-- and the server coerces it. Encoding can still fail -- a tool returning an Instance, say --
 	-- and Claude would otherwise just see the call time out.
-	answer(send, id, call, name, if type(returned) == "table" then returned else textResult(tostring(returned or "done")))
+	answer(send, id, call, name, if type(returned) == "table" then returned else textResult(tostring(returned or "done")), job)
 end
 
 local function start(send: Send, id: any, params: any)
@@ -129,7 +130,7 @@ local function start(send: Send, id: any, params: any)
 	if before then
 		-- Asked again after a dropped connection. One still running answers when it's done.
 		if before.state == "finished" then
-			answer(send, id, before, before.name, before.result)
+			answer(send, id, before, before.name, before.result, before.job)
 		elseif before.state == "unkept" then
 			send({ jsonrpc = "2.0", id = id, result = textResult(`{before.name} ran to its end, but its answer was too large to keep while the connection was down. Don't repeat it to find out whether it ran`, true) })
 		end

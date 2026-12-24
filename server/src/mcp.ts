@@ -20,6 +20,7 @@ import { RequestLimits, type CallLimits } from "./limits.js";
 import { LIB_NAME_RE, defaultLibStore, hashSource } from "./libs.js";
 import { RETRY_KEY, type ToolDefinition, type ToolResult } from "./protocol.js";
 import { settle } from "./postprocess.js";
+import { storeApiKey } from "./upload.js";
 import { StdinMessages } from "./stdin-messages.js";
 import { RetryCache } from "./retry-cache.js";
 import { DEFAULT_MAX_RETURN_CHARS, defaultSpillStore } from "./spill.js";
@@ -421,8 +422,13 @@ async function callLocal(
 	}
 
 	try {
-		const reply = await callWithLibs(session, target, exposed.tool.name, conditional ? readArgs : args, onProgress, limits, asked && { ...asked, here: registry.windowNamed(name.split("__")[0]!) === target });
-		const settled = await settle(reply);
+		const { apiKey, ...withoutKey } = args;
+		// Stored here: it's the caller's secret, which Studio has no use for.
+		const stored = exposed.tool.name === "upload_image" && typeof apiKey === "string" && apiKey.trim() !== "" ? `[remembered the API key in ${storeApiKey(apiKey)}]` : undefined;
+		if (stored && !args.file && !args.root) return { content: [{ type: "text", text: stored }] };
+		const reply = await callWithLibs(session, target, exposed.tool.name, stored ? withoutKey : conditional ? readArgs : args, onProgress, limits, asked && { ...asked, here: registry.windowNamed(name.split("__")[0]!) === target });
+		const settled = await settle(exposed.tool.name, reply);
+		if (stored) settled.content.push({ type: "text", text: stored });
 		const result = withRevisionNotice(
 			conditional ? validateRead(exposed, readArgs, ifRevision, settled) : settled,
 			session,

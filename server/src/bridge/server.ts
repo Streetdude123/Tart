@@ -1,6 +1,6 @@
 import type { IncomingMessage as HttpRequest } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
-import { DroppedCalls, type AskedCall } from "./calls.js";
+import { DroppedCalls, nextCallId, type AskedCall } from "./calls.js";
 import { config, log } from "../config.js";
 import { RequestLimits } from "../limits.js";
 import { isValidToken } from "../auth.js";
@@ -241,15 +241,9 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		}
 
 		if (msg.method === "source/drift") {
-			const map = rojoMap();
-			if (!map || map.isEmpty) {
-				replyError(
-					socket,
-					msg,
-					TartErrorCode.InvalidRequest,
-					"this server can't see a Rojo project, so it has nothing to compare Studio against. " +
-						"Start it from the project folder, or set TART_PROJECT to the default.project.json.",
-				);
+			const map = rojoMap(session.projects);
+			if (typeof map === "string") {
+				replyError(socket, msg, TartErrorCode.InvalidRequest, map);
 				return;
 			}
 			const asked = (msg.params ?? {}) as { scripts?: ScriptHash[]; root?: unknown };
@@ -264,9 +258,9 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 			// Writes a script's file on disk -- the one Rojo syncs it from -- so an applied fix lands
 			// in the repo, not just in Studio. Refuses anything Rojo doesn't manage: that file is
 			// someone else's, and Studio is the only copy anyway.
-			const map = rojoMap();
-			if (!map || map.isEmpty) {
-				replyError(socket, msg, TartErrorCode.InvalidRequest, "this server can't see a Rojo project, so there's no file to write");
+			const map = rojoMap(session.projects);
+			if (typeof map === "string") {
+				replyError(socket, msg, TartErrorCode.InvalidRequest, map);
 				return;
 			}
 			const params = (msg.params ?? {}) as { path?: unknown; className?: unknown; source?: unknown };
@@ -656,13 +650,15 @@ async function invokeTool(
 		replyError(socket, msg, TartErrorCode.InvalidRequest, "Luau can't set the API key, and only the edit session can upload; call upload_image itself");
 		return;
 	}
+	const [project, ...others] = caller.projects;
+	const from: AskedCall = { id: nextCallId(), again: false, project: others.length > 0 ? undefined : project };
 	try {
 		// Through the same finishing pass as a direct MCP call, so a snippet that draws a Canvas
 		// gets the PNG written whichever side asked for the tool.
 		const reply = await whileAsked(socket, msg.id, params.remainingMs, async (limits) => {
 			const { target, problem } = await routeFor(owner, args, limits.signal);
 			if (!target) throw new Error(problem ?? "the Studio window's connection dropped, so it didn't run");
-			return callWithLibs(owner, target, name, { ...args, __depth: depth + 1 }, undefined, limits);
+			return callWithLibs(owner, target, name, { ...args, __depth: depth + 1 }, undefined, limits, from);
 		});
 		replyOk(socket, msg, { result: await settle(name, reply) });
 	} catch (err) {

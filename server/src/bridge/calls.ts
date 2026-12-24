@@ -26,6 +26,8 @@ export interface AskedCall {
 	again: boolean;
 	/** The DataModel it is going to is surely the one it was sent to before. */
 	here?: boolean;
+	/** The Rojo project of the chat it comes from. */
+	project?: string;
 }
 
 /** A plugin that loses its connection dials again after 1s, then after 2s more. */
@@ -55,6 +57,7 @@ export class OpenCall {
 		private readonly resolve: (result: ToolResult) => void,
 		private readonly reject: (err: Error) => void,
 		readonly onProgress?: (update: ProgressUpdate) => void,
+		readonly project?: string,
 	) {
 		among.set(id, this);
 		limits.signal.addEventListener("abort", this.callerEnded, { once: true });

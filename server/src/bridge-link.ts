@@ -4,6 +4,7 @@ import type { ProgressUpdate } from "./bridge/session.js";
 import { log } from "./config.js";
 import type { CallLimits } from "./limits.js";
 import type { ToolService } from "./mcp.js";
+import { findProject } from "./rojo.js";
 
 const RETRY_MS = 1_000;
 const READY_TIMEOUT_MS = 15_000;
@@ -42,6 +43,7 @@ export class BridgeLink implements ToolService {
 	private current: Promise<ToolService>;
 	/** Why the last attempt to attach failed. */
 	private problem = GONE;
+	private readonly project = findProject();
 	private readonly waiting = new Set<() => void>();
 
 	constructor(
@@ -89,7 +91,7 @@ export class BridgeLink implements ToolService {
 	}
 
 	async call(name: string, args: Record<string, unknown>, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits): Promise<CallToolResult> {
-		const asked: AskedCall = { id: nextCallId(), again: false };
+		const asked: AskedCall = { id: nextCallId(), again: false, project: this.project };
 		let lost: LostError | undefined;
 		for (;;) {
 			try {

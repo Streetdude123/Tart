@@ -69,6 +69,11 @@ export class Session {
 		return this.pending.size > 0;
 	}
 
+	/** The projects of the calls it is answering, one of which any request of its own is for. */
+	get projects(): Set<string> {
+		return new Set([...this.pending.values()].flatMap(({ project }) => project ?? []));
+	}
+
 	notify(message: string): void {
 		if (this.isOpen && this.socket.readyState === this.socket.OPEN) sendInFrames(this.socket, message);
 	}
@@ -91,7 +96,7 @@ export class Session {
 		const timeoutMs = tool?.timeoutMs ?? config.callTimeoutMs;
 		const within = withinOwnTime(limits ?? { signal: new AbortController().signal, deadline: Date.now() + config.maxCallMs }, tool, args);
 		return new Promise<ToolResult>((resolve, reject) => {
-			const call = new OpenCall(asked?.id ?? nextCallId(), name, args, timeoutMs, within, this.pending, resolve, reject, onProgress);
+			const call = new OpenCall(asked?.id ?? nextCallId(), name, args, timeoutMs, within, this.pending, resolve, reject, onProgress, asked?.project);
 			call.sent = asked?.again === true;
 			if (call.sent) settleCall(this, call, asked?.here === true);
 			else this.sendCall(call);

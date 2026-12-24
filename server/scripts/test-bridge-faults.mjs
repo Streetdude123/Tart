@@ -261,6 +261,54 @@ test("a copy of the server outside a clone runs on a machine without git", async
 	assert.match(printed, /isn't a git clone/);
 });
 
+test("a script's file is the one in the project of the chat that asked, whoever started the bridge", async (t) => {
+	const { box } = await withBridge(t);
+	const path = ["ReplicatedStorage", "Shop"];
+	const write = (source) => studio.request("source/write", { path, className: "ModuleScript", source });
+	let meet = Promise.resolve();
+	const studio = await connectPlugin(box, {
+		onCall: async ({ name, arguments: { script, source, code } }) => {
+			await meet;
+			const { error, result } = code ? await studio.request("tool/invoke", { name: "apply_fix", arguments: { script: "nested", source: code } }) : await write(source);
+			return { content: [{ type: "text", text: error?.message ?? (script === undefined ? "passed on" : result.file) }] };
+		},
+	});
+	const chat = async (hasProject) => {
+		const root = mkdtempSync(join(tmpdir(), "tart-project-"));
+		const file = join(root, "src", "Shop.luau");
+		mkdirSync(dirname(file));
+		writeFileSync(file, "old");
+		if (hasProject) writeFileSync(join(root, "default.project.json"), JSON.stringify({ tree: { ReplicatedStorage: { $path: "src" } } }));
+		const client = startClient(box, { cwd: root });
+		t.after(async () => {
+			await client.stop();
+			rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+		});
+		await client.initialize();
+		return {
+			fix: async (source) => textOf(await client.execute({ code: `return tart.apply_fix({ script: "x", source: "${source}" })` })),
+			nest: async (code) => textOf(await client.execute({ code: `return tart.run_luau({ code: "${code}", format: "text" })` })),
+			saved: () => readFileSync(file, "utf8"),
+		};
+	};
+	const [first, second, none] = await Promise.all([chat(true), chat(true), chat(false)]);
+	await first.fix("one");
+	await second.fix("two");
+	assert.deepEqual([first.saved(), second.saved()], ["one", "two"]);
+	assert.equal(await second.nest("three"), "passed on");
+	assert.deepEqual([first.saved(), second.saved()], ["one", "three"]);
+	assert.match(await none.fix("four"), /Rojo project/);
+
+	const before = studio.calls.length;
+	let go;
+	meet = new Promise((resolve) => (go = resolve));
+	const both = [first.fix("five"), second.fix("five")];
+	while (studio.calls.length < before + 2) await wait(5);
+	go();
+	for (const answer of await Promise.all(both)) assert.match(answer, /Shop\.luau|other project/);
+	assert.ok([first.saved(), second.saved()].filter((source) => source === "five").length < 2);
+});
+
 test("a session the bridge refuses soon says why, and stays to say it again", async (t) => {
 	const { box, printed } = await withBridge(t);
 	await connectPlugin(box);

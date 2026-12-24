@@ -1,6 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { log } from "./config.js";
 
 /** The names from the service down: a name can hold a dot, so a dotted path can't be taken apart again. */
 export type Names = string[];
@@ -56,8 +55,8 @@ const SUFFIXES: Record<string, string[]> = {
 	LocalScript: [".client.luau", ".client.lua"],
 };
 
-/** Finds default.project.json by walking up from the working directory. */
-function findProject(): string | undefined {
+/** The Rojo project this process was started in: the one of its chat. Not the shared bridge's, which any chat may have started. */
+export function findProject(): string | undefined {
 	if (process.env.TART_PROJECT) return resolve(process.env.TART_PROJECT);
 
 	let dir = process.cwd();
@@ -180,24 +179,17 @@ function walk(dir: string, prefix: string[], out: { path: Names; file: string }[
 	}
 }
 
-let cached: RojoMap | undefined | null = null;
-
-/** Parsed once; a project that moves mid-session is not worth handling. */
-export function rojoMap(): RojoMap | undefined {
-	if (cached !== null) return cached;
-
-	const projectPath = findProject();
-	if (!projectPath) {
-		log("no default.project.json found — drift checking is off");
-		cached = undefined;
-		return undefined;
+/** The one project the calls asking for it come from, or why there is none. Read anew, since the bridge outlives many edits of it. */
+export function rojoMap(projects: ReadonlySet<string>): RojoMap | string {
+	const [path, ...others] = projects;
+	if (path === undefined) {
+		return "the chat that asked wasn't started in a Rojo project, so there are no files to go with Studio's scripts. Start it from the project folder, or set TART_PROJECT to the default.project.json";
 	}
+	if (others.length > 0) return `another chat is using this window from another project (${[...projects].join(", ")}); repeat this when its call is over`;
 	try {
-		cached = new RojoMap(projectPath);
-		log(`drift checking against ${projectPath}`);
+		const map = new RojoMap(path);
+		return map.isEmpty ? `${path} syncs no folder` : map;
 	} catch (err) {
-		log(`couldn't read ${projectPath}: ${(err as Error).message}`);
-		cached = undefined;
+		return `couldn't read ${path}: ${(err as Error).message}`;
 	}
-	return cached;
 }

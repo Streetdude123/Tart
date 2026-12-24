@@ -282,18 +282,11 @@ end
 -- `frames` reads only the newest N; defaults to LastFrames when `buf` is LastBuffer.
 type AnalyzeOptions = { labels: { string }?, top: number?, frames: number? }
 
-function Profile.Analyze(buf: buffer, options: AnalyzeOptions?): (Report?, string?)
-	local settings: AnalyzeOptions = options or {}
-	local session, why = Profile.Session(buf)
-	if not session then
-		return nil, why
-	end
-
+local function read(session: any, buf: buffer, settings: AnalyzeOptions): (Report?, string?)
 	local tickToMs = session:FetchGlobalDesc().TickToMsCpu
 	local frameMin = session:GetFrameIdMin()
 	local frameMax = session:GetFrameIdMax()
 	if frameMin == 0 and frameMax == 0 then
-		session:Dispose()
 		return nil, "the capture holds no frames"
 	end
 	local windowFrames = settings.frames or (if buf == Profile.LastBuffer then Profile.LastFrames else nil)
@@ -502,8 +495,6 @@ function Profile.Analyze(buf: buffer, options: AnalyzeOptions?): (Report?, strin
 	table.sort(sorted)
 	local worst = order[1]
 
-	session:Dispose()
-
 	return {
 		frames = #frameTimes,
 		spanMs = spanMs,
@@ -520,6 +511,19 @@ function Profile.Analyze(buf: buffer, options: AnalyzeOptions?): (Report?, strin
 		samples = if buf == Profile.LastBuffer then Profile.LastSamples else nil,
 	},
 		nil
+end
+
+function Profile.Analyze(buf: buffer, options: AnalyzeOptions?): (Report?, string?)
+	local session, why = Profile.Session(buf)
+	if not session then
+		return nil, why
+	end
+	local ok: boolean, report: any, problem: string? = pcall(read, session, buf, options or {})
+	session:Dispose()
+	if not ok then
+		error(report, 0)
+	end
+	return report, problem
 end
 
 local function fmtMs(value: number): string

@@ -62,6 +62,12 @@ function methods.ClearAllChildren(self: any)
 		child:Destroy()
 	end
 end
+function methods.AddTag(self: any, tag: string)
+	self[`#{tag}`] = true
+end
+function methods.RemoveTag(self: any, tag: string)
+	self[`#{tag}`] = nil
+end
 function methods.GetChildren(self: any): { any }
 	return table.clone(rawget(self, "children"))
 end

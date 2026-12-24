@@ -8,11 +8,13 @@ local Spec = {}
 
 local Deadline = loadPlugin("Exec/Deadline")
 local Scope = loadPlugin("Exec/Scope")
+-- The ScreenGui the last story was mounted in.
+local shown: any = nil
 
 -- Mounts a story as Dispatch would run the tool. `shoot` is what screenshot_ui does. Returns the tool's outcome and
 -- what is in StarterGui afterwards.
 local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?, controls: any?, place: any?): (boolean, any, { any })
-	local mounted: any = {}
+	local mounted: { any } = {}
 	local starterGui = { FindFirstChild = function(): any
 		return mounted[1]
 	end }
@@ -22,10 +24,6 @@ local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?
 		return "Card.Card.story"
 	end }
 	local tool = loadPlugin("Tools/MountStory", {
-		steps = { Whole = function()
-			local before = #mounted
-			Scope.Cleanup(function() mounted.steps = { before, #mounted } :: any end)
-		end },
 		modules = {
 			AuditUi = {},
 			Failure = { Text = tostring },
@@ -50,9 +48,12 @@ local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?
 			end,
 			Instance = { new = function(class: string): any
 				local created: any = { Destroy = function()
-					table.remove(mounted)
+					table.clear(mounted)
 				end }
-				if class == "ScreenGui" then table.insert(mounted, created) end
+				if class == "ScreenGui" then
+					shown = created
+					table.insert(mounted, created)
+				end
 				return created
 			end },
 			game = { GetService = function(_: any, name: string): any
@@ -77,12 +78,19 @@ local function picture(): any
 end
 
 Spec["a story goes when its picture is taken, and stays when asked to"] = function()
-	for _, keep in { false, true } do
-		local ok, _, left: any = mount(picture, keep)
-		local expected = if keep then 1 else 0
-		assert(ok and #left == expected)
-		assert(left.steps[1] == 0 and left.steps[2] == expected, "the undo step ended before the preview went")
-	end
+	local ok, _, left = mount(picture)
+	assert(ok and #left == 0)
+	ok, _, left = mount(picture, true)
+	assert(ok and #left == 1 and left[1].Archivable and left[1].Parent, "a kept one is part of the place")
+end
+
+Spec["a preview stays out of the undo history"] = function()
+	local archivable: boolean? = nil
+	mount(function(): any
+		archivable = shown.Archivable
+		return { content = {} }
+	end)
+	assert(archivable == false)
 end
 
 Spec["a picture that fails leaves no story in the place, even one to keep"] = function()

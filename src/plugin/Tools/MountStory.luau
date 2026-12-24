@@ -231,8 +231,6 @@ function Tool.Run(arguments: {
 	audit: boolean?,
 	screenshot: boolean?,
 }): (Result, { [string]: any }?)
-	-- Ends with the call, after the preview is gone, so no Ctrl+Z brings one back.
-	Steps.Whole(`mount_story {arguments.story}`)
 	teardown()
 
 	local container, problem = Path.Resolve(arguments.story)
@@ -290,6 +288,8 @@ function Tool.Run(arguments: {
 	gui.Name = GUI_NAME
 	gui.ResetOnSpawn = false
 	gui.IgnoreGuiInset = true
+	-- Studio's undo history leaves out what isn't archivable, so a preview never becomes a Ctrl+Z that does nothing.
+	gui.Archivable = false
 	gui.Parent = StarterGui
 	mounted.gui = gui
 
@@ -363,6 +363,12 @@ function Tool.Run(arguments: {
 	end
 	if arguments.keep then
 		callOff()
+		-- Only what is parented while archivable can be undone.
+		local step = Steps.Begin(`mount_story {found.Name}`)
+		gui.Parent = nil
+		gui.Archivable = true
+		gui.Parent = StarterGui
+		if step then step.Finish() end
 		table.insert(summary, `kept as StarterGui.{GUI_NAME} until the next mount_story`)
 	end
 

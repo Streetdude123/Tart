@@ -13,6 +13,13 @@ local SHARED: { [string]: any } = {
 	Reply = require("../src/plugin/Exec/Reply"),
 }
 
+local NO_STEPS = {
+	Begin = function() return nil end,
+	Passing = function(): any
+		return { Made = function() end, TakeBack = function(undo: () -> any): any return undo() end }
+	end,
+}
+
 export type StandIns = {
 	modules: { [string]: any }?,
 	globals: { [string]: any }?,
@@ -58,7 +65,7 @@ function load(path: string, standIns: StandIns?): any
 				found = ofRun(target.name, scheduler)
 			end
 			if found == nil then found = SHARED[target.name] end
-			if found == nil and target.name == "Steps" then found = given.steps or { Whole = function() return function() end end } end
+			if found == nil and target.name == "Steps" then found = given.steps or NO_STEPS end
 			assert(found ~= nil, `{path} requires {target.name}, which the test doesn't stand in for`)
 			return found
 		end,

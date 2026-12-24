@@ -22,8 +22,8 @@ export type Scope = {
 	stopped: boolean,
 	ended: boolean,
 	breathedAt: number,
-	-- Called when a thread it left behind goes on after it ended.
-	onLate: (() -> ())?,
+	-- Called when the last thread it left behind has ended.
+	onIdle: (() -> ())?,
 }
 
 local CLEANUP_SECONDS = 10
@@ -87,19 +87,18 @@ function Scope.Adopt(scope: Scope)
 	byThread[coroutine.running()] = scope
 end
 
+local function isGoing(scope: Scope): boolean
+	for thread in scope.threads do
+		if coroutine.status(thread) ~= "dead" then return true end
+	end
+	return false
+end
+
 local function left(scope: Scope, thread: thread, ...: any): ...any
 	scope.threads[thread] = nil
 	byThread[thread] = nil
+	if scope.ended and scope.onIdle and not isGoing(scope) then scope.onIdle() end
 	return ...
-end
-
-local function goesOn(scope: Scope?)
-	if not scope or not scope.ended then return end
-	local at: Scope? = scope
-	while at and not at.onLate do
-		at = at.parent
-	end
-	if at and at.onLate then at.onLate() end
 end
 
 local function owned(fn: any): (any, Scope?)
@@ -110,7 +109,6 @@ local function owned(fn: any): (any, Scope?)
 		local thread = coroutine.running()
 		byThread[thread] = scope
 		scope.threads[thread] = true
-		goesOn(scope)
 		return left(scope, thread, fn(...))
 	end, scope
 end
@@ -121,11 +119,6 @@ local function keep(scope: Scope?, thread: thread): thread
 end
 
 local Task: any = table.clone(task :: any)
-function Task.wait(seconds: number?): number
-	local waited: number = task.wait(seconds)
-	goesOn(Scope.Current())
-	return waited
-end
 function Task.spawn(target: any, ...: any): thread
 	local run, scope = owned(target)
 	return keep(scope, task.spawn(run, ...))

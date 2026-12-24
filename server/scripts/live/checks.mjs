@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clicks } from "./clicks.mjs";
 import { killedServer } from "./killed.mjs";
-import { editConnections, leavesNothing, serverOff, soloConnections, twoConnections } from "./connections.mjs";
+import { editConnections, leavesNothing, playAgain, serverOff, soloConnections, twoConnections } from "./connections.mjs";
 import { swapTwo, swapWith, toolsEngine, touch } from "./engine.mjs";
 import { withSink } from "./facts.mjs";
 import { input } from "./input.mjs";
@@ -723,6 +723,7 @@ export const phases = [
 		checks: [swapTwo, ...twoClients, ...twoConnections, twoStop, leavesNothing("two-leaves-nothing")],
 	},
 	{ name: "errors", opens: "Play Solo twice, once with a script of the check's own that throws", checks: runErrors },
+	{ name: "again", opens: "a multiplayer test that is slow to end, and Play Solo meanwhile", onRequest: true, checks: [playAgain] },
 	{ name: "server-off", opens: "Play Solo once (four times with --all), losing the server on the way", checks: [serverOff] },
 	{ name: "undo", opens: "nothing, but it makes and undoes steps in the fixture window", checks: undo },
 	{ name: "undo-engine", opens: "Play Solo once, and it times and asks what the undo steps stand on", onRequest: true, checks: undoEngine },

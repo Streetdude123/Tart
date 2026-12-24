@@ -180,7 +180,65 @@ async function untilMark(studio, wanted) {
 
 const whoIs = (studio, player) => studio.probe("where", client(player)).then(({ player: name }) => name, problem);
 
+/** How many play in each test. Only a multiplayer test lets the next one start while its server still runs. */
+const AGAIN = [2, 1];
+const SLOW_END_SECONDS = 4;
+
+/** `ask`'s answer once it's `wanted`, or the last thing it said. */
+async function untilSays(wanted, ask) {
+	let said;
+	for (const deadline = Date.now() + 15_000; Date.now() < deadline; await sleep(20)) {
+		said = await ask().catch(problem);
+		if (said === wanted) break;
+	}
+	return said;
+}
+
+export const playAgain = {
+	name: "play-again",
+	seconds: 30,
+	proves: "a playtest started while the last one's server is still shutting down has its own server and clients, numbered from 1, and Studio links the server first",
+	async run({ studio, tap }) {
+		const from = tap.linked.length;
+		const wrong = [];
+		studio.mayBeRunning = true;
+		await studio.probe("play_again", { args: { players: AGAIN }, ...IN_PLUGIN_VM });
+		for (const [index, players] of AGAIN.entries()) {
+			const round = index + 1;
+			const server = await untilSays(round, () => studio.luau('return game:GetService("StudioTestService"):GetTestArgs().round', { ...SERVER, ...IN_PLUGIN_VM }));
+			if (server !== round) return { ok: false, value: `test ${round}'s server never answered: ${server}` };
+			await studio.luau(`workspace:SetAttribute("LiveRound", ${round})`, SERVER);
+			for (let player = 1; player <= players; player++) {
+				const its = await untilSays(round, () => studio.luau('return workspace:GetAttribute("LiveRound")', client(player)));
+				if (its !== round) wrong.push(`client ${player} of test ${round} said ${its}`);
+			}
+			const { text } = await studio.tool("playtest", { action: "status" });
+			if (!new RegExp(`\\b${players} clients?\\b(?! \\()`).test(text)) wrong.push(`test ${round} was "${text}"`);
+			if (round === AGAIN.length) break;
+			await studio.luau(`game:BindToClose(function() task.wait(${SLOW_END_SECONDS}) end)`, SERVER);
+			await studio.probe("end_test", { ...SERVER, ...IN_PLUGIN_VM });
+		}
+		const { clean, detail } = await studio.cleanUp();
+		if (!clean) wrong.push(detail);
+		const linked = tap.linked.slice(from);
+		const order = linked.map(({ role }) => role).join(" ");
+		if (order !== AGAIN.map((players) => `server${" client".repeat(players)}`).join(" ")) wrong.push(`Studio linked ${order}`);
+		const overlap = linked[0].wentAt - linked[1 + AGAIN[0]]?.cameAt;
+		if (!(overlap > 0)) wrong.push("the first test was gone before the next one came, so this proves nothing");
+		return { ok: wrong.length === 0, value: [...wrong, `the first test's server went ${ms(overlap)} after the next one's came`].join("; ") };
+	},
+};
+
 export const twoConnections = [
+	{
+		name: "two-server-first",
+		seconds: 0.1,
+		proves: "Studio links a multiplayer test's server before its clients, which is how Tart tells two tests apart",
+		run({ tap }) {
+			const roles = tap.linked.filter(({ window, wentAt }) => window === tap.window() && !wentAt).map(({ role }) => role);
+			return { ok: roles.join(" ") === "server client client", value: roles.join(", ") };
+		},
+	},
 	{
 		name: "two-sockets",
 		seconds: 1,

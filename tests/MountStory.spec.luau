@@ -8,6 +8,8 @@ local Spec = {}
 
 local Deadline = loadPlugin("Exec/Deadline")
 local Scope = loadPlugin("Exec/Scope")
+-- The ScreenGui the last story was mounted in.
+local shown: any = nil
 
 -- Mounts a story as Dispatch would run the tool. `shoot` is what screenshot_ui does. Returns the tool's outcome and
 -- what is in StarterGui afterwards.
@@ -48,7 +50,10 @@ local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?
 				local created: any = { Destroy = function()
 					table.clear(mounted)
 				end }
-				if class == "ScreenGui" then table.insert(mounted, created) end
+				if class == "ScreenGui" then
+					shown = created
+					table.insert(mounted, created)
+				end
 				return created
 			end },
 			game = { GetService = function(_: any, name: string): any
@@ -76,7 +81,16 @@ Spec["a story goes when its picture is taken, and stays when asked to"] = functi
 	local ok, _, left = mount(picture)
 	assert(ok and #left == 0)
 	ok, _, left = mount(picture, true)
-	assert(ok and #left == 1)
+	assert(ok and #left == 1 and left[1].Archivable and left[1].Parent, "a kept one is part of the place")
+end
+
+Spec["a preview stays out of the undo history"] = function()
+	local archivable: boolean? = nil
+	mount(function(): any
+		archivable = shown.Archivable
+		return { content = {} }
+	end)
+	assert(archivable == false)
 end
 
 Spec["a picture that fails leaves no story in the place, even one to keep"] = function()

@@ -1,0 +1,284 @@
+--!strict
+
+-- Undo steps over the real Runner and Scope, and the simulator's ChangeHistoryService.
+
+local task = require("@lune/task")
+
+local History = require("./sim/History")
+local Scripts = require("./sim/Scripts")
+local expectContains = require("./expectContains")
+local loadPlugin = require("./loadPlugin")
+
+local Spec: { [string]: () -> () } = {}
+
+local function open(): any
+	local Deadline = loadPlugin("Exec/Deadline")
+	local place = Scripts.new("DataModel", "game")
+	local folder = Scripts.new("Folder", "Folder", place)
+	local service = History.new(place)
+	service.IsEdit = function() return true end
+	local game: any = { GetService = function(_: any, name: string): any
+		return if string.find(name, "Gui") then {} else service
+	end }
+	for _, name in { "ItemChanged", "DescendantAdded", "DescendantRemoving" } do
+		game[name] = service.changed
+	end
+	local warned: { string } = {}
+	local Steps = loadPlugin("Exec/Steps", { globals = {
+		game = game,
+		warn = function(text: string) table.insert(warned, text) end,
+		Enum = { FinishRecordingOperation = { Commit = "Commit" } },
+	}, modules = { Scope = loadPlugin("Exec/Scope") } })
+	local Runner = loadPlugin("Exec/Runner")
+	Runner.Record = Steps.Begin
+	local studio: any = { folder = folder, history = service, Steps = Steps, warned = warned, Runner = Runner }
+	function studio.part(name: string): any
+		return Scripts.new("Part", name, folder)
+	end
+	function studio.run(code: string, chunk: () -> (), seconds: number?): (boolean, any, string?)
+		return Runner.Run(chunk, { deadline = Deadline.In(seconds or 5), code = code })
+	end
+	function studio.has(name: string): boolean
+		return folder:FindFirstChild(name) ~= nil
+	end
+	-- Studio's own dragger or another plugin, which records what it does.
+	function studio.person(name: string, change: (() -> ())?)
+		local id = service:TryBeginRecording(name)
+		assert(id, "the person couldn't record")
+		if change then change() else studio.part(name) end
+		service:FinishRecording(id, "Commit")
+	end
+	function studio.steps(expected: { string })
+		local names = table.concat(service.names(), " | ")
+		assert(names == table.concat(expected, " | "), `the undo steps are: {names}`)
+		assert(not service:IsRecordingInProgress(), "a recording was left open")
+	end
+	studio.person("Start")
+	return studio
+end
+
+Spec["an edit is one named step however long it takes, and a read leaves none"] = function()
+	local studio = open()
+	studio.run("return tart.Count()", function() end)
+	studio.run("-- Build a shelf\nlocal x", function()
+		studio.part("A")
+		task.wait()
+		studio.part("B")
+	end)
+	studio.steps({ "Start", "Tart 2: Build a shelf" })
+	studio.history:Undo()
+	assert(not studio.has("A") and not studio.has("B"))
+end
+
+Spec["a run that fails without waiting takes back its own changes and nothing before them"] = function()
+	local studio = open()
+	local old = studio.folder.Start
+	-- Another plugin that never records.
+	studio.part("Unrecorded")
+	local ok, problem, note = studio.run("half", function()
+		studio.part("Half")
+		old.Name = "Renamed"
+		error("broken")
+	end)
+	assert(not ok)
+	expectContains(problem, "broken")
+	expectContains(note, "rolled back")
+	assert(not studio.has("Half") and studio.has("Start") and studio.has("Unrecorded"))
+	studio.steps({ "Start", "Changes before Tart 1: half" })
+	assert(not studio.history:GetCanRedo(), "the failed half can be redone")
+
+	local _, _, nothing = studio.run("return nil + 1", function()
+		error("read failed")
+	end)
+	assert(nothing == nil, nothing)
+end
+
+Spec["a run that waited keeps its changes, and says how to take them back"] = function()
+	for _, ends in { "fails", "times out" } do
+		local studio = open()
+		local ok, _, note = studio.run("slow", function()
+			studio.part("Half")
+			task.wait(0.05)
+			if ends == "times out" then task.wait(9) end
+			error("broken")
+		end, 0.2)
+		assert(not ok and studio.has("Half"))
+		expectContains(note, "tart.Undo()")
+		studio.steps({ "Start", "Tart 1: slow" })
+		assert(studio.Steps.Undo() == "Tart 1: slow" and not studio.has("Half"))
+	end
+end
+
+Spec["while a run waits, the person can record what they do"] = function()
+	local studio = open()
+	task.delay(0.02, studio.person, "Person")
+	studio.run("slow", function()
+		studio.part("First")
+		task.wait(0.05)
+		studio.part("Second")
+	end)
+	-- Theirs takes in what the run did up to then: a step holds all changes since the last.
+	studio.steps({ "Start", "Person", "Tart 1: slow" })
+	studio.Steps.Undo()
+	assert(studio.has("Person") and not studio.has("Second"))
+	local ok, problem = pcall(studio.Steps.Undo)
+	assert(not ok)
+	expectContains(problem, '"Person"')
+end
+
+Spec["a run in the middle of a longer one has its own step, and takes back only its own"] = function()
+	local studio = open()
+	local slow = task.spawn(function()
+		studio.run("slow", function()
+			studio.part("First")
+			task.wait(0.05)
+			studio.part("Second")
+		end)
+	end)
+	local _, _, note = studio.run("fails", function()
+		studio.part("Failed")
+		error("broken")
+	end)
+	expectContains(note, "rolled back")
+	studio.run("quick", function()
+		studio.part("Quick")
+	end)
+	while coroutine.status(slow) ~= "dead" do
+		task.wait()
+	end
+	assert(studio.has("First") and studio.has("Second") and studio.has("Quick") and not studio.has("Failed"))
+	studio.steps({ "Start", "Tart 1: slow", "Tart 3: quick", "Tart 1: slow" })
+end
+
+Spec["code inside a run is part of its step"] = function()
+	local studio = open()
+	studio.run("outer", function()
+		studio.part("Outer")
+		pcall(studio.run, "inner", function()
+			studio.part("Inner")
+			error("broken")
+		end)
+	end)
+	studio.steps({ "Start", "Tart 1: outer" })
+	assert(studio.has("Inner"))
+end
+
+Spec["a read keeps what the person can redo, and an edit then still gets its step"] = function()
+	local studio = open()
+	studio.person("Moved")
+	studio.history:Undo()
+	studio.run("read", function() end)
+	task.wait(0.03)
+	assert(select(2, studio.history:GetCanRedo()) == "Moved")
+	local _, _, note = studio.run("edit", function()
+		studio.part("A")
+		error("broken")
+	end)
+	expectContains(note, "still there")
+	task.wait(0.03)
+	studio.steps({ "Start", "Tart 2: edit" })
+end
+
+Spec["code that records for itself is left alone, and so is a recording someone else has open"] = function()
+	local studio = open()
+	studio.run('game:GetService("ChangeHistoryService")', function()
+		studio.person("Mine")
+	end)
+	studio.steps({ "Start", "Mine" })
+
+	local id = studio.history:TryBeginRecording("Dragging")
+	local _, _, note = studio.run("later", function()
+		studio.part("B")
+		error("broken")
+	end)
+	expectContains(note, "still there")
+	assert(studio.history:IsRecordingInProgress(id) and studio.has("B"))
+end
+
+Spec["what a run registered to be put back is put back inside its step"] = function()
+	local studio = open()
+	local Scope = loadPlugin("Exec/Scope")
+	studio.run("temporary", function()
+		local part = studio.part("Temporary")
+		Scope.OnEnd(function()
+			part.Parent = nil
+		end)
+	end)
+	studio.run("read", function() end)
+	studio.steps({ "Start" })
+end
+
+Spec["a plugin that unloads mid-run still names what it did"] = function()
+	local studio = open()
+	task.spawn(studio.run, "slow", function()
+		studio.part("A")
+		task.wait(0.05)
+	end)
+	loadPlugin("Exec/Scope").CleanAll()
+	studio.steps({ "Start", "Tart 1: slow" })
+	task.wait(0.1)
+	assert(#studio.warned == 0, studio.warned[1])
+end
+
+Spec["tart.Undo takes back an agent's last step from inside a run, and never the person's"] = function()
+	local studio = open()
+	studio.run("build", function()
+		studio.part("A")
+	end)
+	local undone: string? = nil
+	studio.run("return tart.Undo()", function()
+		undone = studio.Steps.Undo()
+	end)
+	assert(undone == "Tart 1: build" and not studio.has("A"))
+	studio.steps({ "Start" })
+	local _, _, note = studio.run("again", function()
+		studio.part("A")
+		error("broken")
+	end)
+	expectContains(note, "rolled back")
+
+	studio.person("Move")
+	local ok, problem = studio.run("return tart.Undo()", studio.Steps.Undo)
+	assert(not ok and studio.has("Move"))
+	expectContains(problem, '"Move"')
+	studio.steps({ "Start", "Move" })
+end
+
+Spec["a change that is put back leaves nothing in the history"] = function()
+	for _, meanwhile in { false, true } do
+		local studio = open()
+		local shop = studio.folder.Start
+		local passing = studio.Steps.Passing("try_scripts")
+		shop.Tag = "Replaced"
+		passing.Made()
+		if meanwhile then studio.person("Person") end
+		local put = passing.TakeBack(function(): string
+			shop.Tag = "Original"
+			return "done"
+		end)
+		assert(put == "done")
+		if meanwhile then
+			assert(#studio.history.names() == 4 and studio.has("Person") and shop.Tag == "Original")
+		else
+			studio.steps({ "Start" })
+			assert(not studio.history:GetCanRedo() and shop.Tag ~= "Replaced")
+		end
+	end
+end
+
+Spec["what a call leaves running is one more step once it ends"] = function()
+	local studio = open()
+	local Scope = loadPlugin("Exec/Scope")
+	studio.run("later", function()
+		studio.part("Now")
+		Scope.Task.delay(0.02, function()
+			studio.part("Delayed")
+			Scope.Task.wait(0.02)
+			studio.part("Waited")
+		end)
+	end)
+	task.wait(0.1)
+	studio.steps({ "Start", "Tart 1: later", "Tart 1: later" })
+end
+
+return Spec

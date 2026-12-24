@@ -12,6 +12,7 @@ local CollectionService = game:GetService("CollectionService")
 local Original = require(script.Parent.Original)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 local Session = require(script.Parent.Session)
+local Steps = require(script.Parent.Parent.Exec.Steps)
 
 local TAG = "TartReplaced"
 
@@ -120,7 +121,11 @@ local function start(replacements: { Replacement }, players: number): (string?, 
 	-- Whatever an earlier crash left is the wrong text to keep as an original.
 	local left = putBack()
 	if left then return left, restarted end
-	local restore = Scope.Owe(putBack)
+	-- Source isn't in the undo history, but the tag is.
+	local passing = Steps.Passing("try_scripts")
+	local restore = Scope.Owe(function(): string?
+		return passing.TakeBack(putBack)
+	end)
 
 	-- Before anything is written.
 	local texts: { string } = {}
@@ -150,6 +155,8 @@ local function start(replacements: { Replacement }, players: number): (string?, 
 			return left or `couldn't write {instance:GetFullName()}`, restarted
 		end
 	end
+
+	passing.Made()
 
 	local failure = Session.Start(math.clamp(players, 1, 8))
 	if not failure and #replacements > 0 then failure = untilCopied() end

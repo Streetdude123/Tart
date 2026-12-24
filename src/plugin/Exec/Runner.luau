@@ -5,7 +5,12 @@
 local Deadline = require(script.Parent.Deadline)
 local Scope = require(script.Parent.Scope)
 
-local Runner = {}
+local Runner = {
+	-- Begins an undo step for some code. Env sets it in the edit session, the only place with an undo history.
+	Record = nil :: ((code: string) -> Step?)?,
+}
+
+type Step = { Run: (chunk: Chunk, ...any) -> any, Finish: () -> (), note: string? }
 
 export type Chunk = (...any) -> ...any
 
@@ -15,15 +20,19 @@ export type Options = {
 	waitUntil: Chunk?,
 	-- What to call the chunk when it has to be stopped. "the snippet" when left out.
 	what: string?,
+	-- The chunk's source, when it's an agent's code, which gets an undo step.
+	code: string?,
 }
 
--- Returns ok plus either the chunk's return value or what it raised. The rest goes to both chunks.
+-- Returns ok plus either the chunk's return value or what it raised, then what became of the changes of a chunk
+-- that failed. The rest goes to both chunks.
 -- Once this has said the code did not run, it never will. Threads the chunk leaves behind go on after it
 -- returns, and are stopped with it when the time is over.
-function Runner.Run(chunk: Chunk, options: Options, ...: any): (boolean, any)
+function Runner.Run(chunk: Chunk, options: Options, ...: any): (boolean, any, string?)
 	local deadline: Deadline.Deadline = options.deadline
 	local predicate: Chunk? = options.waitUntil
 	local started: boolean, abandoned: boolean = false, false
+	local step: Step? = nil
 
 	-- Whether waitUntil has yet to return anything, nil included.
 	local isMute: boolean = false
@@ -47,7 +56,8 @@ function Runner.Run(chunk: Chunk, options: Options, ...: any): (boolean, any)
 		end
 		if abandoned or Deadline.Passed(deadline) then error(late(), 0) end
 		started = true
-		return (chunk(...))
+		step = if options.code and Runner.Record then Runner.Record(options.code) else nil
+		return if step then step.Run(chunk, ...) else (chunk(...))
 	end
 
 	local ok: boolean, produced: any = false, nil
@@ -61,7 +71,7 @@ function Runner.Run(chunk: Chunk, options: Options, ...: any): (boolean, any)
 	-- A tight loop with no yield still hangs everything, and nothing in Luau can preempt that.
 	if finished.Wait(deadline) then
 		Scope.Clean(scope)
-		return ok, produced
+		return ok, produced, if step then step.note else nil
 	end
 
 	abandoned = true
@@ -69,8 +79,9 @@ function Runner.Run(chunk: Chunk, options: Options, ...: any): (boolean, any)
 	Scope.Clean(scope)
 	if not started then return false, late() end
 	local what: string = `{options.what or "the snippet"} was still running {Deadline.Spent(deadline)}`
-	if going == 0 then return false, `{what} and was stopped` end
-	return false, `{what}. {going} thread(s) of it couldn't be stopped and are still running`
+	local note: string? = if step then step.note else nil
+	if going == 0 then return false, `{what} and was stopped`, note end
+	return false, `{what}. {going} thread(s) of it couldn't be stopped and are still running`, note
 end
 
 return Runner

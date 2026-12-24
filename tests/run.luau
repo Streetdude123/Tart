@@ -45,6 +45,7 @@ local SPECS: { [string]: Spec } = {
 	Settle = require("./Settle.spec"),
 	Runner = require("./Runner.spec"),
 	Shortening = require("./Shortening.spec"),
+	Steps = require("./Steps.spec"),
 	Swap = require("./Swap.spec"),
 	ToolSnapshot = require("./ToolSnapshot.spec"),
 	Touch = require("./Touch.spec"),

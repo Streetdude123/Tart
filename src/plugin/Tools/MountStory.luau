@@ -13,6 +13,7 @@ local Failure = require(script.Parent.Parent.Exec.Failure)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 local Runner = require(script.Parent.Parent.Exec.Runner)
 local Scope = require(script.Parent.Parent.Exec.Scope)
+local Steps = require(script.Parent.Parent.Exec.Steps)
 local Path = require(script.Parent.Parent.Path)
 local ScreenshotUi = require(script.Parent.ScreenshotUi)
 local AuditUi = require(script.Parent.AuditUi)
@@ -287,6 +288,8 @@ function Tool.Run(arguments: {
 	gui.Name = GUI_NAME
 	gui.ResetOnSpawn = false
 	gui.IgnoreGuiInset = true
+	-- Studio's undo history leaves out what isn't archivable, so a preview never becomes a Ctrl+Z that does nothing.
+	gui.Archivable = false
 	gui.Parent = StarterGui
 	mounted.gui = gui
 
@@ -360,6 +363,12 @@ function Tool.Run(arguments: {
 	end
 	if arguments.keep then
 		callOff()
+		-- Only what is parented while archivable can be undone.
+		local step = Steps.Begin(`mount_story {found.Name}`)
+		gui.Parent = nil
+		gui.Archivable = true
+		gui.Parent = StarterGui
+		if step then step.Finish() end
 		table.insert(summary, `kept as StarterGui.{GUI_NAME} until the next mount_story`)
 	end
 

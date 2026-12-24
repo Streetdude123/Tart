@@ -22,6 +22,8 @@ export type Scope = {
 	stopped: boolean,
 	ended: boolean,
 	breathedAt: number,
+	-- Called when the last thread it left behind has ended.
+	onIdle: (() -> ())?,
 }
 
 local CLEANUP_SECONDS = 10
@@ -85,9 +87,17 @@ function Scope.Adopt(scope: Scope)
 	byThread[coroutine.running()] = scope
 end
 
+local function isGoing(scope: Scope): boolean
+	for thread in scope.threads do
+		if coroutine.status(thread) ~= "dead" then return true end
+	end
+	return false
+end
+
 local function left(scope: Scope, thread: thread, ...: any): ...any
 	scope.threads[thread] = nil
 	byThread[thread] = nil
+	if scope.ended and scope.onIdle and not isGoing(scope) then scope.onIdle() end
 	return ...
 end
 

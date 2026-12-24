@@ -18,6 +18,14 @@ DataModel.task = setmetatable({
 		if type(target) ~= "thread" then return task.defer(target, ...) end
 		return task.defer(task.spawn, target, ...)
 	end,
+	-- Studio returns the thread that will run; Lune returns another, which resumes it.
+	delay = function(seconds: number?, target: any, ...: any): any
+		local thread = if type(target) == "thread" then target else coroutine.create(target)
+		task.delay(seconds, function(...: any)
+			if coroutine.status(thread) == "suspended" then task.spawn(thread, ...) end
+		end, ...)
+		return thread
+	end,
 }, { __index = task })
 
 -- What serde can't be given a value for.
@@ -165,6 +173,7 @@ function DataModel.new(options: Options): (path: string) -> any
 			Heartbeat = signal(1 / 60, true),
 		},
 		GuiService = {},
+		PluginGuiService = {},
 		UserInputService = {},
 	}
 	for name, service in options.services do
@@ -180,6 +189,12 @@ function DataModel.new(options: Options): (path: string) -> any
 			return services[name] or error(`the sim has no {name}`)
 		end,
 	}
+
+	-- What tells a plugin that anything in the place changed.
+	local history: any = services.ChangeHistoryService
+	for _, name in { "ItemChanged", "DescendantAdded", "DescendantRemoving" } do
+		(game :: any)[name] = history and history.changed
+	end
 
 	local environment: { [string]: any } = {
 		game = game,

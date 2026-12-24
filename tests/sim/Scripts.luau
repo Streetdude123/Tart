@@ -54,6 +54,30 @@ function methods.GetPropertyChangedSignal(self: any): any
 end
 function methods.Destroy(self: any)
 	self.Parent = nil
+	rawset(self, "isDestroyed", true)
+end
+
+function methods.ClearAllChildren(self: any)
+	for _, child in table.clone(rawget(self, "children")) do
+		child:Destroy()
+	end
+end
+function methods.AddTag(self: any, tag: string)
+	self[`#{tag}`] = true
+end
+function methods.RemoveTag(self: any, tag: string)
+	self[`#{tag}`] = nil
+end
+function methods.GetChildren(self: any): { any }
+	return table.clone(rawget(self, "children"))
+end
+
+-- The top of the tree an instance is in.
+function Scripts.root(instance: any): any
+	while instance.Parent do
+		instance = instance.Parent
+	end
+	return instance
 end
 
 function Scripts.new(className: string, name: string, parent: any?, source: string?): any
@@ -65,7 +89,11 @@ function Scripts.new(className: string, name: string, parent: any?, source: stri
 			return methods.FindFirstChild(self, key)
 		end,
 		__newindex = function(self: any, key: string, value: any)
+			local before, top = raw[key], Scripts.root(self)
 			if key == "Parent" then
+				if rawget(self, "isDestroyed") then
+					error(`The Parent property of {raw.Name} is locked, current parent: NULL, new parent {if value then value.Name else "NULL"}`)
+				end
 				if raw.Parent then
 					local siblings = rawget(raw.Parent, "children")
 					table.remove(siblings, table.find(siblings, self) :: number)
@@ -74,6 +102,13 @@ function Scripts.new(className: string, name: string, parent: any?, source: stri
 			end
 			if key == "Source" and broken("Source comes back changed") and raw.Source and string.find(raw.Source, "TART_ORIGINAL", 1, true) then value ..= "\n" end
 			raw[key] = value
+			for _, tree in { top, Scripts.root(self) } do
+				local heard = rawget(tree, "onChange")
+				if heard then
+					heard(self, key, before, value)
+					break
+				end
+			end
 			if key == "Source" then rawget(self, "changed").fire() end
 		end,
 	} :: any)

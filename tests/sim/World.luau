@@ -9,6 +9,7 @@ local task = require("@lune/task")
 
 local DataModel = require("./DataModel")
 local Debugger = require("./Debugger")
+local History = require("./History")
 local PluginLinks = require("./PluginLinks")
 local Scripts = require("./Scripts")
 local broken = require("./broken")
@@ -128,7 +129,6 @@ end
 function World.new(window: any, role: string, test: any?, number: number?, life: any): any
 	local place = if test then Scripts.copy(test.place) else window.place
 	local own: any = if test and number then test.players[number] else nil
-	local tags: { [any]: { [string]: boolean } } = {}
 	local attributes: { [string]: any } = {}
 
 	window.debugging = window.debugging or Debugger.Shared()
@@ -141,15 +141,14 @@ function World.new(window: any, role: string, test: any?, number: number?, life:
 		ScriptDebuggerService = Scripts.Debugger(debugger.service),
 		CollectionService = {
 			AddTag = function(_: any, instance: any, tag: string)
-				tags[instance] = tags[instance] or {}
-				tags[instance][tag] = true
+				instance:AddTag(tag)
 			end,
-			RemoveTag = function(_: any, instance: any, tag: string) tags[instance][tag] = nil :: any end,
+			RemoveTag = function(_: any, instance: any, tag: string) instance:RemoveTag(tag) end,
 			GetTagged = function(_: any, tag: string): { any }
 				local tagged = {}
-				for instance, held in tags do
-					if held[tag] then table.insert(tagged, instance) end
-				end
+				Scripts.each(place, function(instance)
+					if instance[`#{tag}`] then table.insert(tagged, instance) end
+				end)
 				return tagged
 			end,
 		},
@@ -158,6 +157,7 @@ function World.new(window: any, role: string, test: any?, number: number?, life:
 	for _, name in CONTAINERS do
 		world.services[name] = place[name]
 	end
+	world.services.ChangeHistoryService = History.new(if role == "edit" then place else Scripts.new("DataModel", "none"))
 	world.workspace = {
 		GetChildren = function(): { any } return {} end,
 		GetAttribute = function(_: any, name: string): any return attributes[name] end,

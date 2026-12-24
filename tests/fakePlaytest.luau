@@ -16,6 +16,8 @@ local serde = require("@lune/serde")
 local task = require("@lune/task")
 
 local DataModel = require("./sim/DataModel")
+local History = require("./sim/History")
+local Scripts = require("./sim/Scripts")
 
 export type Options = {
 	isServer: boolean?,
@@ -236,6 +238,7 @@ return function(options: Options?): any
 		ScriptEditorService = { GetEditorSource = function(_: any, target: any): string
 			return `{target.fields.Source}\n-- unsaved edit`
 		end },
+		ChangeHistoryService = History.new(Scripts.new("DataModel", "game")),
 		StudioService = { GetUserId = function(): number
 			return 77
 		end },

@@ -85,7 +85,19 @@ local function newWorld(links: boolean): any
 			state.ended = state.ended or Deadline.Cancelled(Scope.Deadline())
 		end,
 	}
+	-- Notes the Source as the undo history is told of the change, and as it is back.
+	state.told = {}
+	local function tell()
+		table.insert(state.told, fields.Source)
+	end
 	state.Swap = loadPlugin("Playtest/Swap", {
+		steps = { Passing = function(): any
+			return { Made = tell, TakeBack = function(undo: () -> any): any
+				local result = undo()
+				tell()
+				return result
+			end }
+		end },
 		modules = { Original = Original, Session = Session },
 		globals = {
 			Enum = { PluginConnectionTargetType = { Test = "Test" } },
@@ -147,6 +159,7 @@ Spec["the test starts on the replacement, and Studio has the original back befor
 	assert(state.atServer == "return 'old'", "the restore waited for the server")
 	assert(state.fields.Source == "return 'old'" and next(state.tagged) == nil)
 	assert(state.listening == 0, "it still listens for tests")
+	assert(#state.told == 2 and string.find(state.told[1], "'new'", 1, true) and state.told[2] == "return 'old'", table.concat(state.told, " | "))
 end
 
 Spec["a test that never starts leaves the original"] = function()

@@ -32,6 +32,8 @@ export type Options = {
 	openSocket: ((options: any) -> any)?,
 	streams: { open: number }?,
 	warn: ((...any) -> ())?,
+	-- `_G` for the plugin's modules.
+	globals: { [string]: any }?,
 }
 
 local MAX_BODY_BYTES = 1024 * 1024
@@ -163,6 +165,7 @@ function DataModel.new(options: Options): (path: string) -> any
 	local environment: { [string]: any } = {
 		game = game,
 		task = DataModel.task,
+		_G = options.globals or {},
 		time = function(): number
 			return os.clock() - born
 		end,

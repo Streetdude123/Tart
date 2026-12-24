@@ -17,6 +17,7 @@ export const IN_PLUGIN_VM = { vm: "plugin" };
 export const client = (player) => ({ context: "client", player });
 
 export const firstLine = (text) => text.split("\n")[0];
+export const problem = (err) => firstLine(err.message).slice(0, 200);
 export const ms = (value) => `${Math.round(value)} ms`;
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

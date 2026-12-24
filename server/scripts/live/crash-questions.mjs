@@ -14,10 +14,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { Bridge } from "./bridge.mjs";
 import { FIXTURE_FILE, preparedBuild } from "./build.mjs";
-import { Refused, Studio, ms, sleep } from "./studio.mjs";
+import { IN_PLUGIN_VM, SERVER as GAME_SERVER, client as gameClient, Refused, Studio, ms, problem, sleep } from "./studio.mjs";
 
-const SERVER = { context: "server", vm: "plugin" };
-const client = (player) => ({ context: "client", player, vm: "plugin" });
+const SERVER = { ...GAME_SERVER, ...IN_PLUGIN_VM };
+const client = (player) => ({ ...gameClient(player), ...IN_PLUGIN_VM });
 const TOKEN = "fixture0123456789abcdefghij";
 const AS_BUILT = "as built";
 const HELD_AFTER_MS = 1_500;
@@ -26,7 +26,6 @@ const source = (path) => readFileSync(new URL(`fixture/${path}`, import.meta.url
 const lineOf = (path, text) => source(path).findIndex((line) => line.includes(text)) + 1;
 const serverLine = lineOf("server/Crash.server.luau", 'local price:');
 const clientLine = lineOf("first/Crash.client.luau", 'local price:');
-const firstLine = (err) => err.message.split("\n")[0].slice(0, 200);
 const change = (what) => `CHANGE: ${what}`;
 
 /** What the build under test makes of the person's own choice. */
@@ -159,7 +158,7 @@ export const parts = [
 			{
 				name: "after a test",
 				async ask(studio, build) {
-					const { left, control } = await studio.probe("crash_left", { vm: "plugin" });
+					const { left, control } = await studio.probe("crash_left", IN_PLUGIN_VM);
 					const saved = await breakMode(build);
 					const verdict = left > 0 || saved !== "never" ? change("the mode isn't put back") : AS_BUILT;
 					return [`${left} stops in edit${control === 0 ? " (which never stops, even when asked to)" : ""}, saved setting ${saved}`, verdict];
@@ -188,7 +187,7 @@ export async function askAll(studio, say, build, only = parts) {
 	const end = async () => {
 		const ended = await studio.cleanUp();
 		// Breakpoints set in a test stay in the place.
-		await studio.probe("crash_points", { vm: "plugin" }).catch(() => (ended.clean = false));
+		await studio.probe("crash_points", IN_PLUGIN_VM).catch(() => (ended.clean = false));
 		if (!ended.clean) {
 			clean = false;
 			say(`STOPPED: a test may still run (${ended.detail}). End it by hand, and close any window that is held.`);
@@ -199,7 +198,7 @@ export async function askAll(studio, say, build, only = parts) {
 			let blocked;
 			if (part.args) await studio.start(part.args).catch((err) => (blocked = err));
 			for (const { name, ask } of part.questions) {
-				const [answer, means] = blocked ? [firstLine(blocked), "UNKNOWN: its test didn't start"] : await ask(studio, build).catch((err) => [firstLine(err), "UNKNOWN: ask again"]);
+				const [answer, means] = blocked ? [problem(blocked), "UNKNOWN: its test didn't start"] : await ask(studio, build).catch((err) => [problem(err), "UNKNOWN: ask again"]);
 				say(`${name.padEnd(20)}  ${means}  |  ${answer.replaceAll("\n", " ")}`);
 			}
 		} finally {
@@ -217,7 +216,7 @@ async function main() {
 	if ((await breakMode(build)) !== "never") throw new Refused("Studio is set to break on errors, or nobody can tell, and this would change it; set it to never first, and back afterwards");
 	const bridge = await Bridge.open(build);
 	const studio = new Studio({ ...build, port: bridge.port });
-	const interrupted = () => void studio.cleanUp().then(() => studio.probe("crash_points", { vm: "plugin" })).finally(() => process.exit(130));
+	const interrupted = () => void studio.cleanUp().then(() => studio.probe("crash_points", IN_PLUGIN_VM)).finally(() => process.exit(130));
 	process.once("SIGINT", interrupted);
 	try {
 		await studio.connect(Number(options.wait) * 1000, () => console.log(`>>  Open ${FIXTURE_FILE} in Studio, with the plugin from --prepare installed.`));

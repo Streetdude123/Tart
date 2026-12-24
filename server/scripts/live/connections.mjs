@@ -1,9 +1,8 @@
 // Whether playtests stay reachable while their connections fail in the ways a run can cause: cut sockets, full slots, a killed bridge.
 
 import { withSink } from "./facts.mjs";
-import { IN_PLUGIN_VM, SERVER, client, firstLine, ms, sleep } from "./studio.mjs";
+import { IN_PLUGIN_VM, SERVER, client, ms, problem, sleep } from "./studio.mjs";
 
-const problem = (err) => firstLine(err.message).slice(0, 200);
 const MB = 1024 * 1024;
 // Up to 4 is what the server sends; the rest finds where Studio stops.
 const FRAME_SIZES = [4, 5, 8, 9, 16];

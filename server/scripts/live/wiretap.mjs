@@ -6,8 +6,10 @@ import { sleep } from "./studio.mjs";
 
 const OFFER = /^peer (\d+) socket (ws:\/\/127\.0\.0\.1):\d+(\/playtest\/\S+)$/;
 const CALL = '"method":"tool/call"';
-/** No offer or first message is longer. */
+/** No offer is longer. */
 const HEAD_BYTES = 200;
+/** Nor any playtest DataModel's hello. */
+const HELLO_BYTES = 2_000;
 const ANSWER_BYTES = 5_000;
 
 /** One connection of Studio's: the edit window's, or a playtest DataModel's own. */
@@ -69,7 +71,7 @@ export class Wiretap {
 		for (const side of [down, up]) side.on("close", over).on("error", over);
 		down.on("message", (data, isBinary) => {
 			if (!tapped.role) this.#meet(tapped, data, url);
-			if (!tapped.own && !isBinary && data.length < HEAD_BYTES) this.#introduce(tapped, data.toString());
+			if (!tapped.own && !isBinary && data.length < HELLO_BYTES) this.#introduce(tapped, data.toString());
 			up.send(data, { binary: isBinary });
 		});
 		up.on("message", (data, isBinary) => {
@@ -81,19 +83,22 @@ export class Wiretap {
 		});
 	}
 
-	/** A DataModel says over its window which one it is, before it opens a socket. */
+	/** A DataModel says over its window which client it is, and mostly its hello. */
 	#introduce(window, text) {
 		const [, number, body] = /^peer (\d+) (.*)$/s.exec(text) ?? [];
 		if (!number) return;
 		const peer = ((window.peers ??= {})[number] ??= {});
 		const player = /^ready (\d+)$/.exec(body)?.[1];
 		if (player) peer.player = Number(player);
-		peer.role ??= /"method":"session\/hello"/.test(body) ? JSON.parse(body).params.role : undefined;
+		if (!peer.role && body.startsWith("{")) peer.role = JSON.parse(body).params?.role;
 	}
 
+	/** One's hello comes over its socket when that opened before the hello was ready. */
 	#meet(tapped, data, url) {
 		if (tapped.own) {
-			Object.assign(tapped, this.#offered.get(url));
+			const peer = this.#offered.get(url);
+			if (peer && !peer.role && data.length < HELLO_BYTES && data.toString().startsWith("{")) peer.role = JSON.parse(data.toString()).params?.role;
+			Object.assign(tapped, peer);
 			return;
 		}
 		const { params = {} } = JSON.parse(data.toString());

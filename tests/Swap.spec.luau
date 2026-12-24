@@ -100,6 +100,11 @@ local function newWorld(links: boolean): any
 							end,
 						} }
 					end
+					if name == "ScriptEditorService" and state.typed then
+						return { GetEditorSource = function(): string
+							return state.typed
+						end }
+					end
 					return {
 						AddTag = function(_: any, target: any)
 							tagged[target] = true
@@ -333,6 +338,44 @@ end
 Spec["an original is found behind a replacement that holds one of its own"] = function()
 	local inner = Original.Attach("return 1", "return 2") :: string
 	assert(Original.Read(Original.Attach(`{inner}\nreturn 3`, "return 4") :: string) == "return 4")
+end
+
+Spec["a replacement whose end was edited is named, not taken for the original"] = function()
+	local state = newWorld(true)
+	state.fields.Source = `{Original.Attach("return 'new'", "return 'old'")}\n-- typed by hand`
+	state.tagged[state.instance] = true
+	local recovered, problem = state.Swap.Recover()
+	assert(#recovered == 0 and problem and string.find(problem, "ServerScriptService.Shop still runs a replacement", 1, true), problem)
+	assert(next(state.tagged) ~= nil, "nothing would find it again")
+	assert(start(state) == problem and state.starts == 0)
+end
+
+Spec["a script with edits still in the editor isn't touched"] = function()
+	local state = newWorld(true)
+	state.typed = "return 'old' -- half a thought"
+	local problem = start(state)
+	assert(problem and string.find(problem, "Shop has edits in the script editor", 1, true), problem)
+	assert(state.fields.Source == "return 'old'" and state.starts == 0 and next(state.tagged) == nil)
+
+	state.fields.Source = "return 1\r\nreturn 2"
+	state.typed = "return 1\nreturn 2"
+	assert(start(state) == nil and state.fields.Source == "return 1\r\nreturn 2")
+end
+
+Spec["a second start leaves the first one's replacement alone"] = function()
+	local state = newWorld(true)
+	local first: any = false
+	task.spawn(function()
+		first = start(state)
+	end)
+	local held = state.fields.Source
+	local second = start(state)
+	assert(second and string.find(second, "another call is starting", 1, true), second)
+	assert(state.fields.Source == held and state.starts == 1)
+	while first == false do
+		task.wait()
+	end
+	assert(first == nil and start(state) == nil)
 end
 
 Spec["when one script can't be replaced, none is and no test starts"] = function()

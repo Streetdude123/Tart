@@ -19,7 +19,12 @@ function Original.Attach(replacement: string, original: string): string?
 	return if #carried <= MAX_SOURCE then carried else nil
 end
 
--- The original inside `source`, or nil when it isn't a replacement.
+-- Whether `source` was made by Attach, even if someone has edited it since.
+function Original.IsIn(source: string): boolean
+	return string.find(source, `\n%-%-%[=*%[{MARK}\n`) ~= nil
+end
+
+-- The original inside `source`, or nil when it isn't a replacement or its end was edited.
 function Original.Read(source: string): string?
 	local from = 1
 	while true do

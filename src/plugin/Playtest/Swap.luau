@@ -39,6 +39,7 @@ end
 function Swap.Recover(): ({ string }, string?)
 	local recovered: { string } = {}
 	local stuck: { string } = {}
+	local edited: { string } = {}
 	for _, instance: any in CollectionService:GetTagged(TAG) do
 		local source, why = Swap.ReadSource(instance)
 		local original = if source then Original.Read(source) else nil
@@ -49,13 +50,20 @@ function Swap.Recover(): ({ string }, string?)
 			table.insert(stuck, instance:GetFullName())
 			continue
 		end
+		if source and not original and Original.IsIn(source) then
+			table.insert(edited, instance:GetFullName())
+			continue
+		end
 		CollectionService:RemoveTag(instance, TAG)
 		if original then table.insert(recovered, instance:GetFullName()) end
 	end
-	local problem = if #stuck > 0
-		then `Studio wouldn't take back the original Source of {table.concat(stuck, ", ")}. It's in the comment at the end of each`
-		else nil
-	return recovered, problem
+	local problems: { string } = {}
+	if #stuck > 0 then table.insert(problems, `Studio wouldn't take back the original Source of {table.concat(stuck, ", ")}`) end
+	if #edited > 0 then
+		table.insert(problems, `{table.concat(edited, ", ")} still runs a replacement, because its end was edited before the original was put back`)
+	end
+	if #problems == 0 then return recovered, nil end
+	return recovered, `{table.concat(problems, ". ")}. The original is in the GIZMO_ORIGINAL comment at the end of each`
 end
 
 local function putBack(): string?
@@ -85,8 +93,15 @@ local function untilCopied(): string?
 	return problem
 end
 
--- Returns what went wrong, and whether a playtest that was already running had to be stopped.
-function Swap.Start(replacements: { Replacement }, players: number): (string?, boolean)
+-- Writing Source could lose what the person has typed but Studio hasn't taken over into it.
+local function hasUnsavedEdits(instance: Instance, source: string): boolean
+	local readable, shown = pcall(function(): string
+		return (game:GetService("ScriptEditorService") :: any):GetEditorSource(instance)
+	end)
+	return readable and string.gsub(shown, "\r\n", "\n") ~= string.gsub(source, "\r\n", "\n")
+end
+
+local function start(replacements: { Replacement }, players: number): (string?, boolean)
 	local restarted = false
 	if Session.IsRunning() then
 		local failure: string? = Session.Stop()
@@ -103,8 +118,11 @@ function Swap.Start(replacements: { Replacement }, players: number): (string?, b
 	for _, replacement in replacements do
 		local instance: any = replacement.instance
 		local current, why = Swap.ReadSource(instance)
-		local carried = if current then Original.Attach(replacement.source, current) else nil
-		if current and not carried then
+		local isUnsaved = current ~= nil and hasUnsavedEdits(instance, current)
+		local carried = if current and not isUnsaved then Original.Attach(replacement.source, current) else nil
+		if isUnsaved then
+			why = `{instance:GetFullName()} has edits in the script editor that aren't in its Source, so it wasn't touched. Ask the user to commit or discard them`
+		elseif current and not carried then
 			why = `{instance:GetFullName()} and its replacement don't fit in one script together, so it couldn't be put back safely`
 		end
 		local written = carried ~= nil and pcall(function()
@@ -126,6 +144,21 @@ function Swap.Start(replacements: { Replacement }, players: number): (string?, b
 	local problem = Session.Await(0)
 	Session.EndIfCancelled()
 	return if problem then `the server never came up ({problem})` else nil, restarted
+end
+
+local isStarting = false
+
+-- Returns what went wrong, and whether a playtest that was already running had to be stopped.
+function Swap.Start(replacements: { Replacement }, players: number): (string?, boolean)
+	-- A second start would put back the first one's replacements before its test has copied them.
+	if isStarting then return "another call is starting a playtest; try again once it is up", false end
+	isStarting = true
+	local finish = Scope.Owe(function()
+		isStarting = false
+	end)
+	local failure, restarted = start(replacements, players)
+	finish()
+	return failure, restarted
 end
 
 return Swap

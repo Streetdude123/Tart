@@ -103,7 +103,7 @@ function buildRepo(label, repo) {
 	mkdirSync(join(dir, "home"), { recursive: true });
 
 	// A git worktree has its node_modules in the checkout it came from.
-	const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
+	const tsc = join(dirname(createRequire(import.meta.url).resolve("typescript/package.json")), "bin", "tsc");
 	execFileSync(process.execPath, [tsc, "-p", join(repo, "server", "tsconfig.json"), "--outDir", join(server, "dist")], { stdio: "inherit" });
 	for (const name of ["package.json", "plugin-tools.json"]) {
 		if (existsSync(join(repo, "server", name))) cpSync(join(repo, "server", name), join(server, name));

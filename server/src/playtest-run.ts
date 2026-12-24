@@ -119,7 +119,7 @@ export async function runPlaytestOnce(
 			reportStep("server done");
 		}
 		if (typeof client === "string") {
-			const callArgs: Record<string, unknown> = { code: client, context: "client", player: 1, timeoutSeconds };
+			const callArgs: Record<string, unknown> = { code: client, context: "client", timeoutSeconds };
 			if (typeof waitUntil === "string" && typeof server !== "string") callArgs.waitUntil = waitUntil;
 			const res = await service.call(prefix + "run_luau", callArgs, onProgress, limits);
 			if (res.isError) hadError = true;
@@ -129,7 +129,7 @@ export async function runPlaytestOnce(
 		if (logs) {
 			const [serverLogs, clientLogs] = await Promise.all([
 				service.call(prefix + "get_logs", { context: "server" }, onProgress, limits),
-				service.call(prefix + "get_logs", { context: "client", player: 1 }, onProgress, limits),
+				service.call(prefix + "get_logs", { context: "client" }, onProgress, limits),
 			]);
 			if (serverLogs.isError || clientLogs.isError) hadError = true;
 			sections.push(`server_logs:\n${textOf(serverLogs)}`);

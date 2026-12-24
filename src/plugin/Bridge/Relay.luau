@@ -28,6 +28,8 @@ local toServer: ((frame: string) -> ())? = nil
 local name: string = ""
 local linked: number = 0
 local greetings: number = 0
+-- Every number the server has given a client of the playtest these are part of.
+local players: { number } = {}
 
 local function tell(peer: Peer, text: string)
 	-- A link can go between the check and the send, and its loss is reported on its own.
@@ -52,6 +54,7 @@ end
 
 local function adopt(link: Links.Link): () -> ()
 	linked += 1
+	if #peers == 0 then players = {} end
 	local peer: Peer = { number = linked, link = link, binding = nil, greeting = "", greeted = false }
 	table.insert(peers, peer)
 	if toServer then open(peer, toServer) end
@@ -70,8 +73,13 @@ function Relay.Start(window: string)
 	Links.Each("Test", adopt)
 end
 
-function Relay.Count(): number
-	return #peers
+function Relay.Numbered(given: { number })
+	players = given
+end
+
+-- Nothing when no playtest is linked.
+function Relay.Players(): { number }?
+	return if #peers > 0 then players else nil
 end
 
 -- The server can hear this window, and takes `peer` frames through `send`.

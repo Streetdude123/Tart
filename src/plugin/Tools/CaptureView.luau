@@ -446,7 +446,7 @@ function Tool.Run(arguments: Arguments): { [string]: any }
 		return problem(`capture_view captured nothing. {table.concat(errors, "; ")}`)
 	end
 
-	local summary = if asSeen then "What the player sees." else `Captured {table.concat(captured, ", ")}{subject}.`
+	local summary = if asSeen then `What client {Bridge.Connection().player} sees.` else `Captured {table.concat(captured, ", ")}{subject}.`
 	if #errors > 0 then
 		summary ..= ` Errors: {table.concat(errors, "; ")}`
 	end

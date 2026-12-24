@@ -9,6 +9,7 @@ import type { IncomingMessage } from "../protocol.js";
 import { DroppedCalls, type AskedCall } from "./calls.js";
 import { LinkedPeers, openedAt, type LinkedSocket } from "./links.js";
 import { Playtest } from "./playtest.js";
+import { routeFor } from "./routing.js";
 import { Session } from "./session.js";
 
 /** GIZMO_CHAOS_FROM moves on to seeds no run has tried. */
@@ -32,7 +33,7 @@ function random(seed: number): () => number {
 	};
 }
 
-type Message = { id: string; method: string; params: { id: string; arguments: { word: string }; remainingMs: number; again?: true | "here" } };
+type Message = { id: string; method: string; params: { id: string; arguments: { word: string }; remainingMs: number; again?: true | "here"; player?: number } };
 type Kept = { state: "running" | "finished" | "unkept"; word: string; cancelled: boolean };
 
 /** What one DataModel's plugin keeps, as Dispatch.luau does, except that it forgets sooner: a call it remembers never runs again. */
@@ -42,15 +43,29 @@ class Memory {
 	private readonly newestForgotten: Record<string, number> = {};
 	/** The DataModel closed, and what ran in it with it. */
 	gone = false;
+	/** The number a bridge gave it, when it's a client. */
+	player?: number;
 	/** Send on whatever connection there is by then. */
 	send?: (message: object) => void;
 
 	constructor(
+		readonly number: number,
 		private readonly roll: () => number,
-		private readonly events: { ran(word: string): void; ended(word: string, cancelled: boolean): void; forgot(word: string): void },
+		private readonly events: { ran(word: string, by: Memory): void; ended(word: string, cancelled: boolean, by: Memory): void; forgot(word: string): void },
+		/** The number Studio gave its player. */
+		readonly studioPlayer = number,
 	) {}
 
+	hello(): string {
+		return JSON.stringify({ player: this.player, studioPlayer: this.studioPlayer });
+	}
+
 	receive({ id, method, params }: Message): void {
+		if (method === "welcome") {
+			assert.equal(params.player, this.player ?? params.player, "a client's number changed");
+			this.player = params.player;
+			return;
+		}
 		if (method === "tool/cancel") {
 			const call = this.calls.get(params.id);
 			if (call?.state === "running") call.cancelled = true;
@@ -82,13 +97,13 @@ class Memory {
 
 	private run(id: string, call: Kept): void {
 		if (this.gone) return;
-		this.events.ran(call.word);
+		this.events.ran(call.word, this);
 		setTimeout(() => {
 			if (this.roll() < 0.5) this.send?.({ method: "tool/progress", params: { id, progress: 1 } });
 		}, this.roll() * 1_500);
 		setTimeout(() => {
 			if (this.gone) return;
-			this.events.ended(call.word, call.cancelled);
+			this.events.ended(call.word, call.cancelled, this);
 			this.finish(id, call, call.word);
 		}, this.roll() * 3_000);
 	}
@@ -115,7 +130,7 @@ class Memory {
  * A Studio window running a playtest, and a session that shares its bridge, over the server's own BridgeLink, Session,
  * LinkedPeers and DroppedCalls. Each test DataModel has a socket of its own beside its link, unless Studio refuses it one,
  * and goes on over the link when that drops. Everything between two sides takes time and keeps its order, and whatever
- * is on the way when a connection drops is lost. The bridge can go too, with all it knew.
+ * is on the way when a connection drops is lost. The bridge can go too, with all it knew. A player can leave and another join.
  */
 class Studio {
 	readonly sessions = new Map<number, Session>();
@@ -128,6 +143,10 @@ class Studio {
 	private dropped = new DroppedCalls();
 	private readonly memories = new Map<number, Memory>();
 	private links?: LinkedPeers;
+	private test!: Playtest;
+	/** What the window remembers of the numbers given. */
+	private used: number[] = [];
+	private linked = 0;
 	private relay = { readyState: 3 };
 	/** The test DataModels' own sockets, and how long one takes to cross. */
 	private readonly own = new Map<number, { readyState: number }>();
@@ -136,10 +155,11 @@ class Studio {
 	private onBridgeLost: () => void = () => {};
 	private loseBridge: () => void = () => {};
 
-	constructor(private readonly roll: () => number, events: ConstructorParameters<typeof Memory>[1]) {
+	constructor(private readonly roll: () => number, private readonly events: ConstructorParameters<typeof Memory>[2]) {
 		this.delay = roll() * 60;
 		this.ownDelay = roll() * this.delay;
-		for (const number of [0, 1, 2]) this.memories.set(number, new Memory(roll, events));
+		for (const number of [0, 1, 2]) this.memories.set(number, new Memory(number, roll, events));
+		this.linked = 2;
 		this.connect();
 		this.link = new BridgeLink((attempt) => this.attach(attempt));
 	}
@@ -154,15 +174,19 @@ class Studio {
 		died.catch(() => (isDead = true));
 		this.onBridgeLost = onLost;
 		const call = async (name: string, args: Record<string, unknown>, limits: CallLimits, asked: AskedCall) => {
-			const number = Number(name);
+			const player = Number(name);
 			const by = Date.now() + 15_000;
 			// As callLocal does: a window that isn't there may be on its way back.
-			while (!this.sessions.get(number)?.isOpen) {
-				if (Date.now() > by || !this.memories.has(number)) throw new Error(asked.again ? "the window never came back, so it may or may not have run" : "no window, so it didn't run");
+			for (;;) {
+				const window = this.sessions.get(0);
+				const context = player === 0 ? "plugin" : "client";
+				const { target, problem } = window?.isOpen ? await routeFor(window, { context, player }, asked.again ? undefined : limits.signal) : {};
+				if (isDead) return died;
+				if (target) return target.call("echo", args, undefined, limits, { ...asked, here: player === 0 }) as Promise<CallToolResult>;
+				if (problem || Date.now() > by) throw new Error(asked.again ? "Studio never came back, so it may or may not have run" : (problem ?? "no window, so it didn't run"));
 				await new Promise((resolve) => setTimeout(resolve, 50));
 				if (isDead) return died;
 			}
-			return this.sessions.get(number)!.call("echo", args, undefined, limits, { ...asked, here: number === 0 }) as Promise<CallToolResult>;
 		};
 		return {
 			list: () => [],
@@ -194,13 +218,16 @@ class Studio {
 		this.own.clear();
 		const window = this.open(0, relay, "window");
 		const test = new Playtest(true);
+		this.test = window.test = test;
+		if (this.memories.size > 1) test.resume(this.used);
 		const { dropped } = this;
 		this.links = new LinkedPeers(window, relay as unknown as WebSocket, 1, () => test, (link: LinkedSocket) => {
-			link.once("message", () => this.greet(link, link));
+			link.once("message", (hello: Buffer) => this.greet(link, link, String(hello)));
 			// As attach() in server.ts: a DataModel's calls stay with it until its link goes.
 			link.on("close", () => {
 				if (link.lost) link.peer?.dispose("the playtest DataModel it ran in closed");
 				else if (link.peer) dropped.hold(link.peer, "the Studio connection closed");
+				if (link.peer) test.leave(link.peer, link.lost);
 			});
 		});
 		window.links = this.links;
@@ -211,15 +238,21 @@ class Studio {
 			};
 			if (number > 0) this.cross(() => this.links!.take(Buffer.from(`peer ${number} +`)));
 		}
+		this.cross(() => test.linked());
 	}
 
 	/** As handleLinkedHello() in server.ts. */
-	private greet(link: LinkedSocket, over: object): void {
+	private greet(link: LinkedSocket, over: object, hello: string): void {
 		// Closing the link closed that socket too, and a hello on a closed one is ignored.
 		if (link.readyState === link.CLOSED) return;
 		if (link.peer) this.dropped.hold(link.peer, "its own socket dropped");
-		link.peer = this.open(link.number, over, `peer ${link.number}`);
-		this.dropped.giveBack(link.peer);
+		const session = Object.assign(this.open(link.number, over, `peer ${link.number}`), { role: "client", ...JSON.parse(hello) });
+		link.peer = session;
+		this.test.join(session, 0);
+		const used = this.test.players;
+		this.cross(() => (this.used = used));
+		session.notify(JSON.stringify({ id: "", method: "welcome", params: { player: session.player } }));
+		this.dropped.giveBack(session);
 	}
 
 	/** As Transport/Link.luau: a socket if Studio gives it one, else the link. */
@@ -243,7 +276,8 @@ class Studio {
 		};
 		this.own.set(number, socket);
 		memory.send = (message) => crossOwn(() => this.toServer(number, message));
-		crossOwn(() => this.greet(link, socket));
+		const hello = memory.hello();
+		crossOwn(() => this.greet(link, socket, hello));
 	}
 
 	private overLink(number: number, memory: Memory): void {
@@ -251,7 +285,8 @@ class Studio {
 		memory.send = (message) => {
 			if (this.connection === connection) this.cross(() => this.toServer(number, message));
 		};
-		this.cross(() => this.links!.take(Buffer.from(`peer ${number} {}`)));
+		const hello = memory.hello();
+		this.cross(() => this.links!.take(Buffer.from(`peer ${number} ${hello}`)));
 	}
 
 	/** Its socket drops, which it hears of a little later, and only then does it go on over its link. */
@@ -345,6 +380,14 @@ class Studio {
 			assert.equal(this.sessions.get(number)?.hasPendingCalls ?? false, false, "a lost DataModel still holds calls");
 		});
 	}
+
+	/** Another player joins, whom Studio may give the number of one that left. */
+	join(): void {
+		if (!this.isUp) return;
+		const number = (this.linked += 1);
+		this.memories.set(number, new Memory(number, this.roll, this.events, this.roll() < 0.5 ? 2 : number));
+		this.cross(() => this.links!.take(Buffer.from(`peer ${number} +`)));
+	}
 }
 
 /** Moves time in small steps, because a timer set during a tick counts from its end, and lets every promise settle in between. */
@@ -355,9 +398,9 @@ async function pass(t: TestContext, ms: number, done = () => false): Promise<voi
 	}
 }
 
-test("through drops, cancels and lost bridges, each call runs at most once, ends once with its own answer, and nothing starts or runs on after its end", async (t) => {
+test("through drops, cancels and lost bridges, each call runs at most once and only on the player it names, ends once with its own answer, and nothing starts or runs on after its end", async (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-	const endings = { answered: 0, recovered: 0, timedOut: 0, overdue: 0, cancelled: 0, unsure: 0, forgotten: 0, unkept: 0, closed: 0 };
+	const endings = { answered: 0, recovered: 0, timedOut: 0, overdue: 0, cancelled: 0, unsure: 0, forgotten: 0, unkept: 0, closed: 0, nobody: 0 };
 
 	for (let seed = FIRST_SEED; seed < FIRST_SEED + SEEDS; seed += 1) {
 		const roll = random(seed);
@@ -365,44 +408,44 @@ test("through drops, cancels and lost bridges, each call runs at most once, ends
 		const forgotten = new Set<string>();
 		const studio: Studio = new Studio(roll, {
 			forgot: (word) => forgotten.add(word),
-			ran: (word) => {
+			ran: (word, by) => {
 				const call = calls.get(word)!;
+				assert.equal(by.player ?? 0, call.number, `seed ${seed}: call ${word} ran on another player`);
 				call.runs += 1;
 				assert.ok(call.ends.length === 0 || Date.now() - call.endedAt <= studio.delay + DEFER_MS + 2 * STEP_MS, `seed ${seed}: call ${word} started after its end`);
 			},
-			ended: (word, cancelled) => {
+			ended: (word, cancelled, by) => {
 				const call = calls.get(word)!;
 				if (call.ends.length === 0 || cancelled || studio.bridgeDiedAt >= call.madeAt) return;
-				const couldHear = Date.now() - Math.max(call.endedAt, studio.upSince.get(call.number) ?? Infinity);
+				const couldHear = Date.now() - Math.max(call.endedAt, studio.upSince.get(by.number) ?? Infinity);
 				assert.ok(couldHear <= 2 * studio.delay + 3 * STEP_MS, `seed ${seed}: call ${word} ran on for ${couldHear}ms after its end`);
 			},
 		});
 		await pass(t, 100);
 
 		for (let step = 0; step < 8; step += 1) {
-			const number = Math.floor(roll() * 3);
+			const number = Math.floor(roll() * 4);
 			const word = `${seed}:${step}`;
-			if (studio.sessions.get(number)?.isOpen) {
-				const call = { number, madeAt: Date.now(), ends: [] as string[], endedAt: 0, runs: 0 };
-				calls.set(word, call);
-				const caller = new AbortController();
-				const limits = { signal: caller.signal, deadline: Date.now() + (roll() < 0.2 ? roll() * 2_000 : 60_000) };
-				if (roll() < 0.2) setTimeout(() => caller.abort(new Error("cancelled")), roll() * 3_000);
-				const end = (how: string) => {
-					call.ends.push(how);
-					call.endedAt = Date.now();
-				};
-				studio.link.call(String(number), { word }, undefined, limits).then(
-					({ content: [block] }) => end(block?.type === "text" ? block.text : "nothing"),
-					(error: Error) => end(error.message),
-				);
-			}
+			const call = { number, madeAt: Date.now(), ends: [] as string[], endedAt: 0, runs: 0 };
+			calls.set(word, call);
+			const caller = new AbortController();
+			const limits = { signal: caller.signal, deadline: Date.now() + (roll() < 0.2 ? roll() * 2_000 : 60_000) };
+			if (roll() < 0.2) setTimeout(() => caller.abort(new Error("cancelled")), roll() * 3_000);
+			const end = (how: string) => {
+				call.ends.push(how);
+				call.endedAt = Date.now();
+			};
+			studio.link.call(String(number), { word }, undefined, limits).then(
+				({ content: [block] }) => end(block?.type === "text" ? block.text : "nothing"),
+				(error: Error) => end(error.message),
+			);
 			await pass(t, roll() * 600);
 			const event = roll();
 			if (event < 0.2 && studio.isUp) studio.drop();
 			else if (event < 0.3 && studio.isUp) studio.die();
 			else if (event < 0.5) studio.dropOwn(1 + Math.floor(roll() * 2));
 			else if (event > 0.95) studio.lose(2);
+			else if (event > 0.9) studio.join();
 		}
 		await pass(t, 30_000, () => [...calls.values()].every(({ ends }) => ends.length > 0));
 		await pass(t, 200);
@@ -423,7 +466,10 @@ test("through drops, cancels and lost bridges, each call runs at most once, ends
 			else if (end === "cancelled") endings.cancelled += 1;
 			else if (end === "echo did not finish before its deadline" || end === "it did not start") endings.overdue += 1;
 			else if (end === `echo did not respond within ${TOOL_TIMEOUT_MS}ms`) endings.timedOut += 1;
-			else {
+			else if (/^(client \d (left|hasn't come back)|this playtest has no client \d)/.test(end)) {
+				assert.equal(runs, 0, at);
+				endings.nobody += 1;
+			} else {
 				assert.match(end, /^(the playtest DataModel it ran in closed|the Studio connection closed before echo was sent, so it didn't run|no window, so it didn't run)$/, at);
 				if (/didn't run/.test(end)) assert.equal(runs, 0, at);
 				endings.closed += 1;

@@ -25,13 +25,14 @@ function Session.IsRunning(): boolean
 	return (Session.Running()) ~= nil
 end
 
--- Returns why not, when the server and `clients` clients never came up.
-function Session.Await(clients: number): string?
-	local peers, problem = Bridge.Test("await", { clients = clients })
+-- Waits for the server, `clients` clients and every client in `named`. Returns why not when they never came up, else the
+-- number of the client that a call which names none reaches.
+function Session.Await(clients: number, named: { number }?): (string?, number?)
+	local peers, problem = Bridge.Test("await", { clients = clients, named = named })
 	if not peers then
-		return problem
+		return problem, nil
 	end
-	return if peers.ready then nil else peers.reason
+	return if peers.ready then nil else peers.reason, peers.player
 end
 
 function Session.Start(players: number): string?

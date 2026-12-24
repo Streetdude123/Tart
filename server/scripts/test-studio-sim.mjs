@@ -155,7 +155,7 @@ for (const sockets of [true, false]) {
 			assert.match(cut.text, /1 event\(s\) still running at the end/);
 
 			const short = await call(0, "run_timeline", { events: [client("return", 3)] });
-			assert.match(short.text, /needs the server and 3 client\(s\).*it was started with 2 client\(s\)/);
+			assert.match(short.text, /this playtest has no client 3; open: client 1, 2/);
 			assert.equal(short.isError, true);
 		});
 
@@ -225,7 +225,7 @@ describe("either way", together, () => {
 	});
 
 	it("a player who leaves takes their calls with them at once, and nobody else's", async (t) => {
-		const { sessions, call } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
+		const { registry, service, dropEdit, sessions, call } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
 		await call(0, "playtest", { action: "start", players: 3 });
 		const slow = (player) => call(0, "reply", { context: "client", player, wait: 1.5 });
 		const asked = Date.now();
@@ -238,6 +238,15 @@ describe("either way", together, () => {
 		assert.ok(lost.took < 1000, `took ${lost.took} ms`);
 		assert.equal((await staying).text, "player 3");
 		assert.equal(attached(sessions[0]), 3);
+		assert.equal((await call(0, "reply", { context: "client", player: 3 })).text, "player 3");
+		assert.equal((await call(0, "reply", { context: "client", player: 2 })).text, "client 2 left this playtest; open: client 1, 3");
+		// The window tells its next connection who is who.
+		dropEdit();
+		await until("the drop", () => registry.get(sessions[0].sessionId) !== sessions[0]);
+		await until("the window", () => registry.get(sessions[0].sessionId));
+		const name = registry.list().find(({ tool }) => tool.name === "reply").exposedName;
+		const after = await Promise.all([3, 2, undefined].map((player) => service.call(name, { context: "client", player })));
+		assert.deepEqual(after.map(({ content }) => content[0].text), ["player 3", "client 2 left this playtest; open: client 1, 3", "player 1"]);
 	});
 
 	it("a reply over 4 MB arrives whole, and a DataModel that hangs holds up nobody", async (t) => {

@@ -17,38 +17,17 @@ const NO_PLAYTEST =
 	"no playtest is running, so there's no live game to run this in. Start one with the playtest " +
 	"tool, or use run_timeline, which starts and stops its own.";
 
-const GATHERING_POLL_MS = 20;
-
 /** Finds nothing, and no problem either, when the window's connection drops meanwhile. */
-export async function routeFor(plugin: Session, args: Record<string, unknown>): Promise<Routed> {
-	const context = args.context;
-	if (context === undefined || context === "plugin" || context === "edit") {
-		return { target: plugin };
-	}
+export async function routeFor(plugin: Session, args: Record<string, unknown>, signal?: AbortSignal): Promise<Routed> {
+	const { context, player } = args;
+	if (context === undefined || context === "plugin" || context === "edit") return { target: plugin };
+	if (context !== "server" && context !== "client") return { problem: `context must be plugin, server or client — got "${String(context)}"` };
 
-	const isSettled = () => !plugin.links?.gathering || (context === "server" && plugin.peers.server?.isOpen);
-	while (plugin.isOpen && !isSettled()) await new Promise((resolve) => setTimeout(resolve, GATHERING_POLL_MS));
+	const { test } = plugin;
+	const found = test?.live ? await test.peer(context, typeof player === "number" ? player : undefined, signal) : undefined;
 	if (!plugin.isOpen) return {};
-
-	if (context === "server") {
-		const server = plugin.peers.server;
-		if (!server?.isOpen) return { problem: NO_PLAYTEST };
-		return { target: server };
-	}
-
-	if (context === "client") {
-		const clients = plugin.peers.clients.filter((peer) => peer.isOpen);
-		if (clients.length === 0) return { problem: NO_PLAYTEST };
-
-		const asked = typeof args.player === "number" ? args.player : 1;
-		const client = clients[asked - 1];
-		if (!client) {
-			return { problem: `asked for client ${asked}, but this playtest has ${clients.length}` };
-		}
-		return { target: client };
-	}
-
-	return { problem: `context must be plugin, server or client — got "${String(context)}"` };
+	if (!test?.live || found === undefined) return { problem: NO_PLAYTEST };
+	return typeof found === "string" ? { problem: found } : { target: found };
 }
 
 /** The edit session behind any session, which is where tool names and peers both live. */

@@ -160,6 +160,7 @@ local function studio(options: Options): World
 
 	local modules: any = {
 		Bridge = {
+			Connection = function(): any return { player = 1 } end,
 			Post = function(directive: any): (boolean, string)
 				table.insert(posts, directive)
 				task.wait()

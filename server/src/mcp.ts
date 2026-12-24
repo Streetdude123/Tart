@@ -365,13 +365,14 @@ const RECOVER_MS = 15_000;
 const RECOVER_POLL_MS = 50;
 
 /** Where a call goes. One whose window is on its way back waits for it, so a lost connection never looks like a tool that isn't there. */
-async function findTarget(registry: SessionRegistry, name: string, args: Record<string, unknown>, limits?: CallLimits, asked?: AskedCall) {
+async function findTarget(registry: SessionRegistry, name: string, given: Record<string, unknown>, limits?: CallLimits, asked?: AskedCall) {
+	// The lowest open client may not be who it was sent to, unless that is client 1.
+	const args = asked?.again && given.context === "client" ? { player: 1, ...given } : given;
 	const recoverBy = Date.now() + RECOVER_MS;
 	for (;;) {
 		const exposed = registry.resolve(name);
-		const { target, problem } = exposed?.session?.isOpen ? await routeFor(exposed.session, args) : {};
-		// Its playtest comes back after the window does, and nothing announces that.
-		if (target || (problem && !asked?.again)) return { exposed, target, problem };
+		const { target, problem } = exposed?.session?.isOpen ? await routeFor(exposed.session, args, asked?.again ? undefined : limits?.signal) : {};
+		if (target || problem) return { exposed, target, problem };
 		const until = asked?.again ? recoverBy : registry.expectedBy(name);
 		if (Date.now() >= until || (limits?.signal.aborted && !asked?.again)) return { exposed, target, problem };
 		await new Promise((resolve) => setTimeout(resolve, RECOVER_POLL_MS));

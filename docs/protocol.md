@@ -289,8 +289,7 @@ then sends each again with the same `id` and `"again"`:
 
 Ids are `<process>-<number>`, numbered as calls are made. With `"again": "here"` this is the DataModel the call was sent
 to, so an unknown id above the newest one forgotten from its process never got here. With `"again": true` the server isn't
-sure of that, so only an id above the newest one that arrived from its process counts as new, and in a test client none
-does: it may have taken the number of one that left.
+sure of that, so only an id above the newest one that arrived from its process counts as new.
 
 A plugin that doesn't say `remembersCalls` would run a call twice, so the server fails the call instead, saying it may or
 may not have run. A call the server never sent is simply sent.
@@ -398,7 +397,7 @@ edit session drives it:
 | `test/start` | `players` | `id`, or an error describing the one already running |
 | `test/ended` | `id`, `reason?` | `ok`. The call that started the test has returned |
 | `test/status` | — | `running`: its age and clients as text, absent when there isn't one |
-| `test/await` | `clients` | `ready`, and `reason` when it isn't. The playtest knows how long its DataModels may take |
+| `test/await` | `clients`: how many, `named?`: which numbers | `ready`, `reason` when it isn't, and `player`, the client that a call naming none reaches. The playtest knows how long its DataModels may take |
 | `test/stop` | — | once it's over: `problem` when it couldn't be ended |
 
 A playtest is over when the last of its DataModels is gone. One that Gizmo started also waits for `test/ended`, because
@@ -420,8 +419,14 @@ says who the DataModel is and when it's gone. Over its own socket, the edit sess
 
 `number` is the window's own count, never reused. Each one is a connection of its own to everything above
 (`bridge/links.ts`), and belongs to its window because it came through it. Its hello needs only `sessionId`, `role`,
-`alsoClient?`, `player?`, `uptime?` and `remembersCalls?`: the token, place and tools are the window's. Clients are numbered by
-`player`, the number Studio gave them, else in the order they were linked.
+`alsoClient?`, `player?`, `studioPlayer?`, `uptime?` and `remembersCalls?`: the token, place and tools are the window's.
+
+A client's number is its own for the whole test. The hello reply gives it as `player`, and the client says it back in every
+later hello. The first time that is the number Studio gave its player (`studioPlayer`), or, when another client has had
+that one, one above the highest ever used. After each hello the server sends the window every number used
+(`test/numbered`, `players`), and the window says them in its own hello, so the next connection or bridge gives none of them
+to anyone new, whoever returns first. A call for a number reaches that client or nobody: it waits while the client may still
+come, then says that it left and which ones are open. A call that names none reaches the lowest open number.
 
 The conversation runs over the DataModel's own socket, which saves the edit window's frame: 6–10 ms there and back
 instead of 13–14. The address stands in for a token, since only that link ever carries it. When Studio refuses the
@@ -435,9 +440,8 @@ Between the two plugins, the edit session sends `up <greeting>` when it has a se
 test side returns the greeting before its hello, so anything it sent to an earlier connection is told apart and dropped.
 
 When the edit session disconnects its DataModels stay linked, and they all say hello again once it's back.
-An edit session that reconnects mid-test sends the `testId` it was given, and how many DataModels are `linked` to it. A
-call for a playtest waits until that many have said hello again, so it can't reach another player, or be told there is no
-playtest.
+An edit session that reconnects mid-test sends the `testId` it was given and the `players` above, then each `peer <number> +`,
+then `test/linked`. Until that one, a DataModel that hasn't been named may still be coming, so calls for it wait.
 
 A Studio without the service can't be reached in a playtest, and the plugin says so.
 

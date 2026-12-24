@@ -150,7 +150,6 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 						(origin as HttpRequest).socket.localPort ?? config.port,
 						() => registry.openTest(accepted),
 						(linked) => attach(linked as unknown as WebSocket, linked, registry, service, dropped),
-						(((msg as JsonRpcRequest).params ?? {}) as HelloParams).linked,
 					);
 				}
 			});
@@ -195,6 +194,11 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 
 		if (msg.method.startsWith("ctx/")) {
 			handleContext(socket, msg, session, registry);
+			return;
+		}
+
+		if (msg.method === "test/linked") {
+			session.test?.linked();
 			return;
 		}
 
@@ -342,7 +346,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		if (link?.lost) session.dispose("the playtest DataModel it ran in closed");
 		else dropped.hold(session, reason);
 		if (session.role !== "plugin") {
-			playtest?.leave(session);
+			playtest?.leave(session, link?.lost);
 			return;
 		}
 		// An edit session going away takes its playtest with it -- those DataModels die with the
@@ -454,6 +458,7 @@ async function handleHello(
 	const last = registry.get(session.sessionId);
 	if (last) dropped.hold(last, "the Studio connection was replaced");
 	registry.add(session);
+	if (Array.isArray(params.players)) registry.openTest(session).resume(params.players);
 	replyOk(socket, msg, { ...welcome(), relay: true });
 	catchUp(session, session);
 	dropped.giveBack(session);
@@ -495,7 +500,9 @@ function welcomePeer(
 	accept(session, attached.test);
 	replyOk(socket, msg, {
 		...welcome(),
-		peerIndex: attached.index,
+		player: session.player,
+		// What a released plugin reads.
+		peerIndex: session.role === "server" ? 0 : session.player,
 		linkId: attached.owner.sessionId,
 		testId: attached.test.id,
 		batch: true,
@@ -528,7 +535,8 @@ function handleLinkedHello(
 	session.linkId = window.sessionId;
 	// It had a socket and lost it, so what that one was asked is this one's to settle.
 	if (link.peer) dropped.hold(link.peer, "its own socket dropped");
-	session.seat = typeof params.player === "number" ? params.player : link.number;
+	if (typeof params.player === "number") session.player = params.player;
+	if (typeof params.studioPlayer === "number") session.studioPlayer = params.studioPlayer;
 	welcomePeer(socket, msg, session, registry.attachLinked(session, link, uptimeOf(params)), accept, () =>
 		dropped.giveBack(session));
 }
@@ -555,7 +563,7 @@ async function updatesState() {
 
 /** The edit session starting, asking about, or reporting the end of its window's playtest — see bridge/playtest.ts. */
 async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Session, registry: SessionRegistry): Promise<void> {
-	const { method, params } = msg as JsonRpcRequest<{ id?: unknown; reason?: unknown; players?: unknown; clients?: unknown }>;
+	const { method, params } = msg as JsonRpcRequest<{ id?: unknown; reason?: unknown; players?: unknown; clients?: unknown; named?: unknown }>;
 	if (window.role !== "plugin") {
 		replyError(socket, msg, GizmoErrorCode.InvalidRequest, "only the edit session runs playtests");
 		return;
@@ -590,7 +598,11 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 				replyError(socket, msg, GizmoErrorCode.InvalidParams, "test/await needs clients");
 				return;
 			}
-			replyOk(socket, msg, { ...(test ? await test.ready(params.clients) : { ready: false, reason: window.test?.ended ?? "no playtest is running" }) });
+			if (!test) {
+				replyOk(socket, msg, { ready: false, reason: window.test?.ended ?? "no playtest is running" });
+				return;
+			}
+			replyOk(socket, msg, { ...await test.ready(params.clients, Array.isArray(params.named) ? params.named : []) });
 			return;
 		case "test/stop":
 			replyOk(socket, msg, { problem: await test?.stop() });
@@ -608,13 +620,13 @@ function publishContext(owner: Session, method: "ctx/set" | "ctx/clear", params:
 	const message = JSON.stringify({ jsonrpc: "2.0", method, params });
 	const peers = new Set([owner, owner.peers.server, ...owner.peers.clients]);
 	// The writer has the value already, and its reply says where in the order it landed.
-	for (const peer of peers) if (peer !== except) peer?.sendContextUpdate(message);
+	for (const peer of peers) if (peer !== except) peer?.notify(message);
 }
 
 /** Whatever a session missed before it connected, so its own copy of the context is always whole. */
 function catchUp(session: Session, owner: Session): void {
 	for (const { method, params } of owner.context.history()) {
-		session.sendContextUpdate(JSON.stringify({ jsonrpc: "2.0", method, params }));
+		session.notify(JSON.stringify({ jsonrpc: "2.0", method, params }));
 	}
 }
 
@@ -705,7 +717,7 @@ async function invokeTool(
 		// Through the same finishing pass as a direct MCP call, so a snippet that draws a Canvas
 		// gets the PNG written whichever side asked for the tool.
 		const reply = await whileAsked(socket, msg.id, params.remainingMs, async (limits) => {
-			const { target, problem } = await routeFor(owner, args);
+			const { target, problem } = await routeFor(owner, args, limits.signal);
 			if (!target) throw new Error(problem ?? "the Studio window's connection dropped, so it didn't run");
 			return callWithLibs(owner, target, name, { ...args, __depth: depth + 1 }, undefined, limits);
 		});

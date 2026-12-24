@@ -121,6 +121,18 @@ local function replyTool(number: number): any
 	}
 end
 
+local function attributes(): any
+	local values: { [string]: any } = {}
+	return {
+		GetAttribute = function(_: any, name: string): any
+			return values[name]
+		end,
+		SetAttribute = function(_: any, name: string, value: any)
+			values[name] = value
+		end,
+	}
+end
+
 local function boot(window: any, role: string, test: any?, extraTools: { any }, links: any, number: number?): any
 	local life: Life = { dead = false, edit = role == "edit", close = nil, streams = { open = 0 } }
 	local studio = {
@@ -142,6 +154,7 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 			StudioTestService = if role == "edit" then window.testService else studio,
 			Players = { LocalPlayer = if number then { UserId = -number } else nil },
 			PluginConnectionService = links,
+			CoreGui = attributes(),
 		},
 		overrides = {
 			["Exec/Inject"] = compiler,

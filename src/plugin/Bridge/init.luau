@@ -57,8 +57,11 @@ export type Peer = {
 	role: string,
 	transport: Transport.Transport,
 	alsoClient: boolean?,
-	-- Which of the test's players this is, when Studio numbered them.
+	-- The number a server has given this client.
 	player: (() -> number?)?,
+	numbered: ((given: number?) -> ())?,
+	-- Which of the test's players this is, when Studio numbered them.
+	studioPlayer: (() -> number?)?,
 }
 
 local state = {
@@ -190,12 +193,14 @@ function handleRawMessage(raw: string)
 		state.handshakeOk = true
 		local result = message.result or {}
 		state.server = result
+		if state.as and state.as.numbered then state.as.numbered(result.player) end
 		local connection = state.connection :: Transport.Connection
 		if not state.as and Links.supported then
 			if result.relay then
 				Relay.Up(function(frame: string)
 					connection.send({ frame })
 				end)
+				send({ jsonrpc = "2.0", method = "test/linked" })
 			else
 				warn(`[Gizmo] this window's playtests can't be reached: {OLD_SERVER}.`)
 			end
@@ -211,6 +216,11 @@ function handleRawMessage(raw: string)
 		if state.onUpdates then
 			state.onUpdates(message.params)
 		end
+		return
+	end
+
+	if message.method == "test/numbered" then
+		Relay.Numbered(message.params.players)
 		return
 	end
 
@@ -247,6 +257,7 @@ local function buildHello(): { [string]: any }?
 				role = as.role,
 				alsoClient = as.alsoClient,
 				player = if as.player then as.player() else nil,
+				studioPlayer = if as.studioPlayer then as.studioPlayer() else nil,
 				uptime = time(),
 				remembersCalls = true,
 			},
@@ -265,7 +276,7 @@ local function buildHello(): { [string]: any }?
 			placeName = placeName,
 			tools = Registry.definitions,
 			testId = state.testId,
-			linked = Relay.Count(),
+			players = Relay.Players(),
 			remembersCalls = true,
 		},
 	}
@@ -457,7 +468,6 @@ function Bridge.Join(as: Peer)
 	state.as = as
 	state.role = as.role
 	state.transport = as.transport
-	Dispatch.oneOfSeveral = as.role == "client"
 	start()
 end
 
@@ -475,10 +485,12 @@ end
 function Bridge.Connection(): {
 	sessionId: string,
 	role: string,
+	player: number?,
 }
 	return {
 		sessionId = state.sessionId,
 		role = state.role,
+		player = state.server and state.server.player,
 	}
 end
 

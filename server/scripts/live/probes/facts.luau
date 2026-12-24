@@ -236,7 +236,7 @@ function facts.clientRequest()
 	return outcome(post(1), "sent")
 end
 
--- Ask where Gizmo holds no stream client of its own, since those count too.
+-- Ask in a test's server or a client, where Gizmo's own socket is one of them.
 function facts.streamClients()
 	local open = {}
 	while #open < 10 do
@@ -247,7 +247,7 @@ function facts.streamClients()
 	for _, client in open do
 		pcall(client.Close, client)
 	end
-	return `{#open} at once`
+	return `{#open + 1} at once`
 end
 
 -- Whether a script parented by running code has started by the next line. Only a playtest runs scripts.

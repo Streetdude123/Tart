@@ -188,7 +188,7 @@ test("--bench times every job and still ends the playtest", { skip }, async (t) 
 test("the style checks pass on the answers hoped for, and each fails on one that isn't", async () => {
 	const hoped = {
 		unset: { ok: true, value: "nil", set: "7" },
-		nested: { phantom: "0, 11", tag: "12", child: "13", class: "14", left: "15", right: "15", listed: "16", strong: "17" },
+		nested: { phantom: "0, 11", tag: "12", child: "13", class: "14", left: "15", right: "15", listed: "16", strong: "17", narrow: "19", under: "0" },
 		phantom: {
 			corner: "0, 9", off: "false", named: "4", gradient: "true", shadow: "true", plain: "0",
 			missingCorner: "raised GetStyled: Selector segment 'UICorner' not found (pseudo-instance does not exist)",

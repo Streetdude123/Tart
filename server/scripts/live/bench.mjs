@@ -1,8 +1,10 @@
 // The same jobs on whichever build is connected: how long an agent waits, and how much text it gets back.
 
+import { setTimeout as delay } from "node:timers/promises";
 import { median, percentile, sleep } from "./studio.mjs";
 
 const SOLO_STARTS = 3;
+const HUNG_MS = 20_000;
 
 const luau = (where, code) => tool("run_luau", { code, ...where });
 const tool = (name, args, rounds) => ({ rounds, code: `return await studio.${name}(${JSON.stringify(args)});` });
@@ -46,6 +48,20 @@ const LIVE = {
 	),
 };
 
+/** One build that never answers must not keep the other from being timed. */
+async function answered(call) {
+	const waiting = new AbortController();
+	const hung = delay(HUNG_MS, undefined, { signal: waiting.signal }).then(() => {
+		throw new Error(`no answer in ${HUNG_MS / 1000} s`);
+	});
+	try {
+		return await Promise.race([call, hung]);
+	} finally {
+		waiting.abort();
+		hung.catch(() => {});
+	}
+}
+
 /** Takes the builds in turn within each round, so whatever else this computer does hits them alike. */
 async function measure(builds, jobs, usual) {
 	for (const [name, { rounds = usual, code }] of Object.entries(jobs)) {
@@ -54,7 +70,7 @@ async function measure(builds, jobs, usual) {
 			if (build.rows[name]?.problem) return;
 			try {
 				const startedAt = performance.now();
-				const { text } = await build.studio.raw(code);
+				const { text } = await answered(build.studio.raw(code));
 				if (!record) return;
 				build.samples.push(performance.now() - startedAt);
 				build.chars = text.length;
@@ -86,10 +102,10 @@ export async function bench(studios, say, rounds = ROUNDS) {
 	const builds = studios.map(([label, studio]) => ({ label, studio, rows: {}, starts: [], stops: [] }));
 	try {
 		await measure(builds, EDIT, rounds);
-		await builds[0].studio.start();
+		await builds.at(-1).studio.start();
 		for (const { studio } of builds) await answersInTest(studio);
 		await measure(builds, LIVE, rounds);
-		await builds[0].studio.stop();
+		await builds.at(-1).studio.stop();
 		for (let round = 0; round < SOLO_STARTS; round++) {
 			for (const { studio, starts, stops } of round % 2 ? builds.toReversed() : builds) {
 				starts.push(await studio.start());

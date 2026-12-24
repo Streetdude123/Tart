@@ -1,13 +1,11 @@
 ---
 name: gizmo-timeline
-description: Writing run_timeline payloads for Gizmo: Luau across Studio, a live server and live clients on one clock, shared ctx state, tool calls mid-run, real input and assertions. Use for anything needing a running game, timing, or more than one context.
+description: Write run_timeline payloads for Gizmo, which run Luau across Studio, a live server and live clients on one clock, shared ctx state, tool calls mid-run, real input and assertions. Use for anything needing a running game, timing, or more than one context.
 ---
 
 # Timelines
 
 `run_timeline` plays one JSON payload across Studio, a live server and live clients. One call starts a playtest, runs code everywhere, collects into a shared table and judges the result. Prefer one timeline with ten events over ten `run_luau` calls.
-
-Any mistakes / changes to the workflow of the timeline or caveats must be noted down to prevent any future issues, if any other Gizmo related skill is loaded in conjunction with this, you must also note down mistakes or changes to prevent issues and improve the workflow.
 
 ## Shape
 
@@ -25,7 +23,7 @@ Any mistakes / changes to the workflow of the timeline or caveats must be noted 
 ```
 
 - `at` is seconds from start. `duration` is extra time held **after** the last event, not a total.
-- Each `code` is a function body with `ctx`, `input` and `gizmo` in scope. `return` works.
+- Each `code` is a function body with `ctx`, `input` and `gizmo` in scope. What it returns is dropped, so put results in `ctx`.
 
 | context | runs in | for |
 |---|---|---|
@@ -37,15 +35,17 @@ Plugin-only payloads start no playtest. Any server or client event starts one if
 
 ## ctx
 
-Held by the Gizmo server; every read and write is a round trip. Pull a value into a local if you use it twice.
+A table every context shares. A read gives the latest value this context has heard of, at once. Something another context may still be writing needs `ctx:Await(key, timeout)`, 5 seconds by default.
 
 ```lua
--- wrong: races, reads nil about half the time
+-- wrong: races the other context's write
 if ctx.ready then ... end
 
 -- right: a miss returns nil and is noted in the report
 if ctx:Await("ready", 2) == nil then return end
 ```
+
+With several clients, every client gets every write, and the last one to reach the Gizmo server wins. Give each client its own key: `ctx["hits" .. player.UserId]`. Values travel as plain data. Send an instance as `gizmo.Serialize.Render(value)`.
 
 `ctx:Note("text")` adds a report line, `ctx:Snapshot()` copies the table. Don't name keys `Await`, `Note` or `Snapshot`.
 
@@ -55,10 +55,12 @@ Runs in Studio **after** every context finishes, with `ctx` and `gizmo`. Return 
 
 ## gizmo library
 
-- `gizmo.Tool(name, arguments)` calls any Gizmo tool from any context, returns `ok, text`. E.g. a client event asking the server: `gizmo.Tool("run_luau", { context = "server", code = "..." })`.
+- Server and client events run in the game's own VM, so `require` gives the live module the game's scripts use.
+- `gizmo.Tool(name, arguments)` calls any Gizmo tool from any context, returns `ok, text, data`. E.g. a client event asking the server: `gizmo.Tool("run_luau", { context = "server", code = "..." })`.
 - `gizmo.Render(canvas, name)` writes a Canvas to PNG (only the server has a filesystem).
 - `gizmo.OnEnd(x)` undoes something when the timeline (or a `run_luau` snippet) ends, times out or is cancelled: a function is called, a connection disconnected, an instance destroyed. Threads started with `task` stop too, unless it ended by itself.
-- `gizmo.Game.Require(path)` reads the module the *running* server holds (gizmo-debugging). `gizmo.Remotes`, `gizmo.Exploit`, `gizmo.Bench` live there too; `gizmo.Profile` is in gizmo-optimization. Also `gizmo.Canvas`, `gizmo.Style`, `gizmo.Serialize`.
+- `gizmo.lib.<Name>` is any library saved with `define`.
+- `gizmo.Remotes`, `gizmo.Exploit` and `gizmo.Bench` are in gizmo-debugging, `gizmo.Profile` in gizmo-optimization.
 
 ## input (client only)
 
@@ -94,19 +96,17 @@ Events normally fire and move on. `"blocking": true` makes the schedule wait. Us
     { "at": 0.3, "context": "client", "code":
       "ctx:Await('ready', 5)\ninput:Tap('Q')" },
     { "at": 0.5, "context": "server", "code":
-      "local ok, state = gizmo.Game.Require('ServerScriptService.Combat.StateModule')\nctx.rightAfter = state" },
+      "ctx.rightAfter = require(game.ServerScriptService.Combat.StateModule).Stunned" },
     { "at": 3.5, "context": "server", "code":
-      "local ok, state = gizmo.Game.Require('ServerScriptService.Combat.StateModule')\nctx.later = state\nctx.walkSpeed = game.Players:GetPlayers()[1].Character.Humanoid.WalkSpeed" }
+      "ctx.later = require(game.ServerScriptService.Combat.StateModule).Stunned\nctx.walkSpeed = game.Players:GetPlayers()[1].Character.Humanoid.WalkSpeed" }
   ],
-  "assertion": "return ctx.walkSpeed > 0"
+  "assertion": "return ctx.rightAfter and not ctx.later and ctx.walkSpeed > 0"
 }
 ```
 
 ## Limits
 
-- One playtest per Studio window. 200 events per payload.
-- `ctx` values cross as JSON. Instances and functions don't survive; render with `gizmo.Serialize.Render(value)`.
+- 200 events, 8 players, and 60 seconds of `duration`. Make it cover the slowest event, because the report is taken when it ends.
 - All events compile before the clock starts, so a syntax error stops the run up front.
-- Several players with network delay, or frame-exact repeats: use a [gizmo-headless](../gizmo-headless/SKILL.md) playtest if r-engine is installed.
-- Multiplayer (players >= 2) caveat, seen 2026-12-15: the edit window stays `EditModeActive`, so `playtest stop`/`status` and the end-of-timeline stop see nothing and the test server keeps running. The next timeline silently reuses it, with old scripts and old state (check `time()` on the server). End it from a server event: `task.delay(0.3, function() game:GetService("StudioTestService"):EndTest("done") end)`. That closes every peer, so `run_timeline` throws "FAIL -- a context failed"; the full report text is in the error message.
-- `duration` must cover long-running events: the report is taken when it ends, and writes from events still running after that are lost. Rendered ctx values over ~300 chars are truncated, so pack results into one short string key.
+- The report cuts a string in `ctx` at 400 characters, so store the few numbers you need.
+- Network delay, or frame-exact repeats: use a [gizmo-headless](../gizmo-headless/SKILL.md) playtest if r-engine is installed.

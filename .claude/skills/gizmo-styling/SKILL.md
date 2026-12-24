@@ -62,8 +62,7 @@ Live patching causes the bake-in trap and half-applied states. Beyond a one-prop
 - Text is a 5x7 bitmap font. Check overflow with `TextFits`, never judge fonts or baselines by it.
 - Published `upload_image` assets are real pixels. Other images are tinted placeholders, and ViewportFrames are labelled boxes.
 - Uncovered viewport is a grey checker, and the text names the empty edges. Put a full-size backdrop behind a fixed stage.
-- `UIGradient.Color` multiplies into `BackgroundColor3`, and a gradient's `Transparency` fades the whole element.
-- "doesn't know how to finish a ui job" means an old server. Restart the client.
+- A `UIGradient`'s `Transparency` fades the whole element.
 
 ## Fonts
 
@@ -84,13 +83,12 @@ Check it with numbers: print `AbsolutePosition.Y + AbsoluteSize.Y / 2` for every
 - Underlines in the same bar sit on one line.
 - Equal centres aren't equal baselines across fonts (BuilderMono caps sit high, Jura's low). After the numeric pass, nudge 2–3px and confirm in Studio.
 - Re-check after any font swap. Glyph width moves ink, not frames.
-- `UIListLayout` sorts by Name (`P1, P10, P2`) unless `SortOrder = LayoutOrder`.
 - A fixed stage under `UIScale` lands on fractional pixels when anchor-centred. Use 1/20 scale steps and `UDim2.fromOffset(floor(...))`.
 - `GetStyled` can lag a rule change by a frame. `task.wait()` before probing.
 
 ## Edit view vs playtest drift
 
-1. **A stale client.** PlayerGui is copied at spawn. Check `playtest status`, and restart the playtest before debugging a mismatch.
+1. **A stale client.** PlayerGui is copied at spawn, so restart the playtest before debugging a mismatch.
 2. **A controller older than its generator.** Diff the live script Source against the generator before assuming a workaround failed.
 3. **The default-valued rule trap.** It only shows in play, so a rule isn't verified until seen in a fresh playtest.
 

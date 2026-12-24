@@ -114,7 +114,7 @@ Rules use tags (`TextLabel.Cyan`), pseudo-instances (`::UIStroke`, `::UICorner`)
 
 ## Shipping
 
-The controller makes the ScreenGui, a full-viewport backdrop, the 1920×1080 stage with `UIScale`, a `StyleLink` to `Design.Build()`, and mounts the top component inside `Vide.root`. Expose runtime state as sources on `_G.<Name>` so `run_luau vm=game` can poke it.
+The controller makes the ScreenGui, a full-viewport backdrop, the 1920×1080 stage with `UIScale`, a `StyleLink` to `Design.Build()`, and mounts the top component inside `Vide.root`. Expose runtime state as sources on `_G.<Name>` so `run_luau context=client` can change it.
 
 ## Things that bite
 
@@ -123,9 +123,6 @@ The controller makes the ScreenGui, a full-viewport backdrop, the 1920×1080 sta
 - Anything that must look identical at every size is built at fixed pixels under one `UIScale`.
 - `UIGradient` multiplies `BackgroundColor3`: set the base white.
 - A default `UIAspectRatioConstraint` shrinks to fit. Set `AspectType`/`DominantAxis` on purpose.
-- `.Tag` is a CollectionService tag, `#Name` is the name. Check `GetTags()` when a rule does nothing.
-- Mixed `TextSize` labels centred vertically don't share a baseline. Nudge the smaller one 2px down or bottom-align both.
-- `mount_story` runs in the plugin VM: requiring game modules is fine, reading `Players.LocalPlayer` isn't.
-- `run_luau` sees raw properties. Styled values never land on them in edit mode, so judge styling by screenshot or `inspect_style`.
+- `mount_story` runs in edit: requiring modules is fine, reading `Players.LocalPlayer` isn't.
 - A dotted path can't name a `.story` file (the dot splits it). Pass the component path.
-- Works in mount_story but not UI Labs, a tool acting stale, or Design sheets breaking under Team Create: read `references/ui-labs-internals.md`.
+- Works in mount_story but not UI Labs, or Design sheets breaking under Team Create: read `references/ui-labs-internals.md`.

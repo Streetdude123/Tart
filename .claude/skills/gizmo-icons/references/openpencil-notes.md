@@ -1,4 +1,4 @@
-# OpenPencil core: quirks and history
+# OpenPencil core: quirks
 
 ## Export quirks
 
@@ -21,10 +21,8 @@ Core's raster export failed on Windows (`ENOENT C:\C:\...canvaskit.wasm`). `open
 
 ## Lessons
 
-- **The CLI route cost a day**: `vectorPaths` wants absolute M/L/C/Q/Z with explicit letters, no H/V, ids renumbered on save, Node refusing `openpencil.cmd` without a shell. Running core in-process fixed all of it.
-- **The contact sheet lied twice**: once all transparent (the invisible plate rectangle exported as the icon after ids renumbered), once all white (a stray HTML div, plus `clipsContent` making frames opaque). Count opaque pixels with `decodePng` from `server/dist/image.js` before trusting a viewer.
-- **A `\b` in a regex became a backspace byte** through a shell heredoc. `cat -A` shows `^H`. Write regex edits with Write/Edit, not sed or heredocs.
-- **EditableImage icons all went blank on a plugin reload** with no property saying why. The answer was uploaded assets.
+- **Don't use the CLI.** `vectorPaths` wants absolute M/L/C/Q/Z with explicit letters, no H/V, ids renumbered on save, Node refuses `openpencil.cmd` without a shell. Core runs in-process instead.
+- **A contact sheet can come out all transparent or all white** when ids renumber or a frame clips. Count opaque pixels with `decodePng` from `server/dist/image.js` before trusting a viewer.
 - **"The icon looks off" was the number beside it**: a default-valued rule never reached the client. Run `inspect_style context=client` on the neighbouring label before touching art.
 - **A running Gizmo server doesn't have code you just wrote.** Server changes go live after a restart; test `dist` with `node -e 'import("file:///.../dist/x.js")'` until then. Plugin changes need `rojo build plugin.project.json -o <Studio plugins folder>/Gizmo.rbxmx` and a re-add. Run `luau-lsp analyze` on a new tool first.
-- **Big data out of Studio** goes through the gprx sink: `gizmo.Render({ kind = "gprx", data = base64 }, name)` writes `~/.gizmo/profiles/name.gprx`.
+- **Big data out of Studio** goes through the Gizmo server: `gizmo.Render({ kind = "file", ext = "json", data = base64 }, name)` writes `~/.gizmo/files/name.json`.

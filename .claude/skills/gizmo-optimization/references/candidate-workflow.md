@@ -4,8 +4,6 @@ Start here when a baseline or an explicit request has identified the target. Ste
 
 ## Step 6 — zoom in: hammer it with LibMP
 
-Two moves, usually one call each — and if you already know the function, one call total.
-
 ### Which function: `autoSections`
 
 ```json
@@ -14,8 +12,7 @@ Two moves, usually one call each — and if you already know the function, one c
 
 Every function in `Combat` gets a row: exact calls (counted by breakpoints that never stop), time with
 and without what it calls (sampled 1000 times a second), and time per call. Functions that never ran
-are named too. That's the whole "which function is it" step in one round-trip, under real load, in the
-playtest that's already up. `autoSections` combines with `targets` and with `observe`. Sampling can't
+are named too. `autoSections` combines with `targets` and with `observe`. Sampling can't
 see one slow call among many: for a function's worst frame, cover its body with a `section`.
 
 ### How much and why: `targets` + `sections`
@@ -35,43 +32,12 @@ see one slow call among many: for a function's worst frame, cover its body with 
 }
 ```
 
-Put **every** function from the script in the one call — up to 8 targets, each its own capture —
-and every section you want. Ask for `top = 40` up front rather than a second call. Each target
-reports calls made, **allocation per call** (`~11.2 KB allocated per call` — the number behind a
-climbing heap), and the full capture report.
+Put every function from the script in the one call (up to 8 targets, each its own capture) with every
+section you want, and `top = 40`.
 
-What happens, in order: a playtest is started if there's none; breakpoints go on the lines asked for;
-the load runs in the live context with every call wrapped in `debug.profilebegin(label)` and
-`debug.setmemorycategory(label)`; the breakpoints come off; LibMP, if it's in the place, snapshots the
-last `frameLimit` frames, which are read and written to `~/.gizmo/profiles/<name>-<label>.gprx`.
-
-### Running the measurement
-
-`profiling-howto.md` has the how-to for everything in this step. Open it the first
-time you write a `setup` or `sections` in a pass:
-
-- **Building fake data** — `setup` returns the function to hammer, runs in the game VM so
-  `require` gives the live module; real captured remote args beat invented ones; vary by call
-  index so you don't benchmark a cache hit; reset side effects per call.
-- **Hammering a block that isn't a function** — extract, make it run, prove it ran, plant it.
-- **Sizing the load** — hammer at the game's real call rate, not 300/s, and rank by
-  `per-call us x calls/s x live instances = ms/s`. `seconds` ≤ `frameLimit / 60`.
-- **Capturing without costing frames** — rules for any LibMP code you write yourself.
-- **Sections** — whole statements only, whole loops only, lines against Studio's Source.
-- **Reading the report**, **Digging deeper** (LibMP snippets against `gizmo.Profile.Session()`
-  and the API cheat sheet), **Measuring a slope**, **the Step 10 timeline**.
-
-Reading a report, the parts that change a decision:
-
-- Rank by **self** time; a big inclusive with small self is a container. Read **worst frame and
-  p95**, not mean — then check what else filled that frame before blaming your function.
-- Your labels come back as `::label`. `$Script` is un-labelled Luau, named in the list of sampled functions. Check for a
-  `Script_<Name>` row before deciding the capture has no script attribution.
-- `Sleep` [Runtime] on top is headroom, not cost. `Lua/GC` with a climbing heap means the
-  function allocates — fix the allocation, not the GC.
-- Physics/Render/Network rows your load doesn't drive are the place's baseline. Note them; a
-  script pass won't move them.
-- `errored` in the load line means you profiled the error path. Fix `setup`, rerun.
+Read [profiling-howto.md](profiling-howto.md) before writing a `setup` or `sections`: "Building fake
+data", "Hammering a block that is not a function", "Sizing the load" (use the game's real call rate, not
+the 300/s above) and "Reading the report".
 
 ## Step 7 — who else depends on it
 
@@ -256,7 +222,7 @@ The server event is `blocking` because `Hammer` yields for the whole load, so th
 `at = 0.5` just means "after it".
 
 - Playtest events run in the game's VM with `gizmo` in scope, so `gizmo.Equiv.Check` takes the modules the
-  game itself requires. `Source` can't be written there: make the candidate with `gizmo.Make`.
+  game itself requires. A plain `Source` write fails there, so make the candidate with `gizmo.Make`.
 - `Equiv.Check` copies the arguments before each version sees them, so a function that mutates its
   input can't leak into the other run. `state` is a snapshot taken after each call and diffed — put
   whatever the function is supposed to change in it. Probes (`arg 2: nil`, `arg 1: string instead
@@ -278,7 +244,6 @@ The server event is `blocking` because `Hammer` yields for the whole load, so th
   inclusive or exclusive range ends, start epsilons, tie-breaks. Make each one a named constant
   both sides use. Test data on a regular grid hits these "never happens" boundaries far more often
   than real data. Check the worst case element by element against an independent reference.
-- `keepOpen: true` because you'll likely run a second timeline; `try_scripts` restarts it anyway.
 
 Numbers to weigh, in this order: worst frame, p95 frame time, per call, allocation per call, heap
 growth. If `Compare` says "no meaningful change", it isn't worth the risk of any change. Say that.
@@ -340,7 +305,6 @@ say so, and you call `playtest { action = "stop" }`) when they're done — that'
 - **They say it's fine** → Step 13, `apply_fix`. Only now is anything changed.
 - **They find a break** → the playtest gets stopped, the original is everywhere, and you have a
   bug report against the candidate. Fix it, back to Step 10, new `try_scripts`.
-- **They don't answer** → nothing happened. That's the point.
 
 ## Step 13 — apply, re-measure, keep or revert
 
@@ -354,12 +318,11 @@ Only after the user has played it and said yes.
 }
 ```
 
-`apply_fix` writes the file Rojo syncs the script from, waits for Studio to pick it up, restarts
-the playtest with the **previous** version planted as `ServerStorage.__GIZMO_Previous_<Name>`, runs
-`check` in the game VM, and reads the server error log. `check` returning anything but `true`, an
-error, a sync that never lands, or a logged server error → the old file is written back and the
-reply starts with `NOT applied:` and why. On success the playtest stays up running the applied
-code — tell the user to play it once more.
+`apply_fix` writes the file Rojo syncs the script from, restarts the playtest and reads the server error
+log. With a `check`, it also puts the **previous** version in that playtest as
+`ServerStorage.__GIZMO_Previous_<Name>` and runs `check` in the game VM. Anything that goes wrong, or
+cancelling, writes the old file back and the reply starts with `NOT applied:` and why. On success the
+playtest stays up running the applied code, so tell the user to play it once more.
 
 ### Keep it only if the game feels it
 
@@ -396,29 +359,26 @@ After the ledger write, one of three things, and say which:
   checks are not a substitute for a human deciding on a large change or playing the game with the
   new code in.
 
-## Keeping this skill current
-
 ## Searching headless first
 
 When a fix needs many measured tries (a hot pure-Luau function, remote calls, a leak) and r-engine is
 installed, search with [gizmo-headless](../../gizmo-headless/SKILL.md), then bring the winner back here from
 Step 10. Its costs are an estimate, so the Studio number decides.
 
+## Keeping this skill current
+
 When a pass turns up a pitfall this file doesn't cover, a mistake it should have stopped, or a
-step the loop is missing, edit the skill before you move to the next script. Not at the end of
-the session, not "later".
+step the loop is missing, edit the skill before you move to the next script.
 
 - Put it where it'll be read when it matters: the step it changes, the matching section of
-  `profiling-howto.md` for how-to detail (capture cost goes in "Capturing without
-  costing frames"), or `gotchas.md` for "a wrong-looking result means X" — and the
-  short list below only if it changes a decision. Not a new section at the bottom.
+  `profiling-howto.md`, or `gotchas.md` for "a wrong-looking result means X".
 - Write what happened and what to do instead, with the number you measured. If an existing rule
   turned out wrong, fix or delete it instead of adding a second one beside it.
-- Tell the user in one line what you added.
+- Leave out what a tool's own message already says, and tell the user in one line what you added.
 
 **LibMP itself:** track `main` of github.com/Roblox/libmp, not releases — main gets commits that
 never get a release. `gh api repos/Roblox/libmp/commits?per_page=10` against the "Build timestamp"
 header in `LibMP.luau`. On new commits, rebuild `LibMP.luau` from main (`src/README.md`), refresh
 `libmp-api.md` / `libmp-guide.md` (from `docs/`) and `examples/` (from
 `examples/luau/`), then reread "Capturing without costing frames" and the cheat sheet against
-what changed, any changes that could affect the workflow are to be updated in the repo.
+what changed.

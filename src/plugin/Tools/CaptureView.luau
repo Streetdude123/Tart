@@ -45,8 +45,8 @@ local FILE_TRIES = 6
 local DEFAULT_MAX_SIDE = 1568
 local DEFAULT_MAX_SIDE_THREE_COLUMNS = 2048
 local AS_SEEN = "player"
-local VIEW_FROZEN = "Studio's 3D view isn't drawing frames, so there is nothing to capture. Retrying won't help. "
-	.. "Ask the user to click inside the 3D view, or to save and restart Studio if it stays frozen. run_luau checks still work."
+local VIEW_FROZEN = "Studio isn't drawing (is the display off?), so there is nothing to capture, and clicks and touches reach nothing. Retrying won't "
+	.. "help: ask the user to wake the screen or click inside the 3D view, or to save and restart Studio if it stays so. run_luau still works."
 local ALLOW_FIRST = "Studio needs the user's OK before Tart may take screenshots. Ask them to allow it in Studio, then call again."
 local PLAYTEST_HAS_VIEW = "A playtest is running, so Studio isn't drawing the edit view; use context client."
 

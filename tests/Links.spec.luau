@@ -67,7 +67,7 @@ local function dial(service: any, sockets: boolean?, who: string?): Peer
 	}
 	local Link = loadPlugin("Bridge/Transport/Link", {
 		modules = { Links = linksOver(service), WebSocket = WebSocket, script = {} },
-		globals = { task = { delay = clock.delay } },
+		globals = { task = { delay = clock.delay, defer = function(run: () -> ()) clock.delay(0, run) end } },
 	})
 	peer.connection = Link.For(function(): string return who or "" end).Dial("", {
 		opened = function(connection: any)
@@ -122,6 +122,29 @@ Spec["a DataModel talks over a socket of its own, and its link only says when"] 
 	link.lose()
 	clock.wait()
 	assert(peer.sockets[3].closed and peer.closed == 2, "it outlived its link")
+end
+
+Spec["a DataModel whose window has no server opens no socket, not even at an address from before"] = function()
+	local edit = PluginLinks.Edit(clock.delay)
+	local service = PluginLinks.Spawn(edit)
+	local relay = relayOver(edit)
+	relay.Start("window")
+	local alone = dial(service, true)
+	clock.wait(TOO_LONG)
+	assert(#alone.sockets == 0, "it dialled a server nobody told it of")
+
+	local later = PluginLinks.Edit(clock.delay)
+	local starting = PluginLinks.Spawn(later)
+	relay = relayOver(later)
+	relay.Start("window")
+	relay.Up(function(frame: string)
+		-- As the server does, before the plugin in there has said anything.
+		if string.match(frame, "%+$") then relay.Receive("peer 1 socket ws://own/1") end
+	end)
+	relay.Down()
+	local late = dial(starting, true)
+	clock.wait(TOO_LONG)
+	assert(#late.sockets == 0, "it dialled a server that was gone before it started")
 end
 
 Spec["a socket that drops or never opens leaves the link, and no other is tried"] = function()

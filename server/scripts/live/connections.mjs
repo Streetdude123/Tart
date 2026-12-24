@@ -232,6 +232,37 @@ export const twoConnections = [
 	},
 ];
 
+const OFF_ROUNDS = 4;
+const TEST_SECONDS = 2;
+
+export const serverOff = {
+	name: "server-off-leaves-nothing",
+	seconds: 45,
+	proves: "a server that goes away while a playtest starts, and stays away until it's over, costs Studio nothing: HTTP requests still finish",
+	async run({ studio, tap }) {
+		await studio.luau(`workspace:SetAttribute("TartLiveEndsAfter", ${TEST_SECONDS})`);
+		const answers = [];
+		let back = true;
+		try {
+			for (let round = 0; round < OFF_ROUNDS && back; round += 1) {
+				// Nobody is there to hear how it went.
+				studio.start().catch(() => {});
+				await sleep(350 * (1 + (round % 4)));
+				tap.close();
+				await sleep((TEST_SECONDS + 5) * 1000);
+				await tap.listen();
+				back = Boolean(await tap.until(() => tap.window(), 40_000));
+				if (back) answers.push(await withSink((url) => studio.probe("http_alive", { args: { url } })));
+				if (answers.at(-1) === "stuck") break;
+			}
+			const links = await studio.links();
+			return { ok: back && links === 0 && answers.every((answer) => answer === "answered"), value: `HTTP after each of ${answers.length} tests: ${answers.join(", ")}; ${links} links${back ? "" : "; the window never came back"}` };
+		} finally {
+			await studio.luau('workspace:SetAttribute("TartLiveEndsAfter", nil)').catch(() => {});
+		}
+	},
+};
+
 export const leavesNothing = (name) => ({
 	name,
 	seconds: 1,

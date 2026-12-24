@@ -41,10 +41,14 @@ export class Wiretap {
 		const tap = new Wiretap();
 		tap.port = port;
 		tap.serverPort = await freePort();
-		tap.#listener = new WebSocketServer({ host: "127.0.0.1", port, maxPayload: 0, verifyClient: ({ req }, answer) => tap.#dial(req, answer) });
-		tap.#listener.on("connection", (down, request) => tap.#join(down, request));
-		await new Promise((resolve, reject) => tap.#listener.once("listening", resolve).once("error", reject));
+		await tap.listen();
 		return tap;
+	}
+
+	async listen() {
+		this.#listener = new WebSocketServer({ host: "127.0.0.1", port: this.port, maxPayload: 0, verifyClient: ({ req }, answer) => this.#dial(req, answer) });
+		this.#listener.on("connection", (down, request) => this.#join(down, request));
+		await new Promise((resolve, reject) => this.#listener.once("listening", resolve).once("error", reject));
 	}
 
 	/** Studio gets in only when the server lets it, and is refused when no server is there. */
@@ -134,6 +138,7 @@ export class Wiretap {
 		return { back: this.until(() => this.window() !== gone && this.window(), 20_000) };
 	}
 
+	/** Studio finds nothing on the port until `listen`. */
 	close() {
 		for (const { down, up } of this.#all) {
 			down.terminate();

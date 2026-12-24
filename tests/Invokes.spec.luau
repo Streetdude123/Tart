@@ -529,7 +529,7 @@ Spec["both ends of a stop take every breakpoint of ours out before the test ends
 		return { EndTest = function()
 			table.insert(before, studio.count())
 		end }
-	end } } }).Run()
+	end } } }).Run({ action = "stop" })
 	assert(before[1] == 1 and before[2] == 1, "the person's own stays and ours go")
 	studio.over()
 end

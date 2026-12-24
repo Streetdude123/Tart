@@ -1,25 +1,10 @@
 --!strict
 
-local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local OddValues = require(ReplicatedStorage:WaitForChild("OddValues"))
-local TextSamples = require(ReplicatedStorage:WaitForChild("TextSamples"))
 
 local remotes = ReplicatedStorage:WaitForChild("Remotes")
-local playerGui = (Players.LocalPlayer :: Player):WaitForChild("PlayerGui")
-
-TextSamples(playerGui:WaitForChild("HUD"), 24, 220)
-
-local surface = Instance.new("SurfaceGui")
-surface.Name = "BoardText"
-surface.Adornee = workspace:WaitForChild("Board") :: BasePart
-surface.Face = Enum.NormalId.Front
-surface.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-surface.PixelsPerStud = 50
-surface.LightInfluence = 0
-surface.Parent = playerGui
-TextSamples(surface, 520, 380)
 
 local round = 0
 while true do

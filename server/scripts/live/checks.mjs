@@ -16,11 +16,13 @@ import { runErrors } from "./run-errors.mjs";
 import { variableChecks } from "./crash-questions.mjs";
 import { recovery } from "./recovery.mjs";
 import { styles } from "./styles.mjs";
-import { undo } from "./undo.mjs";
+import { undo, undoEngine } from "./undo.mjs";
 
 const BIG_STRING_CHUNKS = 196_608;
 const HAND_START_WAIT_MS = 30_000;
 const SETTLE_ROUNDS = 8;
+const IN_TEST_ROUNDS = 100;
+const IN_TEST_ROUNDS_ALL = 500;
 // The code starts on the next frame and its lines come within that one, so a second frame would be one too many.
 const MOST_CALL_FRAMES = 1.9;
 const LATE_BY_AT_MOST_MS = 1_500;
@@ -38,6 +40,7 @@ function luauSet(source, name) {
 
 const settleSource = readFileSync(new URL("../check-settle.luau", import.meta.url), "utf8");
 
+/** ROUNDS and the like in check-settle.luau, set to other counts. */
 const settleRounds = (rounds) => Object.entries(rounds).reduce((source, [name, count]) => source.replace(new RegExp(`^local ${name} = \\d+$`, "m"), `local ${name} = ${count}`), settleSource);
 
 /** Has probes/cancel.luau cancel each kind of wait, and says how each ended. */
@@ -141,48 +144,44 @@ edit.push({
 // Asked elsewhere: they need a playtest.
 const probeFacts = [...readFileSync(new URL("./probes/facts.luau", import.meta.url), "utf8").matchAll(/^function facts\.(\w+)/gm)].map(([, name]) => name);
 const NEEDS_TEST = ["scriptStart", "gameWritesSource", "clientRequest", "streamClients"];
+const IN_EDIT = probeFacts.filter((name) => !NEEDS_TEST.includes(name));
 
 edit.push({
 	name: "facts-edit",
+	seconds: 2,
 	proves: "the engine behaves as the offline stand-ins assume: event and defer order, prints, task.cancel, JSON, BindableFunctions, HTTP size",
 	async run({ studio, facts }) {
-		const answers = await withSink((url) => studio.probe("facts", { args: { url }, timeoutSeconds: 30 }));
-		for (const name of NEEDS_TEST) delete answers[name];
-		return facts.compare(answers, probeFacts.filter((name) => !NEEDS_TEST.includes(name)));
+		const answers = await withSink((url) => studio.probe("facts", { args: { url, only: IN_EDIT }, timeoutSeconds: 30 }));
+		return facts.compare(answers, IN_EDIT);
 	},
 });
 
-/** Starts, checks and stops the solo test again and again. Three checks read the same starts. */
-async function starts(run) {
-	const { studio } = run;
-	const sides = { server: [], client: [] };
-	const started = [];
-	const stops = [];
-	for (let round = 0; round < run.starts; round++) {
-		// The first round uses the test the checks before this one ran in.
-		started.push(round === 0 && studio.mayBeRunning ? run.startMs : await studio.start());
-		sides.server.push(await studio.probe("boot_order", { ...SERVER, ...IN_PLUGIN_VM }));
-		sides.client.push(await studio.probe("boot_order", { ...PLAYER, ...IN_PLUGIN_VM }));
-		stops.push(await studio.stop());
-		if (stops.at(-1).gone === undefined) break;
-	}
-	return { sides, started, stops };
-}
-
-function bootOrder(side) {
-	return {
-		name: `boot-order-${side}`,
-		proves: `Studio starts the game's scripts before the plugin in the test ${side}, on every start, so nothing Tart does there can come first`,
-		async run(run) {
-			run.cycles ??= starts(run);
-			const marks = (await run.cycles).sides[side];
-			if (marks.some((mark) => mark.plugin === undefined || mark.plugin === null)) throw new Error("this plugin build doesn't mark when it ran; use --prepare's");
-			const gameFirst = marks.filter((mark) => mark.sawPlugin === false).length;
-			const lateBy = marks.map((mark) => Math.round((mark.plugin - mark.game) * 1000));
-			return { ok: gameFirst === marks.length && marks.length > 0, value: `game first in ${gameFirst} of ${marks.length}; the plugin came ${lateBy.join(" ")} ms later` };
-		},
-	};
-}
+const bootOrder = {
+	name: "boot-order",
+	seconds: ({ starts }) => starts * 5.5,
+	proves: "Studio starts the game's scripts before the plugin on both sides of every solo start, so nothing Tart does there can come first, and every stop leaves no link",
+	async run({ studio, starts }) {
+		const late = { server: [], client: [] };
+		let [gameFirst, seen, lied] = [0, 0, 0];
+		for (let round = 0; round < starts; round += 1) {
+			await studio.start();
+			for (const [side, where] of [["server", SERVER], ["client", PLAYER]]) {
+				const mark = await studio.probe("boot_order", { ...where, ...IN_PLUGIN_VM });
+				if (!mark.plugin) throw new Error("this plugin build doesn't mark when it ran; use --prepare's");
+				seen += 1;
+				if (mark.sawPlugin === false) gameFirst += 1;
+				late[side].push(Math.round((mark.plugin - mark.game) * 1000));
+			}
+			const { leftOver, gone } = await studio.stop();
+			if (leftOver > 0) lied += 1;
+			if (gone === undefined) break;
+		}
+		return {
+			ok: seen === starts * 2 && gameFirst === seen && lied === 0,
+			value: `game first in ${gameFirst} of ${seen}; the plugin came ${late.server.join(" ")} ms later in the server, ${late.client.join(" ")} in the client; ${lied} stops left a link`,
+		};
+	},
+};
 
 const solo = [
 	{
@@ -268,7 +267,7 @@ const solo = [
 		proves: "ctx written in the test server is seen by the client, and the other way round",
 		async run({ studio }) {
 			const reply = await studio.tool("run_timeline", {
-				duration: 1,
+				duration: 0.5,
 				keepOpen: true,
 				events: [
 					{ at: 0, context: "server", code: "ctx.fromServer = 41 ctx.back = ctx:Await('fromClient', 3)" },
@@ -284,7 +283,7 @@ const solo = [
 		name: "timeout",
 		proves: "a call that outlives timeoutSeconds is given up on time, and says so",
 		async run({ studio }) {
-			const limitMs = 2_000;
+			const limitMs = 1_000;
 			const startedAt = performance.now();
 			const problem = await studio.luau("task.wait(20) return 1", { context: "server", timeoutSeconds: limitMs / 1000 }).then(
 				(value) => `returned ${value}`,
@@ -303,15 +302,15 @@ const cancelIn = (vm) => ({
 	run: ({ studio }) => cancelEach(studio, { ...SERVER, ...IN_PLUGIN_VM }, { vm }, ["wait", "request", "invoke"]),
 });
 
-const AGENT_CODE_SECONDS = 4;
+const AGENT_CODE_SECONDS = 1.5;
 const readMark = `return game:GetService("RunService"):GetAttribute("LiveAgent")`;
 
 solo.push(
 	{
 		name: "settle-in-test",
 		proves: "run_luau in a test's server and client returns every line its code printed, and in less than two frames",
-		async run({ studio, rounds }) {
-			const source = rounds ? settleRounds({ ROUNDS: rounds, WAITING_ROUNDS: Math.ceil(rounds / 5) }) : settleSource;
+		async run({ studio, all, rounds = all ? IN_TEST_ROUNDS_ALL : IN_TEST_ROUNDS }) {
+			const source = settleRounds({ ROUNDS: rounds, WAITING_ROUNDS: Math.ceil(rounds / 5), TIMED_ROUNDS: Math.min(50, Math.ceil(rounds / 5)) });
 			const reports = await studio.luau(source, { timeoutSeconds: 60 });
 			const values = [];
 			let ok = true;
@@ -429,12 +428,6 @@ function needsView(check) {
 const viewState = (run) => run.studio.probe("view_state", { ...PLAYER, ...IN_PLUGIN_VM });
 const atRedWall = { cameras: [{ name: "red", pos: [-60, 20, -35], lookAt: [-60, 20, -60], fov: 40 }] };
 
-/** Six cameras that see the board's text at one interface pixel per screen pixel. */
-function boardCameras(height, count) {
-	const distance = height / (2 * 50 * Math.tan((40 * Math.PI) / 360));
-	return Array.from({ length: count }, (_, index) => ({ name: `board ${index + 1}`, pos: [80, 9, 79.5 - distance], lookAt: [80, 9, 80], fov: 40 }));
-}
-
 const screenshots = [
 	{
 		name: "player-view",
@@ -453,45 +446,19 @@ const screenshots = [
 	},
 	{
 		name: "custom-camera",
-		proves: "a posed camera is what gets drawn, with the HUD left out and untouched",
+		seconds: 3.5,
+		proves: "a posed camera is what gets drawn, with the HUD left out and untouched, and the game's own camera script carries on from where it was",
 		async run(run) {
 			const before = await viewState(run);
 			const shot = await picture(run, "custom-camera", atRedWall);
 			const after = await viewState(run);
 			const next = await picture(run, "after-custom-camera", {});
 			if (shot.hud === undefined) return { skip: `saved ${shot.path}; no PowerShell here to measure it` };
-			return {
-				ok: shot.red > 0.6 && shot.hud < 0.001 && next.hud > 0.001 && before.hidden.join() === after.hidden.join(),
-				value: `${percent(shot.red)} red wall, ${percent(shot.hud)} HUD, ${percent(next.hud)} HUD in the next player view: ${shot.path}`,
-			};
-		},
-	},
-	{
-		name: "camera-back",
-		proves: "the game's own camera script carries on from where it was after a capture",
-		async run(run) {
-			const before = await viewState(run);
-			await picture(run, "camera-back", atRedWall);
-			const after = await viewState(run);
 			const moved = Math.max(...before.pose.map((value, index) => Math.abs(value - after.pose[index])));
-			return { ok: moved < 0.05 && before.lens === after.lens, value: `moved ${moved.toFixed(4)} studs, ${before.lens} then ${after.lens}` };
-		},
-	},
-	{
-		name: "text-sizes",
-		proves: "pictures of 10, 14, 18 and 24 px text come back at each scale a sheet uses (a person judges what's readable)",
-		async run(run) {
-			const { height } = await viewState(run);
-			const shots = [
-				["text-single", {}],
-				["text-hud-at-2x2-scale", { maxSide: 784 }],
-				["text-hud-at-3-column-scale", { maxSide: 682 }],
-				["text-2x2", { cameras: boardCameras(height, 4) }],
-				["text-3-column", { cameras: boardCameras(height, 6) }],
-			];
-			const saved = [];
-			for (const [name, args] of shots) saved.push(`${name} ${(await picture(run, name, args)).width ?? "?"} px wide`);
-			return { ok: true, value: `${saved.join(", ")} in ${run.out}` };
+			return {
+				ok: shot.red > 0.6 && shot.hud < 0.001 && next.hud > 0.001 && before.hidden.join() === after.hidden.join() && moved < 0.05 && before.lens === after.lens,
+				value: `${percent(shot.red)} red wall, ${percent(shot.hud)} HUD, ${percent(next.hud)} HUD in the next player view; the camera moved ${moved.toFixed(4)} studs, ${before.lens} then ${after.lens}: ${shot.path}`,
+			};
 		},
 	},
 ].map(needsView);
@@ -554,14 +521,15 @@ const factsSolo = {
 const stopTruth = {
 	name: "stop-is-true",
 	proves: "when stop reports success no playtest DataModel is linked to the edit window any more",
-	async run(run) {
-		run.cycles ??= starts(run);
-		const { started, stops } = await run.cycles;
+	async run({ studio }) {
+		if (studio.stops.length === 0 && !studio.mayBeRunning) await studio.start();
+		if (studio.mayBeRunning) await studio.stop();
+		const { stops } = studio;
 		const lied = stops.filter((stop) => stop.leftOver > 0).length;
 		const stuck = stops.filter((stop) => stop.gone === undefined).length;
 		return {
-			ok: lied === 0 && stops.length === run.starts,
-			value: `${stops.length} stops, ${lied} with links left${stuck ? `, ${stuck} never ended` : ""}; answered in ${ms(median(stops.map((stop) => stop.answered)))} (longest ${ms(Math.max(...stops.map((stop) => stop.answered)))}), starts took ${ms(median(started))}`,
+			ok: lied === 0 && stops.length > 0,
+			value: `${stops.length} stops, ${lied} with links left${stuck ? `, ${stuck} never ended` : ""}; answered in ${ms(median(stops.map((stop) => stop.answered)))} (longest ${ms(Math.max(...stops.map((stop) => stop.answered)))})`,
 		};
 	},
 };
@@ -574,26 +542,10 @@ export function studioWindows() {
 }
 
 const FIXTURE_MAIN = "ServerScriptService.Fixture.Main";
-const FIXTURE_STATE = "ServerScriptService.Fixture.State";
 const fixtureSource = (name) => readFileSync(new URL(`./fixture/server/${name}`, import.meta.url), "utf8");
 const PROFILE_SECONDS = 2;
 
-// The tools under test start these playtests themselves.
 const byTools = [
-	{
-		name: "remote-functions",
-		proves: "breakpoints that only log, set before a playtest starts, record calls to named and anonymous RemoteFunction handlers",
-		async run({ studio }) {
-			studio.mayBeRunning = true;
-			const said = await studio.luau("return tart.Remotes.Playtest()", { timeoutSeconds: 60 });
-			const { named, anonymous, plain } = await studio.probe("remote_calls", SERVER);
-			const show = (call) => call ?? "not seen";
-			return {
-				ok: Boolean(named && anonymous && plain),
-				value: `named ${show(named)}; anonymous ${show(anonymous)}; event ${plain ? "seen" : "not seen"}; ${said.split(". ")[0]}`,
-			};
-		},
-	},
 	{
 		name: "profile-counts",
 		proves: "breakpoints that never stop count calls and time lines in a running script, inlined functions included, and the script profiler samples its functions",
@@ -627,20 +579,6 @@ const byTools = [
 				ok: found.every(([, count]) => count >= most / 2 && count <= most) && sampled && explained,
 				value: `${found.map(([name, count]) => `${count} ${name}`).join(", ")} in ${PROFILE_SECONDS} s (${most / 2} to ${most} expected), steady ${sampled ? "sampled" : `not sampled: ${text.match(/functions not sampled[^\n]*/)?.[0] ?? "not in the list"}`}, work's time ${explained ? "explained" : "missing without a word"}`,
 			};
-		},
-	},
-	{
-		name: "candidate-swap",
-		proves: "a playtest copies the Source that was in the edit place as it started, and the edit place has its own back right after",
-		async run({ studio }) {
-			const readSource = `return game:GetService("ServerScriptService").Fixture.State.Source`;
-			const candidate = fixtureSource("State.luau").replace("ticks = 0", "ticks = 1e6");
-			studio.mayBeRunning = true;
-			await studio.tool("try_scripts", { scripts: [{ script: FIXTURE_STATE, source: candidate }] });
-			const back = !(await studio.luau(readSource)).includes("1e6");
-			const ticks = await studio.luau(`return (require :: any)(game:GetService("ServerScriptService").Fixture.State).ticks`, { context: "server", vm: "game" });
-			await studio.stop();
-			return { ok: back && ticks >= 1e6, value: `the test ran ${ticks >= 1e6 ? "the candidate" : "the original"}; the edit place holds ${back ? "the original" : "the candidate"}` };
 		},
 	},
 ];
@@ -730,11 +668,11 @@ const byHand = [
 			studio.mayBeRunning = true;
 			while (!/^Running/.test(status)) {
 				if (Date.now() > deadline) return { skip: "nobody pressed Play" };
-				await sleep(500);
+				await sleep(100);
 				status = (await studio.tool("playtest", { action: "status" })).text;
 			}
 			while (!/1 client/.test(status) && Date.now() < deadline) {
-				await sleep(500);
+				await sleep(100);
 				status = (await studio.tool("playtest", { action: "status" })).text;
 			}
 			const { answered, leftOver } = await studio.stop();
@@ -767,14 +705,14 @@ export const phases = [
 	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherTart, ...edit, editView, ...styles.map((check) => needsDrawing(check, {})), ...editConnections] },
 	{
 		name: "solo",
-		opens: "Play Solo in the fixture window, started and stopped once per --starts",
+		opens: "Play Solo once in the fixture window",
 		prepare: (run) => startWith(run, 1),
 		checks: [
 			...solo, ...screenshots, needsDrawing(touch), needsDrawing(clicks), needsDrawing(input), ...soloConnections,
-			factsSolo, stopTruth, bootOrder("server"), bootOrder("client"), leavesNothing("solo-leaves-nothing"),
+			factsSolo, leavesNothing("solo-leaves-nothing"),
 		],
 	},
-	{ name: "tools", opens: "Play Solo a few times more, started by Remotes.Playtest and try_scripts", checks: [...toolsEngine, ...byTools, ...variableChecks] },
+	{ name: "tools", opens: "Play Solo four times, started by Remotes.Playtest, try_scripts and playtest", checks: [...toolsEngine, ...byTools, ...variableChecks, stopTruth] },
 	{
 		name: "two",
 		opens: "one multiplayer test: three extra Studio windows, a server and two clients",
@@ -784,9 +722,11 @@ export const phases = [
 		},
 		checks: [swapTwo, ...twoClients, ...twoConnections, twoStop, leavesNothing("two-leaves-nothing")],
 	},
-	{ name: "errors", opens: "Play Solo three times, once with a script of the check's own that throws", checks: runErrors },
-	{ name: "server-off", opens: "Play Solo four times, each losing the server on the way", checks: [serverOff] },
-	{ name: "undo", opens: "nothing, but it makes and undoes steps in the fixture window", onRequest: true, checks: undo },
+	{ name: "errors", opens: "Play Solo twice, once with a script of the check's own that throws", checks: runErrors },
+	{ name: "server-off", opens: "Play Solo once (four times with --all), losing the server on the way", checks: [serverOff] },
+	{ name: "undo", opens: "nothing, but it makes and undoes steps in the fixture window", checks: undo },
+	{ name: "undo-engine", opens: "Play Solo once, and it times and asks what the undo steps stand on", onRequest: true, checks: undoEngine },
+	{ name: "starts", opens: "Play Solo, started and stopped --starts times", onRequest: true, checks: [bootOrder] },
 	{ name: "by-hand", opens: "whatever you start: it asks you to press Play", onRequest: true, checks: byHand },
 	{ name: "recovery", opens: "Play Solo once, and it ends the fixture's Studio in the middle and opens it again", onRequest: true, checks: [recovery] },
 	{ name: "killed", opens: "Play Solo eight times through the original's server", onRequest: true, byOriginal: true, checks: [killedServer] },

@@ -4,10 +4,8 @@ import { httpAlive, withSink } from "./facts.mjs";
 import { IN_PLUGIN_VM, SERVER, client, ms, problem, sleep } from "./studio.mjs";
 
 const MB = 1024 * 1024;
-// Up to 4 is what the server sends; the rest finds where Studio stops.
-const FRAME_SIZES = [4, 5, 8, 9, 16];
-const KILLED_CALL_SECONDS = 10;
-const NESTED_SECONDS = 4;
+const KILLED_CALL_SECONDS = 4;
+const NESTED_SECONDS = 1;
 
 /** Runs code that counts its own runs, does `harm` once it's under way, and says how often it ran and what came back. */
 async function runThrough(studio, mark, seconds, harm) {
@@ -34,7 +32,7 @@ const tellRuns = ({ runs, said, after }) => `ran ${runs} time${runs === 1 ? "" :
 /** Which of the test's DataModels have a socket of their own, once those in `wanted` do or it's too late. */
 async function ownSockets(tap, wanted) {
 	const has = ([role, player]) => tap.own(role, player).length === 1;
-	await tap.until(() => wanted.every(has), 3_000);
+	await tap.until(() => wanted.every(has), 2_000);
 	const name = ([role, player]) => (player ? `${role} ${player}` : role);
 	const without = wanted.filter((one) => !has(one)).map(name);
 	return { ok: without.length === 0 && tap.own().length === wanted.length, value: `${tap.own().length} sockets for ${wanted.length} DataModels${without.length ? `, none for ${without.join(", ")}` : ""}` };
@@ -55,46 +53,35 @@ export const editConnections = [
 	},
 	{
 		name: "big-code",
-		seconds: 6,
-		proves: "run_luau runs 5 MB and 9 MB of code, more than one script's Source or one frame takes, and Studio's connection survives it",
+		seconds: 3,
+		proves: "run_luau runs 9 MB of code, more than one script's Source or one frame takes, and Studio's connection survives it",
 		async run({ studio, tap }) {
 			const before = tap.window();
-			const values = [];
-			let ok = true;
-			for (const size of [5, 9]) {
-				const startedAt = performance.now();
-				const said = await studio
-					.run(`return (await studio.run_luau({ code: "--[[" + "x".repeat(${size * MB}) + "]] return 7", timeoutSeconds: 30 })).data.value;`)
-					.then((value) => (value === 7 ? "ran" : `returned ${value}`), problem);
-				const lost = tap.window() !== before;
-				const next = await studio.luau("return 8").catch(problem);
-				ok &&= !lost && next === 8 && said === "ran";
-				values.push(`${size} MB: ${said} in ${ms(performance.now() - startedAt)}${lost ? ", and the window's connection dropped" : ""}${next === 8 ? "" : `, and the next call said ${next}`}`);
-				if (lost) await tap.until(() => tap.window(), 10_000);
-			}
-			return { ok, value: values.join("; ") };
+			const startedAt = performance.now();
+			const said = await studio
+				.run(`return (await studio.run_luau({ code: "--[[" + "x".repeat(${9 * MB}) + "]] return 7", timeoutSeconds: 30 })).data.value;`)
+				.then((value) => (value === 7 ? "ran" : `returned ${value}`), problem);
+			const took = performance.now() - startedAt;
+			const lost = tap.window() !== before;
+			const next = await studio.luau("return 8").catch(problem);
+			return { ok: !lost && next === 8 && said === "ran", value: `9 MB: ${said} in ${ms(took)}${lost ? ", and the window's connection dropped" : ""}${next === 8 ? "" : `, and the next call said ${next}`}` };
 		},
 	},
 	{
 		name: "big-frame",
-		seconds: 15,
-		proves: "Studio reads one 4 MB frame, the most the server puts in one, and how much larger a frame may be before it's lost",
+		seconds: 1,
+		proves: "Studio reads one 4 MB frame, the most the server puts in one",
 		async run({ tap }) {
-			const values = [];
-			let ok = false;
-			for (const size of FRAME_SIZES) {
-				const window = tap.window();
-				const took = await tap.frame(window, size * MB);
-				const kept = window.isOpen;
-				if (size === 4) ok = took !== undefined && kept;
-				values.push(`${size} MB: ${took === undefined ? "no answer" : `answered in ${ms(took)}`}${kept ? "" : ", and the connection dropped"}`);
-				if (took !== undefined) continue;
+			const window = tap.window();
+			const took = await tap.frame(window, 4 * MB);
+			const ok = took !== undefined && window.isOpen;
+			const value = `4 MB: ${took === undefined ? "no answer" : `answered in ${ms(took)}`}${window.isOpen ? "" : ", and the connection dropped"}`;
+			if (!ok) {
 				// Studio may be left holding a connection that reads nothing more, so the checks after this one get a new one.
 				window.cut();
 				await tap.until(() => tap.window(), 20_000);
-				break;
 			}
-			return { ok, value: values.join("; ") };
+			return { ok, value };
 		},
 	},
 ];
@@ -121,7 +108,7 @@ export const soloConnections = [
 	},
 	{
 		name: "cancel-nested",
-		seconds: 6,
+		seconds: 2.5,
 		proves: "cancelling a snippet that waits in tart.Tool stops the tool it called, in another DataModel",
 		async run({ studio }) {
 			const mark = (wanted) => untilMark(studio, wanted);
@@ -131,10 +118,11 @@ export const soloConnections = [
 			await studio.cancelled('await studio.run_luau({ code: luau, context: "server", timeoutSeconds: 20 });', luau, () => mark("waiting"));
 			const took = await mark("cleaned up");
 			if (took === undefined) return { ok: false, value: "the nested tool had not cleaned up 10 s after the cancel" };
+			// Code that ran to its end cleans up too, only later.
+			if (took >= NESTED_SECONDS * 1000) return { ok: false, value: `the nested tool went on: it cleaned up ${ms(took)} after the cancel` };
 			await sleep(NESTED_SECONDS * 1000 + 500);
 			const wentOn = (await readNested(studio)) !== "cleaned up";
-			// Code that ran to its end cleans up too, only later.
-			return { ok: !wentOn && took < NESTED_SECONDS * 500, value: `the nested tool cleaned up within ${ms(took)} of the cancel${wentOn ? ", but its code went on" : ""}` };
+			return { ok: !wentOn, value: `the nested tool cleaned up within ${ms(took)} of the cancel${wentOn ? ", but its code went on" : ""}` };
 		},
 	},
 	{
@@ -144,7 +132,7 @@ export const soloConnections = [
 		async run({ studio, tap }) {
 			const [socket] = tap.own("server");
 			if (!socket) return { ok: false, value: "the test server has no socket of its own to cut" };
-			const ended = await runThrough(studio, "LiveSocketCut", 2, () => socket.cut());
+			const ended = await runThrough(studio, "LiveSocketCut", 1.5, () => socket.cut());
 			return { ok: ranOnce(ended), value: tellRuns(ended) };
 		},
 	},
@@ -201,7 +189,7 @@ export const twoConnections = [
 	},
 	{
 		name: "window-cut",
-		seconds: 5,
+		seconds: 2,
 		proves: "a call for player 1 made while the edit window's connection is down reaches player 1, and player 2's reaches player 2",
 		async run({ studio, tap }) {
 			const both = () => Promise.all([whoIs(studio, 1), whoIs(studio, 2)]);
@@ -217,7 +205,7 @@ export const twoConnections = [
 	},
 	{
 		name: "bridge-killed",
-		seconds: KILLED_CALL_SECONDS + 5,
+		seconds: KILLED_CALL_SECONDS + 1,
 		proves: `killing the bridge during a ${KILLED_CALL_SECONDS} s run_luau gives one run and its answer, through the bridge the agent's server starts instead`,
 		async run({ studio, tap, killBridge }) {
 			const before = tap.window();
@@ -228,28 +216,30 @@ export const twoConnections = [
 	},
 ];
 
-const OFF_ROUNDS = 4;
+// One with only the test's server up is the most common; --all has the server go at every stage of the start.
+const OFF_AFTER_MS = [700];
+const OFF_AFTER_MS_ALL = [350, 700, 1050, 1400];
 const TEST_SECONDS = 2;
 
 export const serverOff = {
 	name: "server-off-leaves-nothing",
-	seconds: 45,
+	seconds: ({ all }) => (all ? 34 : 9),
 	proves: "a server that goes away while a playtest starts, and stays away until it's over, costs Studio nothing: HTTP requests still finish",
-	async run({ studio, tap }) {
+	async run({ studio, tap, all }) {
 		await studio.luau(`workspace:SetAttribute("TartLiveEndsAfter", ${TEST_SECONDS})`);
 		const answers = [];
 		let back = true;
 		try {
-			for (let round = 0; round < OFF_ROUNDS && back; round += 1) {
+			for (const offAfter of all ? OFF_AFTER_MS_ALL : OFF_AFTER_MS) {
 				// Nobody is there to hear how it went.
 				studio.start().catch(() => {});
-				await sleep(350 * (1 + round));
+				await sleep(offAfter);
 				tap.close();
 				await sleep((TEST_SECONDS + 5) * 1000);
 				await tap.listen();
 				back = Boolean(await tap.until(() => tap.window(), 40_000));
 				if (back) answers.push(await httpAlive(studio));
-				if (answers.at(-1) === "stuck") break;
+				if (!back || answers.at(-1) === "stuck") break;
 			}
 			const links = await studio.links();
 			return { ok: back && links === 0 && answers.every((answer) => answer === "answered"), value: `HTTP after each of ${answers.length} tests: ${answers.join(", ")}; ${links} links${back ? "" : "; the window never came back"}` };

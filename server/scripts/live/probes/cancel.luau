@@ -6,7 +6,7 @@ if not live then return { missing = true } end
 local MARK = "LiveCancel"
 local START_SECONDS = 10
 local END_SECONDS = 15
-local WAIT_SECONDS = 3
+local WAIT_SECONDS = 1
 local marks = game:GetService("RunService")
 
 local WAITS = {

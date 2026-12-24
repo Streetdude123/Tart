@@ -52,15 +52,23 @@ export class Facts {
 
 /** Runs `job` with an address that takes any POST whole and any WebSocket, and never answers a GET, so only Studio's own limit can refuse one. */
 export async function withSink(job) {
-	const server = createServer((request, response) => request.resume().once("end", () => request.method === "GET" || response.end("ok")));
-	const sockets = new WebSocketServer({ server });
-	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const servers = [];
+	const listen = (host, port) => {
+		const server = createServer((request, response) => request.resume().once("end", () => request.method === "GET" || response.end("ok")));
+		servers.push({ server, sockets: new WebSocketServer({ server }).on("error", () => {}) });
+		return new Promise((resolve) => server.once("error", resolve).listen(port, host, resolve)).then(() => server.address()?.port);
+	};
 	try {
-		return await job(`http://localhost:${server.address().port}/`);
+		const port = await listen("127.0.0.1", 0);
+		// Windows tries localhost at ::1 first and takes 2 s to hear that nobody is there.
+		await listen("::1", port);
+		return await job(`http://localhost:${port}/`);
 	} finally {
-		for (const socket of sockets.clients) socket.terminate();
-		server.close();
-		server.closeAllConnections();
+		for (const { server, sockets } of servers) {
+			for (const socket of sockets.clients) socket.terminate();
+			server.close();
+			server.closeAllConnections();
+		}
 	}
 }
 

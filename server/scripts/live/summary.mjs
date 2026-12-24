@@ -9,40 +9,32 @@ export const BY_HAND = [
 	"hand-started: --only hand-started, then press Play when it asks",
 ];
 
-/**
- * Seconds, from what was measured in Studio 0.751: a solo test's client links 2.4 s after the start and its plugin runs
- * about 1 s later; a second client links after 17.1 s; the last link is gone 0.9 s after EndTest; a call takes 1 to 2 frames.
- */
+/** Seconds: a solo test's client links 2.4 s after the start and its plugin runs about 1 s later; a second client links after 17.1 s. */
 const SOLO_START = 4;
 const TWO_START = 18.5;
-const STOP = 1.5;
-const OPENING = { edit: 0, solo: SOLO_START, tools: 0, two: TWO_START, errors: 0, "server-off": 0, undo: 0, "by-hand": 0, recovery: SOLO_START, killed: 0 };
+const OPENING = { solo: SOLO_START, two: TWO_START };
 /** For checks that don't say it themselves, and aren't over in under a second. */
 const TAKES = {
-	"facts-edit": 3,
-	"cancel-story": 2,
-	"settle-in-test": 9,
-	timeout: 2,
-	"cancel-plugin-vm": 2,
-	"cancel-game-vm": 2,
-	"big-string": 1,
-	"text-sizes": 6,
+	"settle-in-test": 3,
+	"cancel-plugin-vm": 3.5,
+	"cancel-game-vm": 3.5,
+	"cancel-by-agent": 2,
+	timeout: 1,
+	"shared-ctx": 1,
+	"edit-view": 2.5,
 	"player-view": 1.5,
-	"custom-camera": 3,
-	"camera-back": 2,
-	"facts-solo": 4,
-	"remote-functions": SOLO_START + STOP,
-	"profile-counts": 4,
-	"candidate-swap": SOLO_START + STOP,
-	"two-stop": STOP + 3,
+	"facts-solo": 3,
+	"profile-counts": 3,
+	"two-stop": 2,
+	"two-views": 2,
 	"hand-started": 30,
 };
 const QUICK = 0.3;
-const CYCLING = new Set(["stop-is-true", "boot-order-server", "boot-order-client"]);
 
-export function estimate({ name, checks }, starts) {
-	const cycles = checks.some((check) => CYCLING.has(check.name)) ? starts * (SOLO_START + STOP) : 0;
-	return checks.reduce((total, check) => total + (check.seconds ?? TAKES[check.name] ?? QUICK), OPENING[name] + cycles + STOP);
+/** `run` says how the run was asked for: { starts, all, wants }. */
+export function estimate({ name, checks }, run) {
+	const seconds = (check) => (typeof check.seconds === "function" ? check.seconds(run) : check.seconds) ?? TAKES[check.name] ?? QUICK;
+	return checks.reduce((total, check) => total + seconds(check), OPENING[name] ?? 0);
 }
 
 export const spoken = (seconds) => (seconds < 90 ? `${Math.round(seconds)} s` : `${Math.floor(seconds / 60)} min ${Math.round(seconds % 60)} s`);
@@ -50,9 +42,14 @@ export const spoken = (seconds) => (seconds < 90 ? `${Math.round(seconds)} s` : 
 export class Summary {
 	#results = [];
 	#phases = [];
+	#times = [];
 
 	add(status, name, value) {
 		this.#results.push({ status, name, value: String(value).replaceAll("\n", " ") });
+	}
+
+	time(name, seconds) {
+		this.#times.push({ name, seconds });
 	}
 
 	phase(name, seconds, expected) {
@@ -79,6 +76,7 @@ export class Summary {
 		say("time:");
 		for (const { name, seconds, expected } of this.#phases) say(`      ${name} ${spoken(seconds)} (${spoken(expected)} expected)`);
 		say(`      in all ${spoken(this.#phases.reduce((total, { seconds }) => total + seconds, 0))}`);
+		say(`slowest: ${this.#times.toSorted((a, b) => b.seconds - a.seconds).slice(0, 10).map(({ name, seconds }) => `${name} ${seconds.toFixed(1)} s`).join(", ")}`);
 		say(`pictures, if any were taken: ${pictures}`);
 		say(`\n${passed.length} passed, ${failed.length} failed, ${skipped.length} skipped`);
 	}

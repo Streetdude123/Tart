@@ -1,5 +1,7 @@
--- The RemoteFunction calls this side answered in a watched playtest, waiting until each of ARGS.wanted has a result.
+-- The calls this side heard in a watched playtest, waiting until each of ARGS.wanted is there and each of ARGS.answered has a result.
 local seen: { [string]: any } = {}
+-- Events are only heard once something watches them.
+tart.Remotes.WatchAll(game:GetService("ReplicatedStorage"):WaitForChild("Remotes"))
 local deadline = os.clock() + 5
 repeat
 	task.wait(0.1)
@@ -11,7 +13,7 @@ repeat
 	end
 	local missing = false
 	for _, name in ARGS.wanted do
-		missing = missing or not (seen[name] and seen[name].results)
+		missing = missing or not (seen[name] and (seen[name].results or not table.find(ARGS.answered, name)))
 	end
 until not missing or os.clock() > deadline
 return seen

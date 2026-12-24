@@ -50,7 +50,8 @@ export class Refused extends Error {}
 /** A bridge that outlives this run would hold its port, and git must not mistake .local for a checkout. */
 export function serverEnv({ home, port, product = "Tart" }) {
 	const own = { HOME: home, PORT: String(port), NO_DAEMON: "1", MODE: "", PLUGINS_DIR: home };
-	return { ...process.env, ...Object.fromEntries(Object.entries(own).map(([name, value]) => [`${product.toUpperCase()}_${name}`, value])) };
+	// A server looks for updates of its clone as its panel opens, and no run has to wait for GitHub.
+	return { ...process.env, GIT_ALLOW_PROTOCOL: "none", ...Object.fromEntries(Object.entries(own).map(([name, value]) => [`${product.toUpperCase()}_${name}`, value])) };
 }
 
 export class Studio {
@@ -59,6 +60,8 @@ export class Studio {
 	/** What a script calls the product. */
 	#global;
 	mayBeRunning = false;
+	/** What every stop() so far gave back. */
+	stops = [];
 
 	constructor({ home, port, dist, product = "Tart" }) {
 		this.#global = product.toLowerCase();
@@ -90,16 +93,20 @@ export class Studio {
 			if (Date.now() > deadline) throw new Refused(`${FIXTURE} never connected`);
 			if (!told) onWaiting?.();
 			told = true;
-			await sleep(500);
+			await sleep(100);
 		}
 	}
 
 	async #places() {
-		const open = await this.#run(`return ${this.#global}.places();`);
+		const listed = () => this.#run(`return ${this.#global}.places();`);
+		let open = await listed();
 		if (open.length > 0) return { open, prefixed: true };
 		// The original names places only when there are two or more, and then its status lists the one.
 		const status = await this.#run(`return (await ${this.#global}.status()).text;`);
-		return { open: [...status.matchAll(/^connected: "(.*?)" placeId/gm)].map(([, name]) => name), prefixed: false };
+		const connected = [...status.matchAll(/^connected: "(.*?)" placeId/gm)].map(([, name]) => name);
+		// One that connected between the two questions has a name of its own after all.
+		if (connected.length > 0) open = await listed();
+		return open.length > 0 ? { open, prefixed: true } : { open: connected, prefixed: false };
 	}
 
 	async #run(code, luau) {
@@ -168,7 +175,8 @@ export class Studio {
 		const leftOver = await this.links();
 		const gone = leftOver === 0 ? answered : await this.#untilGone(startedAt);
 		if (gone !== undefined) this.mayBeRunning = false;
-		return { answered, leftOver, gone };
+		this.stops.push({ answered, leftOver, gone });
+		return this.stops.at(-1);
 	}
 
 	async #untilGone(since = performance.now()) {

@@ -23,7 +23,7 @@ async function fixtureStudio() {
 
 export const recovery = {
 	name: "break-mode-back",
-	seconds: 40,
+	seconds: 16,
 	proves: "when Studio's process ends in a test with variables: true, break on errors is back to never the next time the place connects",
 	async run({ studio, build, tell }) {
 		if ((await breakMode(build)) !== "never") return { skip: NOT_HERE };

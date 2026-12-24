@@ -51,9 +51,10 @@ function explain(name, answer) {
 }
 
 /** Runs `job` with an empty folder for its parts, and lists what isn't as it must be. */
-function check(name, proves, job) {
+function check(name, proves, job, seconds) {
 	return {
 		name,
+		seconds,
 		proves,
 		async run({ studio, tell }) {
 			const state = (args = {}) => studio.probe("undo_state", { args });
@@ -74,29 +75,6 @@ function check(name, proves, job) {
 }
 
 export const undo = [
-	{
-		name: "undo-facts",
-		proves: "ChangeHistoryService does what Steps.luau stands on; every CHANGE line says what to build instead",
-		async run({ studio, tell }) {
-			const { emptyMs, ...answers } = await studio.probe("undo_history", { timeoutSeconds: 30 });
-			answers.swapUnrecorded = (await studio.probe("undo")).after;
-			const explained = Object.keys(QUESTIONS).map((name) => explain(name, String(answers[name])));
-			for (const { mark, line } of explained) tell(`${mark.padEnd(8)}  ${line}`);
-			const cheap = emptyMs <= MOST_EMPTY_MS;
-			tell(`${cheap ? "as built" : "CHANGE"}  emptyMs: ${emptyMs.toFixed(3)} -> ${cheap ? "a read can afford its two recordings" : "drop the separating recording, and rollback with it"}`);
-			const changes = explained.filter(({ mark }) => mark === "CHANGE").map(({ line }) => line);
-			if (!cheap) changes.push(`emptyMs: ${emptyMs.toFixed(3)}`);
-			return { ok: changes.length === 0, value: changes.join("; ") || `${explained.length + 1} answers fit the design` };
-		},
-	},
-	{
-		name: "undo-kinds",
-		proves: "an undo takes back attributes, tags, services, terrain and model scale; what it names is lost, and Steps.luau has to tell it",
-		async run({ studio }) {
-			const kept = await studio.probe("undo_kinds", { timeoutSeconds: 30 });
-			return { ok: kept === "none", value: `not taken back: ${kept}` };
-		},
-	},
 	check("undo-step", `a call that makes ${PARTS} parts is one named step, and tart.Undo() removes them all`, async ({ state, run, want }) => {
 		await run(`-- Build ${PARTS} parts\n${make("Built", PARTS)}`);
 		const built = await state();
@@ -147,7 +125,7 @@ export const undo = [
 			await run("return tart.Undo()");
 			want((await state()).made.Failed === undefined, "tart.Undo() didn't take it back");
 		}
-	}),
+	}, 1.5),
 	check("undo-overlap", "a call that fails while another is still building takes back only its own parts", async ({ studio, state, want }) => {
 		await studio.run(
 			`const run = (code) => studio.run_luau({ code }).catch(() => null);
@@ -157,7 +135,7 @@ export const undo = [
 		);
 		const { made } = await state();
 		want(made.Slow === 2 && made.Fails === undefined, `left ${JSON.stringify(made)}`);
-	}),
+	}, 1.2),
 	check("undo-redo", "a read keeps what the person can redo", async ({ state, run, want }) => {
 		await run(make("Redone"));
 		await state({ undo: true });
@@ -191,6 +169,33 @@ export const undo = [
 		await state({ undo: true });
 		want(!(await state()).story, "Undo left the kept preview");
 	}),
+];
+
+/** What the steps stand on and what they cost, asked again when Studio changes. */
+export const undoEngine = [
+	{
+		name: "undo-facts",
+		proves: "ChangeHistoryService does what Steps.luau stands on; every CHANGE line says what to build instead",
+		async run({ studio, tell }) {
+			const { emptyMs, ...answers } = await studio.probe("undo_history", { timeoutSeconds: 30 });
+			answers.swapUnrecorded = (await studio.probe("undo")).after;
+			const explained = Object.keys(QUESTIONS).map((name) => explain(name, String(answers[name])));
+			for (const { mark, line } of explained) tell(`${mark.padEnd(8)}  ${line}`);
+			const cheap = emptyMs <= MOST_EMPTY_MS;
+			tell(`${cheap ? "as built" : "CHANGE"}  emptyMs: ${emptyMs.toFixed(3)} -> ${cheap ? "a read can afford its two recordings" : "drop the separating recording, and rollback with it"}`);
+			const changes = explained.filter(({ mark }) => mark === "CHANGE").map(({ line }) => line);
+			if (!cheap) changes.push(`emptyMs: ${emptyMs.toFixed(3)}`);
+			return { ok: changes.length === 0, value: changes.join("; ") || `${explained.length + 1} answers fit the design` };
+		},
+	},
+	{
+		name: "undo-kinds",
+		proves: "an undo takes back attributes, tags, services, terrain and model scale; what it names is lost, and Steps.luau has to tell it",
+		async run({ studio }) {
+			const kept = await studio.probe("undo_kinds", { timeoutSeconds: 30 });
+			return { ok: kept === "none", value: `not taken back: ${kept}` };
+		},
+	},
 	check("undo-try-scripts", "try_scripts leaves nothing in the history, and the original in the script", async ({ studio, state, run, want }) => {
 		const script = "ServerScriptService.Fixture.State";
 		const source = () => studio.probe("undo_state", { args: { source: script } });
@@ -209,7 +214,7 @@ export const undo = [
 		want(top === before, `it left "${top}"`);
 		await state({ undo: true });
 		want((await source()) === original, "an Undo after it changed the script");
-	}),
+	}, 5),
 	check("undo-person", "what a second plugin does while a call waits stays out of tart's way: its recording is allowed, and its edit has a step to undo", async ({ state, run, want, tell }) => {
 		if (!(await run('return game:GetService("CoreGui"):FindFirstChild("TartLivePerson") ~= nil')).includes("true")) return "TartLive-person.rbxmx isn't installed, so nothing was asked";
 		const hands = (how, seconds) => `game:GetService("CoreGui").TartLivePerson:Invoke("${how}", ${seconds})`;
@@ -232,6 +237,7 @@ export const undo = [
 	}),
 	{
 		name: "undo-cost",
+		seconds: 18,
 		proves: `a step adds under ${MOST_ADDED_MS} ms to a call that reads and to one that edits, and under ${MOST_ADDED_MANY_MS} ms to one that makes, moves or removes ${MANY} parts`,
 		async run({ studio, tell }) {
 			const times = {};

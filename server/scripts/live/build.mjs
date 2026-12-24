@@ -4,6 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -101,7 +102,8 @@ function buildRepo(label, repo) {
 	rmSync(join(dir, "plugin"), { recursive: true, force: true });
 	mkdirSync(join(dir, "home"), { recursive: true });
 
-	const tsc = join(REPO, "node_modules", "typescript", "bin", "tsc");
+	// A git worktree has its node_modules in the checkout it came from.
+	const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
 	execFileSync(process.execPath, [tsc, "-p", join(repo, "server", "tsconfig.json"), "--outDir", join(server, "dist")], { stdio: "inherit" });
 	for (const name of ["package.json", "plugin-tools.json"]) {
 		if (existsSync(join(repo, "server", name))) cpSync(join(repo, "server", name), join(server, name));

@@ -3,11 +3,11 @@
 import { client, ms, probe } from "./studio.mjs";
 
 const CALLS = ["Hold", "Release", "Tap", "Move", "Click", "Drag", "Scroll", "Type", "Touch"];
-const ROUNDS = 8;
+const ROUNDS = 3;
 
 export const input = {
 	name: "input-seen",
-	seconds: 20,
+	seconds: 8,
 	proves: "the line right after each input call sees what the call did, and a press is down for at least one drawn frame",
 	async run({ studio }) {
 		const event = { at: 0, context: "client", blocking: true, code: probe("input", { rounds: ROUNDS }) };

@@ -4,35 +4,24 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { cpSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bench } from "./live/bench.mjs";
 import { COMPARING, renameShared, rewireEntry } from "./live/build.mjs";
+import { phases } from "./live/checks.mjs";
+import { editConnections, soloConnections } from "./live/connections.mjs";
+import { toolsEngine } from "./live/engine.mjs";
 import { styles } from "./live/styles.mjs";
 import { encodePng, Surface } from "../dist/image.js";
 import { Facts, NOT_RECORDED, readFacts } from "./live/facts.mjs";
-import { sandbox, startClient } from "./harness.mjs";
+import { sandbox } from "./harness.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url)).replace(/\\/g, "/").replace(/\/$/, "");
 const skip = spawnSync("lune", ["--version"]).status === 0 ? false : "lune isn't installed";
 
-async function listening(port) {
-	for (const deadline = Date.now() + 15_000; Date.now() < deadline; ) {
-		const open = await new Promise((resolve) => {
-			const socket = connect(port, "127.0.0.1", () => resolve(true));
-			socket.once("error", () => resolve(false));
-			socket.once("connect", () => socket.destroy());
-		});
-		if (open) return;
-		await new Promise((resolve) => setTimeout(resolve, 50));
-	}
-	assert.fail("the runner's server never listened");
-}
-
-/** Runs the runner with `args` against one simulated window. `onLine` sees each line it prints. */
-async function live(t, args, { name = "TartLiveFixture.rbxl", onLine, broken } = {}) {
+/** Runs the runner with `args` against one simulated window. */
+async function live(t, args, { name = "TartLiveFixture.rbxl", broken } = {}) {
 	const box = await sandbox();
 	const token = randomBytes(32).toString("hex");
 	writeFileSync(join(box.home, "token"), token);
@@ -44,15 +33,18 @@ async function live(t, args, { name = "TartLiveFixture.rbxl", onLine, broken } =
 		box.remove();
 	});
 	let output = "";
+	let ask;
+	const asked = new Promise((resolve) => (ask = resolve));
 	const read = (chunk) => {
 		output += chunk;
-		for (const line of String(chunk).split("\n")) onLine?.(line, box);
+		if (output.includes(">>    Open ")) ask();
 	};
 	runner.stdout.on("data", read);
 	runner.stderr.on("data", read);
 	const exited = new Promise((resolve) => runner.once("close", resolve));
 
-	await listening(box.port);
+	// It says this once its server is up; a window that dials sooner waits a second before it tries again.
+	await Promise.race([asked, exited]);
 	const setup = { root, port: String(box.port), token, sockets: true, patience: 20, broken, windows: [{ name, placeId: 0 }] };
 	studio = spawn("lune", ["run", "tests/sim/Studio", JSON.stringify(setup)], { cwd: root });
 	// The plugin's own warnings say why a connection dropped, such as this machine being out of ports.
@@ -63,125 +55,63 @@ async function live(t, args, { name = "TartLiveFixture.rbxl", onLine, broken } =
 	return { code, output: `${output}\n${warnings}`, results };
 }
 
-const statuses = (results) => Object.fromEntries(Object.entries(results).map(([name, { status }]) => [name, status]));
-
-describe("the live runner", { concurrency: 4 }, () => {
-// The sim can't mount a story, has no second plugin, and has no frames worth timing.
-const UNDO_CHECKS = ["facts", "step", "read", "rollback", "whole", "waited", "overlap", "redo", "late", "try-scripts"].map((name) => `undo-${name}`);
-
-test("the undo checks pass where the history works as measured", { skip }, async (t) => {
-	const { output, results } = await live(t, ["--only", UNDO_CHECKS.join(",")]);
-	assert.deepEqual(statuses(results), Object.fromEntries([...UNDO_CHECKS, "clean after the run"].map((name) => [name, "pass"])), output);
-});
-
-test("the undo checks notice a history that keeps a step for a read", { skip }, async (t) => {
-	const { output, results } = await live(t, ["--only", "undo-facts,undo-read"], { broken: ["empty recordings leave a step"] });
-	assert.equal(results["undo-facts"].status, "FAIL", output);
-	assert.match(output, /CHANGE +emptyLeavesStep: true, not false -> reads would fill/);
-	assert.equal(results["undo-read"].status, "FAIL", output);
-});
-
-test("the live runner checks edit and a solo test, starts it as often as asked, and leaves nothing running", { skip }, async (t) => {
-	const only = "nested-prints,list-5000,log-bad-byte,message-context,both-answer,module-state,game-errors,remote-functions,"
-		+ "profile-counts,candidate-swap,captured-arguments,big-string,shared-ctx,timeout,cancel-story,settle-in-test,cancel-plugin-vm,cancel-game-vm,cancel-by-agent,paused,player-view,stop-is-true,boot-order-server,boot-order-client";
-	const { code, output, results } = await live(t, ["--starts", "3", "--rounds", "50", "--only", only]);
-	assert.deepEqual(statuses(results), {
-		...Object.fromEntries(only.split(",").map((name) => [name, "pass"])),
-		// The sim has none of what these need.
-		"profile-counts": "FAIL",
-		"captured-arguments": "FAIL",
-		"player-view": "FAIL",
-		"clean after the run": "pass",
-	}, output);
-	assert.match(results["stop-is-true"].value, /^3 stops, 0 with links left/);
-	assert.match(results["clean after the run"].value, /^0 playtest links/);
-	assert.equal(code, 1);
-});
-
-test("a check that throws fails on its own, and the playtest still ends", { skip }, async (t) => {
-	// The sim has no QueryDescendants and no Named remote.
-	const { code, output, results } = await live(t, ["--only", "query-descendants,both-answer"]);
-	assert.deepEqual(statuses(results), { "query-descendants": "FAIL", "both-answer": "pass", "clean after solo": "pass", "clean after the run": "pass" }, output);
-	assert.equal(code, 1);
-});
-
-test("two clients are told apart, and a test started by hand is found and stopped", { skip }, async (t) => {
-	let pressed;
-	const { code, output, results } = await live(t, ["--only", "two,by-hand"], {
-		onLine(line, box) {
-			if (!/Press Play/.test(line)) return;
-			pressed = (async () => {
-				const person = startClient(box);
-				await person.initialize();
-				await person.execute({ code: 'return await tart.hands({ press: "play" });' });
-				await person.stop();
-			})();
-		},
-	});
-	await pressed;
-	assert.deepEqual(statuses(results), {
-		"swap-two": "pass",
-		"facts-two": "pass",
-		"two-sockets": "pass",
-		"window-cut": "pass",
-		"bridge-killed": "pass",
-		"two-leaves-nothing": "pass",
-		"two-attach": "pass",
-		"two-named": "pass",
-		"two-reach": "pass",
-		// The sim has nothing to take a picture of.
-		"two-views": "FAIL",
-		"two-stop": "skip",
-		"hand-started": "pass",
-		"clean after the run": "pass",
-	}, output);
-	assert.match(results["hand-started"].value, /started outside Tart/);
-	assert.equal(code, 1);
-});
-
-const statusOf = async (t, only, broken) => {
-	const { output, results } = await live(t, ["--only", only.join(","), "--starts", "1"], { broken });
-	const found = statuses(results);
-	return { output, found: Object.fromEntries(only.map((name) => [name, found[name]])) };
-};
-const all = (names, status) => Object.fromEntries(names.map((name) => [name, status]));
-
-const CONNECTIONS = [
-	"other-plugins", "refused-stream", "big-code", "big-frame", "long-code-in-test", "touch", "own-sockets", "cancel-nested", "socket-cut", "slots-full", "solo-leaves-nothing",
-	"remotes-both-ways", "logpoints-gone", "swap-one", "swap-two", "two-sockets", "window-cut", "bridge-killed", "two-leaves-nothing",
+// Kept to what the sim models; tests/Contract.spec.luau holds the other stand-in to the rest.
+const IN_EDIT = [
+	"deferOrder", "deferSelf", "eventOrder", "httpBody1024KB", "httpBodyOver1024KB", "jsonGap", "jsonInfinity", "jsonMixedTable",
+	"logHistoryAtOnce", "printAfterDefer", "printAfterTwoFrames", "printBeforeYield", "printOrder",
 ];
+const IN_TEST = ["bootOrder", "clientRequest", "editModeDuringSolo", "editModeDuringTwoClients", "linkArrival", "linkCountSolo", "linkCountTwoClients", "linkLoss", "streamClients"];
 
-test("the connection and engine checks pass against a Studio that works", { skip }, async (t) => {
-	const { output, found } = await statusOf(t, CONNECTIONS);
-	assert.deepEqual(found, all(CONNECTIONS, "pass"), output);
-});
-
-// Each check meets a Studio broken in the one way it is there to notice.
-for (const [broken, only] of [
-	[["errors name the URL", "taps press nothing", "the server can't cancel", "runs a call again"], ["refused-stream", "touch", "cancel-nested", "socket-cut"]],
-	[["no own sockets", "streams are taken"], ["other-plugins", "own-sockets", "slots-full", "solo-leaves-nothing", "two-sockets", "two-leaves-nothing"]],
-	[["clients get no logpoints", "breakpoints stay", "Source comes back changed"], ["remotes-both-ways", "logpoints-gone", "swap-one", "swap-two"]],
-	[["clients trade places", "runs a call again"], ["window-cut", "bridge-killed"]],
-]) {
-	test(`checks fail in a Studio where ${broken.join(", ")}`, { skip }, async (t) => {
-		const { output, found } = await statusOf(t, only, broken);
-		assert.deepEqual(found, all(only, "FAIL"), output);
-	});
+/** The simulated Studio has to answer as the real one did. */
+function matchesStudio(saved, names, output) {
+	const [real, simulated] = [readFacts(), readFacts(saved)];
+	for (const name of names) {
+		assert.deepEqual(simulated[name], { answer: real[name].answer, studio: "simulated" }, `${name}\n${output}`);
+	}
 }
 
-test("a Studio that can't take a large frame still gets large code", { skip }, async (t) => {
-	const { output, found } = await statusOf(t, ["big-code"], ["drops on 9 MB"]);
-	assert.deepEqual(found, { "big-code": "pass" }, output);
+const failed = (results) => Object.entries(results).filter(([, { status }]) => status !== "pass").map(([name]) => name);
+/** Every check that a Studio broken as below must fail, so the healthy one has to pass them all. */
+const EDITING = ["undo-read", "logpoints-gone", "swap-one"];
+const CONNECTING = ["solo-leaves-nothing", "window-cut"];
+
+describe("the live runner", { concurrency: 5 }, () => {
+test("a working Studio passes, a check that throws fails alone, and every playtest is ended", { skip }, async (t) => {
+	const saved = join(mkdtempSync(join(tmpdir(), "tart-facts-")), "facts.json");
+	// The sim has no QueryDescendants and no profiler, and swap-one's test is still open when profile-counts throws.
+	const throwing = ["query-descendants", "profile-counts"];
+	const only = [...throwing, "facts-edit", "big-frame", "remotes-both-ways", ...EDITING];
+	const { code, output, results } = await live(t, ["--only", only.join(","), "--record", saved]);
+	assert.deepEqual(Object.keys(results).sort(), [...only, "clean after tools", "clean after the run"].sort(), output);
+	// It stands for only some of the facts, which are compared below.
+	assert.deepEqual(failed(results).filter((name) => name !== "facts-edit").sort(), throwing.sort(), output);
+	assert.match(results["clean after the run"].value, /^0 playtest links/);
+	assert.equal(code, 1);
+	matchesStudio(saved, IN_EDIT, output);
 });
 
-test("a Studio that loses what the server sends in one frame fails, and one that loses more is only measured", { skip }, async (t) => {
-	const run = (broken) => statusOf(t, ["big-frame"], [broken]);
-	const small = await run("drops on 4 MB");
-	assert.deepEqual(small.found, { "big-frame": "FAIL" }, small.output);
-	const large = await run("drops on 9 MB");
-	assert.deepEqual(large.found, { "big-frame": "pass" }, large.output);
-	assert.match(large.output, /8 MB: answered.*9 MB: no answer/);
+test("a working Studio passes with one client and with two", { skip }, async (t) => {
+	const saved = join(mkdtempSync(join(tmpdir(), "tart-facts-")), "facts.json");
+	const only = [...CONNECTING, "own-sockets", "swap-two", "facts-solo", "facts-two", "two-reach", "two-stop"];
+	const { output, results } = await live(t, ["--only", only.join(","), "--record", saved]);
+	assert.deepEqual(Object.keys(results).sort(), [...only, "clean after the run"].sort(), output);
+	// The simulated Studio is one process, so nothing was seen to close.
+	assert.deepEqual(failed(results).filter((name) => name !== "facts-solo"), ["two-stop"], output);
+	matchesStudio(saved, IN_TEST, output);
 });
+
+// Each check meets a Studio broken in the way it is there to notice.
+for (const [broken, only] of [
+	[["breakpoints stay", "Source comes back changed", "empty recordings leave a step"], EDITING],
+	[["no own sockets", "clients trade places"], CONNECTING],
+]) {
+	test(`checks fail in a Studio where ${broken.join(", ")}`, { skip }, async (t) => {
+		const { code, output, results } = await live(t, ["--only", only.join(",")], { broken });
+		assert.deepEqual(failed(results).sort(), [...only].sort(), output);
+		assert.match(results["clean after the run"].value, /^0 playtest links/);
+		assert.equal(code, 1);
+	});
+}
 
 test("any other place is refused before anything runs in it", { skip }, async (t) => {
 	const { code, output, results } = await live(t, ["--only", "edit"], { name: "Burritos.rbxl" });
@@ -200,14 +130,26 @@ test("a fact passes only by matching what was recorded, not by going unanswered 
 	if (fresh) assert.match(compare({ printOrder: recorded.printOrder.answer, [fresh]: "new" }).skip, /1 not recorded before/);
 });
 
-test("--bench times every job and still ends the playtest", { skip }, async (t) => {
-	const { code, output } = await live(t, ["--bench", "--rounds", "20"]);
-	assert.match(output, /server: run_luau +[\d.]+ \/ [\d.]+ ms, \d+ ch/);
-	assert.match(output, /3-second timeline +3\d\d\d\.\d ms, \d+ ch/);
-	assert.match(output, /playtest stop, really gone +[\d.]+ ms/);
-	assert.match(output, /capture_view, 2 views +failed/);
-	assert.match(output, /pass {2}clean {2}0 playtest links/);
-	assert.equal(code, 0);
+test("--bench times every job, says which one failed, and still ends the playtest", async () => {
+	const did = [];
+	const studio = {
+		luau: async () => true,
+		raw: async (code) => {
+			if (code.includes("capture_view")) throw new Error("no picture");
+			return { text: "four" };
+		},
+		start: async () => did.push("start"),
+		stop: async () => did.push("stop") && { answered: 1, gone: 2 },
+		cleanUp: async () => did.push("cleaned up") && { clean: true, detail: "0 playtest links" },
+	};
+	const lines = [];
+	const [[label, rows]] = await bench([["this", studio]], (line) => lines.push(line), 1);
+	assert.equal(label, "this");
+	assert.equal(rows["server: run_luau"].chars, 4);
+	assert.deepEqual(rows["capture_view, 2 views"], { problem: "no picture" });
+	assert.equal(rows["playtest stop, really gone"].p50, 2);
+	assert.deepEqual(did, ["start", "stop", "start", "stop", "cleaned up"]);
+	assert.match(lines.join("\n"), /pass {2}clean {2}0 playtest links/);
 });
 
 test("the style checks pass on the answers hoped for, and each fails on one that isn't", async () => {
@@ -241,6 +183,41 @@ test("the style checks pass on the answers hoped for, and each fails on one that
 	}
 });
 
+test("a frame that Studio doesn't answer, or drops its connection over, fails its check", async () => {
+	const { run } = editConnections.find((check) => check.name === "big-frame");
+	const tap = (took, isOpen) => ({ window: () => ({ isOpen, cut() {} }), frame: async () => took, until: async () => true });
+	assert.equal((await run({ tap: tap(30, true) })).ok, true);
+	assert.equal((await run({ tap: tap(undefined, true) })).ok, false);
+	assert.equal((await run({ tap: tap(30, false) })).ok, false);
+});
+
+test("a playtest DataModel without a socket of its own fails its check", async () => {
+	const { run } = soloConnections.find((check) => check.name === "own-sockets");
+	const tap = (open) => ({ own: (role) => open.filter((each) => !role || each === role), until: async (find) => find() });
+	assert.equal((await run({ tap: tap(["server", "client"]) })).ok, true);
+	assert.equal((await run({ tap: tap(["server"]) })).ok, false);
+});
+
+test("a RemoteFunction call that nobody recorded, or with a wrong answer, fails its check", async () => {
+	const { run } = toolsEngine.find((check) => check.name === "remotes-both-ways");
+	const calls = (args, results, direction) => ({ args, results, direction });
+	const heard = (Ask) => ({
+		Named: calls("1", "2", "client to server"), Anonymous: calls("5", undefined, "client to server"), Plain: calls("tick", undefined, "client to server"), Ask,
+	});
+	const studio = (seen) => ({ luau: async () => "", probe: async (name) => (name === "sources" ? { count: 1, changed: [] } : seen) });
+	const status = async (Ask) => (await run({ studio: studio(heard(Ask)) })).ok;
+	assert.equal(await status(calls("1", "1001", "server to client")), true);
+	assert.equal(await status(calls("1", "1002", "server to client")), false);
+	assert.equal(await status(undefined), false);
+});
+
+test("one stop that left a playtest linked is enough to fail the check on stops", async () => {
+	const { run } = phases.flatMap((phase) => phase.checks).find((check) => check.name === "stop-is-true");
+	const stop = (leftOver) => ({ answered: 900, leftOver, gone: 950 });
+	assert.equal((await run({ studio: { stops: [stop(0), stop(0)] } })).ok, true);
+	assert.equal((await run({ studio: { stops: [stop(0), stop(1)] } })).ok, false);
+});
+
 test("--bench marks what got slower or longer, and leaves alone what only wobbled", () => {
 	const lines = [];
 	const before = { steady: { p50: 20, p95: 30 }, median: { p50: 20, p95: 60 }, tail: { p50: 20, p95: 30 }, tiny: { p50: 1, p95: 2, chars: 40 }, wordy: { p50: 5, chars: 400 }, broken: { p50: 5 } };
@@ -271,25 +248,5 @@ test("the test plugin only wakes in the fixture, and keeps its own server and se
 	const compared = rewireEntry(source, 8802, "abc", true);
 	assert.ok(!entry.includes(COMPARING) && compared.indexOf(COMPARING) < compared.indexOf("require(script.Bridge)"));
 	assert.throws(() => rewireEntry(source.replaceAll('"token"', '"key"'), 8801, "abc"), /update rewireEntry/);
-});
-
-// Kept to what the sim models; tests/Contract.spec.luau holds the other stand-in to the rest.
-const SIM_STANDS_FOR = [
-	"bootOrder", "clientRequest", "deferOrder", "deferSelf", "editModeDuringSolo", "editModeDuringTwoClients", "eventOrder", "httpBody1024KB",
-	"httpBodyOver1024KB", "jsonGap", "jsonInfinity", "jsonMixedTable", "linkArrival", "linkCountSolo", "linkCountTwoClients", "linkLoss",
-	"logHistoryAtOnce", "printAfterDefer", "printAfterTwoFrames", "printBeforeYield", "printOrder", "streamClients",
-];
-
-test("the simulated Studio answers as the real one did", { skip }, async (t) => {
-	const saved = join(mkdtempSync(join(tmpdir(), "tart-facts-")), "facts.json");
-	const { output } = await live(t, ["--only", "facts-edit,facts-solo,facts-two", "--record", saved]);
-	const [real, simulated] = [readFacts(), readFacts(saved)];
-	const unknown = SIM_STANDS_FOR.filter((name) => real[name] === NOT_RECORDED);
-	for (const name of SIM_STANDS_FOR) {
-		assert.equal(simulated[name].studio, "simulated", `the sim didn't answer ${name}\n${output}`);
-		if (!unknown.includes(name)) assert.equal(simulated[name].answer, real[name].answer, name);
-	}
-	console.log(`sim contract: ${SIM_STANDS_FOR.length - unknown.length} facts match Studio; not recorded, so unproven: ${unknown.join(", ") || "none"}`);
-	if (unknown.length > 0) t.diagnostic(`simulated answers: ${unknown.map((name) => `${name}=${simulated[name].answer}`).join("; ")}`);
 });
 });

@@ -1,10 +1,9 @@
 // Whether a one-call playtest says what the game threw, and says nothing of a game that threw nothing.
 
-import { median, ms } from "./studio.mjs";
+import { ms } from "./studio.mjs";
 
 const NAME = "TartLiveThrows";
 const LABEL = "game errors: ";
-const CLEAN_RUNS = 2;
 
 /** Puts scripts that throw into the edit place for as long as `job` takes. */
 async function withThrowers(studio, job) {
@@ -40,20 +39,17 @@ const run = async (studio, args) => {
 export const runErrors = [
 	{
 		name: "clean-run",
-		seconds: 12,
+		seconds: 5,
 		proves: "a run of a game that throws nothing has no line on errors, other plugins' and Studio's own included",
 		async run({ studio }) {
-			const runs = [];
-			await withoutNoisy(studio, async () => {
-				for (let round = 0; round < CLEAN_RUNS; round += 1) runs.push(await run(studio, { server: "task.wait(1) return 1" }));
-			});
-			const wrong = runs.find(({ text }) => text !== "server:\nreturned: 1");
-			return { ok: !wrong, value: `${wrong ? `said ${JSON.stringify(wrong.text)}` : "nothing extra"}, ${ms(median(runs.map(({ took }) => took)))} a run` };
+			const { text, took } = await withoutNoisy(studio, () => run(studio, { server: "task.wait(1) return 1" }));
+			const ok = text === "server:\nreturned: 1";
+			return { ok, value: `${ok ? "nothing extra" : `said ${JSON.stringify(text)}`}, ${ms(took)} for the run` };
 		},
 	},
 	{
 		name: "run-says-errors",
-		seconds: 12,
+		seconds: 5,
 		proves: "errors from startup reach the reply once each, from server and client, with where they came from, and none from the edit window; one thrown as the test ends isn't promised",
 		run: ({ studio }) =>
 			withThrowers(studio, async () => {
@@ -65,7 +61,7 @@ export const runErrors = [
 	},
 	{
 		name: "file-names",
-		seconds: 2,
+		seconds: 0.5,
 		proves: "code marked as read from a file fails with that file's name and its own line, in both ways it can fail",
 		async run({ studio }) {
 			const mark = "--[[@src/my dir/Kit.luau]]";

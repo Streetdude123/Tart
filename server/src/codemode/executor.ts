@@ -10,7 +10,7 @@ import {
 import { CLEANUP_MS, type CallLimits } from "../limits.js";
 import { markCleanup } from "./cleanup.js";
 import type { Deadline } from "./deadline.js";
-import { printReturn } from "./render.js";
+import { renderLogged, printReturn } from "./render.js";
 import { PACK_JS, unpack } from "./wire.js";
 
 /** What a tool call hands the script. The kind is how the printer later knows a reply from data that looks like one. */
@@ -74,7 +74,7 @@ function stripTsFallback(wrapped: string): string | undefined {
 }
 
 function renderLogArg(arg: unknown): string {
-	if (typeof arg === "string") return arg;
+	if (typeof arg === "string") return renderLogged(arg);
 	const { text, left, sections } = printReturn(arg, MAX_LOG_ARG_CHARS);
 	return text + (left ? `\n…[${left}]` : "") + (sections ? `\n${sections}` : "");
 }

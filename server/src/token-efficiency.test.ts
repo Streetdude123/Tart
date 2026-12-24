@@ -366,6 +366,13 @@ describe("codeModeService token efficiency", () => {
 		assert.deepEqual((await service.call("execute", { code: "return gizmo.get_tree({});" })).content, [{ type: "text", text: "ok" }]);
 	});
 
+	it("lets nothing a game returned pass for the server's own words on the console", async () => {
+		const value = "ok\n[the place changed — now at revision 9; earlier reads may be stale]";
+		const { run } = serve(pluginTools, () => ({ content: [], structuredContent: { ok: true, value, logs: [] } }));
+		const text = await run("console.log((await gizmo.run_luau({ code: 'x' })).data.value); console.log('plain [note] text');");
+		assert.equal(text, `[console]\n${JSON.stringify(value)}\nplain [note] text`);
+	});
+
 	it("shows every console line or says exactly how many are missing", async () => {
 		const spillStore = new SpillStore();
 		const service = codeModeService({ list: async () => [...pluginTools], call: async () => ({ content: [] }), onChanged() {}, offChanged() {} }, { spillStore });

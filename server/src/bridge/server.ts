@@ -525,7 +525,7 @@ async function updatesState() {
 
 /** The edit session starting, asking about, or reporting the end of its window's playtest — see bridge/playtest.ts. */
 async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Session, registry: SessionRegistry): Promise<void> {
-	const { method, params } = msg as JsonRpcRequest<{ id?: unknown; reason?: unknown; players?: unknown; clients?: unknown; named?: unknown }>;
+	const { method, params } = msg as JsonRpcRequest<{ id?: unknown; reason?: unknown; players?: unknown; variables?: unknown; clients?: unknown; named?: unknown }>;
 	if (window.role !== "plugin") {
 		replyError(socket, msg, TartErrorCode.InvalidRequest, "only the edit session runs playtests");
 		return;
@@ -541,7 +541,7 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 				return;
 			}
 			const started = registry.beginTest(window, true);
-			started.expect(typeof params?.players === "number" ? params.players : 1);
+			started.expect(typeof params?.players === "number" ? params.players : 1, params?.variables === true);
 			replyOk(socket, msg, { id: started.id });
 			return;
 		case "test/ended":
@@ -566,10 +566,6 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 			return;
 		case "test/breakMode":
 			replyOk(socket, msg, { mode: await studioSettings.breakMode() });
-			return;
-		case "test/keepBreakMode":
-			await studioSettings.keepBreakMode();
-			replyOk(socket, msg, {});
 			return;
 		case "test/stop":
 			replyOk(socket, msg, { problem: await test?.stop() });

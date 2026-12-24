@@ -181,4 +181,66 @@ Spec["once it's over the debugger is as it was"] = function()
 	assert(model.debugger.isHeld, "someone still listens")
 end
 
+local function pluginSettings(): any
+	return {
+		GetSetting = function(self: any, key: string): any return self.kept[key] end,
+		SetSetting = function(self: any, key: string, value: any)
+			if self.before then self.before() end
+			self.kept[key] = value
+		end,
+		kept = {},
+	}
+end
+
+Spec["a Studio that dies in a test has its break mode put back by the next that opens, and nobody else's is touched"] = function()
+	local settings = pluginSettings()
+	local saved = { mode = "Never" }
+	local dying = dataModel(Debugger.Shared(saved))
+	dying.Crashes.Recover(settings)
+	dying.Crashes.Watch()
+	assert(saved.mode == "Unhandled")
+	dataModel(Debugger.Shared(saved)).Crashes.Recover(settings)
+	assert(saved.mode == "Never" and next(settings.kept) == nil)
+	-- What the person chooses themselves has no note.
+	saved.mode = "Always"
+	dataModel(Debugger.Shared(saved)).Crashes.Recover(settings)
+	assert(saved.mode == "Always")
+	-- And neither does a test that ended.
+	saved.mode = "Never"
+	local ending = dataModel(Debugger.Shared(saved))
+	ending.Crashes.Recover(settings)
+	ending.Crashes.Watch()
+	ending.Crashes.Stop()
+	assert(saved.mode == "Never" and next(settings.kept) == nil)
+end
+
+Spec["a window that opens while another tests leaves that test its mode, and what is saved right or noted"] = function()
+	-- The other one opens before, between or after the notes this one makes.
+	for when = 1, 3 do
+		local settings = pluginSettings()
+		local saved = { mode = "Never" }
+		local testing = Debugger.Shared(saved)
+		local model = dataModel(testing)
+		model.Crashes.Recover(settings)
+		local opened: any = nil
+		local function open()
+			settings.before = nil
+			opened = Debugger.Shared(saved)
+			dataModel(opened).Crashes.Recover(settings)
+		end
+		local notes = 0
+		settings.before = function()
+			notes += 1
+			if notes == when then open() end
+		end
+		model.Crashes.Watch()
+		if when == 3 then open() end
+		assert(testing.mode == "Unhandled", "the test lost its mode")
+		assert(saved.mode == "Never" or next(settings.kept) ~= nil, `nobody would put it back ({when})`)
+		assert(opened.mode == "Never" or next(settings.kept) ~= nil, tostring(when))
+		model.throw("boom", 4, { variable("hp", 7) })
+		assert(model.lines()[1] == "locals: hp = 7")
+	end
+end
+
 return Spec

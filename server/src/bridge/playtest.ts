@@ -43,6 +43,7 @@ export class Playtest {
 	/** When whoever is still missing isn't coming. The one deadline for everyone who waits on this test. */
 	private upBy = Date.now() + BOOT_MS.solo;
 	private launching?: number;
+	private showsVariables = false;
 	/** Every number a client of it has had, some of them perhaps on an earlier connection of its window. */
 	private readonly used = new Set<number>();
 	/** Those whose DataModel is gone. */
@@ -59,6 +60,11 @@ export class Playtest {
 
 	get live(): boolean {
 		return this.ended === undefined;
+	}
+
+	/** Whether its errors would have come with their variables, had they been asked for. */
+	get couldShowVariables(): boolean {
+		return this.byTart && this.launching === 1 && !this.showsVariables && process.platform === "win32";
 	}
 
 	get closing(): boolean {
@@ -107,8 +113,9 @@ export class Playtest {
 	}
 
 	/** Says how many clients are being launched, which for a test a person started isn't known. */
-	expect(players: number): void {
+	expect(players: number, variables = false): void {
 		this.launching = players;
+		this.showsVariables = variables;
 		this.upBy = Math.max(this.upBy, Date.now() + (players > 1 ? BOOT_MS.multiplayer : BOOT_MS.solo));
 	}
 

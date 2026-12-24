@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { ToolResult } from "../protocol.js";
-import { GameErrors, errorsDuring } from "./game-errors.js";
+import { GameErrors, errorsDuring, hintOnce } from "./game-errors.js";
 import type { Session } from "./session.js";
 
 const server = { role: "server" } as Session;
 const boom = { text: "ServerScriptService.Shop:12: boom", count: 2 };
 const text = (value: string): ToolResult => ({ content: [{ type: "text", text: value }] });
 
-function windowWith(live = true) {
+function windowWith(live = true, couldShowVariables = false) {
 	const errors = new GameErrors();
-	return { errors, window: { test: { live, errors } } as unknown as Session };
+	return { errors, window: { test: { live, errors, couldShowVariables } } as unknown as Session };
 }
 
 it("a snippet's data says there are new game errors, once, and stopping still says it", () => {
@@ -37,4 +37,17 @@ it("a test that was over before the call isn't spoken of", () => {
 	const { errors, window } = windowWith(false);
 	errors.report(server, { total: 2, list: [boom] });
 	assert.equal(errorsDuring(window)("playtest", false, text("No playtest")).content.length, 1);
+});
+
+it("a reply with an error whose variables could have been had says how, once, and one without says nothing", () => {
+	const { errors, window } = windowWith(true, true);
+	const hint = "playtest's variables: true shows its variables";
+	const last = (tool: string, reply: ToolResult) => (errorsDuring(window)(tool, true, reply).content.at(-1) as { text: string }).text;
+	assert.equal(last("run_luau", text("returned: 1")), "returned: 1");
+	errors.report(server, { total: 1, list: [boom] });
+	assert.equal(last("get_logs", text(`[error] ${boom.text}`)), hint);
+	assert.equal(last("get_logs", text("[error] CoreGui.TART_Exec.chunk1:1: mine")), "[error] CoreGui.TART_Exec.chunk1:1: mine");
+	const { structuredContent } = errorsDuring(window)("run_luau", true, { ...text("{}"), structuredContent: { ok: true, logs: [`  [error] ${boom.text}`] } });
+	assert.equal(structuredContent?.gameErrors, hint);
+	assert.equal(hintOnce(`a\n${hint}\nb\n${hint}`), `a\nb\n${hint}`);
 });

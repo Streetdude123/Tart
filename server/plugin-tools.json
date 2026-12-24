@@ -551,7 +551,7 @@
     }
   },
   {
-    "description": "Starts, stops or reports on a live playtest, and leaves it running between calls. While one is open, run_luau with context server or client runs inside the real game instead of paying to start one each time, and run_timeline uses it rather than launching its own. One player gets Play Solo, which is much quicker to start; two or more gets a real multiplayer test. start returns once the server and every client are reachable, so the next call can target them. One playtest per Studio window.",
+    "description": "Starts, stops or reports on a live playtest, and leaves it running between calls. While one is open, run_luau with context server or client runs in it, and run_timeline uses it too. One player gets Play Solo, much quicker to start; two or more a real multiplayer test. start returns once the server and every client are reachable. One playtest per Studio window.",
     "inputSchema": {
       "properties": {
         "action": {
@@ -568,6 +568,10 @@
           "maximum": 8,
           "minimum": 1,
           "type": "integer"
+        },
+        "variables": {
+          "description": "Errors show locals (1 player), but breakpoints pause a line late, delta can be 0 and break on errors ends off.",
+          "type": "boolean"
         }
       },
       "required": [

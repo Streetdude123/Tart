@@ -17,6 +17,7 @@ interface Report {
 }
 
 const LABEL = "game errors: ";
+const HINT = "playtest's variables: true shows its variables";
 const MAX_SHOWN_CHARS = 240;
 const MAX_LOCALS_CHARS = 160;
 /** What Log/Errors.luau puts between the lines of one error. Replies indent them instead. */
@@ -26,6 +27,11 @@ const SUMS_UP = new Set(["playtest", "run_timeline"]);
 
 /** The first line of each error in a reply, as run_luau, run_timeline and get_logs all write one. */
 const errorsIn = (reply: string): string[] => [...reply.matchAll(/\[error\] (.+)/g)].map(([, text]) => text!);
+
+const isShownIn = (lines: string[], { text }: Thrown): boolean => {
+	const start = text.split(LINE_BREAK, 1)[0]!;
+	return start !== "" && lines.some((line) => line.startsWith(start));
+};
 
 const isReport = (value: unknown): value is Report => typeof (value as Report)?.total === "number" && Array.isArray((value as Report).list);
 
@@ -65,17 +71,19 @@ export class GameErrors {
 		return this.line(reply);
 	}
 
+	/** Whether `reply` itself shows one of them. */
+	isIn(reply: string): boolean {
+		const lines = errorsIn(reply);
+		return lines.length > 0 && [...this.reports.values()].some(({ list }) => list.some((one) => isShownIn(lines, one)));
+	}
+
 	private unseen(reply: string): { thrown: Thrown[]; counts: string[]; total: number } {
 		const shown = [...this.shown, ...errorsIn(reply)];
-		const isShown = ({ text }: Thrown) => {
-			const start = text.split(LINE_BREAK, 1)[0]!;
-			return start !== "" && shown.some((line) => line.startsWith(start));
-		};
 		const thrown: Thrown[] = [];
 		const counts: string[] = [];
 		let total = 0;
 		for (const [where, report] of this.reports) {
-			const seen = report.list.filter(isShown);
+			const seen = report.list.filter((one) => isShownIn(shown, one));
 			const left = report.total - seen.reduce((sum, { count }) => sum + count, 0);
 			if (left <= 0) continue;
 			thrown.push(...report.list.filter((one) => !seen.includes(one)));
@@ -91,20 +99,31 @@ export function errorsDuring(window: Session): (tool: string, inGame: boolean, r
 	const before = window.test;
 	const running: Playtest | undefined = before?.live ? before : undefined;
 	return (tool, inGame, reply) => {
-		const errors = (window.test === before ? running : window.test)?.errors;
-		if (!errors) return reply;
+		const test = window.test === before ? running : window.test;
+		if (!test) return reply;
+		const { errors } = test;
 		const data = reply.structuredContent;
 		const text = data ? [data.logs, data.value].flat().filter((line) => typeof line === "string").join("\n") : reply.content.map((block) => (block.type === "text" ? block.text : "")).join("\n");
 		// A script may drop the data it got, and then nobody saw them.
 		if (!data) errors.sawText(text);
 		const line = SUMS_UP.has(tool) ? errors.line(text) : inGame && tool === "run_luau" ? errors.news(text) : undefined;
-		if (!line) return reply;
+		const hint = test.couldShowVariables && (line || errors.isIn(text)) ? HINT : undefined;
+		if (!line && !hint) return reply;
+		const said = [line, hint].filter((one) => one !== undefined);
 		return {
 			...reply,
-			content: [...reply.content, { type: "text", text: line }],
-			...(data ? { structuredContent: { ...data, gameErrors: line.slice(LABEL.length) } } : {}),
+			content: [...reply.content, ...said.map((text) => ({ type: "text" as const, text }))],
+			...(data ? { structuredContent: { ...data, gameErrors: [line?.slice(LABEL.length), hint].filter(Boolean).join("; ") } } : {}),
 		};
 	};
 }
 
-export const isErrorLine = (text: string): boolean => text.startsWith(LABEL);
+export const isErrorLine = (text: string): boolean => text.startsWith(LABEL) || text === HINT;
+
+export const hintIn = (content: readonly { type: string }[]): string | undefined => (content.some((block) => (block as { text?: string }).text === HINT) ? HINT : undefined);
+
+/** A reply made of several others gives the hint once, at the last error it's about. */
+export function hintOnce(reply: string): string {
+	const last = reply.lastIndexOf(HINT);
+	return last < 0 ? reply : reply.slice(0, last).replaceAll(new RegExp(`(\\n|\\\\n|; )*${HINT}`, "g"), "") + reply.slice(last);
+}

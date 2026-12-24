@@ -361,12 +361,11 @@ edit session drives it:
 
 | method | params | result |
 |---|---|---|
-| `test/start` | `players` | `id`, or an error describing the one already running |
+| `test/start` | `players`, `variables?`: errors are to come with their variables | `id`, or an error describing the one already running |
 | `test/ended` | `id`, `reason?` | `ok`. The call that started the test has returned |
 | `test/status` | — | `running`: its age and clients as text, absent when there isn't one |
 | `test/await` | `clients`: how many, `named?`: which numbers | `ready`, `reason` when it isn't, and `player`, the client that a call naming none reaches. The playtest knows how long its DataModels may take |
 | `test/breakMode` | nothing | `mode`: `never` or `other`, what the person has Studio do on errors, and nothing when that can't be told. An error's variables are only read for `never` |
-| `test/keepBreakMode` | nothing | nothing, once `never` is saved again after Studio saved the mode an error's variables are read with |
 | `test/stop` | — | once it's over: `problem` when it couldn't be ended |
 
 A playtest's own DataModels send one of these, `test/errors`, as a notification: `total`, how many errors the game's

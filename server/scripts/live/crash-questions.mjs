@@ -8,9 +8,9 @@
 // test, the next one still breaks on errors, and Studio saves it as the person's own choice. No breakpoint can be known of
 // before it's hit. After a test ended while a client was held, the next client's debugger refuses every request.
 
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { Bridge } from "./bridge.mjs";
 import { FIXTURE_FILE, preparedBuild } from "./build.mjs";
@@ -21,7 +21,6 @@ const client = (player) => ({ context: "client", player, vm: "plugin" });
 const TOKEN = "fixture0123456789abcdefghij";
 const AS_BUILT = "as built";
 const HELD_AFTER_MS = 1_500;
-const SETTLED_MS = 3_000;
 
 const source = (path) => readFileSync(new URL(`fixture/${path}`, import.meta.url), "utf8").split(/\r?\n/);
 const lineOf = (path, text) => source(path).findIndex((line) => line.includes(text)) + 1;
@@ -30,11 +29,10 @@ const clientLine = lineOf("first/Crash.client.luau", 'local price:');
 const firstLine = (err) => err.message.split("\n")[0].slice(0, 200);
 const change = (what) => `CHANGE: ${what}`;
 
-/** The number Studio keeps for what its menu says about breaking on errors: 0 is never. */
-export function savedMode() {
-	if (process.platform !== "win32") return undefined;
-	const out = execFileSync("reg", ["query", "HKCU\\Software\\Roblox\\RobloxStudio", "/v", "BreakOnErrorMode"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-	return parseInt(/0x([0-9a-f]+)/i.exec(out)[1], 16);
+/** What the build under test makes of the person's own choice. */
+export async function breakMode(build) {
+	const { studioSettings } = await import(pathToFileURL(join(build.dist, "studio-settings.js")).href);
+	return studioSettings.breakMode();
 }
 
 async function localsIn(studio, places) {
@@ -50,10 +48,32 @@ async function localsIn(studio, places) {
 
 const isRight = ({ locals, leaks }) => !leaks && /\bitem = "swrod"/.test(locals ?? "") && /price = nil/.test(locals ?? "") && /coins = 120/.test(locals ?? "");
 
-export async function errorVariables(studio) {
+async function errorVariables(studio) {
 	const lines = await localsIn(studio, [SERVER, client(1)]);
 	return { ok: lines.every(isRight), told: lines.map(({ where, locals }) => `${where}: ${locals ?? "nothing"}`).join("; ") };
 }
+
+export const NOT_HERE = "only where Studio is on Windows and set to never break on errors";
+const HINT = "variables: true shows its variables";
+
+/** For run.mjs. */
+export const variableChecks = [
+	{
+		name: "error-variables",
+		seconds: 14,
+		proves: "a test that asks gets an error's variables on either side, without a secret; one that doesn't gets none and is told how; the break setting ends as it was",
+		async run({ studio, build }) {
+			if ((await breakMode(build)) !== "never") return { skip: NOT_HERE };
+			const fail = `game:GetService("RunService"):SetAttribute("LiveCrash", nil) task.wait() game:GetService("RunService"):SetAttribute("LiveCrash", "nil") task.wait(0.2)`;
+			const { text: unasked } = await studio.tool("playtest", { action: "run", server: fail });
+			await studio.start({ variables: true });
+			const { ok, told } = await errorVariables(studio);
+			await studio.stop();
+			const [wasTold, isPlain, isKept] = [unasked.split(HINT).length === 2, !unasked.includes("locals:"), (await breakMode(build)) === "never"];
+			return { ok: ok && wasTold && isPlain && isKept, value: `${told}; unasked: ${isPlain ? "none" : "some"}, ${wasTold ? "told how once" : "not told how once"}; setting ${isKept ? "kept" : "CHANGED"}` };
+		},
+	},
+];
 
 async function raw(studio, args) {
 	const { events, problem } = await studio.probe("crash_raw", { args, ...SERVER });
@@ -73,18 +93,8 @@ async function isHeld(studio, where) {
 /** In the order they are asked. `args` starts a test. */
 export const parts = [
 	{
-		args: {},
+		args: { variables: true },
 		questions: [
-			{
-				name: "setting while on",
-				async ask() {
-					let wasSaved = 0;
-					const startedAt = performance.now();
-					for (let last = startedAt; performance.now() - startedAt < SETTLED_MS; await sleep(10), last = performance.now()) if (savedMode() !== 0) wasSaved += performance.now() - last;
-					const now = savedMode();
-					return [`Studio saved the mode over the person's never for ${ms(wasSaved)}, then it was ${now}`, now === 0 ? AS_BUILT : change("a Studio that dies mid-test keeps it")];
-				},
-			},
 			{
 				name: "variables arrive",
 				async ask(studio) {
@@ -148,17 +158,17 @@ export const parts = [
 		questions: [
 			{
 				name: "after a test",
-				async ask(studio) {
+				async ask(studio, build) {
 					const { left, control } = await studio.probe("crash_left", { vm: "plugin" });
-					const saved = savedMode();
-					const verdict = left > 0 || saved !== 0 ? change("the mode isn't put back") : AS_BUILT;
+					const saved = await breakMode(build);
+					const verdict = left > 0 || saved !== "never" ? change("the mode isn't put back") : AS_BUILT;
 					return [`${left} stops in edit${control === 0 ? " (which never stops, even when asked to)" : ""}, saved setting ${saved}`, verdict];
 				},
 			},
 		],
 	},
 	{
-		args: {},
+		args: { variables: true },
 		questions: [
 			{
 				name: "breakpoint holds",
@@ -173,7 +183,7 @@ export const parts = [
 ];
 
 /** Prints one line for each question. Whatever happens, no test is left running and nothing stops on errors. Says whether that worked. */
-export async function askAll(studio, say, only = parts) {
+export async function askAll(studio, say, build, only = parts) {
 	let clean = true;
 	const end = async () => {
 		const ended = await studio.cleanUp();
@@ -189,7 +199,7 @@ export async function askAll(studio, say, only = parts) {
 			let blocked;
 			if (part.args) await studio.start(part.args).catch((err) => (blocked = err));
 			for (const { name, ask } of part.questions) {
-				const [answer, means] = blocked ? [firstLine(blocked), "UNKNOWN: its test didn't start"] : await ask(studio).catch((err) => [firstLine(err), "UNKNOWN: ask again"]);
+				const [answer, means] = blocked ? [firstLine(blocked), "UNKNOWN: its test didn't start"] : await ask(studio, build).catch((err) => [firstLine(err), "UNKNOWN: ask again"]);
 				say(`${name.padEnd(20)}  ${means}  |  ${answer.replaceAll("\n", " ")}`);
 			}
 		} finally {
@@ -202,16 +212,16 @@ export async function askAll(studio, say, only = parts) {
 
 async function main() {
 	const { values: options } = parseArgs({ options: { wait: { type: "string", default: "60" } } });
-	if (savedMode() !== 0) throw new Refused("Studio is set to break on errors, which this would change; set it to never first, and back afterwards");
 	const build = preparedBuild("this");
 	if (!build) throw new Refused("there's no prepared build of this repo; run run.mjs --prepare first");
+	if ((await breakMode(build)) !== "never") throw new Refused("Studio is set to break on errors, or nobody can tell, and this would change it; set it to never first, and back afterwards");
 	const bridge = await Bridge.open(build);
 	const studio = new Studio({ ...build, port: bridge.port });
 	const interrupted = () => void studio.cleanUp().then(() => studio.probe("crash_points", { vm: "plugin" })).finally(() => process.exit(130));
 	process.once("SIGINT", interrupted);
 	try {
 		await studio.connect(Number(options.wait) * 1000, () => console.log(`>>  Open ${FIXTURE_FILE} in Studio, with the plugin from --prepare installed.`));
-		if (!(await askAll(studio, console.log))) process.exitCode = 1;
+		if (!(await askAll(studio, console.log, build))) process.exitCode = 1;
 	} finally {
 		await studio.close();
 		await bridge.close();

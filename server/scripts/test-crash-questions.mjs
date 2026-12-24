@@ -18,7 +18,7 @@ function fakeStudio(isClean) {
 it("every question gets a line and every test an end, even when all of them fail", async () => {
 	const studio = fakeStudio(true);
 	const lines = [];
-	assert.equal(await askAll(studio, (line) => lines.push(line), quick), true);
+	assert.equal(await askAll(studio, (line) => lines.push(line), undefined, quick), true);
 	assert.deepEqual(lines.map((line) => line.slice(0, 20).trim()), names);
 	assert.ok(lines.every((line) => /UNKNOWN: ask again/.test(line)));
 	assert.deepEqual([studio.running, studio.cleaned], [0, parts.length]);
@@ -27,7 +27,7 @@ it("every question gets a line and every test an end, even when all of them fail
 it("a test that can't be ended stops the questions and says so", async () => {
 	const studio = fakeStudio(false);
 	const lines = [];
-	assert.equal(await askAll(studio, (line) => lines.push(line), quick), false);
+	assert.equal(await askAll(studio, (line) => lines.push(line), undefined, quick), false);
 	assert.match(lines.at(-1), /^STOPPED: .* by hand/);
 	assert.equal(studio.cleaned, 1);
 });

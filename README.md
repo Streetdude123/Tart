@@ -26,7 +26,7 @@ Instead of ping-ponging between the LLM and Studio for every tiny step, the agen
 Every noisy Studio output is trimmed before it hits context:
 - `get_tree` puts similar siblings on one line, skips Studio's own services, and marks what `depth` cut off.
 - `search_scripts` groups matches by script and merges overlapping context.
-- `get_logs` deduplicates repeated lines, prints each time once and folds an error's stack into one line (`raw: true` for everything). In a playtest Tart started with one player, on Windows and with Studio set to never break on errors, an unhandled error also shows the local variables where it happened.
+- `get_logs` deduplicates repeated lines, prints each time once and folds an error's stack into one line (`raw: true` for everything). In a one-player `playtest` started with `variables: true`, on Windows and with Studio set to never break on errors, an unhandled error also shows the local variables where it happened.
 - A script's return value drops the reply envelope, prints lists of similar objects as one table, and shortens floats to what was typed.
 - `run_luau` shares column headers and path prefixes across uniform table rows.
 - Large Edit reads include a revision token (`ifRevision`) so follow-up checks return a short "unchanged" reply instead of resending the same text.

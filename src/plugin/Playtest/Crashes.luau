@@ -17,12 +17,17 @@ local MAX_STOPS = 10
 -- The published types lack the debugger's.
 local Enums: any = Enum
 
+-- Kept with the plugin while the break mode is on. Studio saves the mode as if the person chose it, so one that dies in
+-- the middle of a test would break on errors from then on.
+local NOTE = "breakModeIsOurs"
+
 type Stop = { Reason: any, ThreadIds: { number }?, ExceptionText: string? }
 
 local Crashes = {}
 
 local debugger: any = nil
-local isListening = false
+local isListening, isOn = false, false
+local note: (isOurs: boolean?) -> () = function() end
 local seen: { [string]: boolean } = {}
 local errors, stops = 0, 0
 
@@ -100,12 +105,16 @@ function Crashes.Listen(): boolean
 	return isListening
 end
 
--- For the edit session, once both sides of the test listen.
-function Crashes.Watch()
-	if not Crashes.Listen() then return end
-	pcall(function()
+-- For the edit session, once both sides of the test listen. Says whether it's on.
+function Crashes.Watch(): boolean
+	if not Crashes.Listen() then return false end
+	note(true)
+	isOn = pcall(function()
 		debugger:SetExceptionBreakMode(Enums.DebugBreakModeType.Unhandled)
 	end)
+	-- Again, since another window that loaded in between has cleared it.
+	note(if isOn then true else nil)
+	return isOn
 end
 
 -- Leaves the debugger to the person, whose next test has nobody listening.
@@ -114,6 +123,22 @@ function Crashes.Stop()
 	quiet()
 	isListening = false
 	debugger.OnStopped = nil
+	if isOn then note(nil) end
+	isOn = false
+end
+
+-- As the plugin loads, in every DataModel, since a client of a test with more players has a Studio of its own. The note may
+-- also be another window's whose test is still running: that one keeps its mode, and what Studio saved is right again.
+function Crashes.Recover(settings: { GetSetting: (any, string) -> any, SetSetting: (any, string, any) -> () })
+	note = function(isOurs)
+		settings:SetSetting(NOTE, isOurs)
+	end
+	if not settings:GetSetting(NOTE) then return end
+	-- Cleared first: a window that turns its mode on after this leaves its own.
+	note(nil)
+	pcall(function()
+		game:GetService("ScriptDebuggerService" :: any):SetExceptionBreakMode(Enums.DebugBreakModeType.Never)
+	end)
 end
 
 return Crashes

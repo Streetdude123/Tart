@@ -12,7 +12,8 @@ import { otherTart } from "./neighbour.mjs";
 import { measurePicture } from "./pictures.mjs";
 import { IN_PLUGIN_VM, SERVER, client, firstLine, median, ms, sleep } from "./studio.mjs";
 import { runErrors } from "./run-errors.mjs";
-import { errorVariables, savedMode } from "./crash-questions.mjs";
+import { variableChecks } from "./crash-questions.mjs";
+import { recovery } from "./recovery.mjs";
 import { styles } from "./styles.mjs";
 import { undo } from "./undo.mjs";
 
@@ -232,15 +233,6 @@ const solo = [
 			const { text = "" } = await studio.tool("get_logs", { context: "server", match: "noisy" });
 			const [printed, failed] = [text.includes("noisy printed"), text.includes("noisy failed")];
 			return { ok: printed && failed, value: `print ${printed ? "seen" : "lost"}, error ${failed ? "seen" : "lost"}` };
-		},
-	},
-	{
-		name: "error-variables",
-		proves: "an unhandled error on either side is logged with its variables and no secret, and the person's break setting stays as it was",
-		async run({ studio }) {
-			if (savedMode() !== 0) return { skip: "only read where Studio is set to never break on errors" };
-			const { ok, told } = await errorVariables(studio);
-			return { ok: ok && savedMode() === 0, value: `${told}; saved setting ${savedMode()}` };
 		},
 	},
 	{
@@ -763,7 +755,7 @@ export const phases = [
 			factsSolo, stopTruth, bootOrder("server"), bootOrder("client"), leavesNothing("solo-leaves-nothing"),
 		],
 	},
-	{ name: "tools", opens: "Play Solo a few times more, started by Remotes.Playtest and try_scripts", checks: [...toolsEngine, ...byTools] },
+	{ name: "tools", opens: "Play Solo a few times more, started by Remotes.Playtest and try_scripts", checks: [...toolsEngine, ...byTools, ...variableChecks] },
 	{
 		name: "two",
 		opens: "one multiplayer test: three extra Studio windows, a server and two clients",
@@ -777,5 +769,6 @@ export const phases = [
 	{ name: "server-off", opens: "Play Solo four times, each losing the server on the way", checks: [serverOff] },
 	{ name: "undo", opens: "nothing, but it makes and undoes steps in the fixture window", onRequest: true, checks: undo },
 	{ name: "by-hand", opens: "whatever you start: it asks you to press Play", onRequest: true, checks: byHand },
+	{ name: "recovery", opens: "Play Solo once, and it ends the fixture's Studio in the middle and opens it again", onRequest: true, checks: [recovery] },
 	{ name: "killed", opens: "Play Solo eight times through the original's server", onRequest: true, byOriginal: true, checks: [killedServer] },
 ];

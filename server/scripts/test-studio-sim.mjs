@@ -21,7 +21,6 @@ const { startBridge } = await import("../dist/bridge/server.js");
 const { studioSettings } = await import("../dist/studio-settings.js");
 
 studioSettings.breakMode = async () => "never";
-studioSettings.keepBreakMode = async () => {};
 
 const root = fileURLToPath(new URL("../..", import.meta.url)).replace(/\\/g, "/").replace(/\/$/, "");
 const skip = spawnSync("lune", ["--version"]).status === 0 ? false : "lune isn't installed";
@@ -360,14 +359,14 @@ describe("either way", together, () => {
 		assert.deepEqual(answers.map(([got]) => got), answers.map(([, wanted]) => wanted));
 	});
 
-	it("an error on either side of a test is read and never holds it, and a test with more players is left alone", async (t) => {
+	it("an error on either side of a test is read when asked for and never holds it", async (t) => {
 		const { sessions, call } = await openStudio(t, [{ name: "TartLiveFixture.rbxl", placeId: 0 }]);
 		const hands = async (press, args) => (await call(0, "hands", { press, ...args })).text;
 		const mode = async (wanted) => {
 			for (let tries = 0; tries < 200 && (await hands("break mode")) !== wanted; tries++) await pause(10);
 			assert.equal(await hands("break mode"), wanted);
 		};
-		await call(0, "playtest", { action: "start" });
+		assert.doesNotMatch((await call(0, "playtest", { action: "start", variables: true })).text, /No variables/);
 		await mode("Unhandled");
 		for (const player of [undefined, 1]) {
 			assert.deepEqual(JSON.parse(await hands("throw", { player })), { isHeld: false, stops: 1, locals: "locals: hp = 7" });
@@ -382,15 +381,13 @@ describe("either way", together, () => {
 		assert.equal(JSON.parse(await hands("throw", { player: 1 })).stops, 0);
 		await call(0, "playtest", { action: "stop" });
 
-		await call(0, "playtest", { action: "start", players: 2 });
-		await until("both players", () => attached(sessions[0]) === 3);
-		await pause(300);
+		assert.match((await call(0, "playtest", { action: "start", players: 2, variables: true })).text, /are connected\. No variables: only tests with one player can show them\.$/);
 		assert.equal(await hands("break mode"), "Never");
 	});
 
 	it("a breakpoint the person set holds a test Tart started", async (t) => {
 		const { call } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
-		await call(0, "playtest", { action: "start" });
+		await call(0, "playtest", { action: "start", variables: true });
 		for (let tries = 0; tries < 200 && (await call(0, "hands", { press: "break mode" })).text !== "Unhandled"; tries++) await pause(10);
 		assert.equal(JSON.parse((await call(0, "hands", { press: "breakpoint", player: 1 })).text).isHeld, true);
 		assert.equal((await call(0, "hands", { press: "break mode" })).text, "Never");
@@ -399,19 +396,19 @@ describe("either way", together, () => {
 
 // By itself, since what it changes is everyone's.
 describe("with a break mode of the person's own", { skip }, () => {
-	it("the debugger is left alone when the person chose to break on errors, or nobody can tell", async (t) => {
+	it("the debugger is left alone when the person breaks on errors, nobody can tell, or nobody asked", async (t) => {
 		const never = studioSettings.breakMode;
 		t.after(() => (studioSettings.breakMode = never));
 		const { call } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
-		for (const mode of ["other", undefined]) {
-			let asked = 0;
+		let asked = 0;
+		for (const [mode, variables, says] of [["other", true, /No variables: Studio is set to break on errors\.$/], [undefined, true, /No variables: .*can't be read here\.$/], ["never", undefined, /are connected\.$/]]) {
 			studioSettings.breakMode = async () => (asked++, mode);
-			await call(0, "playtest", { action: "start" });
-			await until("the question", () => asked === 1);
-			await pause(300);
+			assert.match((await call(0, "playtest", { action: "start", variables })).text, says);
+			await pause(100);
 			assert.equal((await call(0, "hands", { press: "break mode" })).text, "Never");
 			assert.equal(JSON.parse((await call(0, "hands", { press: "throw", player: 1 })).text).stops, 0);
 			await call(0, "playtest", { action: "stop" });
 		}
+		assert.equal(asked, 2);
 	});
 });

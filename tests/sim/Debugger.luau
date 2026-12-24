@@ -16,9 +16,10 @@ export type Frame = { ScriptPath: string, Line: number, Variables: { Variable } 
 
 local Debugger = {}
 
--- What every DataModel of one Studio window shares.
-function Debugger.Shared(): any
-	return { mode = "Never" }
+-- What every DataModel of one Studio window shares. It starts with the mode `saved` holds, which every window writes.
+function Debugger.Shared(saved: any?): any
+	local own = saved or { mode = "Never" }
+	return { mode = own.mode, saved = own }
 end
 
 -- `held` hears whether the DataModel stands still.
@@ -103,7 +104,7 @@ function Debugger.new(shared: any, held: ((isHeld: boolean) -> ())?): any
 
 	self.service = setmetatable({
 		SetExceptionBreakMode = function(_: any, mode: string)
-			shared.mode = mode
+			shared.mode, shared.saved.mode = mode, mode
 		end,
 		GetStackTrace = function(_: any, thread: number): any
 			assert(now and thread == 7, "threadId is invalid")

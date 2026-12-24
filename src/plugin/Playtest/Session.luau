@@ -13,6 +13,9 @@ local Scope = require(script.Parent.Parent.Exec.Scope)
 
 local Session = {}
 
+-- The test started here that is still going.
+local current: {}? = nil
+
 local function service(): any
 	return game:GetService("StudioTestService")
 end
@@ -37,32 +40,36 @@ function Session.Await(clients: number, named: { number }?): (string?, number?)
 	return if peers.ready then nil else peers.reason, peers.player
 end
 
--- Has both sides of a test with one player listen for errors, then turns the break mode on. A side that can't be reached
--- leaves it off, and so does a person who chose to break on errors: afterwards it is set to never, which must be what they
--- had. Not with more players: their processes don't take the mode over, and one that joins late would freeze.
-local function watchCrashes(isOver: () -> boolean)
+-- Has errors in the test that was just started read with their variables, or says why not. Both sides listen before the
+-- break mode is turned on, or one would freeze. Afterwards it is set to never, which must be what the person had. Not with
+-- more players: their processes don't take the mode over, and one that joins late would freeze.
+function Session.ReadVariables(players: number): string?
+	if players > 1 then return "only tests with one player can show them" end
+	local test = current
+	-- Asked while the test comes up, since it takes a third of a second.
+	local chosen, problem = Bridge.Test("breakMode")
+	if not chosen then return problem end
+	if chosen.mode == "other" then return "Studio is set to break on errors" end
+	if chosen.mode ~= "never" then return "Studio's break on errors setting can't be read here" end
 	local peers = Bridge.Test("await", { clients = 1 })
-	if not peers or not peers.ready or isOver() then return end
-	local chosen = Bridge.Test("breakMode")
-	if not chosen or chosen.mode ~= "never" then return end
+	if not peers or not peers.ready then return if peers then peers.reason else "the playtest can't be reached" end
 	for _, side in { "client", "server" } do
 		local reached, result = Bridge.Invoke("peer", { action = "watch", context = side })
-		if not reached or result.isError or isOver() then return end
+		if not reached or result.isError then return "the debugger can't be reached" end
 	end
-	Crashes.Watch()
-	-- Studio saves the mode as if the person chose it, and would keep it if it died now.
-	Bridge.Test("keepBreakMode")
+	if not test or current ~= test then return "the playtest ended" end
+	return if Crashes.Watch() then nil else "the debugger can't be used"
 end
 
 -- `over` runs when the test ends, or when Studio wouldn't start it.
-function Session.Start(players: number, over: (() -> ())?): string?
-	local test, refused = Bridge.Test("start", { players = players })
+function Session.Start(players: number, over: (() -> ())?, variables: boolean?): string?
+	local test, refused = Bridge.Test("start", { players = players, variables = variables })
 	if not test then
 		return refused
 	end
 
 	local failure: string? = nil
-	local isOver = false
+	current = {}
 	Bridge.SetTest(test.id)
 	task.spawn(function()
 		local studio = service()
@@ -79,18 +86,13 @@ function Session.Start(players: number, over: (() -> ())?): string?
 		else
 			failure = `Studio couldn't start the playtest: {problem}`
 		end
-		isOver = true
+		current = nil
 		Crashes.Stop()
 		if over then over() end
 		Bridge.SetTest(nil)
 		-- Anyone still waiting for this test to come up hears it now rather than timing out.
 		Bridge.Test("ended", { id = test.id, reason = failure })
 	end)
-	if not failure and players == 1 then
-		task.spawn(watchCrashes, function(): boolean
-			return isOver
-		end)
-	end
 	return failure
 end
 

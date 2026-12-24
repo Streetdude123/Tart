@@ -411,8 +411,9 @@ local function edit(scripts: { any }, options: { refuse: number?, failure: strin
 				EndIfCancelled = function()
 					studio.limit = loadPlugin("Exec/Scope").Deadline().limit
 				end,
-				Start = function(): string?
+				Start = function(_: number, over: () -> ()): string?
 					studio.atStart = count()
+					studio.over = over
 					if options.crashes then error("Studio is closing") end
 					return options.failure
 				end,
@@ -446,7 +447,7 @@ local function container(name: string, source: string, place: string?, actor: bo
 	}
 end
 
-Spec["a watched start sets its logpoints first and takes them back once the server is up"] = function()
+Spec["a watched start sets its logpoints first and takes them back when the test ends"] = function()
 	local watch, studio = edit({
 		container("Shop", SCRIPT),
 		container("Gui", SCRIPT, "StarterGui"),
@@ -457,19 +458,17 @@ Spec["a watched start sets its logpoints first and takes them back once the serv
 	}, {})
 	studio.set["Shop:2"] = true
 	local answer = watch.Playtest(2)
-	assert(studio.atStart == 2 and studio.count() == 0)
-	assert(studio.awaited[1] == "0 with 2" and studio.awaited[2] == "2 with 0", table.concat(studio.awaited, ", "))
+	assert(studio.atStart == 2 and studio.awaited[1] == "2 with 2" and studio.count() == 2)
+	local first = studio.over
+	first()
+	assert(studio.count() == 0)
 	for _, expected in { "1 OnServerInvoke", "The user's breakpoint(s) at Shop:2 are gone", "Gui: ", "Spare: ", "Act: ", "asset 123456" } do
 		assert(string.find(answer, expected, 1, true), `{expected} missing in {answer}`)
 	end
 	assert(not string.find(answer, "Plain", 1, true))
 	assert(not string.find(watch.Playtest(2), "are gone", 1, true))
-end
-
-Spec["a client handler keeps its logpoints until the clients are up"] = function()
-	local watch, studio = edit({ container("Shop", (string.gsub(SCRIPT, "Server", "Client"))) }, {})
-	watch.Playtest(2)
-	assert(studio.awaited[1] == "2 with 2", studio.awaited[1])
+	first()
+	assert(studio.count() == 2, "the end of an earlier test took back a later one's")
 end
 
 Spec["a start that fails, or a line Studio refuses, leaves no logpoint behind"] = function()
@@ -492,16 +491,19 @@ Spec["a caller that gives up doesn't leave logpoints behind"] = function()
 	end)
 	pcall(task.cancel, caller)
 	task.wait(0.05)
+	studio.over()
 	assert(studio.atStart == 2 and studio.count() == 0)
 	assert(studio.limit == 9, "a cancel of the call wouldn't end its wait")
 end
 
-Spec["a plugin unloaded while the test starts takes its logpoints back"] = function()
-	local watch, studio = edit({ container("Shop", SCRIPT) }, { hangs = true })
-	task.spawn(watch.Playtest)
-	assert(studio.count() == 2)
-	loadPlugin("Exec/Scope").CleanAll()
-	assert(studio.count() == 0)
+Spec["a plugin unloaded before the test is over takes its logpoints back"] = function()
+	for _, hangs in { true, false } do
+		local watch, studio = edit({ container("Shop", SCRIPT) }, { hangs = hangs })
+		task.spawn(watch.Playtest)
+		assert(studio.count() == 2)
+		loadPlugin("Exec/Scope").CleanAll()
+		assert(studio.count() == 0)
+	end
 end
 
 Spec["a unicode escape in an interpolated string isn't a hole"] = function()
@@ -561,6 +563,7 @@ Spec["a start that raises takes its logpoints back too, and a finished one never
 
 	watch, studio = edit({ container("Shop", SCRIPT) }, {})
 	watch.Playtest()
+	studio.over()
 	studio.set["Shop:2"] = true
 	watch.Remove()
 	assert(studio.count() == 1, "a breakpoint the user set afterwards was taken away")

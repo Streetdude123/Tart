@@ -68,7 +68,7 @@ async function openStudio(t, windows, { sockets: ownSockets = true } = {}) {
 }
 
 const attached = (session) => (session.peers.server ? 1 : 0) + session.peers.clients.length;
-const openLinks = async (call) => Number((await call(0, "hands", { press: "count links" })).text);
+const openLinks = async (call, at = 0) => Number((await call(at, "hands", { press: "count links" })).text);
 /** Each test is its own Studio and server, and most of its time is spent waiting. */
 const together = { skip, concurrency: 12 };
 
@@ -207,6 +207,31 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 			await call(1, "hands", { press: "multiplayer", players: 1 });
 			// The first one's own DataModels go one by one meanwhile, so a count alone would mean either.
 			await until(() => sessions[1].test !== test && sessions[1].peers.server && attached(sessions[1]) === 2, "the next test to replace it");
+		});
+
+		it("a test started while the last one is closing is whole, whenever its links go and however slowly it starts", async (t) => {
+			const names = [0, 0.09].flatMap((serverLoads) => [0.02, 0.05, 0.08, 0.11, 0.16].map((from) => ({ name: `after ${from}, loads ${serverLoads}`, from, serverLoads })));
+			const { sessions, call } = await openStudio(t, names.map(({ name }) => ({ name, placeId: 0 })));
+			const wrong = [];
+			await Promise.all(names.map(async ({ name, from, serverLoads }, at) => {
+				for (const [first, last] of [[from, from], [from, from + 0.1], [from + 0.1, from], [from, from + 0.2]]) {
+					await call(at, "hands", { press: "play" });
+					await until(() => attached(sessions[at]) === 2, "the first test to attach");
+					const { test } = sessions[at];
+					await call(at, "hands", { press: "stop", lost: { first, last }, serverLoads });
+					await call(at, "hands", { press: "play" });
+					const players = () => String(sessions[at].test.clients.map(({ player }) => player));
+					const isWhole = () => !test.live && !sessions[at].test.closing && sessions[at].test.server && sessions[at].test.links.size === 2 && players() === "1";
+					await until(async () => isWhole() && (await openLinks(call, at)) === 2, "", 1_500).catch(() => {});
+					const next = sessions[at].test;
+					if (!isWhole()) {
+						wrong.push(`${name}, links lost from ${first} to ${last}: ${next === test ? "the old test, " : ""}${next.describe()}, ${next.server ? "with" : "without"} its server, clients ${players()}`);
+					}
+					await call(at, "hands", { press: "stop", lost: { first: 0, last: 0 } });
+					await until(() => !next.live, "its end");
+				}
+			}));
+			assert.deepEqual(wrong, []);
 		});
 
 		it("each DataModel has a socket of its own, and Studio's numbers", async (t) => {

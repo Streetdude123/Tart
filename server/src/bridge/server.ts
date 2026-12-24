@@ -25,7 +25,6 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { callWithLibs } from "../lib-ship.js";
 import { CARRY, LinkedPeers, LinkedSocket, mayOpen, openedAt, type LinkedHello } from "./links.js";
 import { PartJoiner, sendInFrames } from "./parts.js";
-import type { Playtest } from "./playtest.js";
 import { routeFor, ownerOf } from "./routing.js";
 import { breakModeNote, studioSettings } from "../studio-settings.js";
 import { Session, type ProgressUpdate } from "./session.js";
@@ -75,7 +74,6 @@ type Origin = HttpRequest | LinkedSocket;
 
 function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, service: ToolService, dropped: DroppedCalls): void {
 	let session: Session | undefined;
-	let playtest: Playtest | undefined;
 	let proxied = false;
 	let joiner = new PartJoiner(config.maxMessageBytes);
 	let greeted = false;
@@ -129,14 +127,13 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 				return;
 			}
 			greeted = true;
-			await handleHello(socket, msg, registry, dropped, origin, (accepted, test) => {
+			await handleHello(socket, msg, registry, dropped, origin, (accepted) => {
 				if (accepted === "proxy") {
 					proxied = true;
 					attachProxy(socket, service);
 					return;
 				}
 				session = accepted;
-				playtest = test;
 				if (accepted.role === "plugin") {
 					accepted.links = new LinkedPeers(
 						accepted,
@@ -339,7 +336,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		if (link?.lost) session.dispose("the playtest DataModel it ran in closed");
 		else dropped.hold(session, reason);
 		if (session.role !== "plugin") {
-			playtest?.leave(session, link?.lost);
+			link?.test.leave(session, link.lost);
 			return;
 		}
 		// An edit session going away takes its playtest with it -- those DataModels die with the
@@ -376,7 +373,7 @@ async function handleHello(
 	registry: SessionRegistry,
 	dropped: DroppedCalls,
 	origin: Origin,
-	accept: (as: Session | "proxy", test?: Playtest) => void,
+	accept: (as: Session | "proxy") => void,
 ): Promise<void> {
 	if (isResponse(msg) || msg.method !== "session/hello") {
 		reject(socket, "the first message must be session/hello");
@@ -482,7 +479,7 @@ function handleLinkedHello(
 	params: LinkedHello,
 	registry: SessionRegistry,
 	dropped: DroppedCalls,
-	accept: (as: Session, test: Playtest) => void,
+	accept: (as: Session) => void,
 ): void {
 	const { window } = link;
 	if (typeof params.sessionId !== "string" || (params.role !== "server" && params.role !== "client")) {
@@ -509,7 +506,7 @@ function handleLinkedHello(
 		test.leave(session);
 		return;
 	}
-	accept(session, test);
+	accept(session);
 	replyOk(socket, msg, { ...welcome(), player: session.player });
 	catchUp(session, window);
 	dropped.giveBack(session);

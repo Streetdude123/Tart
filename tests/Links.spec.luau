@@ -89,6 +89,19 @@ local function same(got: { string }, expected: { string })
 	assert(a == b, `got {string.sub(a, 1, 200)}, expected {string.sub(b, 1, 200)}`)
 end
 
+-- Who has become ready since it was last asked, and as which client.
+local function saidReady(frames: { string }, expected: string)
+	task.wait(A_WHILE)
+	local got: { string } = {}
+	for _, frame in frames do
+		local ready: string? = string.match(frame, "^peer (%d+ ready.*)$")
+		if ready then table.insert(got, ready) end
+	end
+	table.sort(got)
+	same(got, string.split(expected, "|"))
+	table.clear(frames)
+end
+
 Spec["a DataModel says hello over its link and goes on over a socket of its own, and nothing overtakes"] = function()
 	local edit = PluginLinks.Edit()
 	local service, link = PluginLinks.Spawn(edit)
@@ -264,17 +277,6 @@ Spec["the window numbers clients as Studio does, and no number goes to a second 
 	local relay = relayOver(edit)
 	relay.Start("window")
 	relay.Up(hearing(relay, frames))
-	local function numbered(expected: string)
-		task.wait(A_WHILE)
-		local got: { string } = {}
-		for _, frame in frames do
-			local ready: string? = string.match(frame, "^peer (%d+ ready.*)$")
-			if ready then table.insert(got, ready) end
-		end
-		table.sort(got)
-		same(got, string.split(expected, "|"))
-		table.clear(frames)
-	end
 	local function join(who: string): (any, any)
 		local service, link = PluginLinks.Spawn(edit)
 		dial(service, false, who)
@@ -284,14 +286,14 @@ Spec["the window numbers clients as Studio does, and no number goes to a second 
 	join("")
 	local _, second = join(" 0 2")
 	join(" 0 1")
-	numbered("1 ready|2 ready 2|3 ready 1")
+	saidReady(frames, "1 ready|2 ready 2|3 ready 1")
 	second.lose()
 	join(" 0 2")
-	numbered("4 ready 3")
+	saidReady(frames, "4 ready 3")
 	relay.Down()
 	join(" 0 0")
 	relay.Up(hearing(relay, frames))
-	numbered("1 ready|3 ready 1|4 ready 3|5 ready 4")
+	saidReady(frames, "1 ready|3 ready 1|4 ready 3|5 ready 4")
 	same({ table.concat(relay.Players(), ",") }, { "2,1,3,4" })
 
 	-- The window's plugin is reloaded, and only the DataModels still know.
@@ -303,7 +305,32 @@ Spec["the window numbers clients as Studio does, and no number goes to a second 
 	join(" 3 2")
 	join(" 0 3")
 	join(" 3 0")
-	numbered("1 ready 3|2 ready 4|3 ready 5")
+	saidReady(frames, "1 ready 3|2 ready 4|3 ready 5")
+end
+
+Spec["a new playtest numbers its clients from 1 while the last one is still linked, once its server has said it is one"] = function()
+	for _, server in { "", " 0 0 server" } do
+		local edit = PluginLinks.Edit()
+		local frames: { string } = {}
+		local relay = relayOver(edit)
+		relay.Start("window")
+		relay.Up(hearing(relay, frames))
+		local first = PluginLinks.Spawn(edit)
+		dial((PluginLinks.Spawn(edit)), false, " 0 1")
+		-- Nothing else is linked, so there is no doubt whose client this is.
+		saidReady(frames, "2 ready 1")
+		dial(first, false, "")
+		saidReady(frames, "1 ready")
+		-- Stopped before its plugin ran, so it never says what it was.
+		local _, unheard = PluginLinks.Spawn(edit)
+		local starting = PluginLinks.Spawn(edit)
+		dial((PluginLinks.Spawn(edit)), false, " 0 1")
+		saidReady(frames, "")
+		dial(starting, false, server)
+		saidReady(frames, if server == "" then "4 ready|5 ready 1" else "4 ready 1|5 ready 2")
+		unheard.lose()
+		same({ table.concat(relay.Players() :: any, ",") }, { if server == "" then "1" else "1,2" })
+	end
 end
 
 Spec["a reloaded plugin takes over the links of the one before"] = function()

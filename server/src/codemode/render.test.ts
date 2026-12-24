@@ -221,6 +221,18 @@ describe("what a return prints", () => {
 		assert.match(printReturn(rows, 1_000).left!, /^rows 1-\d+ of 900$/);
 	});
 
+	it("cuts one huge string short instead of leaving out what comes after it", () => {
+		const scripts = [["Library", "x = 1\n".repeat(20_000)], ["Pricing", "return price * count"], ["Shop", 'print("a")\n'.repeat(100)]];
+		const { text, left, hasGaps } = printReturn(scripts, 8_000);
+		assert.ok(text.length <= 8_000);
+		assert.ok(text.includes(JSON.stringify(scripts[1])) && text.includes(JSON.stringify(scripts[2])));
+		assert.match(text, /"<\+\d+ characters>\]/);
+		assert.equal(left, "1 long string cut short");
+		assert.ok(hasGaps, "the next page can't start where this text ends");
+		assert.equal(printReturn(scripts, 200_000).left, undefined);
+		assert.match(printReturn(Array.from({ length: 100 }, () => "y".repeat(500)), 8_000).left!, /^items 1-\d+ of 100$/);
+	});
+
 	it("prints only what it shows of a huge list", () => {
 		let reads = 0;
 		const rows = Array.from({ length: 100_000 }, (_, i) => ({ get size() { reads += 1; return i; }, name: "Part" }));

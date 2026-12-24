@@ -1,13 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { runInNewContext } from "node:vm";
 
-export const DEFAULT_MAX_RETURN_CHARS = 8_000;
+/** Not in what an agent is told: asked beforehand how much it wants, one asks for the most, and pays for that on every later turn. */
+export const DEFAULT_MAX_RETURN_CHARS = 12_000;
 /** Claude Code moves a result over 50,000 characters into a file. The rest is room for console lines, markers and notices. */
 export const MAX_ALLOWED_RETURN_CHARS = 44_000;
 const DEFAULT_MAX_SPILLS = 20;
 const MAX_HELD_CHARS = 32_000_000;
 /** Below the default cap, so a page that is returned isn't clipped again. */
-const DEFAULT_SLICE_LIMIT = 7_800;
+const DEFAULT_SLICE_LIMIT = 11_800;
 const LONG_LINE = 400;
 const MATCH_MARGIN = 120;
 const GREP_MS = 1_000;
@@ -16,6 +17,8 @@ export interface Clipped {
 	text: string;
 	/** What `text` holds of the whole, in the whole's own units. Absent when nothing was cut. */
 	left?: string;
+	/** Something inside was cut too, so `text` isn't how the whole begins. */
+	hasGaps?: boolean;
 }
 
 export interface ReadSpillOptions {
@@ -100,9 +103,9 @@ export class SpillStore {
 	}
 
 	/** What follows a clipped reply. Narrowing comes first because it's what gets an answer; the next page rarely does. */
-	marker({ text, left }: Clipped, whole: Whole, chars?: number): string {
+	marker({ text, left, hasGaps }: Clipped, whole: Whole, chars?: number): string {
 		const id = this.hold(whole, chars);
-		return `\n…[${left}. Return less, or tart.out("${id}",{grep}); next page {offset:${text.length}}]`;
+		return `\n…[${left}. Return less, or tart.out("${id}",{grep})${hasGaps ? "" : `; next page {offset:${text.length}}`}]`;
 	}
 
 	cap(text: string, maxChars: number = DEFAULT_MAX_RETURN_CHARS): string {

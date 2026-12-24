@@ -591,3 +591,9 @@ test("a replaced connection that closes later doesn't lose the calls it left", a
 	after.handleReply({ jsonrpc: "2.0", id: second!, result: { content: [] } });
 	await answer;
 });
+
+test("a client named instead of numbered is refused, rather than run the code in another one", async () => {
+	const { target, problem } = await routeFor({} as Session, { context: "client", player: "Player2" });
+	assert.equal(target, undefined);
+	assert.match(problem!, /number, 1 for the first, not "Player2"/);
+});

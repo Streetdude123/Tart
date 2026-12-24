@@ -20,6 +20,9 @@ export async function routeFor(plugin: Session, args: Record<string, unknown>, s
 	const { context, player } = args;
 	if (context === undefined || context === "plugin" || context === "edit") return { target: plugin };
 	if (context !== "server" && context !== "client") return { problem: `context must be plugin, server or client — got "${String(context)}"` };
+	if (context === "client" && player !== undefined && player !== null && !Number.isInteger(player)) {
+		return { problem: `player is a test client's number, 1 for the first, not ${JSON.stringify(player)}` };
+	}
 
 	const { test } = plugin;
 	const found = test?.live ? await test.peer(context, typeof player === "number" ? player : undefined, signal) : undefined;

@@ -110,7 +110,6 @@ const EXECUTE_SCHEMA: Tool["inputSchema"] = {
 			description: "Patches to `luau` you sent before, which then reruns. Each `old` must be unique.",
 			items: { type: "object", properties: { old: { type: "string" }, new: { type: "string" } }, required: ["old", "new"] },
 		},
-		maxReturnChars: { type: "integer", description: `Default ${DEFAULT_MAX_RETURN_CHARS}, max ${MAX_ALLOWED_RETURN_CHARS}.` },
 	},
 };
 

@@ -20,7 +20,6 @@ function WebSocket.Dial(url: string, handlers: Transport.Handlers): (Transport.C
 
 	-- Closing a socket fires Closed on it, which must not count against the one that replaces it.
 	local current = true
-	local isOpen = false
 	local connection = {} :: Transport.Connection
 
 	function connection.send(frames: { string }): (boolean, string?)
@@ -42,7 +41,6 @@ function WebSocket.Dial(url: string, handlers: Transport.Handlers): (Transport.C
 
 	socket.Opened:Connect(function()
 		if current then
-			isOpen = true
 			handlers.opened(connection)
 		end
 	end)
@@ -51,12 +49,7 @@ function WebSocket.Dial(url: string, handlers: Transport.Handlers): (Transport.C
 			handlers.received(raw)
 		end
 	end)
-	socket.Error:Connect(function(status: number, reason: string)
-		-- One that never opened is a server that isn't running, which the panel shows and every retry would repeat.
-		if current and isOpen then
-			warn(`[Tart] socket error {status}: {reason}`)
-		end
-	end)
+	-- Its Error isn't printed: a server goes whenever an agent's session ends, and the panel says so.
 	-- No close code here -- see the note at the top of Bridge.
 	socket.Closed:Connect(function()
 		if current then

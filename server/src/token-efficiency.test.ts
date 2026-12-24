@@ -14,7 +14,7 @@ import { renderReturn } from "./codemode/render.js";
 import { Envelope } from "./codemode/wire.js";
 import { searchCatalog } from "./codemode/schema-to-ts.js";
 import { LibStore } from "./libs.js";
-import { SpillStore, defaultSpillStore } from "./spill.js";
+import { DEFAULT_MAX_RETURN_CHARS, SpillStore, defaultSpillStore } from "./spill.js";
 
 function tempDir(prefix: string): string {
 	return mkdtempSync(join(tmpdir(), prefix));
@@ -84,7 +84,7 @@ describe("SpillStore", () => {
 		let read = "";
 		for (let offset: number | undefined = 0; offset !== undefined; ) {
 			const page: string = store.read(id, { offset }).text;
-			assert.ok(page.length <= 8_000, "a returned page fits the default cap");
+			assert.ok(page.length <= DEFAULT_MAX_RETURN_CHARS, "a returned page fits the default cap");
 			const next: RegExpExecArray | null = /\n…\[characters .*\{offset:(\d+)\}\]$/.exec(page);
 			read += next ? page.slice(0, next.index) : page;
 			offset = next ? Number(next[1]) : undefined;
@@ -321,6 +321,7 @@ describe("codeModeService token efficiency", () => {
 		assert.match(await run('return tart.get_tree({ path: "Workspace" });'), /tart\.get_tree has no "path"\. Use get_tree\(\{.*root\?/);
 		assert.match(await run("return tart.run_luau({});"), /needs "code"/);
 		assert.match(await run('return tart.get_logs({ severity: "warning" });'), /can't take severity: "warning"/);
+		assert.match(await run('return tart.playtest({ action: "start", players: "2" });'), /can't take players: "2", which isn't an integer/);
 		assert.equal(calls.length, 0);
 		await run('return tart.search_scripts({ pattern: "x", context: "server", player: 1 });');
 		assert.equal(calls.length, 1);
@@ -434,7 +435,7 @@ describe("codeModeService token efficiency", () => {
 		const { run } = serve(pluginTools, () => ({ content: [{ type: "text", text: "" }], structuredContent: { ok: true, value, logs: [] } }));
 		assert.equal(await run("return (await tart.run_luau({ code: 'x' })).data.value.length;"), "150000");
 		const text = await run("return tart.run_luau({ code: 'x' });");
-		assert.ok(text.length < 8_200);
+		assert.ok(text.length < DEFAULT_MAX_RETURN_CHARS + 200);
 		assert.match(text, /…\[rows 1-\d+ of 150000\./);
 	});
 
@@ -453,7 +454,7 @@ describe("codeModeService token efficiency", () => {
 		const notice = { type: "text" as const, text: "[note]" };
 		const clipped = capDirectResult({ content: [{ type: "text", text: JSON.stringify(structuredContent) }, notice], structuredContent });
 		assert.equal(clipped.structuredContent, undefined);
-		assert.ok(JSON.stringify(clipped).length < 9_000);
+		assert.ok(JSON.stringify(clipped).length < DEFAULT_MAX_RETURN_CHARS + 1_000);
 		assert.deepEqual(clipped.content[1], notice);
 	});
 });

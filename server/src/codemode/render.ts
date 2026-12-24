@@ -16,6 +16,13 @@ const MIN_PREFIX_CHARS = 8;
 const SAMPLE_ROWS = 50;
 const SAMPLE_CHARS = 4_000;
 
+/** A string shorter than this is never cut to make room for others. */
+const MIN_STRING_SHARE = 600;
+/** More strings than this can't each have that much of any reply. */
+const MAX_COUNTED_STRINGS = 400;
+/** The rest is for what is around the strings. */
+const STRINGS_SHARE = 0.9;
+
 type Fields = Record<string, unknown>;
 
 function isFields(value: unknown): value is Fields {
@@ -65,6 +72,30 @@ function tableOf(rows: readonly Fields[]): Table | undefined {
 	return { columns: [...columns], prefixes: Object.fromEntries(prefixes) };
 }
 
+function countStrings(value: unknown, into: number[]): void {
+	if (into.length > MAX_COUNTED_STRINGS) return;
+	if (typeof value === "string") into.push(value.length);
+	else if (value instanceof Map || value instanceof Set) for (const item of value) countStrings(item, into);
+	else if (Array.isArray(value)) for (const item of value) countStrings(item, into);
+	else if (value instanceof Envelope) countStrings(value.fields, into);
+	else if (isFields(value)) for (const key of Object.keys(value)) countStrings(value[key], into);
+}
+
+/** The most one string may take, so a single huge one doesn't push out all the others. No limit when that wouldn't help. */
+function shareOf(value: unknown, limit: number): number {
+	const lengths: number[] = [];
+	if (Number.isFinite(limit)) countStrings(value, lengths);
+	if (lengths.length < 2 || lengths.length > MAX_COUNTED_STRINGS) return Number.POSITIVE_INFINITY;
+	let room = limit * STRINGS_SHARE;
+	lengths.sort((a, b) => a - b);
+	for (const [index, length] of lengths.entries()) {
+		const share = room / (lengths.length - index);
+		if (length > share) return share < MIN_STRING_SHARE ? Number.POSITIVE_INFINITY : Math.floor(share);
+		room -= length;
+	}
+	return Number.POSITIVE_INFINITY;
+}
+
 /** A list or object part of the way through being printed. */
 interface Open {
 	unit: "rows" | "items" | "fields";
@@ -82,11 +113,17 @@ class Printer {
 	private readonly parts: string[] = [];
 	private readonly open: Open[] = [];
 	private length = 0;
+	private share = Number.POSITIVE_INFINITY;
+	private shortened = 0;
 
 	constructor(private readonly limit = Number.POSITIVE_INFINITY) {}
 
 	print(value: unknown): Clipped {
-		return this.finish(() => this.value(value));
+		this.share = shareOf(value, this.limit);
+		const { text, left } = this.finish(() => this.value(value));
+		if (this.shortened === 0) return { text, left };
+		const strings = `${this.shortened} long string${this.shortened > 1 ? "s" : ""} cut short`;
+		return { text, left: left === undefined ? strings : `${left}, ${strings}`, hasGaps: true };
 	}
 
 	/** How many of `rows` fit, and how long they are. */
@@ -154,7 +191,16 @@ class Printer {
 			else if (content.value === NIL) this.put("nil");
 			else this.value(content.value, name);
 		} else if (isFields(value)) this.fields(value);
+		else if (typeof value === "string" && value.length > this.share) this.shorten(value);
 		else this.put(scalar(value));
+	}
+
+	private shorten(text: string): void {
+		// Quoting makes a script longer, and that counts as its share too.
+		const quoted = JSON.stringify(text.slice(0, this.share)).length;
+		const { text: kept } = clipText(text, Math.floor((this.share * this.share) / quoted));
+		this.put(`${JSON.stringify(kept)}<+${text.length - kept.length} characters>`);
+		this.shortened += 1;
 	}
 
 	private fields(fields: Fields): void {

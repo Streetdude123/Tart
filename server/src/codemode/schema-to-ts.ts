@@ -172,7 +172,26 @@ export function searchCatalog(tools: readonly Tool[], asked = "", full = false):
 	return matches.map((tool) => `${signatureOf(tool)}\n  ${summarize(tool.description, MAX_PARAM_SUMMARY)}`).join("\n");
 }
 
-/** What is wrong with a call, before it reaches Studio. A tool ignores a name it doesn't know, so a typo there reads as a wrong answer. */
+const MAX_SHOWN_VALUE = 60;
+
+function isOfType(type: unknown, value: unknown): boolean {
+	switch (type) {
+		case "integer":
+			return Number.isInteger(value);
+		case "array":
+			return Array.isArray(value);
+		case "object":
+			return typeof value === "object" && !Array.isArray(value);
+		case "string":
+		case "number":
+		case "boolean":
+			return typeof value === type;
+		default:
+			return true;
+	}
+}
+
+/** What is wrong with a call, before it reaches Studio. A tool ignores a name or a kind of value it doesn't know, so a slip there reads as a wrong answer. */
 export function findArgumentProblem(tool: Tool, args: Record<string, unknown>): string | undefined {
 	const properties = tool.inputSchema?.properties as Record<string, JsonSchema> | undefined;
 	if (!properties) return undefined;
@@ -180,7 +199,9 @@ export function findArgumentProblem(tool: Tool, args: Record<string, unknown>): 
 	for (const [key, value] of Object.entries(args)) {
 		const schema = properties[key];
 		if (!schema) return `has no "${key}"`;
-		if (key === "context" || !Array.isArray(schema.enum) || value === null) continue;
+		if (value === null || value === undefined) continue;
+		if (!isOfType(schema.type, value)) return `can't take ${key}: ${JSON.stringify(value).slice(0, MAX_SHOWN_VALUE)}, which isn't ${/^[aio]/.test(schema.type as string) ? "an" : "a"} ${schema.type as string}`;
+		if (key === "context" || !Array.isArray(schema.enum)) continue;
 		if (!schema.enum.includes(value)) return `can't take ${key}: ${JSON.stringify(value)}`;
 	}
 	const missing = [...requiredOf(tool)].filter((key) => args[key] === undefined || args[key] === null);

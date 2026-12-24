@@ -5,6 +5,7 @@ import type { ToolService } from "../mcp.js";
 import type { ProgressUpdate } from "../bridge/session.js";
 import { RequestLimits, untilAborted, type CallLimits } from "../limits.js";
 import { withoutServerParams } from "../query.js";
+import { errorResult } from "../results.js";
 import { Deadline } from "./deadline.js";
 import { QuickJsExecutor, type CodeExecutor, type InvokeResult, type Returned } from "./executor.js";
 import { findClosestToolName, withErrorHint } from "./error-hints.js";
@@ -75,10 +76,6 @@ const NO_WINDOWS: Windows = { open: [], returning: [], settlesAt: 0 };
 
 function handlesOf(windows: readonly OpenWindow[]): string {
 	return windows.map((window) => window.handle).join(", ");
-}
-
-function errorResult(text: string): CallToolResult {
-	return { content: [{ type: "text", text }], isError: true };
 }
 
 function parseEdits(raw: unknown): LuauEdit[] | undefined {
@@ -407,15 +404,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 					} else if (luau && typeof luau === "object") {
 						const keys = Object.keys(luau);
 						const first = keys[0] ?? "script";
-						return {
-							content: [
-								{
-									type: "text",
-									text: `When \`luau\` is an object map (keys: ${keys.join(", ") || "none"}), also pass \`code\` (e.g. \`return await gizmo.run_luau({ code: luau.${first} });\`). Only a plain string \`luau\` runs automatically without \`code\`.`,
-								},
-							],
-							isError: true,
-						};
+						return errorResult(`When \`luau\` is an object map (keys: ${keys.join(", ") || "none"}), also pass \`code\` (e.g. \`return await gizmo.run_luau({ code: luau.${first} });\`). Only a plain string \`luau\` runs automatically without \`code\`.`);
 					} else {
 						return errorResult("`code` must be a non-empty string (or pass a non-empty string in `luau`).");
 					}

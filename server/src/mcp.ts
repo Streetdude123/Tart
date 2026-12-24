@@ -22,6 +22,7 @@ import { RETRY_KEY, type ToolDefinition, type ToolResult } from "./protocol.js";
 import { settle } from "./postprocess.js";
 import { storeApiKey } from "./upload.js";
 import { StdinMessages } from "./stdin-messages.js";
+import { dataResult, errorResult } from "./results.js";
 import { RetryCache } from "./retry-cache.js";
 import { DEFAULT_MAX_RETURN_CHARS, defaultSpillStore } from "./spill.js";
 import type { ExposedTool, SessionRegistry } from "./bridge/registry.js";
@@ -165,11 +166,7 @@ async function defineSingleLib(
 			const text = reply.content.map((c) => (c.type === "text" ? c.text : "")).filter(Boolean).join("\n");
 			return { ok: false, error: text || `Failed to compile library ${name}` };
 		}
-		const structured = reply.structuredContent as { value?: { exports?: unknown } } | undefined;
-		const rawExports =
-			structured?.value && typeof structured.value === "object"
-				? (structured.value as { exports?: unknown }).exports
-				: undefined;
+		const rawExports = (reply.structuredContent as { value?: { exports?: unknown } } | undefined)?.value?.exports;
 		const exportsList = Array.isArray(rawExports) ? rawExports.map(String) : [];
 		const stored = defaultLibStore.set(session.placeId, name, source, exportsList);
 		session.shippedLibs.set(name, stored.hash);
@@ -198,8 +195,7 @@ async function handleDefine(registry: SessionRegistry, args: Record<string, unkn
 			if (!res.ok) return errorResult(res.error);
 			results.push(res.data);
 		}
-		const data = { libs: results };
-		return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data };
+		return dataResult({ libs: results });
 	}
 
 	const name = typeof args.name === "string" ? args.name.trim() : "";
@@ -209,16 +205,14 @@ async function handleDefine(registry: SessionRegistry, args: Record<string, unkn
 	}
 	const res = await defineSingleLib(session, name, source, limits);
 	if (!res.ok) return errorResult(res.error);
-	return { content: [{ type: "text", text: JSON.stringify(res.data) }], structuredContent: res.data };
+	return dataResult(res.data);
 }
 
 function handleLibs(registry: SessionRegistry, args: Record<string, unknown>): CallToolResult {
 	const place = typeof args.place === "string" ? args.place : undefined;
 	const { session, error } = resolveEditSession(registry, place);
 	if (!session) return errorResult(error ?? "No connected Studio session.");
-	const libs = defaultLibStore.list(session.placeId);
-	const data = { place: session.placeName, libs };
-	return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data };
+	return dataResult({ place: session.placeName, libs: defaultLibStore.list(session.placeId) });
 }
 
 function statusReport(registry: SessionRegistry): CallToolResult {
@@ -433,7 +427,7 @@ async function callLocal(
 			conditional ? validateRead(exposed, readArgs, ifRevision, settled) : settled,
 			session,
 		);
-		// Only a real reply is cached � a timeout is exactly what's worth retrying.
+		// Only a real reply is cached: a timeout is exactly what's worth retrying.
 		if (cacheKey) retries.set(cacheKey, result);
 		return result;
 	} catch (err) {
@@ -459,7 +453,6 @@ function withRevisionNotice(result: ToolResult, session: Session): ToolResult {
 		],
 	};
 }
-
 
 function advertise(exposed: ExposedTool): Tool {
 	const { tool } = exposed;
@@ -557,8 +550,4 @@ export function capDirectResult(result: CallToolResult): CallToolResult {
 		return { ...block, text: defaultSpillStore.cap(block.text) };
 	});
 	return changed ? { ...result, content } : result;
-}
-
-function errorResult(text: string): CallToolResult {
-	return { content: [{ type: "text", text }], isError: true };
 }

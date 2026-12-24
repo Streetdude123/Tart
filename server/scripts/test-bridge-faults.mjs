@@ -2,12 +2,14 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import WebSocket from "ws";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import WebSocket, { WebSocketServer } from "ws";
 import { PROTOCOL_VERSION } from "../dist/protocol.js";
 import { connectPlugin, pluginTools, sandbox, startClient, textOf, wait } from "./harness.mjs";
 
@@ -212,6 +214,42 @@ test("an address Studio didn't use is worth nothing once its DataModel says hell
 	const [outcome] = await Promise.race([once(late, "error"), once(late, "open")]);
 	late.terminate();
 	assert.match(String(outcome?.message), /Unexpected server response: 401/);
+});
+
+test("another program on Tart's port is named, whether it says nothing or something else", async (t) => {
+	const silent = (port) => createServer((socket) => void socket.on("error", () => {})).listen(port, "127.0.0.1");
+	const chatty = (port) => new WebSocketServer({ host: "127.0.0.1", port }).on("connection", (socket) => socket.send("hello"));
+	await Promise.all([silent, chatty].map(async (start) => {
+		const box = await sandbox();
+		const other = start(box.port);
+		const session = startClient(box);
+		t.after(async () => {
+			await session.stop();
+			other.close();
+			box.remove();
+		});
+		await session.initialize();
+		assert.match(textOf(await session.execute({ code: "return tart.places()" })), /is held by something that isn't answering as Tart/);
+	}));
+});
+
+test("a copy of the server outside a clone runs on a machine without git", async (t) => {
+	const root = mkdtempSync(join(tmpdir(), "tart-no-git-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const dist = join(root, "server", "dist");
+	mkdirSync(dist, { recursive: true });
+	for (const file of ["config.js", "server-update.js"]) copyFileSync(join(dirname(entry), file), join(dist, file));
+	writeFileSync(join(root, "package.json"), '{"type":"module"}');
+	// Windows gives a new process its own ProgramFiles back, so it's cleared from inside.
+	const code = `process.env.PATH = process.env.ProgramFiles = process.env.LOCALAPPDATA = "";
+		const { gitProblem } = await import(${JSON.stringify(pathToFileURL(join(dist, "server-update.js")).href)});
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		console.log(await gitProblem());`;
+	const child = spawn(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, TART_GIT: "" }, stdio: ["ignore", "pipe", "ignore"] });
+	let printed = "";
+	child.stdout.on("data", (chunk) => (printed += chunk));
+	await once(child, "close");
+	assert.match(printed, /isn't a git clone/);
 });
 
 test("a session the bridge refuses soon says why, and stays to say it again", async (t) => {

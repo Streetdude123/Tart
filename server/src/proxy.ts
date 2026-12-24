@@ -9,7 +9,8 @@ import { LostError, NotSentError, RefusedError } from "./bridge-link.js";
 import type { ToolService } from "./mcp.js";
 import type { ProgressUpdate } from "./bridge/session.js";
 
-const STOP_TIMEOUT_MS = 5_000;
+/** What a bridge may take to answer, however busy it is. */
+const ANSWER_TIMEOUT_MS = 5_000;
 const MB = 1024 * 1024;
 
 interface Pending {
@@ -21,6 +22,18 @@ interface Pending {
 
 function lostMessage(reason: string): string {
 	return `The connection to Tart's bridge was lost before this call answered (${reason}), so it may or may not have run. Check before repeating it.`;
+}
+
+type Said = JsonRpcResponse & { method?: string; params?: Record<string, unknown> };
+
+/** A message as Tart sends them, or nothing: any program can hold the port. */
+function asTart(raw: WebSocket.RawData): Said | undefined {
+	try {
+		const message = JSON.parse(raw.toString()) as Said | null;
+		return typeof message === "object" && message !== null ? message : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /**
@@ -38,6 +51,13 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 		/** What the bridge says it takes, once it has said so. */
 		let maxMessageBytes = config.maxFrameBytes;
 		let dropped = false;
+
+		const isForeign = () => {
+			reject(new RefusedError(`port ${config.port} is held by something that isn't answering as Tart. Ask the user to close it, or to set TART_PORT for this server and the same port in the Tart panel`));
+			drop("not Tart");
+			socket.terminate();
+		};
+		const greeting = setTimeout(isForeign, ANSWER_TIMEOUT_MS);
 
 		const request = (method: string, params: unknown, onProgress?: (update: ProgressUpdate) => void, signal?: AbortSignal) =>
 			new Promise<unknown>((resolveCall, rejectCall) => {
@@ -71,6 +91,7 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 			void request("session/hello", { token: currentToken(), role: "proxy", protocolVersion: PROTOCOL_VERSION }).then(
 				(welcome) => {
 					ready = true;
+					clearTimeout(greeting);
 					({ maxMessageBytes } = welcome as { maxMessageBytes: number });
 					log(`port ${config.port} is taken — proxying to the primary Tart`);
 					resolve({
@@ -88,7 +109,8 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 		});
 
 		socket.on("message", (raw) => {
-			const msg = JSON.parse(raw.toString()) as JsonRpcResponse & { method?: string; params?: Record<string, unknown> };
+			const msg = asTart(raw);
+			if (!msg) return isForeign();
 			if (msg.method === "proxy/changed") {
 				for (const listener of listeners) listener();
 				return;
@@ -109,6 +131,7 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 		const drop = (reason: string) => {
 			if (dropped) return;
 			dropped = true;
+			clearTimeout(greeting);
 			const message = lostMessage(reason);
 			for (const waiter of pending.values()) {
 				waiter.unlisten?.();
@@ -126,19 +149,20 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 /** Asks whatever bridge holds the port to quit, and says how that went. Only a Tart that shares our token will. */
 export function stopBridge(): Promise<string> {
 	return new Promise((resolve) => {
-		const socket = new WebSocket(`ws://${config.host}:${config.port}`, { handshakeTimeout: STOP_TIMEOUT_MS });
+		const socket = new WebSocket(`ws://${config.host}:${config.port}`, { handshakeTimeout: ANSWER_TIMEOUT_MS });
 		const finish = (outcome: string) => {
 			clearTimeout(timer);
 			resolve(outcome);
 			socket.terminate();
 		};
-		const timer = setTimeout(() => finish(`Port ${config.port} is held by something that isn't answering as Tart.`), STOP_TIMEOUT_MS);
+		const timer = setTimeout(() => finish(`Port ${config.port} is held by something that isn't answering as Tart.`), ANSWER_TIMEOUT_MS);
 		const send = (id: string, method: string, params: unknown) => socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
 
 		socket.on("open", () => send("hello", "session/hello", { token: currentToken(), role: "proxy", protocolVersion: PROTOCOL_VERSION }));
 		socket.on("message", (raw) => {
-			const reply = JSON.parse(raw.toString()) as JsonRpcResponse;
-			if (reply.error) finish(`The bridge on port ${config.port} didn't stop: ${reply.error.message}`);
+			const reply = asTart(raw);
+			if (!reply) finish(`Port ${config.port} is held by something that isn't answering as Tart.`);
+			else if (reply.error) finish(`The bridge on port ${config.port} didn't stop: ${reply.error.message}`);
 			else if (reply.id === "hello") send("stop", "bridge/stop", {});
 		});
 		socket.on("close", (code) =>

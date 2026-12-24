@@ -212,7 +212,7 @@ local function studio(options: Options): World
 		local source = string.gsub(fs.readFile(`src/plugin/{name}.luau`), "local FRAME_TIMEOUT = 5", "local FRAME_TIMEOUT = 0.1")
 		return (luau.load :: any)(source, { debugName = name, environment = environment })()
 	end
-	modules.Drawn = run("Capture/Drawn")
+	modules.Drawn = run("Exec/Drawn")
 	modules.View = run("Capture/View")
 	local Tool = run("Tools/CaptureView")
 	return {

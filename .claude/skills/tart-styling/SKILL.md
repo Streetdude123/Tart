@@ -33,7 +33,7 @@ link.Parent = screenGui
 
 ## Silent failures
 
-- **A StyleLink on a tree not yet in StarterGui never resolves.** Parent the ScreenGui, then the link (Parent before `StyleSheet`), then `task.wait(0.2)` before any `GetStyled` read.
+- **A StyleLink on a tree not yet in StarterGui never resolves.** Parent the ScreenGui, then the link (Parent before `StyleSheet`), then `tart.Drawn()` before any `GetStyled` read.
 - **`SetProperties` silently ignores properties the class lacks.** `tart.Style.Apply` returns the refused names and `Check` does the same without applying. Abstract classes like `GuiObject` can't be checked.
 - **`SelectorError` is never surfaced.** `tart.Style.Selector` returns it, or nil.
 - **Plain property reads never see styled values.** Use `GetStyled("Prop")` or `tart.Style.Read(instance, {...})`. Only computed properties (`AbsoluteSize`, `TextBounds`) reflect styling.
@@ -84,7 +84,7 @@ Check it with numbers: print `AbsolutePosition.Y + AbsoluteSize.Y / 2` for every
 - Equal centres aren't equal baselines across fonts (BuilderMono caps sit high, Jura's low). After the numeric pass, nudge 2–3px and confirm in Studio.
 - Re-check after any font swap. Glyph width moves ink, not frames.
 - A fixed stage under `UIScale` lands on fractional pixels when anchor-centred. Use 1/20 scale steps and `UDim2.fromOffset(floor(...))`.
-- `GetStyled` can lag a rule change by a frame. `task.wait()` before probing.
+- `GetStyled` sees a rule change once Studio has drawn a frame, and a window in the background draws only every fourth `task.wait()`. Call `tart.Drawn()` before probing; the UI tools wait by themselves.
 
 ## Edit view vs playtest drift
 

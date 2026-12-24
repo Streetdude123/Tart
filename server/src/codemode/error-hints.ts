@@ -63,7 +63,7 @@ const ERROR_HINTS: readonly ErrorHint[] = [
 		hint: "It may still have run, so check with tart.get_logs({}) before repeating it. If that gets no answer either, ask the user to close any dialog open in Studio.",
 	},
 	{
-		pattern: /^the Studio connection (?:closed|errored)/,
+		pattern: /^the Studio connection (?:closed|errored)(?! before \S+ was sent)/,
 		hint: "The call may have run, so check its effect before repeating it. The next tart call waits for the window if it is reconnecting.",
 	},
 	{

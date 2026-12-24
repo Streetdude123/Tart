@@ -61,10 +61,10 @@ local function read(stop: Stop)
 end
 
 -- Stops holding errors, in every DataModel. OnStopped stays, for those already on their way.
-local function quiet()
-	pcall(function()
-		debugger:SetExceptionBreakMode(Enums.DebugBreakModeType.Never)
-	end)
+local function quiet(): boolean
+	return (pcall(function()
+		game:GetService("ScriptDebuggerService" :: any):SetExceptionBreakMode(Enums.DebugBreakModeType.Never)
+	end))
 end
 
 -- Tart's own breakpoints never stop anything, so this one is the person's. With OnStopped set, only a step stops
@@ -131,10 +131,7 @@ end
 -- For the edit session, when the server has a note. Says whether the mode is the person's again. The note may also be of
 -- another window whose test is still running: that one keeps its mode, and what Studio saved is right again.
 function Crashes.PutBack(): boolean
-	if isOn then return false end
-	return (pcall(function()
-		game:GetService("ScriptDebuggerService" :: any):SetExceptionBreakMode(Enums.DebugBreakModeType.Never)
-	end))
+	return not isOn and quiet()
 end
 
 return Crashes

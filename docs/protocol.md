@@ -388,7 +388,9 @@ says who the DataModel is and when it's gone. Over its own socket, the edit sess
 |---|---|---|
 | `peer <number> +` | to the server | Studio linked a DataModel. Its plugin may not be running yet |
 | `peer <number> ready [<client>]` | to the server | its plugin is running, and which client of the playtest it is, if it is one |
-| `peer <number> socket <url>` | to the plugin | where the DataModel may open a socket of its own. It works once, until the DataModel says hello here instead |
+| `peer <number> socket <url>` | to the plugin | where the DataModel may open a socket of its own. It works once, until the DataModel says `stay` |
+| `peer <number> moved` | both | the last frame from that side over the link: the rest goes over the DataModel's own socket |
+| `peer <number> stay` | to the server | the DataModel gave up on that address and stays on the link |
 | `peer <number> <frame>` | both | one frame of that DataModel's own conversation, JSON or a `part …` |
 | `peer <number> -` | both | the DataModel is gone, or the server is done with it |
 
@@ -403,9 +405,12 @@ The window's own hello lists every number given (`players`), so a server that is
 from one that never was. A call for a number reaches that client or nobody: it waits while the client may still
 come, then says that it left and which ones are open. A call that names none reaches the lowest open number.
 
-The conversation runs over the DataModel's own socket, which saves the edit window's frame: 6–10 ms there and back
-instead of 13–14. The address stands in for a token, since only that link ever carries it. When Studio refuses the
-socket, or it drops, the DataModel says hello over the link instead and stays there. Its session keeps its calls and its
+The conversation starts over the link, hello included, and moves to the DataModel's own socket once that is open. That
+saves the edit window's frame: 6–10 ms there and back instead of 13–14. The address stands in for a token, since only
+that link ever carries it. The DataModel sends `moved` over the link and `carry` as the socket's first frame, the server
+answers `moved` over the link, and what comes over the socket before the other side's `moved` waits, so nothing overtakes.
+When Studio refuses the socket the DataModel stays on the link. When it drops, the DataModel says hello again over the
+link and stays there. Its session keeps its calls and its
 place in the playtest meanwhile, because those end with the link and not with the socket.
 
 Between the two plugins, the edit session sends `up <greeting>` when it has a server and `down` when it doesn't. The
@@ -679,8 +684,7 @@ that reply:
 - **Closed without one** — the server stopped, restarted or isn't there yet. Retry every few seconds, and don't give up.
 
 A supersede (`4000`) arrives after a good handshake, so two Studio windows sharing a `sessionId` take it from each other
-again and again. Wait longer each time while connections drop within a few seconds, and start it over only after
-one has lasted.
+again and again.
 
 Generate the `sessionId` per window and never persist it and this stays theoretical — it's only
 reachable when two windows genuinely share one.

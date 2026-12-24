@@ -17,11 +17,17 @@ class Tapped {
 	isOpen = true;
 	/** Which one it is. Shared with the window that relays for it, which can hear that later than the socket opens. */
 	is = {};
+	/** The DataModels a window relays for, by its number for each. */
+	#peers = {};
 	/** Calls the server sent over it, those it only passes on to a DataModel's link included. */
 	calls = 0;
 
 	constructor(own, down, up) {
 		Object.assign(this, { own, down, up });
+	}
+
+	peer(number) {
+		return (this.#peers[number] ??= {});
 	}
 
 	get role() {
@@ -85,7 +91,7 @@ export class Wiretap {
 		up.on("message", (data, isBinary) => {
 			const offer = data.length < HEAD_BYTES && OFFER.exec(data.toString());
 			if (!isBinary && data.includes(CALL)) tapped.calls += 1;
-			if (offer && !tapped.own) this.#offered.set(offer[3], ((tapped.peers ??= {})[offer[1]] ??= {}));
+			if (offer && !tapped.own) this.#offered.set(offer[3], tapped.peer(offer[1]));
 			// Studio must come back through here with it.
 			down.send(offer ? `peer ${offer[1]} socket ${offer[2]}:${this.port}${offer[3]}` : data, { binary: isBinary });
 		});
@@ -95,7 +101,7 @@ export class Wiretap {
 	#introduce(window, text) {
 		const [, number, body] = /^peer (\d+) (.*)$/s.exec(text) ?? [];
 		if (!number) return;
-		const peer = ((window.peers ??= {})[number] ??= {});
+		const peer = window.peer(number);
 		const player = /^ready (\d+)$/.exec(body)?.[1];
 		if (player) peer.player = Number(player);
 		if (!peer.role && body.startsWith("{")) peer.role = JSON.parse(body).params?.role;

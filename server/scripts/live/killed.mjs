@@ -11,7 +11,7 @@ const ROUNDS = 8;
  * and a few of those, each cut short by its test ending, left Studio without HTTP.
  */
 const KILL_AFTER_MS = [0, 150, 300];
-/** The plugin waits up to 30 s for a server that keeps dropping it. */
+/** Far more than the few seconds between the plugin's tries. */
 const RETURN_MS = 45_000;
 
 export const killedServer = {

@@ -8,6 +8,8 @@ local loadPlugin = require("./loadPlugin")
 local Spec = {}
 
 local Original = loadPlugin("Playtest/Original")
+local Deadline = loadPlugin("Exec/Deadline")
+local Scope = loadPlugin("Exec/Scope")
 
 Spec["an original comes back exactly, whatever it holds"] = function()
 	local awkward = {
@@ -70,8 +72,12 @@ local function newWorld(links: boolean): any
 		end,
 		Await = function(): string?
 			task.wait(0.3)
+			if Deadline.Cancelled(Scope.Deadline()) then return "the call was cancelled" end
 			state.atServer = state.atServer or fields.Source
 			return if links then nil else "Studio couldn't start the playtest"
+		end,
+		EndIfCancelled = function()
+			state.ended = state.ended or Deadline.Cancelled(Scope.Deadline())
 		end,
 	}
 	state.Swap = loadPlugin("Playtest/Swap", {
@@ -110,6 +116,13 @@ local function newWorld(links: boolean): any
 	return state
 end
 
+-- Runs the rest of the test as a call that is cancelled after `seconds`.
+local function cancelledAfter(seconds: number)
+	local deadline = Deadline.In(nil)
+	Scope.Adopt(Scope.Root(deadline, 0))
+	task.delay(seconds, Deadline.Cancel, deadline)
+end
+
 local function start(state: any): string?
 	return (state.Swap.Start({ { instance = state.instance, source = "return 'new'" } }, 1))
 end
@@ -126,6 +139,50 @@ Spec["a test that never starts leaves the original"] = function()
 	local state = newWorld(false)
 	assert(start(state) == "Studio couldn't start the playtest")
 	assert(state.fields.Source == "return 'old'" and next(state.tagged) == nil)
+end
+
+Spec["a cancelled start puts the original back and ends the test it started"] = function()
+	for _, links in { true, false } do
+		local state = newWorld(links)
+		cancelledAfter(0.1)
+		local problem = start(state)
+		assert(problem and string.find(problem, "the call was cancelled", 1, true) and state.ended, problem)
+		assert(state.fields.Source == "return 'old'" and next(state.tagged) == nil)
+	end
+end
+
+Spec["playtest and profile_scripts end a playtest whose caller has gone"] = function()
+	local state: any = nil
+	local Session = {
+		IsRunning = function(): boolean return false end,
+		Start = function() end,
+		Await = function(): string return "the call was cancelled" end,
+		EndIfCancelled = function() state.ended = true end,
+	}
+	local modules: any = { Session = Session, Bridge = {}, Env = {}, Marker = {}, Profile = {} }
+	local globals = { game = { GetService = function(): any return { IsEdit = function(): boolean return true end } end } }
+	for name, arguments in { Playtest = { action = "start" }, ProfileScripts = { observe = {} } } :: any do
+		state = {}
+		local reply = loadPlugin(`Tools/{name}`, { modules = modules, globals = globals }).Run(arguments)
+		assert(reply.isError and state.ended, name)
+	end
+end
+
+Spec["only a cancelled call ends the playtest it started"] = function()
+	local asked: { string } = {}
+	local Session = loadPlugin("Playtest/Session", {
+		modules = { Bridge = { Test = function(action: string): any
+			table.insert(asked, action)
+			return {}
+		end } },
+	})
+	local deadline = Deadline.In(0)
+	Scope.Adopt(Scope.Root(deadline, 0))
+	Session.EndIfCancelled()
+	assert(#asked == 0, "running out of time isn't a cancel")
+	Deadline.Cancel(deadline)
+	Session.EndIfCancelled()
+	assert(asked[1] == "stop")
 end
 
 Spec["what a crash left is put back by the next plugin that loads"] = function()
@@ -148,8 +205,9 @@ Spec["an original that can't be put back is said, and tried again next time"] = 
 	assert(#state.Swap.Recover() == 1)
 end
 
-Spec["apply_fix gives the previous version to the test, never to the edit place"] = function()
-	local source = "return 1\n-- \"old\""
+-- apply_fix over a file that syncs at once unless `syncs` is false. `source()` is what the file holds.
+local function fixer(syncs: boolean?, onInvoke: (() -> ())?): any
+	local source, stopped = "return 1\n-- \"old\"", false
 	local calls: { any } = {}
 	local ApplyFix = loadPlugin("Tools/ApplyFix", {
 		modules = {
@@ -164,10 +222,13 @@ Spec["apply_fix gives the previous version to the test, never to the edit place"
 					}
 				end,
 			},
-			Session = {},
+			Session = { Stop = function(): string?
+				stopped = true
+				return nil
+			end },
 			Swap = {
 				ReadSource = function(): string
-					return source
+					return if syncs == false then "return 1\n-- \"old\"" else source
 				end,
 				Start = function(_: any, _: any, extra: any)
 					assert(extra == nil, "something was put in the edit place")
@@ -181,13 +242,37 @@ Spec["apply_fix gives the previous version to the test, never to the edit place"
 				end,
 				Invoke = function(name: string, arguments: any): (boolean, any)
 					table.insert(calls, arguments)
+					if onInvoke then onInvoke() end
 					local reply = if name == "get_logs" then "no log lines" else "returned: true"
 					return true, { content = { { type = "text", text = reply } } }
 				end,
 			},
 		},
 	})
-	local reply = ApplyFix.Run({ script = "Shop", source = "return 2", check = "return true" })
+	return {
+		tool = ApplyFix,
+		calls = calls,
+		source = function(): string return source end,
+		stopped = function(): boolean return stopped end,
+	}
+end
+
+Spec["apply_fix cancelled while it waits or checks writes the old file back"] = function()
+	for _, syncs in { true, false } do
+		local fix = fixer(syncs, function()
+			Deadline.Cancel(Scope.Deadline())
+		end)
+		cancelledAfter(if syncs then 60 else 0.1)
+		local reply = fix.tool.Run({ script = "Shop", source = "return 2" })
+		assert(reply.isError and string.find(reply.content[1].text, "the call was cancelled", 1, true), reply.content[1].text)
+		assert(fix.source() == "return 1\n-- \"old\"" and fix.stopped())
+	end
+end
+
+Spec["apply_fix gives the previous version to the test, never to the edit place"] = function()
+	local fix = fixer()
+	local calls = fix.calls
+	local reply = fix.tool.Run({ script = "Shop", source = "return 2", check = "return true" })
 	assert(not reply.isError, reply.content[1].text)
 	assert(calls[1].context == "server" and calls[1].vm == "plugin" and calls[2].code == "return true")
 	local made: any = nil

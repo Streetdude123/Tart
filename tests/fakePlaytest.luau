@@ -30,7 +30,7 @@ return function(options: Options?): any
 	local methods: any = {}
 	local plugin: Vm = { isGame = false, required = {}, globals = {} }
 	local running: Vm = { isGame = true, required = {}, globals = {} }
-	local world: any = { notes = {} :: { string }, ctx = {} :: { [string]: any }, bridgeCalls = {} :: { any }, sent = {} :: { string } }
+	local world: any = { notes = {} :: { string }, ctx = {} :: { [string]: any }, bridgeCalls = {} :: { any }, sent = {} :: { string }, logged = {} :: { any } }
 	local execute: (instance: any, vm: Vm) -> any
 
 	local function new(className: string, vm: Vm): any
@@ -283,7 +283,10 @@ return function(options: Options?): any
 			return world.ctx
 		end,
 		CtxSnapshot = function(): any
-			return { values = table.clone(world.ctx) }
+			return { values = table.clone(world.ctx), notes = {}, writes = {} }
+		end,
+		CtxClear = function(): boolean
+			return true
 		end,
 		CtxNote = function(text: string): boolean
 			table.insert(world.notes, text)
@@ -291,7 +294,8 @@ return function(options: Options?): any
 		end,
 		Invoke = function(name: string, arguments: any): (boolean, any)
 			if name == "broken" then error("the socket is gone") end
-			table.insert(world.bridgeCalls, { name = name, arguments = arguments })
+			local Scope = world.plugin("Exec/Scope")
+			table.insert(world.bridgeCalls, { name = name, arguments = arguments, depth = Scope.Depth(), deadline = Scope.Deadline() })
 			return true, { content = { { type = "text", text = `ran {name}` } } }
 		end,
 		Post = function(message: any): (boolean, string)
@@ -304,7 +308,9 @@ return function(options: Options?): any
 		return {}
 	end }
 
-	plugin.required[root.Log.Settle] = { Wait = function() end }
+	plugin.required[root.Log.Settle] = { Run = function(run: () -> any): (any, { any })
+		return run(), world.logged
+	end }
 
 	world.container = container
 	world.replicated = replicated
@@ -344,8 +350,15 @@ return function(options: Options?): any
 	end
 	contextStore = world.plugin("Bridge/ContextStore")
 	world.ctx = contextStore.values
-	function world.tool(name: string, arguments: any): any
-		return world.plugin(`Tools/{name}`).Run(arguments)
+	-- As Bridge/Dispatch runs a tool. Cancel `deadline` to do what the server's tool/cancel does.
+	function world.tool(name: string, arguments: any, deadline: any?): any
+		local Scope = world.plugin("Exec/Scope")
+		local given = deadline or world.plugin("Exec/Deadline").In(nil)
+		local scope = Scope.Root(given, 1)
+		Scope.Adopt(scope)
+		local reply = world.plugin(`Tools/{name}`).Run(arguments, { deadline = given })
+		Scope.Clean(scope)
+		return reply
 	end
 	return world
 end

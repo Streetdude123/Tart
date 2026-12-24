@@ -7,6 +7,7 @@
 local UserInputService = game:GetService("UserInputService")
 
 local Bridge = require(script.Parent.Parent.Bridge)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 
 local Runtime = {}
 
@@ -108,7 +109,7 @@ function Runtime.Run(events: { Event }, ctx: any, input: any, gizmo: any, durati
 		if event.blocking then
 			fire(event)
 		else
-			task.spawn(fire, event)
+			Scope.Task.spawn(fire, event)
 		end
 	end
 

@@ -3,6 +3,7 @@
 local Bridge = require(script.Parent.Parent.Bridge)
 local Path = require(script.Parent.Parent.Path)
 local Query = require(script.Parent.Parent.Lib.Query)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 local Serialize = require(script.Parent.Parent.Exec.Serialize)
 
 local DEFAULT_MAX_RESULTS = 40
@@ -90,6 +91,7 @@ local function checkDrift(root: Instance): Result
 	local scripts = {}
 	local unreadable = 0
 	for _, instance in Query.Scripts(root) do
+		Scope.Breathe()
 		local readable, source = pcall(function()
 			return (instance :: any).Source
 		end)
@@ -179,6 +181,7 @@ function Tool.Run(
 	local truncated = false
 
 	for _, instance in Query.Scripts(root) do
+		Scope.Breathe()
 		-- Reading Source needs the same script injection permission writing it does.
 		local readable, source = pcall(function()
 			return (instance :: any).Source

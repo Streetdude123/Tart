@@ -6,6 +6,7 @@
 local Bridge = require(script.Parent.Bridge)
 local Host = require(script.Parent.Exec.Host)
 local Libs = require(script.Parent.Exec.Libs)
+local Scope = require(script.Parent.Exec.Scope)
 local Query = require(script.Parent.Lib.Query)
 local Scene = require(script.Parent.Lib.Scene)
 
@@ -28,6 +29,7 @@ local Env: { [string]: any } = {
 	Rows = Query.Rows,
 	Count = Query.Count,
 	Grep = Query.Grep,
+	OnEnd = Scope.OnEnd,
 	state = state,
 	lib = Libs.Table,
 }

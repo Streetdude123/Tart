@@ -75,7 +75,7 @@ end
 
 type Break = { Line: number, Condition: string, ContinueExecution: boolean }
 
-local function profile(arguments: any, play: (world: any, hit: (line: number) -> ()) -> (), source: string?, isWatched: boolean?): (string, any, { [number]: boolean })
+local function profile(arguments: any, play: (world: any, hit: (line: number) -> ()) -> (), source: string?, isWatched: boolean?, cancelAfter: number?): (string, any, { [number]: boolean })
 	local ever: { [number]: boolean } = {}
 	local set: { [number]: Break } = {}
 	local most = 0
@@ -123,12 +123,22 @@ local function profile(arguments: any, play: (world: any, hit: (line: number) ->
 		assert(breakpoint and breakpoint.ContinueExecution, `nothing is set on line {line}`)
 		assert(not world.inGame(`return {breakpoint.Condition}`), "a true condition would stop the game")
 	end)
-	arguments.observe = { seconds = 0.4 }
-	local reply = world.tool("ProfileScripts", arguments)
+	arguments.observe = { seconds = if cancelAfter then 30 else 0.4 }
+	local Deadline = world.plugin("Exec/Deadline")
+	local deadline = Deadline.In(nil)
+	if cancelAfter then task.delay(cancelAfter, Deadline.Cancel, deadline) end
+	local reply = world.tool("ProfileScripts", arguments, deadline)
 	assert(most > 0, `no breakpoint was set: {reply.content[1].text}`)
 	assert(next(set) == nil, "breakpoints were left in the game")
 	assert(shop.Source == (source or SHOP), "the script was changed")
 	return reply.content[1].text, reply, ever
+end
+
+Spec["a cancelled profile ends early, and its breakpoints go"] = function()
+	local startedAt = os.clock()
+	local body = profile({ autoSections = { "ServerScriptService.Shop" }, targets = { { label = "never", setup = "return print" } } }, function() end, nil, nil, 0.2)
+	expectContains(body, "never and what follows didn't run")
+	assert(os.clock() - startedAt < 5)
 end
 
 Spec["autoSections joins counted calls with sampled time and names what never ran"] = function()

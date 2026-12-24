@@ -3,6 +3,7 @@
 -- Runs one chunk under a time limit, optionally once a condition holds.
 
 local Deadline = require(script.Parent.Deadline)
+local Scope = require(script.Parent.Scope)
 
 local Runner = {}
 
@@ -12,18 +13,24 @@ export type Options = {
 	deadline: Deadline.Deadline,
 	-- Polled every frame; the chunk runs once it returns something truthy.
 	waitUntil: Chunk?,
+	-- What to call the chunk when it has to be stopped. "the snippet" when left out.
+	what: string?,
 }
 
 -- Returns ok plus either the chunk's return value or what it raised. The rest goes to both chunks.
--- Once this has said the code did not run, it never will.
+-- Once this has said the code did not run, it never will. Threads the chunk leaves behind go on after it
+-- returns, and are stopped with it when the time is over.
 function Runner.Run(chunk: Chunk, options: Options, ...: any): (boolean, any)
 	local deadline: Deadline.Deadline = options.deadline
-	local limit: number = deadline.limit
 	local predicate: Chunk? = options.waitUntil
-	local started: boolean, abandoned: boolean, done: boolean = false, false, false
-	local late: string = if predicate
-		then `waitUntil timed out after {limit}s. Code did not run.`
-		else `{limit}s passed before the code could start. Code did not run.`
+	local started: boolean, abandoned: boolean = false, false
+
+	local function late(): string
+		local spent: string = Deadline.Spent(deadline)
+		return if predicate
+			then `waitUntil still wasn't true {spent}. Code did not run.`
+			else `the time was over {spent}, before the code could start. Code did not run.`
+	end
 
 	local function run(...: any): any
 		if predicate then
@@ -31,29 +38,32 @@ function Runner.Run(chunk: Chunk, options: Options, ...: any): (boolean, any)
 				task.wait()
 			end
 		end
-		if abandoned or Deadline.Passed(deadline) then error(late, 0) end
+		if abandoned or Deadline.Passed(deadline) then error(late(), 0) end
 		started = true
 		return (chunk(...))
 	end
 
 	local ok: boolean, produced: any = false, nil
-	local thread: thread = task.spawn(function(...: any): ()
+	local finished = Deadline.Gate()
+	local scope: Scope.Scope = Scope.Inner(deadline)
+	Scope.Spawn(scope, function(...: any): ()
 		ok, produced = pcall(run, ...)
-		done = true
+		finished.Open()
 	end, ...)
 
-	-- A snippet that yields forever would otherwise wedge its caller. A tight loop with no yield
-	-- still hangs everything, and nothing in Luau can preempt that.
-	while not done and not Deadline.Passed(deadline) do
-		task.wait()
+	-- A tight loop with no yield still hangs everything, and nothing in Luau can preempt that.
+	if finished.Wait(deadline) then
+		Scope.Clean(scope)
+		return ok, produced
 	end
-	if done then return ok, produced end
 
 	abandoned = true
-	local cancelled: boolean = pcall(task.cancel, thread)
-	if not started then return false, late end
-	if cancelled then return false, `the snippet was still running after {limit}s and was cancelled` end
-	return false, `the snippet was still running after {limit}s and couldn't be cancelled, so it may still finish`
+	local going: number = Scope.Stop(scope)
+	Scope.Clean(scope)
+	if not started then return false, late() end
+	local what: string = `{options.what or "the snippet"} was still running {Deadline.Spent(deadline)}`
+	if going == 0 then return false, `{what} and was stopped` end
+	return false, `{what}. {going} thread(s) of it couldn't be stopped and are still running`
 end
 
 return Runner

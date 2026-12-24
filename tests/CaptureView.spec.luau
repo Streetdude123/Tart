@@ -5,6 +5,7 @@ local luau = require("@lune/luau")
 local roblox: any = require("@lune/roblox")
 local task = require("@lune/task")
 local CameraHold = require("../src/plugin/Capture/CameraHold")
+local loadPlugin = require("./loadPlugin")
 
 local CFrame: any = roblox.CFrame
 local Vector3: any = roblox.Vector3
@@ -54,6 +55,9 @@ type Options = {
 }
 
 -- A Studio small enough to step by hand: a camera, a render step, a game that moves the camera.
+local Deadline = loadPlugin("Exec/Deadline")
+local Scope = loadPlugin("Exec/Scope")
+
 local function studio(options: Options): World
 	local posts: { any } = {}
 	local seen: { any } = {}
@@ -164,11 +168,14 @@ local function studio(options: Options): World
 			end,
 		},
 		CameraHold = CameraHold,
+		Deadline = Deadline,
+		Scope = Scope,
 		Path = { Resolve = function(): (any, string) return nil, "no such path" end },
 		Session = { IsRunning = function(): boolean return options.still == true end },
 	}
 	local folder: any = setmetatable({}, { __index = function(_: any, name: string): any return modules[name] end })
 	modules.Capture = folder
+	modules.Exec = folder
 	modules.Playtest = folder
 	modules.Parent = folder
 	local enum: any = {
@@ -255,6 +262,26 @@ function Spec.AnErrorMidwayStillRestoresTheView()
 	-- The view must be free for the next caller too.
 	local retry = world.Tool.Run({ context = "client", cameras = CAMERAS })
 	expect("second run", #retry.postProcess.angles, 2)
+end
+
+function Spec.ACancelledCaptureStopsBetweenShotsAndGivesTheViewBack()
+	local world = studio({ running = true })
+	local deadline = Deadline.In(nil)
+	Scope.Adopt(Scope.Root(deadline, 0))
+	local shots = {}
+	for index = 1, 6 do
+		shots[index] = { name = `v{index}`, pos = { 0, 5, 0 }, lookAt = { 0, 5, -10 } }
+	end
+	task.spawn(function()
+		while #world.seen < 2 do
+			task.wait()
+		end
+		Deadline.Cancel(deadline)
+	end)
+	world.Tool.Run({ context = "client", cameras = shots })
+	assert(#world.seen < 6, "it took every shot")
+	expect("camera back", world.camera.CFrame.Y, 2)
+	expect("nothing left bound", world.bindings(), 0)
 end
 
 function Spec.TheEditCameraComesBackAsItWas()

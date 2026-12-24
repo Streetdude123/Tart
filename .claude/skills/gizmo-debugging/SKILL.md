@@ -20,7 +20,7 @@ local ok, text = gizmo.Game.Run([[
 ]])
 ```
 
-Or `run_luau { context = "server", vm = "game", code = "..." }`. Only text comes back, since functions can't cross VMs. **`vm = "plugin"` (default) for anything touching instances**, `vm = "game"` for "what does this module hold right now".
+Or `run_luau { context = "server", vm = "game", code = "..." }`. Results come back as plain data, since functions can't cross VMs. In a playtest `vm` is `"game"` unless you say otherwise; `vm = "plugin"` is for what only Studio may do, like reading `Source`.
 
 ## Remote traffic
 

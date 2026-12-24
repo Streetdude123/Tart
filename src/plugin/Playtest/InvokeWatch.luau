@@ -9,6 +9,7 @@ local RunService = game:GetService("RunService")
 
 local InvokePoints = require(script.Parent.InvokePoints)
 local Query = require(script.Parent.Parent.Lib.Query)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 local Session = require(script.Parent.Session)
 
 type Placed = { instance: Instance, line: number }
@@ -128,6 +129,7 @@ local function start(players: number): string
 	if not failure then failure = Session.Await(if set.onClient > 0 then players else 0) end
 	InvokeWatch.Remove()
 	if not failure then failure = Session.Await(players) end
+	Session.EndIfCancelled()
 	if failure then error(failure, 0) end
 	return `Playtest running, with {set.onServer} OnServerInvoke and {set.onClient} OnClientInvoke handler(s) watched. `
 		.. "gizmo.Remotes.Report() on the server or a client lists the calls. Of an inline handler only the parameters "
@@ -140,7 +142,10 @@ function InvokeWatch.Playtest(players: number?): string
 	if not RunService:IsEdit() then error("this starts a playtest, so call it from edit", 0) end
 	local ok, answer, done = false, nil :: any, false
 	-- Its own thread, so a caller that gives up or is cancelled can't leave the logpoints behind.
+	local scope = Scope.Current()
 	task.spawn(function()
+		-- Shares its deadline, so a cancel still ends the wait.
+		if scope then Scope.Adopt(scope) end
 		ok, answer = pcall(start, math.clamp(players or 1, 1, 8))
 		InvokeWatch.Remove()
 		done = true

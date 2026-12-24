@@ -7,10 +7,10 @@
 local RunService = game:GetService("RunService")
 
 local Bridge = require(script.Parent.Parent.Bridge)
-local Buffer = require(script.Parent.Parent.Log.Buffer)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local GameVm = require(script.Parent.Parent.Exec.GameVm)
 local Libs = require(script.Parent.Parent.Exec.Libs)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 local Settle = require(script.Parent.Parent.Log.Settle)
 local Wire = require(script.Parent.Parent.Exec.Wire)
 local Part = require(script.Parent.Parent.Timeline.Part)
@@ -62,21 +62,22 @@ local function runInGame(request: Part.Request, prepare: Deadline.Deadline): (bo
 		GameVm.Call(prepare, "Seed", Bridge.CtxValues())
 		news.Drained()
 		request.prepare = Deadline.Send(prepare)
-		return GameVm.Call(prepare, "Timeline", request)
+		return GameVm.Call(Scope.Deadline(), "Timeline", request)
 	end)
 	partsInGame -= 1
 	if not ok then error(succeeded, 0) end
 	return succeeded, report
 end
 
-local function runEvents(arguments: { events: any, duration: number?, origin: string? }): Result
+type Arguments = { events: any, duration: number?, origin: string? }
+
+local function runEvents(arguments: Arguments): Result
 	local events = arguments.events
 	if type(events) ~= "table" then
 		return { content = { { type = "text", text = "events must be an array" } }, isError = true }
 	end
 
-	local prepare = Deadline.In(PREPARE_SECONDS)
-	local cursor = Buffer.written
+	local prepare = Deadline.Within(Scope.Deadline(), PREPARE_SECONDS)
 	local request: Part.Request = {
 		events = events,
 		duration = arguments.duration,
@@ -87,15 +88,16 @@ local function runEvents(arguments: { events: any, duration: number?, origin: st
 		Bridge.CtxNote(`[{request.origin}] {text}`)
 	end
 
-	local called: boolean, succeeded: any, report: any = pcall(if RunService:IsEdit() then Part.Run else runInGame, request, prepare)
-	if not called then
-		return { content = { { type = "text", text = tostring(succeeded) } }, isError = true }
-	end
+	local outcome, logged = Settle.Run(function(): { succeeded: boolean, report: string }
+		local called: boolean, succeeded: any, report: any =
+			pcall(if RunService:IsEdit() then Part.Run else runInGame, request, prepare)
+		return if called
+			then { succeeded = succeeded, report = report }
+			else { succeeded = false, report = tostring(succeeded) }
+	end)
 
 	-- Output goes back as context notes rather than in this reply, because run_timeline reads the
 	-- context and never sees the individual replies.
-	Settle.Wait()
-	local logged = Buffer.Since(cursor)
 	for index, entry in logged do
 		if index > MAX_LOG_LINES then
 			note(`... and {#logged - MAX_LOG_LINES} more lines of output`)
@@ -104,23 +106,13 @@ local function runEvents(arguments: { events: any, duration: number?, origin: st
 		note(`[{entry.severity}] {entry.text}`)
 	end
 
-	return { content = { { type = "text", text = report } }, isError = not succeeded }
+	return { content = { { type = "text", text = outcome.report } }, isError = not outcome.succeeded }
 end
 
-function Tool.Run(arguments: {
-	events: any,
-	duration: number?,
-	origin: string?,
-	_libs: { [string]: Libs.LibPayload }?,
-	_libsDeleted: { string }?,
-}): Result
-	Libs.Sync(arguments._libs, arguments._libsDeleted)
-	local result = runEvents(arguments)
-	-- Tells the server these libraries arrived; a plugin that ignores them never says so.
-	if arguments._libs or arguments._libsDeleted then
-		result.structuredContent = { libsSynced = true }
-	end
-	return result
+function Tool.Run(arguments: Arguments & Libs.Shipped): Result
+	return Libs.Answer(arguments, function()
+		return runEvents(arguments)
+	end)
 end
 
 return Tool

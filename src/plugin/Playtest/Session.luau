@@ -6,6 +6,8 @@
 -- presses Studio's buttons and reports the one thing only the window can see, which is when a test ends.
 
 local Bridge = require(script.Parent.Parent.Bridge)
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 
 local Session = {}
 
@@ -13,14 +15,14 @@ local function service(): any
 	return game:GetService("StudioTestService")
 end
 
--- Describes the running playtest, or returns nil when there isn't one.
-function Session.Running(): string?
-	local status = Bridge.Test("status")
-	return if status then status.running else nil
+-- Describes the running playtest, or returns nil when there isn't one, and why when that can't be known.
+function Session.Running(): (string?, string?)
+	local status, problem = Bridge.Test("status")
+	return if status then status.running else nil, problem
 end
 
 function Session.IsRunning(): boolean
-	return Session.Running() ~= nil
+	return (Session.Running()) ~= nil
 end
 
 -- Returns why not, when the server and `clients` clients never came up.
@@ -66,6 +68,11 @@ end
 function Session.Stop(): string?
 	local outcome, problem = Bridge.Test("stop")
 	return if outcome then outcome.problem else problem
+end
+
+-- For whoever started a playtest: a cancelled call leaves nobody to use it.
+function Session.EndIfCancelled()
+	if Deadline.Cancelled(Scope.Deadline()) then Session.Stop() end
 end
 
 -- Nobody reports the end of a solo test someone started by hand, but Studio returns to Edit mode after it.

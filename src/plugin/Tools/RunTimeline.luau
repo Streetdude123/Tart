@@ -1,10 +1,14 @@
 --!strict
 
 local Bridge = require(script.Parent.Parent.Bridge)
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
+local Dispatch = require(script.Parent.Parent.Bridge.Dispatch)
 local Inject = require(script.Parent.Parent.Exec.Inject)
+local Runner = require(script.Parent.Parent.Exec.Runner)
 local Runtime = require(script.Parent.Parent.Timeline.Runtime)
 local Session = require(script.Parent.Parent.Playtest.Session)
 local Report = require(script.Parent.Parent.Timeline.Report)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 local Serialize = require(script.Parent.Parent.Exec.Serialize)
 
 local MAX_PLAYERS = 8
@@ -159,7 +163,7 @@ local function runAssertion(source: string, values: { [string]: any }): (boolean
 	end
 
 	local env = require(script.Parent.Parent.Env)
-	local ok, produced = pcall(run, Runtime.Context("assertion", values), nil, env)
+	local ok, produced = Runner.Run(run, { deadline = Scope.Deadline(), what = "the assertion" }, Runtime.Context("assertion", values), nil, env)
 	if not ok then
 		return false, `the assertion errored: {produced}`
 	end
@@ -175,7 +179,7 @@ function Tool.Run(arguments: {
 	players: number?,
 	assertion: string?,
 	keepOpen: boolean?,
-}): Result
+}, call: Dispatch.Call): Result
 	local longest, problem = validate(arguments.events)
 	if problem then
 		return text(problem, true)
@@ -240,7 +244,7 @@ function Tool.Run(arguments: {
 	local failed: { string } = {}
 	for _, part in parts do
 		running += 1
-		task.spawn(function()
+		Scope.Task.spawn(function()
 			local reached, result = Bridge.Invoke("timeline_part", {
 				context = part.context,
 				player = part.player,
@@ -265,6 +269,9 @@ function Tool.Run(arguments: {
 
 	-- Each invoke has its own limit, so this always ends.
 	while running > 0 do
+		if Deadline.Passed(call.deadline) then
+			return finish(text("the timeline was cancelled, or out of time, before every context finished", true))
+		end
 		task.wait()
 	end
 

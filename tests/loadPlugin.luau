@@ -20,14 +20,35 @@ local function node(name: string): any
 	})
 end
 
-return function(path: string, standIns: StandIns?): any
+-- What a run is made of is engine-free, so tests get the real thing. One copy for each stand-in `task`, since
+-- the modules of one test must agree on which run a thread belongs to.
+local runs: { [any]: { [string]: any } } = {}
+
+local load: (path: string, standIns: StandIns?) -> any
+
+local function ofRun(name: string, scheduler: any): any
+	local run: { [string]: any } = runs[scheduler] or {}
+	runs[scheduler] = run
+	if not run[name] then run[name] = load(`Exec/{name}`, { modules = run, globals = { task = scheduler } }) end
+	return run[name]
+end
+
+function load(path: string, standIns: StandIns?): any
 	local given: StandIns = standIns or {}
 	local modules: { [string]: any } = given.modules or {}
+	local scheduler: any = if given.globals and given.globals.task then given.globals.task else task
+	-- Asked for by itself, it's the copy the modules a test loads will share.
+	if not given.modules and (path == "Exec/Deadline" or path == "Exec/Scope") then
+		return ofRun(string.sub(path, 6), scheduler)
+	end
 	local environment: { [string]: any } = {
 		task = task,
 		script = node("script"),
 		require = function(target: any): any
 			local found: any = modules[target.name]
+			if found == nil and (target.name == "Deadline" or target.name == "Scope") then
+				found = ofRun(target.name, scheduler)
+			end
 			assert(found ~= nil, `{path} requires {target.name}, which the test doesn't stand in for`)
 			return found
 		end,
@@ -38,3 +59,5 @@ return function(path: string, standIns: StandIns?): any
 	local chunk = luau.load(fs.readFile(`src/plugin/{path}.luau`), { debugName = path, environment = environment } :: any)
 	return chunk()
 end
+
+return load

@@ -144,24 +144,24 @@ local function base64(bytes: buffer): string
 	return buffer.tostring(out)
 end
 
--- Any EditableImage's real RGBA as base64, or nil when it's over the size the socket is happy
--- carrying or can't be read (Mesh & Image APIs off).
-function Canvas.Base64Pixels(image: EditableImage): string?
+-- Any EditableImage's real RGBA as base64, or why not: it's over the size the socket is happy
+-- carrying, or can't be read (Mesh & Image APIs off).
+function Canvas.Base64Pixels(image: EditableImage): (string?, string?)
 	local size = image.Size
 	if size.X * size.Y * 4 > MAX_PIXEL_BYTES then
-		return nil
+		return nil, `it is too big to send ({size.X}x{size.Y}); render it with tart.Render first and upload the file`
 	end
 	local ok, bytes = pcall(function()
 		return image:ReadPixelsBuffer(Vector2.zero, size)
 	end)
 	if not ok then
-		return nil
+		return nil, `its pixels can't be read: {bytes}`
 	end
-	return base64(bytes)
+	return base64(bytes), nil
 end
 
 function Methods.Pixels(self: any): string?
-	return Canvas.Base64Pixels(self.image)
+	return (Canvas.Base64Pixels(self.image))
 end
 
 -- Publishes the image as an Image asset owned by whoever is logged into Studio and remembers the

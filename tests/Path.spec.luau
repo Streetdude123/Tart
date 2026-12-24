@@ -31,6 +31,7 @@ Spec["every full name resolves to its instance, dots in names included"] = funct
 			assert(found == instance, `{path}: {why}`)
 		end
 	end
+	assert(Path.Resolve("workspace") and Path.Resolve("workspace").ClassName == "Workspace", "workspace is a global in Luau, so people write it")
 end
 
 Spec["the names of an instance lead back to it, dots in them or not"] = function()

@@ -5,6 +5,8 @@
 
 local HttpService = game:GetService("HttpService")
 
+local encode = require(script.Parent.Json)
+
 local Wire = {}
 
 function Wire.Pack(...: any): string
@@ -13,7 +15,7 @@ function Wire.Pack(...: any): string
 	for index = 1, count do
 		values[tostring(index)] = (select(index, ...))
 	end
-	return HttpService:JSONEncode({ count = count, values = values })
+	return encode({ count = count, values = values })
 end
 
 function Wire.Unpack(packed: string): ...any

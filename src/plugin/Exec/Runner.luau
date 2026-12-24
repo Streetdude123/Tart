@@ -25,16 +25,23 @@ function Runner.Run(chunk: Chunk, options: Options, ...: any): (boolean, any)
 	local predicate: Chunk? = options.waitUntil
 	local started: boolean, abandoned: boolean = false, false
 
+	-- Whether waitUntil has yet to return anything, nil included.
+	local isMute: boolean = false
+	local function told(...: any): any
+		isMute = select("#", ...) == 0
+		return (...)
+	end
+
 	local function late(): string
 		local spent: string = Deadline.Spent(deadline)
 		return if predicate
-			then `waitUntil still wasn't true {spent}. Code did not run.`
+			then `waitUntil still wasn't true {spent}{if isMute then "; it never returned anything, so check that it says 'return'" else ""}. Code did not run.`
 			else `the time was over {spent}, before the code could start. Code did not run.`
 	end
 
 	local function run(...: any): any
 		if predicate then
-			while not predicate(...) do
+			while not told(predicate(...)) do
 				task.wait()
 			end
 		end

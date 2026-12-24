@@ -198,7 +198,7 @@ end
 
 -- Lists each match under the ancestors that lead to it, and says how many it left out.
 local function listMatches(state: Walk, root: Instance, className: string, maxDepth: number?): string?
-	local matches: { Instance } = Query.Find(if root == game then nil else root, className)
+	local matches: { Instance } = Query.Find(root, className)
 	if root:IsA(className) then
 		table.insert(matches, 1, root)
 	end

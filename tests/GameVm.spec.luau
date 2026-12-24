@@ -687,4 +687,58 @@ Spec["a tool called from the game's VM says so, and one called from the plugin's
 	assert(world.bridgeCalls[1].fromGame == true and world.bridgeCalls[2].fromGame == nil, "the server can't tell who asked")
 end
 
+Spec["bytes that aren't UTF-8 cross from the game as they do from the plugin"] = function()
+	local world = fakePlaytest()
+	for _, vm in { "game", "plugin" } do
+		local reply = world.tool("RunLuau", { code = "return tart.Tool('echo', { raw = '\\255' }), 'caf\\233'", vm = vm, _quiet = true })
+		assert(not reply.isError, `{vm}: {reply.content[1].text}`)
+	end
+	expectContains(world.tool("RunLuau", { code = "return 'caf\\233'", _quiet = true }).content[1].text, "caf\\233")
+end
+
+Spec["a value that can't be shown says the code ran"] = function()
+	local world = fakePlaytest()
+	for _, vm in { "game", "plugin" } do
+		local code = "return setmetatable({}, { __len = function() error('no length', 0) end })"
+		local reply = world.tool("RunLuau", { code = code, vm = vm, _quiet = true })
+		assert(reply.isError)
+		expectContains(reply.content[1].text, "the code ran, but")
+		expectContains(reply.content[1].text, "no length")
+	end
+end
+
+Spec["events of the same time start in the order they were given"] = function()
+	local world = fakePlaytest()
+	local events: { any } = {}
+	for index = 1, 12 do
+		events[index] = { at = 0, code = `ctx.order = (ctx.order or "") .. " {index}"` }
+	end
+	timeline(world, events)
+	assert(world.ctx.order == " 1 2 3 4 5 6 7 8 9 10 11 12", world.ctx.order)
+end
+
+Spec["an assertion may use a library that takes a while to load, and an error object is readable"] = function()
+	local world = fakePlaytest({ isEdit = true })
+	world.plugin("Exec/Libs").Sync({ Slow = { hash = "1", source = "task.wait(0.1) return { ok = true }" } })
+	local function assertion(source: string): string
+		return world.tool("RunTimeline", {
+			events = { { at = 0, context = "plugin", code = "return" } }, duration = 0, assertion = source,
+		}).content[1].text
+	end
+	expectContains(assertion("return tart.lib.Slow.ok"), "PASS")
+	expectContains(assertion("error({ code = 'sold out' })"), "sold out")
+	expectContains(assertion("return { left = 3 }"), "left = 3")
+end
+
+Spec["a game that is slow to start is waited for again, not started over"] = function()
+	local world = fakePlaytest({ startsAfter = 1.4 })
+	local early = run(world, "return 1", { timeoutSeconds = 1 })
+	assert(not early.ok)
+	expectContains(early.value, "after 1s")
+	expectContains(early.value, "so nothing ran")
+	local bridge = world.container:FindFirstChild("__TART_GameBridge")
+	assert(run(world, "return 1", { timeoutSeconds = 1 }).value == 1, "the second call began again from nothing")
+	assert(world.container:FindFirstChild("__TART_GameBridge") == bridge)
+end
+
 return Spec

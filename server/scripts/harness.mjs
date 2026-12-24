@@ -22,6 +22,10 @@ const RETRY_MS = 250;
 let nextPlaceId = 1_000;
 
 export const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function until(check, what = String(check), ms = 10_000) {
+	for (const deadline = Date.now() + ms; !(await check()); await wait(10)) if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+}
 export const textOf = (reply) => reply.content.map((block) => block.text ?? "").join("\n");
 
 /** The plugin's own tool definitions, as the snapshot test keeps them. */

@@ -9,7 +9,7 @@ import { describe, test } from "node:test";
 process.env.TART_HOME = mkdtempSync(join(tmpdir(), "tart-windows-"));
 process.env.TART_GIT = "off";
 
-const { connectPlugin, pluginTools, sandbox, serveHere, startClient, textOf, wait } = await import("./harness.mjs");
+const { connectPlugin, pluginTools, sandbox, serveHere, startClient, textOf, until, wait } = await import("./harness.mjs");
 const { config } = await import("../dist/config.js");
 
 // Long after the harness comes back from a drop.
@@ -45,7 +45,7 @@ describe("windows", { concurrency: true }, () => {
 
 		await other.close();
 		// A window hears of its own close before the server does.
-		while ((await run("return tart.places();")).includes("Other")) await wait(20);
+		await until(async () => !(await run("return tart.places();")).includes("Other"));
 		assert.deepEqual(JSON.parse(await run("return tart.places();")), [handle]);
 		assert.equal(await reach(), "from game");
 	});

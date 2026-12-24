@@ -83,15 +83,23 @@ async function gitUntimed(...args: string[]): Promise<void> {
 	await run(await gitBinary(), args, { cwd: ROOT, windowsHide: true });
 }
 
+let fetched: { at: number; done: Promise<unknown> } | undefined;
+
+/** Windows connect several at once after a restart, and again after each drop. */
+function fetchUpstream(maxAgeMs: number): Promise<unknown> {
+	if (!fetched || Date.now() - fetched.at >= maxAgeMs) fetched = { at: Date.now(), done: git("fetch", "--quiet") };
+	return fetched.done;
+}
+
 /**
- * Whether the checkout this server runs from is behind its upstream. Nothing is fetched into the
+ * Whether the checkout this server runs from is behind its upstream, as of a fetch no older than `maxAgeMs`. Nothing is fetched into the
  * working tree here -- `git fetch` only updates remote-tracking refs -- and nothing is ever applied
  * without `applyServerUpdate`, which only runs off a click in the Studio panel.
  */
-export async function pendingServerUpdate(): Promise<ServerUpdate | undefined> {
+export async function pendingServerUpdate(maxAgeMs = 0): Promise<ServerUpdate | undefined> {
 	if (!isClone()) return undefined;
 	try {
-		await git("fetch", "--quiet");
+		await fetchUpstream(maxAgeMs);
 		const [from, to] = await Promise.all([git("rev-parse", "HEAD"), git("rev-parse", "@{u}")]);
 		if (from === to) return undefined;
 		const commits = Number(await git("rev-list", "--count", `${from}..${to}`));

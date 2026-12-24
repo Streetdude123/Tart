@@ -105,7 +105,7 @@ async function checkout() {
 		installed: () => ["version.txt", "server/dist/index.js", "node_modules/version.txt", "Tart.rbxmx"].map(read),
 		builds: () => readFileSync(builds, "utf8").split("\n").slice(0, -1),
 		apply: (commit) => applyServerUpdate(commit).catch((err) => `failed: ${err.message}`),
-		offered: async () => (await pendingServerUpdate())?.to,
+		offered: async (maxAgeMs) => (await pendingServerUpdate(maxAgeMs))?.to,
 		leftovers: () => git(clone, ["worktree", "list"]).split("\n").length - 1 + Number(git(clone, ["status", "--porcelain"]) !== ""),
 	};
 }
@@ -123,6 +123,14 @@ describe("an update", { concurrency: true }, () => {
 		assert.equal(it.head(), commit);
 		assert.equal(await it.offered(), undefined);
 		assert.equal(it.leftovers(), 0);
+	});
+
+	test("a window that connects goes by a recent fetch, and the Check button asks again", async () => {
+		const it = await checkout();
+		assert.equal(await it.offered(60_000), undefined);
+		const commit = it.publish("new");
+		assert.equal(await it.offered(60_000), undefined);
+		assert.equal(await it.offered(), commit);
 	});
 
 	test("a build that fails leaves the working version", async () => {

@@ -14,7 +14,7 @@ import WebSocket, { WebSocketServer } from "ws";
 
 process.env.TART_HOME = mkdtempSync(join(tmpdir(), "tart-faults-"));
 
-const { agentOf, connectPlugin, pluginTools, sandbox, startClient, textOf, wait } = await import("./harness.mjs");
+const { agentOf, connectPlugin, pluginTools, sandbox, startClient, textOf, until, wait } = await import("./harness.mjs");
 const { loadOrCreateToken } = await import("../dist/auth.js");
 const { BridgeLink, RefusedError } = await import("../dist/bridge-link.js");
 const { config } = await import("../dist/config.js");
@@ -56,10 +56,6 @@ function sessionIn(folder) {
 	} finally {
 		process.chdir(here);
 	}
-}
-
-async function until(check) {
-	for (const deadline = Date.now() + 5_000; !(await check()); await wait(10)) assert.ok(Date.now() < deadline, String(check));
 }
 
 const text = (said) => ({ content: [{ type: "text", text: said }] });
@@ -243,7 +239,7 @@ describe("one bridge", { concurrency: true }, () => {
 		const { window, address, open } = await linkedWindow(t, "");
 		const own = await open(address);
 		own.socket.send(JSON.stringify({ id: 1, method: "session/hello", params: { sessionId: "p", role: "client" } }));
-		await new Promise((resolve) => setTimeout(resolve, 100));
+		await wait(100);
 		assert.deepEqual(own.heard, []);
 		window.socket.send("peer 1 ready 3");
 		await own.next("welcome", /"ok":true.*"player":3/);
@@ -339,7 +335,7 @@ describe("one bridge", { concurrency: true }, () => {
 		let go;
 		meet = new Promise((resolve) => (go = resolve));
 		const both = [first.fix("five"), second.fix("five")];
-		while (studio.calls.length < before + 2) await wait(5);
+		await until(() => studio.calls.length >= before + 2);
 		go();
 		for (const answer of await Promise.all(both)) assert.match(answer, /Shop\.luau|other project/);
 		assert.ok([first.saved(), second.saved()].filter((source) => source === "five").length < 2);

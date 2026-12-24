@@ -36,6 +36,8 @@ import { applyPluginUpdate, pendingPluginUpdate } from "../plugin-update.js";
 import { applyServerUpdate, gitProblem, headCommit, pendingServerUpdate, runningCommit } from "../server-update.js";
 
 const HANDSHAKE_TIMEOUT_MS = 5_000;
+/** How old a look at the upstream may be when a window connects. The panel's own check always looks again. */
+const UPDATE_CHECK_MS = 10 * 60_000;
 const ROBLOX_ORIGIN = /^https:\/\/([a-z0-9-]+\.)*roblox\.com$/i;
 
 /** Resolves once listening; rejects with the bind error (EADDRINUSE when another Tart owns the port). */
@@ -453,7 +455,7 @@ async function handleHello(
 
 	// Report, never install: the panel shows what's available and the person decides. The same
 	// state answers `updates/check` whenever the panel asks again.
-	const state = await updatesState();
+	const state = await updatesState(UPDATE_CHECK_MS);
 	if (socket.readyState !== socket.OPEN) return;
 	if (state.server) log(`upstream is ${state.server.commits} commit(s) ahead; reported to ${session.placeName}`);
 	if (state.plugin) log(`a different plugin build is bundled (${state.plugin.sha256.slice(0, 12)}); reported to ${session.placeName}`);
@@ -518,8 +520,8 @@ function handleLinkedHello(
  * and `head` differ. A commit alone doesn't make this process old, so `running` is reported as
  * `head` while the build it runs still matches the source.
  */
-async function updatesState() {
-	const [server, running, head, problem] = await Promise.all([pendingServerUpdate(), runningCommit, headCommit(), gitProblem()]);
+async function updatesState(maxAgeMs?: number) {
+	const [server, running, head, problem] = await Promise.all([pendingServerUpdate(maxAgeMs), runningCommit, headCommit(), gitProblem()]);
 	const bundled = pendingPluginUpdate();
 	return {
 		server: server ?? null,

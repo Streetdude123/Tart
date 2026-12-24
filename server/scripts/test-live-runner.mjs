@@ -45,7 +45,7 @@ async function live(t, args, { name = "TartLiveFixture.rbxl", broken } = {}) {
 
 	// It says this once its server is up; a window that dials sooner waits a second before it tries again.
 	await Promise.race([asked, exited]);
-	const setup = { root, port: String(box.port), token, sockets: true, patience: 20, broken, windows: [{ name, placeId: 0 }] };
+	const setup = { root, port: String(box.port), token, patience: 20, broken, windows: [{ name, placeId: 0 }] };
 	studio = spawn("lune", ["run", "tests/sim/Studio", JSON.stringify(setup)], { cwd: root });
 	// The plugin's own warnings say why a connection dropped, such as this machine being out of ports.
 	let warnings = "";

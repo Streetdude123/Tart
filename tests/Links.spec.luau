@@ -3,15 +3,14 @@
 -- The edit window's relay and a test DataModel's end of it, over a stand-in for PluginConnectionService.
 
 local serde = require("@lune/serde")
-local Clock = require("./sim/Clock")
+local task = require("@lune/task")
 local PluginLinks = require("./sim/PluginLinks")
 local loadBridge = require("./loadBridge")
 local loadPlugin = require("./loadPlugin")
 
 local Spec: { [string]: () -> () } = {}
 
-local clock = Clock.New()
-local A_WHILE = PluginLinks.ONE_WAY * 12
+local A_WHILE = 0.5
 -- Link.luau waits 3 s for a socket.
 local TOO_LONG = 3 + A_WHILE
 
@@ -35,7 +34,7 @@ local function hearing(relay: any, into: { string }): (frame: string) -> ()
 		if string.match(frame, "^peer %d+ stay$") then return end
 		table.insert(into, frame)
 		local number: string? = string.match(frame, "^peer (%d+) ready")
-		if number then clock.delay(0, relay.Receive, `peer {number} socket ws://own/{number}`) end
+		if number then task.delay(0, relay.Receive, `peer {number} socket ws://own/{number}`) end
 	end
 end
 
@@ -69,7 +68,7 @@ local function dial(service: any, sockets: boolean?, who: string?): Peer
 	}
 	local Link = loadPlugin("Bridge/Transport/Link", {
 		modules = { Links = linksOver(service), WebSocket = WebSocket, script = {} },
-		globals = { task = { delay = clock.delay, defer = function(run: () -> ()) clock.delay(0, run) end } },
+		globals = { task = task },
 	})
 	peer.connection = Link.For(function(): string return who or "" end).Dial("", {
 		opened = function(connection: any)
@@ -91,24 +90,24 @@ local function same(got: { string }, expected: { string })
 end
 
 Spec["a DataModel says hello over its link and goes on over a socket of its own, and nothing overtakes"] = function()
-	local edit = PluginLinks.Edit(clock.delay)
+	local edit = PluginLinks.Edit()
 	local service, link = PluginLinks.Spawn(edit)
 	local frames: { string } = {}
 	local relay = relayOver(edit)
 	relay.Start("window")
 	relay.Up(hearing(relay, frames))
 	local peer = dial(service, true)
-	clock.wait(A_WHILE)
+	task.wait(A_WHILE)
 	assert(#peer.sockets == 1 and peer.sockets[1].url == "ws://own/1")
 	same(frames, { "peer 1 +", "peer 1 ready", "peer 1 hello 1" })
 	peer.sockets[1].handlers.opened()
 	assert(peer.say("m1"))
 	peer.sockets[1].handlers.received("m3")
 	relay.Receive("peer 1 m2")
-	clock.wait(A_WHILE)
+	task.wait(A_WHILE)
 	same(peer.received, { "m2" })
 	relay.Receive("peer 1 moved")
-	clock.wait(A_WHILE)
+	task.wait(A_WHILE)
 	peer.sockets[1].handlers.received("m4")
 	same(peer.received, { "m2", "m3", "m4" })
 	same(peer.sockets[1].sent, { "carry", "m1" })
@@ -116,32 +115,32 @@ Spec["a DataModel says hello over its link and goes on over a socket of its own,
 	assert(peer.opened == 1 and peer.closed == 0, "the move looked like a new connection")
 
 	relay.Down()
-	clock.wait(A_WHILE)
+	task.wait(A_WHILE)
 	assert(peer.sockets[1].closed and peer.closed == 1, "it kept its socket without a window")
 	relay.Up(hearing(relay, frames))
-	clock.wait(A_WHILE)
+	task.wait(A_WHILE)
 	assert(#peer.sockets == 2, "it wasn't offered another")
 	relay.Down()
-	clock.wait(TOO_LONG)
+	task.wait(TOO_LONG)
 	assert(peer.sockets[2].closed and peer.opened == 2 and peer.closed == 2, "it kept a socket that was still opening")
 	relay.Up(hearing(relay, frames))
-	clock.wait(A_WHILE)
+	task.wait(A_WHILE)
 	peer.sockets[3].handlers.opened()
 	link.lose()
-	clock.wait()
+	task.wait()
 	assert(peer.sockets[3].closed and peer.closed == 3, "it outlived its link")
 end
 
 Spec["a DataModel whose window has no server opens no socket, not even at an address from before"] = function()
-	local edit = PluginLinks.Edit(clock.delay)
+	local edit = PluginLinks.Edit()
 	local service = PluginLinks.Spawn(edit)
 	local relay = relayOver(edit)
 	relay.Start("window")
 	local alone = dial(service, true)
-	clock.wait(TOO_LONG)
+	task.wait(TOO_LONG)
 	assert(#alone.sockets == 0, "it dialled a server nobody told it of")
 
-	local later = PluginLinks.Edit(clock.delay)
+	local later = PluginLinks.Edit()
 	local starting = PluginLinks.Spawn(later)
 	relay = relayOver(later)
 	relay.Start("window")
@@ -150,31 +149,33 @@ Spec["a DataModel whose window has no server opens no socket, not even at an add
 		if string.match(frame, "%+$") then relay.Receive("peer 1 socket ws://own/1") end
 	end)
 	relay.Down()
+	-- Both are waiting for it by the time it starts.
+	task.wait(A_WHILE)
 	local late = dial(starting, true)
-	clock.wait(TOO_LONG)
+	task.wait(TOO_LONG)
 	assert(#late.sockets == 0, "it dialled a server that was gone before it started")
 end
 
 Spec["a socket that drops or never opens leaves the link, and no other is tried"] = function()
 	for _, opens in { true, false } do
-		local edit = PluginLinks.Edit(clock.delay)
+		local edit = PluginLinks.Edit()
 		local service = PluginLinks.Spawn(edit)
 		local frames: { string } = {}
 		local relay = relayOver(edit)
 		relay.Start("window")
 		relay.Up(hearing(relay, frames))
 		local peer = dial(service, true)
-		clock.wait(A_WHILE)
+		task.wait(A_WHILE)
 		local socket = peer.sockets[1]
 		if opens then
 			socket.handlers.opened()
 			socket.handlers.closed()
 		end
-		clock.wait(TOO_LONG)
+		task.wait(TOO_LONG)
 		assert(peer.say("m1"))
 		-- One that opens after all is too late.
 		socket.handlers.opened()
-		clock.wait(A_WHILE)
+		task.wait(A_WHILE)
 		local moved: string = if opens then "|peer 1 moved|peer 1 hello 2" else ""
 		same(frames, string.split(`peer 1 +|peer 1 ready|peer 1 hello 1{moved}|peer 1 m1`, "|"))
 		assert(socket.closed and #peer.sockets == 1 and peer.closed == (if opens then 1 else 0))
@@ -182,28 +183,28 @@ Spec["a socket that drops or never opens leaves the link, and no other is tried"
 end
 
 Spec["a DataModel whose plugin isn't running yet still hears that the server is there"] = function()
-	local edit = PluginLinks.Edit(clock.delay)
+	local edit = PluginLinks.Edit()
 	local frames: { string } = {}
 	local relay = relayOver(edit)
 	relay.Start("window")
 	relay.Up(hearing(relay, frames))
 	local service = PluginLinks.Spawn(edit)
-	clock.wait(A_WHILE)
+	task.wait(A_WHILE)
 	same(frames, { "peer 1 +" })
 	dial(service)
-	clock.wait(A_WHILE)
+	task.wait(A_WHILE)
 	same(frames, { "peer 1 +", "peer 1 ready", "peer 1 hello 1" })
 end
 
 Spec["messages cross both ways in order, and nobody else hears them"] = function()
-	local edit = PluginLinks.Edit(clock.delay)
+	local edit = PluginLinks.Edit()
 	local services = { (PluginLinks.Spawn(edit)), (PluginLinks.Spawn(edit)) }
 	local frames: { string } = {}
 	local relay = relayOver(edit)
 	relay.Start("window")
 	relay.Up(hearing(relay, frames))
 	local first, second = dial(services[1]), dial(services[2])
-	clock.wait(A_WHILE)
+	task.wait(A_WHILE)
 	table.clear(frames)
 	local expected, sent = {}, {}
 	for index = 1, 200 do
@@ -212,59 +213,59 @@ Spec["messages cross both ways in order, and nobody else hears them"] = function
 		relay.Receive(expected[index])
 	end
 	assert(relay.Receive('{"jsonrpc":"2.0"}') == false, "the window's own message was taken for a peer's")
-	clock.wait(A_WHILE)
+	task.wait(A_WHILE)
 	same(frames, expected)
 	same(second.received, sent)
 	same(first.received, {})
 end
 
 Spec["what a DataModel sent to an earlier server connection never reaches the next one"] = function()
-	local edit = PluginLinks.Edit(clock.delay)
+	local edit = PluginLinks.Edit()
 	local service = PluginLinks.Spawn(edit)
 	local relay = relayOver(edit)
 	local before: { string }, after: { string } = {}, {}
 	relay.Start("window")
 	relay.Up(hearing(relay, before))
 	local peer = dial(service)
-	clock.wait(A_WHILE)
+	task.wait(A_WHILE)
 	peer.say("late")
 	relay.Down()
 	relay.Up(hearing(relay, after))
-	clock.wait(A_WHILE)
+	task.wait(A_WHILE)
 	same(before, { "peer 1 +", "peer 1 ready", "peer 1 hello 1" })
 	same(after, { "peer 1 +", "peer 1 ready", "peer 1 hello 2" })
 	assert(peer.closed == 1 and peer.opened == 2)
 	relay.Down()
-	clock.wait(A_WHILE)
+	task.wait(A_WHILE)
 	assert(peer.say("nobody there") == false, "a message with nowhere to go was accepted")
 end
 
 Spec["a lost DataModel is reported once, and the others keep their numbers"] = function()
-	local edit = PluginLinks.Edit(clock.delay)
+	local edit = PluginLinks.Edit()
 	local _, first = PluginLinks.Spawn(edit)
 	PluginLinks.Spawn(edit)
 	local frames: { string } = {}
 	local relay = relayOver(edit)
 	relay.Start("window")
 	first.lose()
-	clock.wait()
+	task.wait()
 	relay.Up(hearing(relay, frames))
 	local _, third = PluginLinks.Spawn(edit)
-	clock.wait()
+	task.wait()
 	third.lose()
-	clock.wait()
+	task.wait()
 	same(frames, { "peer 2 +", "peer 3 +", "peer 3 -" })
 	assert(relay.Receive("peer 3 too late"), "a frame for a lost DataModel is still a peer's")
 end
 
 Spec["the window numbers clients as Studio does, and no number goes to a second one, whatever connection or plugin it is"] = function()
-	local edit = PluginLinks.Edit(clock.delay)
+	local edit = PluginLinks.Edit()
 	local frames: { string } = {}
 	local relay = relayOver(edit)
 	relay.Start("window")
 	relay.Up(hearing(relay, frames))
 	local function numbered(expected: string)
-		clock.wait(A_WHILE)
+		task.wait(A_WHILE)
 		local got: { string } = {}
 		for _, frame in frames do
 			local ready: string? = string.match(frame, "^peer (%d+ ready.*)$")
@@ -277,7 +278,7 @@ Spec["the window numbers clients as Studio does, and no number goes to a second 
 	local function join(who: string): (any, any)
 		local service, link = PluginLinks.Spawn(edit)
 		dial(service, false, who)
-		clock.wait(A_WHILE)
+		task.wait(A_WHILE)
 		return service, link
 	end
 	join("")
@@ -295,7 +296,7 @@ Spec["the window numbers clients as Studio does, and no number goes to a second 
 
 	-- The window's plugin is reloaded, and only the DataModels still know.
 	relay.Stop()
-	edit = PluginLinks.Edit(clock.delay)
+	edit = PluginLinks.Edit()
 	relay = relayOver(edit)
 	relay.Start("reloaded")
 	relay.Up(hearing(relay, frames))
@@ -306,18 +307,18 @@ Spec["the window numbers clients as Studio does, and no number goes to a second 
 end
 
 Spec["a reloaded plugin takes over the links of the one before"] = function()
-	local edit = PluginLinks.Edit(clock.delay)
+	local edit = PluginLinks.Edit()
 	local service = PluginLinks.Spawn(edit)
 	local old, new = relayOver(edit), relayOver(edit)
 	local frames: { string } = {}
 	old.Start("old")
 	old.Up(hearing(old, {}))
 	local peer = dial(service)
-	clock.wait(A_WHILE)
+	task.wait(A_WHILE)
 	old.Stop()
 	new.Start("new")
 	new.Up(hearing(new, frames))
-	clock.wait(A_WHILE)
+	task.wait(A_WHILE)
 	same(frames, { "peer 1 +", "peer 1 ready", "peer 1 hello 2" })
 	assert(peer.closed == 1)
 end

@@ -2,7 +2,7 @@
 // the next bridge as the window it was.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { connectPlugin, sandbox, startClient, textOf, wait } from "./harness.mjs";
+import { connectPlugin, sandbox, startClient, textOf, until } from "./harness.mjs";
 
 const ok = (code) => ({ content: [{ type: "text", text: `ended ${code}` }] });
 const run = (code) => ({ code: `return tart.run_luau({ code: ${JSON.stringify(code)}, format: "text" })` });
@@ -37,7 +37,7 @@ test("calls running when the bridge goes away run once and are answered through 
 		});
 	const { owner, session, studio } = await withOwnerAndSession(t, { onCall });
 	const answers = [session.execute(run("while away")), session.execute(run("once back"))];
-	while (studio.calls.length < 2) await wait(5);
+	await until(() => studio.calls.length >= 2);
 	await owner.stop();
 	answers.push(session.execute(run("just after")));
 	ends["while away"]();

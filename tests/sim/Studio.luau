@@ -22,7 +22,6 @@ type Config = {
 	port: string,
 	token: string,
 	-- False for a Studio that refuses its playtests a socket.
-	sockets: boolean,
 	windows: { { name: string, placeId: number } },
 	-- How long a window goes on dialling a server that is gone, in seconds. It gives up at once without.
 	patience: number?,
@@ -57,7 +56,7 @@ type Life = { dead: boolean, lastOpen: number, opens: number, edit: boolean, clo
 
 local function transport(life: Life): (options: any) -> any
 	return function(options: any): any
-		assert(life.edit or config.sockets and not broken("no own sockets"), "Too many stream clients")
+		assert(life.edit or not broken("no own sockets"), "Too many stream clients")
 		local client = {
 			Opened = DataModel.Event(),
 			MessageReceived = DataModel.Event(),
@@ -262,7 +261,7 @@ local function runTest(window: any, players: number, multiplayer: boolean): ()
 			link.toEdit.frozen, link.toEdit.mute = true, true
 			local late = if #window.linked > 1 then (index - 1) / (#window.linked - 1) else 1
 			local span = PluginLinks.LOST_AFTER
-			if not broken("links stay") then task.delay(span.first + (span.last - span.first) * late, link.lose) end
+			task.delay(span.first + (span.last - span.first) * late, link.lose)
 		end
 		window.linked = {}
 		task.spawn(thread)

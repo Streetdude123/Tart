@@ -2,11 +2,7 @@
 
 import assert from "node:assert/strict";
 import test, { after, before, beforeEach } from "node:test";
-import { connectPlugin, sandbox, startClient, wait } from "./harness.mjs";
-
-const until = async (check) => {
-	for (const deadline = Date.now() + 5_000; !check(); await wait(5)) assert.ok(Date.now() < deadline, String(check));
-};
+import { connectPlugin, sandbox, startClient, until, wait } from "./harness.mjs";
 
 let box, clients, studio;
 

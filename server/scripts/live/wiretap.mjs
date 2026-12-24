@@ -5,7 +5,6 @@ import { freePort } from "../harness.mjs";
 import { sleep } from "./studio.mjs";
 
 const OFFER = /^peer (\d+) socket (ws:\/\/127\.0\.0\.1):\d+(\/playtest\/\S+)$/;
-const CALL = '"method":"tool/call"';
 /** No offer is longer. */
 const HEAD_BYTES = 200;
 /** Nor any playtest DataModel's hello. */
@@ -19,8 +18,6 @@ class Tapped {
 	is = {};
 	/** The DataModels a window relays for, by its number for each. */
 	#peers = {};
-	/** Calls the server sent over it, those it only passes on to a DataModel's link included. */
-	calls = 0;
 
 	constructor(own, down, up) {
 		Object.assign(this, { own, down, up });
@@ -90,7 +87,6 @@ export class Wiretap {
 		});
 		up.on("message", (data, isBinary) => {
 			const offer = data.length < HEAD_BYTES && OFFER.exec(data.toString());
-			if (!isBinary && data.includes(CALL)) tapped.calls += 1;
 			if (offer && !tapped.own) this.#offered.set(offer[3], tapped.peer(offer[1]));
 			// Studio must come back through here with it.
 			down.send(offer ? `peer ${offer[1]} socket ${offer[2]}:${this.port}${offer[3]}` : data, { binary: isBinary });

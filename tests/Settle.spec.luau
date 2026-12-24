@@ -290,4 +290,33 @@ function Spec.TheLiveCheckNamesWhatWentMissing()
 	assert(report.cases.nested.lost == 3 and report.cases.direct.lost == 0, "blamed the wrong case")
 end
 
+Spec["the log keeps a message's context and drops Gizmo's own logpoint lines"] = function()
+	local listen: any = nil
+	local own = loadPlugin("Log/Buffer", {
+		globals = {
+			Enum = { MessageType = { MessageOutput = 1, MessageInfo = 2, MessageWarning = 3, MessageError = 4 } },
+			game = { GetService = function(): any
+				return {
+					GetLogHistory = function(self: any): any
+						return {
+							{ message = `x {self.own}`, messageType = 1, timestamp = 1 },
+							{ message = "old", messageType = 1, timestamp = 1, context = { a = 1 } },
+						}
+					end,
+					own = "[Gizmo is watching this line]",
+					MessageOut = { Connect = function(_: any, hear: any)
+						listen = hear
+					end },
+				}
+			end },
+		},
+	})
+	own.Start()
+	listen(own.OWN, 1)
+	listen("new", 3, { b = 2 })
+	local entries = own.Since(0)
+	assert(#entries == 2 and entries[1].text == "old" and entries[1].context.a == 1)
+	assert(entries[2].severity == "warn" and entries[2].context.b == 2)
+end
+
 return Spec

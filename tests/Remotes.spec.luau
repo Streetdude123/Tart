@@ -75,7 +75,7 @@ local function add(root: any, className: string, path: string): any
 	return remote
 end
 
-local function load(): any
+local function load(invokes: any?): any
 	local handover = loadPlugin("Lib/Handover", { globals = { game = { GetService = function() end } } })
 	handover.Offer = function(args: any): any
 		return { offered = args }
@@ -84,6 +84,7 @@ local function load(): any
 		modules = {
 			Failure = { Text = tostring },
 			Handover = handover,
+			Invokes = invokes or loadPlugin("Lib/Invokes", { globals = { _G = {} } }),
 			Path = { Resolve = function(): any
 				return nil
 			end },
@@ -185,7 +186,7 @@ Spec["a call recorded from outside shows its outcome and drops the not-watched n
 	has(report, "12")
 	has(report, "(2.5ms)")
 	has(report, "failed: no such item")
-	has(report, "one callback: A.GetStock")
+	has(report, "from edit: A.GetStock")
 	remotes.Intercepted(stock)
 	lacks(remotes.Report(), "not watched")
 	assert(remotes.WatchAll(root) == 2, "an intercepted function counts as watched")
@@ -214,6 +215,41 @@ Spec["Gizmo's own remotes are neither watched nor named"] = function()
 	local count, note = remotes.WatchAll(root)
 	assert(count == 0 and note == nil and ours.Destroying.Count() == 0, tostring(note))
 	has(remotes.Watch(ours), "Gizmo's own")
+end
+
+Spec["a watched playtest's calls are reported once each, with what isn't visible said"] = function()
+	local hear: any, looks = nil, 0
+	local remotes = load({
+		-- The game sets its first handler after Gizmo is up.
+		Connect = function(listener: any)
+			looks += 1
+			if looks > 1 then hear = listener end
+		end,
+		Covers = function(): boolean
+			return true
+		end,
+		Lost = function(): number
+			return 3
+		end,
+		Unseen = function(): { string }
+			return { "r at Shop:1" }
+		end,
+	})
+	local slow: any = { remote = "r at Shop:9", name = "OnServerInvoke", from = "Ada", args = { n = 1, "Taco" }, why = "no reply yet" }
+	remotes.Calls()
+	hear(slow)
+	has(remotes.Report(), "no reply yet")
+	slow.results, slow.duration, slow.ended = { n = 1, 12 }, 0.002, true
+	hear(slow)
+	hear({ remote = "r at Shop:9", name = "OnServerInvoke", args = { n = 1 }, hidden = { true }, partial = true, ended = true, why = "result not visible: x" })
+	hear({ remote = "r at Shop:9", name = "OnServerInvoke", args = { n = 0 }, failed = true, ended = true, why = "" })
+	local report = remotes.Report()
+	for _, expected in { "3x r at Shop:9", "12", "(2.0ms)", "<not visible>", "some arguments may be missing", "result not visible: x", "failed: nil", "3 earlier RemoteFunction", "debugger couldn't see" } do
+		has(report, expected)
+	end
+	lacks(report, "no reply yet")
+	remotes.Clear()
+	assert(#remotes.Calls() == 0)
 end
 
 return Spec

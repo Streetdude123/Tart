@@ -25,6 +25,17 @@ test("a script whose name holds a dot has its file, and so does one in a mount i
 	assert.equal(map.fileFor(["ReplicatedStorage", "Packages", "Lib"], "ModuleScript"), join(dir, "vendor/Lib.luau"));
 });
 
+test("a script Studio has as it is on disk is no drift, whatever it says and wherever it runs", () => {
+	const { dir, map } = project();
+	const source = "return 'é 🌯'";
+	writeFileSync(join(dir, "src/Shop.luau"), source);
+	writeFileSync(join(dir, "src/Main.client.luau"), source);
+	// What Fnv.luau gives for the same bytes.
+	const hash = 3488373247;
+	const scripts = [["Shop", "ModuleScript"], ["Main", "Script"]].map(([name, className]) => ({ path: ["ReplicatedStorage", name!], className: className!, hash }));
+	assert.deepEqual(map.compare(scripts).filter(({ path }) => /Shop|Main/.test(path)), []);
+});
+
 test("no name leads to a file outside the project", () => {
 	const { map } = project();
 	for (const names of [["..", "outside"], ["../outside"], ["..\\outside"]]) {

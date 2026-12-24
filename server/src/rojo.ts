@@ -35,8 +35,9 @@ interface Mount {
  */
 function fnv1a(text: string): number {
 	let hash = 2166136261;
-	for (let index = 0; index < text.length; index++) {
-		hash ^= text.charCodeAt(index) & 0xff;
+	// Luau's strings are bytes.
+	for (const byte of Buffer.from(text)) {
+		hash ^= byte;
 		hash = Math.imul(hash, 16777619) >>> 0;
 	}
 	return hash;
@@ -50,7 +51,8 @@ function normalize(text: string): string {
 const MODULE_SUFFIXES = [".luau", ".lua"];
 const SUFFIXES: Record<string, string[]> = {
 	ModuleScript: MODULE_SUFFIXES,
-	Script: [".server.luau", ".server.lua", ".luau", ".lua"],
+	// Without emitLegacyScripts, Rojo makes client and plugin files a Script too, and only its RunContext differs.
+	Script: [".server", ".client", ".plugin", ""].flatMap((kind) => MODULE_SUFFIXES.map((suffix) => kind + suffix)),
 	LocalScript: [".client.luau", ".client.lua"],
 };
 
@@ -161,7 +163,7 @@ function startsWith(segments: string[], prefix: string[]): boolean {
 	return prefix.length < segments.length && prefix.every((part, index) => segments[index] === part);
 }
 
-const SCRIPT_FILE = /^(.*?)(\.server|\.client)?\.luau?$/;
+const SCRIPT_FILE = /^(.*?)(\.server|\.client|\.plugin)?\.luau?$/;
 
 function walk(dir: string, prefix: string[], out: { path: Names; file: string }[]): void {
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {

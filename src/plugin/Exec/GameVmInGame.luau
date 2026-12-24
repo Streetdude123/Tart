@@ -2,10 +2,12 @@
 
 -- Stands in for GameVm.luau in the running game, where the game's VM is right here.
 
+local Deadline = require(script.Parent.Deadline)
+local Failure = require(script.Parent.Failure)
 local Serialize = require(script.Parent.Serialize)
 local Snippet = require(script.Parent.Snippet)
 
-local GameVm = {}
+local GameVm = { Snippet = Snippet.Run }
 
 export type Options = { timeoutSeconds: number?, waitUntil: string?, format: string? }
 
@@ -14,7 +16,7 @@ function GameVm.Run(source: string, options: Options?): (boolean, string, any)
 	local outcome = Snippet.Run({
 		code = source,
 		waitUntil = given.waitUntil,
-		timeoutSeconds = given.timeoutSeconds or math.huge,
+		deadline = Deadline.In(given.timeoutSeconds),
 		format = given.format,
 	})
 	return outcome.ok, outcome.text or "", outcome.data
@@ -52,7 +54,7 @@ function GameVm.Require(path: string, field: string?): (boolean, string, any)
 		return current
 	end)
 	if not ok then
-		return false, tostring(value), nil
+		return false, Failure.Text(value), nil
 	end
 	return true, Serialize.Render(value), Serialize.ToJsonValue(value)
 end

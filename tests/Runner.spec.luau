@@ -1,0 +1,70 @@
+--!strict
+
+local task = require("@lune/task")
+
+local loadPlugin = require("./loadPlugin")
+
+local Spec = {}
+
+local Deadline = loadPlugin("Exec/Deadline")
+
+-- `cancel` stands in for a thread the engine won't cancel, such as one waiting on a yielding method.
+local function load(cancel: any?): any
+	local scheduler: any = table.clone(task)
+	scheduler.cancel = cancel or task.cancel
+	return loadPlugin("Exec/Runner", { modules = { Deadline = Deadline }, globals = { task = scheduler } })
+end
+
+local function refuse()
+	error("cannot cancel thread")
+end
+
+Spec["a snippet past its deadline is stopped, and one that can't be is said to go on"] = function()
+	local ticks = 0
+	local function forever()
+		while true do
+			ticks += 1
+			task.wait()
+		end
+	end
+	local ok, problem = load().Run(forever, { deadline = Deadline.In(0.05) })
+	assert(not ok and string.find(problem, "after 0.05s and was cancelled", 1, true), problem)
+	local ticksThen = ticks
+	task.wait(0.05)
+	assert(ticks == ticksThen, "it went on running")
+
+	local _, stuck = load(refuse).Run(function()
+		task.wait(0.15)
+	end, { deadline = Deadline.In(0.05) })
+	assert(string.find(stuck, "couldn't be cancelled", 1, true), stuck)
+end
+
+Spec["code reported as not run never runs, even when its wait can't be cancelled"] = function()
+	local ran = false
+	local ok, problem = load(refuse).Run(function()
+		ran = true
+	end, {
+		deadline = Deadline.In(0.05),
+		waitUntil = function(): boolean
+			task.wait(0.1)
+			return true
+		end,
+	})
+	assert(not ok and string.find(problem, "Code did not run", 1, true), problem)
+	task.wait(0.15)
+	assert(not ran)
+
+	local late = Deadline.In(0)
+	assert(not load().Run(function()
+		ran = true
+	end, { deadline = late }) and not ran, "it started after the deadline")
+end
+
+Spec["a deadline crosses to another clock with the time that is left"] = function()
+	local received = Deadline.Receive(Deadline.Send({ limit = 10, endsAt = os.clock() + 2 }))
+	local left = received.endsAt - os.clock()
+	assert(received.limit == 10 and left > 1.9 and left <= 2)
+	assert(Deadline.Send(Deadline.In(nil)) == nil and not Deadline.Passed(Deadline.Receive(nil)))
+end
+
+return Spec

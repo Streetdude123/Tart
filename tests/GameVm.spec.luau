@@ -178,4 +178,126 @@ Spec["an event that fails or doesn't compile fails the part, and libraries are s
 	assert(failed.structuredContent == nil)
 end
 
+Spec["a snippet reported as not run stays that way when its library finishes loading"] = function()
+	for _, vm in { "game", "plugin" } do
+		local world = fakePlaytest()
+		local shop = world.module("Shop", SHOP)
+		local gameVm = world.plugin("Exec/GameVm")
+		world.plugin("Exec/Libs").Sync({ Slow = { hash = "1", source = "task.wait(0.2) return {}" } })
+		local code = `local _ = gizmo.lib.Slow game:FindFirstChild('PlayerScripts').Shop:SetAttribute('ran', true)`
+		local text: string
+		if vm == "game" then
+			text = select(2, gameVm.Run(code, { timeoutSeconds = 0.1 }))
+		else
+			world.plugin("Env")
+			local deadline = world.plugin("Exec/Deadline").In(0.1)
+			text = world.plugin("Exec/Snippet").Run({ code = code, deadline = deadline }).text
+		end
+		expectContains(text, "lib Slow was still loading after 0.1s. Code did not run.")
+		task.wait(0.3)
+		assert(shop:GetAttribute("ran") == nil, "it ran anyway")
+	end
+end
+
+Spec["a game that removes the bridge mid-call gives the call back"] = function()
+	local world = fakePlaytest()
+	task.delay(0.1, function()
+		world.container:FindFirstChild("__GIZMO_GameBridge"):Destroy()
+	end)
+	local reply = run(world, "task.wait(3) return 1")
+	expectContains(reply.value, "the game removed Gizmo's bridge")
+	assert(run(world, "return 2").value == 2, "the next call should install a new one")
+end
+
+Spec["an error says what was raised, whatever it was"] = function()
+	local world = fakePlaytest()
+	for _, vm in { "plugin", "game" } do
+		expectContains(run(world, "error({ code = 'NO_FUNDS' })", { vm = vm }).value, "NO_FUNDS")
+		expectContains(run(world, "error()", { vm = vm }).value, "without a message")
+		expectContains(run(world, "error(setmetatable({}, { __tostring = function() return 'Shop is shut' end }))", { vm = vm }).value, "Shop is shut")
+		assert(not run(world, "error(setmetatable({}, { __tostring = function() error('inner') end }))", { vm = vm }).ok)
+	end
+	timeline(world, { { at = 0, blocking = true, code = "error({ code = 'NO_FUNDS' })" } })
+	expectContains(world.notes[1], "NO_FUNDS")
+end
+
+Spec["defining a library loads what it needs and answers with its exports"] = function()
+	local world = fakePlaytest({ isEdit = true })
+	run(world, "return 1", { _libs = { Dep = { hash = "1", source = "task.wait() return { v = 1 }" } } })
+	local reply = world.tool("RunLuau", { _defineLib = { name = "Top", hash = "1", source = "return { v = gizmo.lib.Dep.v, a = 1 }" } })
+	assert(reply.structuredContent, reply.content[1].text)
+	assert(table.concat(reply.structuredContent.value.exports, " ") == "a v")
+	assert(run(world, "return gizmo.lib.Top.v").value == 1)
+	local bad = world.tool("RunLuau", { _defineLib = { name = "Top", hash = "2", source = "error('typo')" } })
+	assert(bad.isError and run(world, "return gizmo.lib.Top.v").value == 1)
+end
+
+Spec["reset forgets state and what libraries built up, in the VM it was called in"] = function()
+	local world = fakePlaytest()
+	run(world, "gizmo.lib.Kit.n = 5 gizmo.state.n = 5", { _libs = { Kit = { hash = "1", source = "task.wait() return { n = 1 }" } } })
+	run(world, "gizmo.reset()")
+	local value = run(world, "return { gizmo.lib.Kit.n, gizmo.state.n == nil }").value
+	assert(value[1] == 1 and value[2] == true)
+end
+
+Spec["a library's source isn't sent to the game again"] = function()
+	local world = fakePlaytest()
+	run(world, "return gizmo.lib.Kit.n", { _libs = { Kit = { hash = "1", source = "return { n = 'only once' }" } } })
+	table.clear(world.sent)
+	run(world, "return gizmo.lib.Kit.n")
+	for _, message in world.sent do
+		assert(not string.find(message, "only once", 1, true), message)
+	end
+end
+
+Spec["a snapshot has the write made just before it"] = function()
+	local world = fakePlaytest()
+	timeline(world, { { at = 0, blocking = true, code = "ctx.a = 1 ctx.had = ctx:Snapshot().a == 1" } })
+	assert(world.ctx.had == true)
+end
+
+Spec["a timeline whose library never loads fires nothing"] = function()
+	local world = fakePlaytest()
+	world.plugin("Tools/TimelinePart")
+	local prepare = world.plugin("Exec/Deadline").In(0.05)
+	world.plugin("Exec/Libs").Sync({ Hang = { hash = "1", source = "while true do task.wait() end" } })
+	local ok, problem = world.plugin("Timeline/Part").Run({
+		origin = "server",
+		prepare = { limit = 0.05, left = prepare.endsAt - os.clock() },
+		events = { { at = 0, code = "ctx.ran = true" }, { at = 0, code = "gizmo.lib.Hang()" } },
+	})
+	assert(not ok and world.ctx.ran == nil)
+	expectContains(problem, "lib Hang was still loading after 0.05s. No event ran.")
+end
+
+local LIBMP = [[
+local nothing = function() end
+local control = setmetatable({
+	IsBackendReady = function() return true end,
+	CaptureToBufferSync = function() return buffer.create(4) end,
+}, { __index = function() return nothing end })
+return { Control = control, Session = { OpenFromBuffer = nothing } }
+]]
+
+Spec["Hammer returns the load's own numbers and leaves nothing in the game"] = function()
+	local world = fakePlaytest()
+	world.module("LibMP", LIBMP, world.replicated)
+	local code = [[
+		local _, _, outcomes = gizmo.Profile.Hammer({
+			{ label = "good", setup = "return function(i) if i == 2 then error({ code = 'ODD' }) end end", calls = 3, seconds = 1 },
+			{ label = "bad", setup = "return 5" },
+			{ label = "table", setup = "error({ code = 'NO_RIG' })" },
+		}, { dump = false, vm = VM })
+		return { outcomes.good.calls, outcomes.good.errors, outcomes.bad.error, outcomes.table.error }]]
+	for _, vm in { "game", "plugin" } do
+		for _, from in { "game", "plugin" } do
+			local value = run(world, (string.gsub(code, "VM", `"{vm}"`)), { vm = from }).value
+			assert(value[1] == 3 and value[2] == 1, tostring(value))
+			expectContains(value[3], "setup must return a function, it returned number")
+			expectContains(value[4], "NO_RIG")
+		end
+	end
+	assert(#world.replicated.children == 1, "a result was left in ReplicatedStorage")
+end
+
 return Spec

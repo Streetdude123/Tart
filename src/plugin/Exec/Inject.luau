@@ -1,7 +1,7 @@
 --!strict
 --!optimize 2
 
--- Compiles and runs a chunk of Luau in whichever VM this module was required from.
+-- Compiles a chunk of Luau in whichever VM this module was required from.
 --
 -- `loadstring` isn't involved and doesn't need to be: a plugin can write a ModuleScript's Source in
 -- whatever DataModel it's loaded into, and require does the rest. That works in the edit DataModel
@@ -11,9 +11,6 @@
 -- back the first run's result forever no matter what the source says now.
 
 local Host = require(script.Parent.Host)
-local Runner = require(script.Parent.Runner)
-
-local DEFAULT_TIMEOUT = 10
 
 local Inject = {}
 
@@ -51,24 +48,6 @@ function Inject.Compile(source: string, parameters: string?): (((...any) -> ...a
 		return nil, tostring(chunk)
 	end
 	return chunk :: any, nil
-end
-
--- Returns ok plus either the snippet's return value or the failure text. `env` is handed to the
--- snippet as its `gizmo` argument.
-function Inject.Run(source: string, env: { [string]: any }?, timeout: number?, waitUntil: string?): (boolean, any)
-	local chunk, refusal = Inject.Compile(source)
-	if not chunk then
-		return false, refusal
-	end
-
-	local predicate: ((...any) -> ...any)? = nil
-	if waitUntil then
-		local condition: ((...any) -> ...any)?, problem: string? = Inject.Compile(waitUntil)
-		if not condition then return false, `waitUntil: {problem}` end
-		predicate = condition
-	end
-
-	return Runner.Run(chunk, { timeout = timeout or DEFAULT_TIMEOUT, waitUntil = predicate }, env or {})
 end
 
 return Inject

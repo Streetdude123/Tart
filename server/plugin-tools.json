@@ -776,7 +776,7 @@
     "timeoutMs": 240000
   },
   {
-    "description": "Runs Luau and returns what it returned plus anything it printed. Return plain values, not JSON: tables, Instances and datatypes print as Luau, lists of similar tables print as compact rows, and a repeated path prefix is named once (P1). context picks the DataModel: plugin is Studio's edit session, server and client are a live playtest (start one with the playtest tool first). vm = game shares the running game's require cache, the only way to see the state a module has built up. Helpers on `gizmo`: Find(roots?, classOrPredicate?) lists descendants, of the place's services by default; Rows(instances, {\"Name\", \"path\", \"lines\", label = function(instance)}) gives one row per instance, nil where a property is missing; Count(instances) counts by ClassName; Grep(scriptOrSource, luaPattern) returns \"line: text\" matches; Tool(name, args) calls another Gizmo tool. Example: return gizmo.Rows(gizmo.Find(nil, \"LuaSourceContainer\"), {\"path\", \"ClassName\", \"lines\"}). To get bytes onto disk without printing them, return { postProcess = { kind = \"file\", name = \"x\", ext = \"bin\", data = <base64 string> } } and the server writes ~/.gizmo/files/x.bin (ext: bin, json, txt, csv, obj, glb, gltf, rbxm).",
+    "description": "Runs Luau and returns what it returned plus anything it printed. Return plain values, not JSON: tables, Instances and datatypes print as Luau, lists of similar tables print as compact rows, and a repeated path prefix is named once (P1). context picks the DataModel: plugin is Studio's edit session, server and client are a live playtest (start one with the playtest tool first). server and client code runs in the game's own VM, so require returns the live module. Helpers on `gizmo`: Find(roots?, classOrPredicate?) lists descendants, of the place's services by default; Rows(instances, {\"Name\", \"path\", \"lines\", label = function(instance)}) gives one row per instance, nil where a property is missing; Count(instances) counts by ClassName; Grep(scriptOrSource, luaPattern) returns \"line: text\" matches; Tool(name, args) calls another Gizmo tool. Example: return gizmo.Rows(gizmo.Find(nil, \"LuaSourceContainer\"), {\"path\", \"ClassName\", \"lines\"}). To get bytes onto disk without printing them, return { postProcess = { kind = \"file\", name = \"x\", ext = \"bin\", data = <base64 string> } } and the server writes ~/.gizmo/files/x.bin (ext: bin, json, txt, csv, obj, glb, gltf, rbxm).",
     "example": "gizmo.run_luau({code: \"return gizmo.Count(gizmo.Find(workspace))\"})",
     "inputSchema": {
       "properties": {
@@ -814,7 +814,7 @@
           "type": "number"
         },
         "vm": {
-          "description": "plugin (default) or game. game shares the running scripts' require cache, so require(SomeModule) hands back the live one rather than a fresh copy. Needs a playtest.",
+          "description": "Leave out. plugin, in a playtest, is for work only Studio may do, and there require builds a fresh copy instead of returning the live module.",
           "enum": [
             "plugin",
             "game"

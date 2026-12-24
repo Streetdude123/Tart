@@ -9,8 +9,10 @@
 local RunService = game:GetService("RunService")
 
 local Buffer = require(script.Parent.Parent.Log.Buffer)
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local GameVm = require(script.Parent.Parent.Exec.GameVm)
 local Libs = require(script.Parent.Parent.Exec.Libs)
+local Settle = require(script.Parent.Parent.Log.Settle)
 local Snippet = require(script.Parent.Parent.Exec.Snippet)
 -- Loaded for what snippets see as `gizmo`, which it hands to Libs.
 require(script.Parent.Parent.Env)
@@ -92,20 +94,6 @@ Tool.Definition = {
 	timeoutMs = 70000,
 }
 
--- MessageOut lands one or two frames after the print that caused it, so the snippet's last lines
--- would be missing without waiting until a frame goes by with nothing new.
-local OUTPUT_SETTLE = { minFrames = 3, maxFrames = 15 }
-
-local function WaitForOutputToSettle()
-	for frame = 1, OUTPUT_SETTLE.maxFrames do
-		local writtenBefore: number = Buffer.written
-		task.wait()
-		if frame >= OUTPUT_SETTLE.minFrames and Buffer.written == writtenBefore then
-			return
-		end
-	end
-end
-
 local function capLoggedLines(logged: { { severity: string, text: string } }): ({ string }, boolean)
 	if #logged == 0 then
 		return {}, false
@@ -159,10 +147,12 @@ function Tool.Run(arguments: {
 	-- The server sets this for code it knows can't log, which skips the wait for trailing output.
 	_quiet: boolean?,
 }): Result
+	local deadline = Deadline.In(math.clamp(arguments.timeoutSeconds or 10, 1, MAX_TIMEOUT))
+
 	-- Server-initiated library definition/compile check
 	local defineLib = arguments._defineLib
 	if type(defineLib) == "table" and type(defineLib.name) == "string" and type(defineLib.source) == "string" then
-		local okDef, exportsOrErr = Libs.Define(defineLib.name, tostring(defineLib.hash or ""), defineLib.source)
+		local okDef, exportsOrErr = Libs.Define(defineLib.name, tostring(defineLib.hash or ""), defineLib.source, deadline)
 		if not okDef then
 			return { content = { { type = "text", text = tostring(exportsOrErr) } }, isError = true }
 		end
@@ -185,7 +175,6 @@ function Tool.Run(arguments: {
 		return { content = { { type = "text", text = "waitUntil needs a Luau body" } }, isError = true }
 	end
 
-	local timeout = math.clamp(arguments.timeoutSeconds or 10, 1, MAX_TIMEOUT)
 	local cursor = Buffer.written
 
 	local wantsJson: boolean = arguments.format == "json"
@@ -194,7 +183,7 @@ function Tool.Run(arguments: {
 	local request: Snippet.Request = {
 		code = code,
 		waitUntil = waitUntil,
-		timeoutSeconds = timeout,
+		deadline = deadline,
 		format = if wantsJson then "json" else "text",
 	}
 	local outcome: Snippet.Outcome = if vm == "game" then GameVm.Snippet(request) else Snippet.Run(request)
@@ -204,7 +193,7 @@ function Tool.Run(arguments: {
 	local directive = outcome.directive
 
 	if not arguments._quiet then
-		WaitForOutputToSettle()
+		Settle.Wait()
 	end
 	local logged = Buffer.Since(cursor)
 	local cappedLines, logsTruncated = capLoggedLines(logged)

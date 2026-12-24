@@ -3,9 +3,11 @@
 -- Runs one snippet with the full `gizmo` vocabulary and says what it gave back. The same file runs
 -- in the plugin's VM and in the game's; whichever one requires it is where the snippet runs.
 
-local Host = require(script.Parent.Host)
+local Deadline = require(script.Parent.Deadline)
+local Failure = require(script.Parent.Failure)
 local Inject = require(script.Parent.Inject)
 local Libs = require(script.Parent.Libs)
+local Runner = require(script.Parent.Runner)
 local Serialize = require(script.Parent.Serialize)
 
 local Snippet = {}
@@ -13,7 +15,10 @@ local Snippet = {}
 export type Request = {
 	code: string,
 	waitUntil: string?,
-	timeoutSeconds: number?,
+	-- Covers loading libraries, waitUntil and the code.
+	deadline: Deadline.Deadline,
+	-- What the code sees as `gizmo`, when not the usual.
+	env: any?,
 	-- text or json skips building the other; nil builds both.
 	format: string?,
 }
@@ -28,13 +33,26 @@ export type Outcome = {
 	directive: { [string]: any }?,
 }
 
+local function failed(problem: any): Outcome
+	return { ok = false, text = Failure.Text(problem) }
+end
+
 function Snippet.Run(request: Request): Outcome
-	Libs.Preload(`{request.code}\n{request.waitUntil or ""}`)
-	local ok: boolean, produced: any =
-		Inject.Run(request.code, Libs.Env, request.timeoutSeconds, request.waitUntil)
-	if not ok then
-		return { ok = false, text = Host.Explain(tostring(produced)) }
+	local chunk, problem = Inject.Compile(request.code)
+	if not chunk then return failed(problem) end
+	local predicate: Runner.Chunk? = nil
+	if request.waitUntil then
+		local condition, reason = Inject.Compile(request.waitUntil)
+		if not condition then return failed(`waitUntil: {reason}`) end
+		predicate = condition
 	end
+
+	local stalled: string? = Libs.Preload(`{request.code}\n{request.waitUntil or ""}`, request.deadline)
+	if stalled then return failed(`{stalled}. Code did not run.`) end
+
+	local ok: boolean, produced: any =
+		Runner.Run(chunk, { deadline = request.deadline, waitUntil = predicate }, request.env or Libs.Env)
+	if not ok then return failed(produced) end
 
 	local directive: any = if type(produced) == "table" then produced.postProcess else nil
 	if directive then

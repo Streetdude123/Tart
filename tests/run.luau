@@ -3,6 +3,7 @@
 -- Runs the plugin's pure-logic specs offline: `lune run tests/run`. Prints failures and one summary line.
 
 local process = require("@lune/process")
+local task = require("@lune/task")
 
 type Spec = { [string]: () -> () }
 
@@ -18,15 +19,33 @@ local SPECS: { [string]: Spec } = {
 	Serialize = require("./Serialize.spec"),
 	Settle = require("./Settle.spec"),
 	Tools = require("./Tools.spec"),
+	Runner = require("./Runner.spec"),
 	ToolSnapshot = require("./ToolSnapshot.spec"),
 }
+
+-- A wait that never ends has to fail the run rather than hang it.
+local CASE_SECONDS: number = 20
+
+local function run(case: () -> ()): (boolean, any)
+	local ok: boolean, problem: any = false, `still running after {CASE_SECONDS}s`
+	local done: boolean = false
+	task.spawn(function()
+		ok, problem = pcall(case)
+		done = true
+	end)
+	local startedAt: number = os.clock()
+	while not done and os.clock() - startedAt < CASE_SECONDS do
+		task.wait()
+	end
+	return ok, problem
+end
 
 local passedCount: number = 0
 local failedCount: number = 0
 
 for specName: string, spec: Spec in SPECS do
 	for caseName: string, case: () -> () in spec do
-		local ok: boolean, problem: any = pcall(case)
+		local ok: boolean, problem: any = run(case)
 		if ok then
 			passedCount += 1
 			continue

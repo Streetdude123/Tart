@@ -103,7 +103,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 
 	socket.on("message", (raw) => {
 		if (session?.links?.take(raw as Buffer)) return;
-		const whole = session ? joiner.take(raw as Buffer) : raw;
+		const whole = session || proxied ? joiner.take(raw as Buffer) : raw;
 		if (!whole) return;
 		let msg: IncomingMessage;
 		try {
@@ -404,7 +404,7 @@ async function handleHello(
 	// requests here rather than owning any Studio session.
 	if (params.role === "proxy") {
 		accept("proxy");
-		replyOk(socket, msg, { protocolVersion: PROTOCOL_VERSION, keepsNames: true });
+		replyOk(socket, msg, { ...welcome(), keepsNames: true });
 		return;
 	}
 
@@ -464,7 +464,7 @@ async function handleHello(
 	socket.send(JSON.stringify({ jsonrpc: "2.0", method: "updates/state", params: state }));
 }
 
-// The plugin can't see this process's settings, so it is told how much one message may hold.
+// Whoever connects can't see this process's settings, so it is told how much one message may hold.
 const welcome = () => ({ protocolVersion: PROTOCOL_VERSION, maxMessageBytes: config.maxMessageBytes, parts: true, cancelInvoke: true });
 
 function uptimeOf(params: Pick<HelloParams, "uptime">): number {

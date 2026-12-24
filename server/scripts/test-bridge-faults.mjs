@@ -7,12 +7,15 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { connectPlugin, sandbox } from "./harness.mjs";
+import { connectPlugin, sandbox, startClient } from "./harness.mjs";
 
 const entry = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "index.js");
+const textOf = (reply) => reply.content.map((block) => block.text).join("\n");
+const LARGE = 9_000_000;
 
-async function withBridge(t) {
+async function withBridge(t, env = {}) {
 	const box = await sandbox();
+	Object.assign(box.env, env);
 	const bridge = spawn(process.execPath, [entry, "--bridge"], { env: box.env, stdio: ["ignore", "ignore", "pipe"] });
 	let printed = "";
 	bridge.stderr.on("data", (chunk) => (printed += chunk));
@@ -76,4 +79,18 @@ test("nothing a connection sends ends the bridge", async (t) => {
 		alive(JSON.stringify(odd));
 	}
 	assert.equal((await window.request("bridge/ping")).result.ok, true);
+});
+
+test("a call too large for one frame, but not for the bridge, reaches Studio once, through a shared bridge", { timeout: 30_000 }, async (t) => {
+	const { box } = await withBridge(t, { GIZMO_MAX_MESSAGE_MB: "10" });
+	const session = startClient(box);
+	t.after(() => session.stop());
+	const studio = await connectPlugin(box, { onCall: ({ arguments: { code } }) => ({ content: [{ type: "text", text: `got ${code.length}` }] }) });
+	await session.initialize();
+	const run = (length) => session.execute({ code: `return gizmo.run_luau({ code: "x".repeat(${length}), format: "text" })` });
+	const answer = await run(LARGE);
+	assert.equal(textOf(answer), `got ${LARGE}`);
+	assert.equal(studio.calls.length, 1);
+	const tooLarge = await run(LARGE + 2_000_000);
+	assert.match(textOf(tooLarge), /It is \d+ MB and Gizmo's bridge takes 10 MB, so nothing was sent to Studio/);
 });

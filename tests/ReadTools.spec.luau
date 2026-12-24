@@ -118,6 +118,32 @@ Spec["get_tree still finds every instance of a class"] = function()
 	expect(textOf(loadTool("GetTree", place).Run({ root = "Shop", className = "Part" })), "Shop (Script)\n  Part\n  Part")
 end
 
+Spec["get_tree counts a folder of plain parts once, not part by part"] = function()
+	local counts: number = 0
+	local function fake(name: string, className: string, children: { any }): any
+		return {
+			Name = name,
+			ClassName = className,
+			GetChildren = function(): { any } return children end,
+			GetDescendants = function(): { any }
+				counts += 1
+				return children
+			end,
+		}
+	end
+	local parts: { any } = {}
+	for index = 1, 500 do
+		parts[index] = fake(`Tile{index}`, "Part", {})
+	end
+	local floor = fake("Floor", "Folder", parts)
+	local place = { game = { FindFirstChild = function(): any return floor end } }
+	expect(
+		textOf(loadTool("GetTree", place).Run({ root = "Floor" })),
+		"Floor (Folder)\n  500 x Part: Tile1, Tile2, Tile3, Tile4, Tile5, +495 more names"
+	)
+	assert(counts == 1, `counted {counts} times`)
+end
+
 Spec["search_scripts reads the place's own scripts and clips a minified line around the match"] = function()
 	local place = makePlace()
 	place.shop.Source = `\tlocal price = 5\nreturn \{{string.rep("x,", 400)}price,{string.rep("y,", 400)}}`

@@ -16,7 +16,8 @@ local DEFAULT_PORT = "8791"
 -- Started before anything else can log: get_logs is only useful if it was already recording when
 -- the interesting error happened.
 LogBuffer.Start()
-(plugin :: any).Unloading:Connect(Scope.CleanAll)
+local unloading: any = (plugin :: any).Unloading
+unloading:Connect(Scope.CleanAll)
 
 -- An unsaved place reports PlaceId 0, which the server refuses. This GUID stands in for it and is
 -- stored per-machine so the place keeps its identity across sessions.

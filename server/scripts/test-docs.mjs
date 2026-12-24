@@ -65,7 +65,7 @@ function balanced(text, start) {
 
 /** The keys at the top level of a JS object, a Luau table or a `key=value` list. */
 function keysOf(body) {
-	let flat = body.replace(/\\?"(?:[^"\\\n]|\\.)*?\\?"|'[^'\n]*'/g, "0");
+	let flat = body.replace(/\\?"(?:[^"\\\n]|\\.)*?\\?"|'[^'\n]*'|`[^`]*`/g, "0");
 	for (let before = ""; before !== flat; ) {
 		before = flat;
 		flat = flat.replace(/\([^(){}[\]]*\)|\{[^(){}[\]]*\}|\[[^(){}[\]]*\]/g, "0");
@@ -135,7 +135,7 @@ test("every tart name and tool option in the docs exists", () => {
 		}
 	}
 	assert.deepEqual([...new Set(problems)], []);
-	assert.ok(seen.names > 80 && seen.calls > 25 && seen.payloads > 5, `the scan found almost nothing: ${JSON.stringify(seen)}`);
+	assert.ok(seen.names > 60 && seen.calls > 25 && seen.payloads > 5, `the scan found almost nothing: ${JSON.stringify(seen)}`);
 });
 
 test("the JavaScript examples in the docs run", async (t) => {

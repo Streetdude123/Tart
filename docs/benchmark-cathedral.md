@@ -1,5 +1,7 @@
 # Benchmark: Monumental High Gothic Cathedral Citadel
 
+The results here were measured on Gizmo, before Tart was split off from it. Tart hasn't been put through it.
+
 A repeatable Roblox Studio building benchmark comparing MCP backends (e.g., **Gizmo MCP code mode** vs. **Roblox Studio MCP**) or model/effort configurations on a complex, multi-zone architectural build.
 
 ## Benchmark Protocol
@@ -79,6 +81,14 @@ for name, path in imgs:
 | **Parts Generated** | 39,904 (1,934 models) | 38,469 (927 models) | 42,444 (1,496 models) | 39,904 | 38,469 | 42,444 |
 
 *\*Chrrxs inherited `12,160` cached tokens on Step 1 (`$0.0924` discount); Gizmo and Roblox started cold (`0` cached).*
+
+The reference, and Gizmo's eight angles in two `capture_view` sheets:
+
+![Four of the eight reference pictures](../assets/benchmarks/cathedral/reference.jpg)
+
+![Overview, forecourt, west facade and left side](../assets/benchmarks/cathedral/gizmo-exterior.jpg)
+
+![Skybridge, rear, interior gallery and nave](../assets/benchmarks/cathedral/gizmo-interior.jpg)
 
 ---
 

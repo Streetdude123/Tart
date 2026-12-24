@@ -26,4 +26,10 @@ run = "lune run tests/run"
 description = "The server's tests, against a simulated Studio"
 depends = ["build"]
 sources = ["server/src/**/*", "server/scripts/*", "server/scripts/agent-bench/*", "server/plugin-tools.json", "src/plugin/**/*", "tests/sim/**/*", "docs/**/*", ".claude/skills/**/*", "*.md", "package-lock.json"]
-run = "TODO"
+run = 'cd server && node --import ./scripts/temp-folder.mjs --test --test-reporter=dot "dist/**/*.test.js" "scripts/test-!(live-runner).mjs"'
+
+[tasks."test:live-runner"]
+description = "The live checks' own test, without Studio"
+depends = ["build"]
+sources = ["server/src/**/*", "server/scripts/live/**/*", "server/scripts/test-live-runner.mjs", "server/scripts/harness.mjs", "src/plugin/**/*", "tests/sim/**/*", "tests/studio-facts.json"]
+run = "cd server && node --import ./scripts/temp-folder.mjs --test --test-reporter=dot scripts/test-live-runner.mjs"

@@ -6,6 +6,7 @@
 -- Strokes, corners, gradients and shadows mostly come from rules as `::` phantoms, which aren't children but which
 -- GetStyled reads by their selector.
 
+local Styled = require(script.Parent.Parent.Capture.Styled)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 local Style = require(script.Parent.Parent.Lib.Style)
 local Path = require(script.Parent.Parent.Path)
@@ -285,6 +286,8 @@ local function nameOffenders(root: Instance, offenders: { GuiObject }): string
 	if #names > OFFENDERS_SHOWN then table.insert(shown, `{#names - OFFENDERS_SHOWN} more`) end
 	return table.concat(shown, ", ")
 end
+
+Tool.Before = Styled.Await
 
 function Tool.Run(arguments: { root: string?, limits: { [string]: number }? }): Result
 	local rootPath = arguments.root or DEFAULT_ROOT

@@ -1,10 +1,38 @@
 // What audit_ui, inspect_style and screenshot_ui take for granted about StyleSheets.
 
-import { ms } from "./studio.mjs";
+import { decodePng } from "../../dist/image.js";
+import { ms, probe } from "./studio.mjs";
 
 const MISSING = /^raised .*(not found|does not exist)/;
-// audit_ui doesn't wait, so styles must be there by the time a second call reaches Studio.
-const MOST_FRAMES = 2;
+const SCREEN = "StarterGui.LiveStyles";
+
+// Each tool gets a screen of its own, set up just before it: styles that had time to arrive would prove nothing.
+const READ_AT_ONCE = `
+const said = [];
+let images;
+try {
+	for (const [tool, args] of ${JSON.stringify([
+		["audit_ui", { root: SCREEN }],
+		["inspect_style", { root: `${SCREEN}.Red`, properties: ["BackgroundColor3"] }],
+		["screenshot_ui", { root: SCREEN }],
+	])}) {
+		await studio.run_luau({ code: luau.left });
+		const reply = await studio[tool](args);
+		said.push(reply.text);
+		images = reply.images ?? images;
+	}
+} finally {
+	await studio.run_luau({ code: luau.gone });
+}
+return { text: said.join("\\n"), images };`;
+
+function isRed(png) {
+	const surface = png && decodePng(png);
+	if (!surface) return false;
+	const at = (Math.floor(surface.height / 2) * surface.width + Math.floor(surface.width / 2)) * 4;
+	const [red, green, blue] = surface.pixels.subarray(at, at + 3);
+	return red > 200 && green < 60 && blue < 60;
+}
 
 /** A check that asks probes/styles.luau one question, and wants each answer to equal or match what is given. */
 function asks(name, ask, proves, wanted) {
@@ -32,10 +60,17 @@ export const styles = [
 	asks("style-tokens", "tokens", "a token can stand for another token, and a rule gives back the token rather than its value", { one: "21", two: "21", stored: "$LiveAlias" }),
 	{
 		name: "style-soon",
-		proves: `a linked sheet's styles can be read within ${MOST_FRAMES} frames, so audit_ui needn't wait`,
+		proves: "a linked sheet's styles can be read after one drawn frame, and audit_ui, inspect_style and screenshot_ui called right after they are set give the styled answer",
 		async run({ studio }) {
-			const { frames, ms: took, value } = await studio.probe("styles", { args: { ask: "soon" } });
-			return { ok: value === "31" && frames <= MOST_FRAMES, value: `${value === "31" ? "there" : `still ${value}`} after ${frames} frames, ${ms(took)}` };
+			const { ms: took, value, corner } = await studio.probe("styles", { args: { ask: "soon" } });
+			const { text, images } = await studio.raw(READ_AT_ONCE, { left: probe("styles", { ask: "left" }), gone: probe("styles", { ask: "gone" }) });
+			const wrong = [
+				...(value === "31" && corner === "0, 8" ? [] : [`after one drawn frame Rotation was ${value} and the corner ${corner}`]),
+				...(text.includes(": 1 boxes,") ? [] : ["audit_ui missed the styles"]),
+				...(/BackgroundColor3 rgb\(255, 0, 0\), from a rule/.test(text) ? [] : ["inspect_style missed the styles"]),
+				...(isRed(images[0]) ? [] : ["screenshot_ui drew no styles"]),
+			];
+			return { ok: wrong.length === 0, value: wrong.length ? `${wrong.join("; ")}: ${text}` : `there after one drawn frame, ${ms(took)}, and in all three answers` };
 		},
 	},
 ];

@@ -9,6 +9,8 @@
 -- the way UI Labs' hot reloader does it: every require reached from the story runs fresh, with
 -- `script` set and string paths ("./root", "../Make") resolved, so the mount matches the plugin.
 
+local Styled = require(script.Parent.Parent.Capture.Styled)
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Failure = require(script.Parent.Parent.Exec.Failure)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 local Runner = require(script.Parent.Parent.Exec.Runner)
@@ -18,12 +20,15 @@ local Path = require(script.Parent.Parent.Path)
 local ScreenshotUi = require(script.Parent.ScreenshotUi)
 local AuditUi = require(script.Parent.AuditUi)
 
+local RunService = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ScriptEditorService = game:GetService("ScriptEditorService")
 
 local GUI_NAME = "TartStory"
-local STYLE_RESOLVE_WAIT = 0.2 -- a StyleLink reads class defaults for a frame after linking
+-- Frameworks render on Heartbeats, drawn or not, and React may take a few between one commit and the next.
+local QUIET_HEARTBEATS = 5
+local RENDER_TIMEOUT = 0.5
 
 type Result = Reply.Result
 
@@ -221,6 +226,21 @@ local function mountStory(story: any, target: Frame, values: { [string]: any }):
 	return result
 end
 
+-- Waits until the story has put something up and then added nothing for a few Heartbeats. One that shows nothing, or
+-- never stops adding, is taken as it is when the time is up.
+local function awaitRender(target: Frame)
+	local quiet: number = 0
+	local connection = target.DescendantAdded:Connect(function()
+		quiet = 0
+	end)
+	local deadline = Deadline.Within(Scope.Deadline(), RENDER_TIMEOUT)
+	while quiet < QUIET_HEARTBEATS and not Deadline.Passed(deadline) do
+		RunService.Heartbeat:Wait()
+		quiet = if #target:GetChildren() > 0 then quiet + 1 else 0
+	end
+	connection:Disconnect()
+end
+
 function Tool.Run(arguments: {
 	story: string,
 	controls: { [string]: any }?,
@@ -324,7 +344,8 @@ function Tool.Run(arguments: {
 	end
 	mounted.cleanup = if type(cleanupOrError) == "function" then cleanupOrError else nil
 
-	task.wait(STYLE_RESOLVE_WAIT)
+	awaitRender(target)
+	local stale = Styled.Await()
 
 	local mountPath = `StarterGui.{GUI_NAME}`
 	local result: Result, job: { [string]: any }? = { content = {} }, nil
@@ -346,6 +367,7 @@ function Tool.Run(arguments: {
 	if unstyled then
 		table.insert(summary, `drawn without ReplicatedStorage.Design, which failed: {unstyled}`)
 	end
+	if stale then table.insert(summary, stale) end
 	if #stories > 1 then
 		local others: { string } = {}
 		for index = 2, #stories do

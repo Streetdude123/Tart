@@ -6,6 +6,7 @@
 
 local CollectionService = game:GetService("CollectionService")
 
+local Styled = require(script.Parent.Parent.Capture.Styled)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 local Serialize = require(script.Parent.Parent.Exec.Serialize)
 local Path = require(script.Parent.Parent.Path)
@@ -70,6 +71,8 @@ local function show(value: any): string
 	end
 	return Serialize.Render(value)
 end
+
+Tool.Before = Styled.Await
 
 function Tool.Run(arguments: { root: string, properties: { string }? }): Result
 	local found, problem = Path.Resolve(arguments.root)

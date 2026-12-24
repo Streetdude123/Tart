@@ -1,5 +1,6 @@
 --!strict
 
+local fs = require("@lune/fs")
 local roblox: any = require("@lune/roblox")
 local loadPlugin = require("./loadPlugin")
 local Serialize = require("../src/plugin/Exec/Serialize")
@@ -82,7 +83,25 @@ local function rule(parent: any, selector: string, sets: { [string]: any }, prio
 	return node("StyleRule", selector, parent, { Selector = selector, sets = sets, Priority = priority or 0, SelectorError = problem or "" })
 end
 
-local function run(tool: string, root: any, arguments: any): string
+-- What a call of `tool` answers, through Dispatch as the server's calls come.
+local function answered(tool: any, arguments: any): (any, any)
+	local reply: any = nil
+	loadPlugin("Bridge/Dispatch", { modules = { Registry = { byName = { tool = tool } } } }).Handle(function(message: any): (boolean, string?, number?)
+		reply = message
+		return true, nil, 0
+	end, { id = "ui-1", method = "tool/call", params = { name = "tool", remainingMs = 60000, arguments = arguments } })
+	return reply.result, reply.job
+end
+
+local function textOf(reply: any): string
+	local texts: { string } = {}
+	for _, item in reply.content do
+		table.insert(texts, item.text)
+	end
+	return table.concat(texts, "\n")
+end
+
+local function run(tool: string, root: any, arguments: any, drawn: any?): string
 	local game = { GetService = function(): any
 		return {
 			GetTags = function(_: any, instance: any): any return instance.tags or {} end,
@@ -99,16 +118,17 @@ local function run(tool: string, root: any, arguments: any): string
 			return node(class, class, nil)
 		end },
 	}
-	local reply = loadPlugin(`Tools/{tool}`, {
+	local reply = answered(loadPlugin(`Tools/{tool}`, {
+		drawn = drawn,
 		modules = {
 			Path = { Resolve = function(): any return root end },
 			Serialize = Serialize,
 			Style = loadPlugin("Lib/Style", { globals = globals }),
 		},
 		globals = globals,
-	}).Run(arguments)
+	}), arguments)
 	assert(not reply.isError, reply.content[1].text)
-	return reply.content[1].text
+	return textOf(reply)
 end
 
 local function contains(text: string, expected: string)
@@ -213,7 +233,7 @@ Spec["audit_ui names each kind of offender once, and says how many it leaves out
 end
 
 -- What screenshot_ui sends for `root`, and how many styled reads it made.
-local function shoot(root: any, drawsModels: boolean, canSerialize: boolean): any
+local function shoot(root: any, drawsModels: boolean, canSerialize: boolean, drawn: any?): (any, string)
 	local services: any = {
 		SerializationService = { SerializeInstancesAsync = function(): buffer
 			assert(canSerialize, "not here")
@@ -222,15 +242,16 @@ local function shoot(root: any, drawsModels: boolean, canSerialize: boolean): an
 		EncodingService = { Base64Encode = function(): buffer return buffer.fromstring("AAAA") end },
 	}
 	local globals: any = { Enum = Enum, Vector2 = Vector2, game = { GetService = function(_: any, name: string): any return services[name] or {} end } }
-	local reply, job = loadPlugin("Tools/ScreenshotUi", {
+	local reply, job = answered(loadPlugin("Tools/ScreenshotUi", {
+		drawn = drawn,
 		modules = {
 			Bridge = { Request = function(): (boolean, any) return true, { drawsModels = drawsModels } end },
 			Canvas = {}, Path = { Resolve = function(): any return root end }, Style = loadPlugin("Lib/Style", { globals = globals }),
 		},
 		globals = globals,
-	}).Run({ root = "Hud" })
+	}), { root = "Hud" })
 	assert(not reply.isError, reply.content[1].text)
-	return job
+	return job, textOf(reply)
 end
 
 Spec["screenshot_ui sends the model or the elements, never both"] = function()
@@ -262,6 +283,69 @@ Spec["ScreenGuis that share a DisplayOrder are drawn in the order they were adde
 	for index, drawn in shoot(container, false, false).nodes do
 		assert(drawn.x == index, `{drawn.x} came {index}`)
 	end
+end
+
+-- A card whose rule reaches it with the next drawn frame, as in Studio, and what stands in for the drawing.
+local function lateCard(draws: boolean): (any, any, any)
+	local gui = screen()
+	local styled: { [string]: any } = {}
+	local card = node("Frame", "Card", gui, {
+		AbsolutePosition = Vector2.new(0, 0), AbsoluteRotation = 0, ZIndex = 1, ClipsDescendants = false, styled = styled,
+	})
+	local hud = setmetatable({ AbsolutePosition = Vector2.new(0, 0), ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, { __index = gui })
+	local drawn = { waits = 0, longest = 0 }
+	function drawn.Frames(_: number, seconds: number?): boolean
+		drawn.waits += 1
+		drawn.longest = math.max(drawn.longest, seconds or 5)
+		if draws then styled.BackgroundTransparency = 1 end
+		return draws
+	end
+	return hud, card, drawn
+end
+
+Spec["styles set just before the call are in what the UI tools answer"] = function()
+	local hud, card, drawn = lateCard(true)
+	contains(run("AuditUi", hud, {}, drawn), ": 0 boxes")
+	hud, card, drawn = lateCard(true)
+	local text = run("InspectStyle", card, { root = "x", properties = { "BackgroundTransparency" } }, drawn)
+	contains(text, "BackgroundTransparency 1, from a rule")
+	hud, card, drawn = lateCard(true)
+	local job, said = shoot(hud, false, false, drawn)
+	assert(job.nodes[1].a == 0, "drawn without its styles")
+	for _, answer in { text, said } do
+		assert(not string.find(answer, "isn't drawing", 1, true), answer)
+	end
+end
+
+Spec["with the display off the UI tools answer soon, and say what may be missing"] = function()
+	local hud, card, drawn = lateCard(false)
+	local _, said = shoot(hud, false, false, drawn)
+	for _, text in { run("AuditUi", hud, {}, drawn), run("InspectStyle", card, { root = "x" }, drawn), said } do
+		contains(text, "\nStudio isn't drawing")
+	end
+	assert(drawn.waits == 3 and drawn.longest <= 0.5, `{drawn.waits} waits, up to {drawn.longest} s`)
+end
+
+Spec["a test server, which never draws, isn't said to have stopped"] = function()
+	local server = { IsClient = function(): boolean return false end }
+	local styled = loadPlugin("Capture/Styled", {
+		drawn = { Frames = function(): boolean return false end },
+		globals = { game = { GetService = function(): any return server end } },
+	})
+	assert(styled.Await() == nil)
+end
+
+Spec["every tool that reads styled values waits for them"] = function()
+	local forgot: { string } = {}
+	for _, name in fs.readDir("src/plugin/Tools") do
+		local source = fs.readFile(`src/plugin/Tools/{name}`)
+		for _, reader in { "GetStyled", "Lib.Style", "script.Parent.ScreenshotUi", "script.Parent.AuditUi" } do
+			if string.find(source, reader, 1, true) and not string.find(source, "Styled.Await", 1, true) then
+				table.insert(forgot, `{name} ({reader})`)
+			end
+		end
+	end
+	assert(#forgot == 0, `no Styled.Await in {table.concat(forgot, ", ")}`)
 end
 
 return Spec

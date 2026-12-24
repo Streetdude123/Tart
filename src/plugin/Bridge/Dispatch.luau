@@ -112,7 +112,11 @@ local function runTool(send: Send, id: any, call: Known, name: string, arguments
 	local scope = Scope.Root(call.deadline, depth)
 	Scope.Adopt(scope)
 	-- Work for the server comes apart from the result, which may hold anything the game or a snippet returned.
-	local ok: boolean, returned: any, job: any = (pcall :: any)(tool.Run, arguments or {}, { deadline = call.deadline } :: Call)
+	local caveat: string? = nil
+	local ok: boolean, returned: any, job: any = (pcall :: any)(function(): ...any
+		if tool.Before then caveat = tool.Before() end
+		return tool.Run(arguments or {}, { deadline = call.deadline } :: Call)
+	end)
 	Scope.Clean(scope)
 	if not ok then
 		answer(send, id, call, name, textResult(`{name} errored: {returned}`, true))
@@ -122,7 +126,9 @@ local function runTool(send: Send, id: any, call: Known, name: string, arguments
 	-- A non-table result rides the server's documented shorthand; a table goes through untouched
 	-- and the server coerces it. Encoding can still fail -- a tool returning an Instance, say --
 	-- and Claude would otherwise just see the call time out.
-	answer(send, id, call, name, if type(returned) == "table" then returned else textResult(tostring(returned or "done")), job)
+	local result: any = if type(returned) == "table" then returned else textResult(tostring(returned or "done"))
+	if caveat then table.insert(result.content, { type = "text", text = caveat }) end
+	answer(send, id, call, name, result, job)
 end
 
 local function start(send: Send, id: any, params: any)

@@ -18,6 +18,8 @@ export type Definition = {
 
 export type Tool = {
 	Definition: Definition,
+	-- Runs first, for what the tool needs to be true. A line it returns is added to the answer.
+	Before: (() -> string?)?,
 	-- `call` is a Dispatch.Call. Most tools have no use for it.
 	Run: (arguments: any, call: any) -> any,
 }

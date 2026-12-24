@@ -1,8 +1,10 @@
 -- One screen with one linked sheet, read as each question asks. ARGS.ask names the question.
 local StarterGui = game:GetService("StarterGui")
+local before = StarterGui:FindFirstChild("LiveStyles")
+if before then before:Destroy() end
 local gui = Instance.new("ScreenGui")
 gui.Name = "LiveStyles"
-tart.OnEnd(gui)
+local leave = tart.OnEnd(gui)
 local sheet = Instance.new("StyleSheet")
 sheet.Parent = gui
 
@@ -103,13 +105,28 @@ function questions.soon()
 	rule(sheet, ".LiveSoon", { Rotation = 31 })
 	rule(sheet, ".LiveSoon::UICorner", { CornerRadius = UDim.new(0, 8) })
 	local frame = element("Frame", gui, "LiveSoon")
-	local startedAt, frames = os.clock(), 0
+	local startedAt = os.clock()
 	link()
-	while (read(frame, "Rotation") ~= "31" or read(frame, "CornerRadius", "::UICorner") ~= "0, 8") and os.clock() - startedAt < 2 do
-		task.wait()
-		frames += 1
-	end
-	return { frames = frames, ms = (os.clock() - startedAt) * 1000, value = read(frame, "Rotation") }
+	tart.Drawn()
+	return { ms = (os.clock() - startedAt) * 1000, value = read(frame, "Rotation"), corner = read(frame, "CornerRadius", "::UICorner") }
+end
+
+-- Left up for the next tool: a card only its rule makes red, and one only its rule takes away.
+function questions.left()
+	rule(sheet, ".LiveRed", { BackgroundColor3 = Color3.new(1, 0, 0) })
+	rule(sheet, ".LiveGone", { BackgroundTransparency = 1 })
+	local red = element("Frame", gui, "LiveRed")
+	red.Name = "Red"
+	red.Size = UDim2.fromScale(1, 1)
+	element("Frame", gui, "LiveGone")
+	link()
+	leave()
+	return true
+end
+
+-- Whatever was left up has gone by now.
+function questions.gone()
+	return true
 end
 
 return questions[ARGS.ask]()

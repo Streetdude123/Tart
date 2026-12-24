@@ -546,7 +546,7 @@ const factsSolo = {
 		if (seconds >= 0) studio.mayBeRunning = false;
 		answers.linkLoss = seconds < 0 ? "never" : seconds < 0.2 ? "at once" : seconds <= 1.5 ? "0.2 to 1.5 s after EndTest" : "later than 1.5 s after EndTest";
 		const { ok, value, skip } = facts.compare(answers, needed);
-		const gone = `; links gone ${seconds.toFixed(2)} s after EndTest`;
+		const gone = `; links gone ${seconds.toFixed(2)} s after EndTest${"streamClients" in answers ? "" : "; stream limit not compared, as other plugins hold some"}`;
 		return skip ? { skip: skip + gone } : { ok, value: value + gone };
 	},
 };

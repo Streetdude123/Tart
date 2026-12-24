@@ -8,8 +8,9 @@ import { withErrorHint } from "./error-hints.js";
 import { Deadline } from "./deadline.js";
 import { QuickJsExecutor } from "./executor.js";
 
+const shared = new QuickJsExecutor();
 function run(code: string, timeoutMs = 5_000) {
-	return new QuickJsExecutor().execute(code, { deadline: new Deadline(timeoutMs), invoke: async () => ({ value: {} }) });
+	return shared.execute(code, { deadline: new Deadline(timeoutMs), invoke: async () => ({ value: {} }) });
 }
 
 describe("sandbox timers", () => {
@@ -52,7 +53,7 @@ describe("tool arguments", () => {
 		const sent: unknown[] = [];
 		const attempt = async (args: string) => {
 			const invoke = async (_name: string, given: Record<string, unknown>) => (sent.push(given), { value: null });
-			return (await new QuickJsExecutor().execute(`return tart.query(${args});`, { deadline: new Deadline(5_000), invoke })).error;
+			return (await shared.execute(`return tart.query(${args});`, { deadline: new Deadline(5_000), invoke })).error;
 		};
 		assert.match((await attempt("() => 1"))!, /takes a single options object, not a function/);
 		assert.match((await attempt("null"))!, /takes a single options object, not null/);
@@ -72,10 +73,9 @@ describe("the deadline", () => {
 	const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 	it("counts the script's own time, not the time its tools are allowed", async () => {
-		const executor = new QuickJsExecutor();
-		await executor.execute("return 1;", { deadline: new Deadline(5_000), invoke: async () => ({ value: null }) });
+		await run("return 1;");
 		const deadline = new Deadline(150);
-		const result = await executor.execute("await tart.slow(); return 'done';", {
+		const result = await shared.execute("await tart.slow(); return 'done';", {
 			deadline,
 			invoke: async () => {
 				const running = deadline.startTool(1_000);
@@ -90,7 +90,7 @@ describe("the deadline", () => {
 	it("isn't given back by a tool call, so a loop that polls still ends", async () => {
 		const deadline = new Deadline(200);
 		const startedAt = Date.now();
-		const result = await new QuickJsExecutor().execute("for (;;) { await tart.status(); await new Promise((r) => setTimeout(r, 20)); }", {
+		const result = await shared.execute("for (;;) { await tart.status(); await new Promise((r) => setTimeout(r, 20)); }", {
 			deadline,
 			invoke: async () => {
 				deadline.startTool(1_000).end();
@@ -104,7 +104,7 @@ describe("the deadline", () => {
 
 describe("a script that goes wrong", () => {
 	it("can recurse without end, in its own code or a built-in's, and still clean up", async () => {
-		const deep = "let a = []; for (let i = 0; i < 300000; i++) a = [a]; JSON.stringify(a);";
+		const deep = "let a = []; for (let i = 0; i < 300000; i++) a = [a]; a.flat(Infinity);";
 		for (const code of ["f([1]);", "await tart.status(); f([1]);", deep, `await tart.status(); ${deep}`]) {
 			const result = await run(`const f = (list) => list.map(() => f(list)); try { ${code} } finally { await tart.status(); console.log("tidied"); }`);
 			assert.deepEqual([result.error, result.logs], ["InternalError: stack overflow", ["tidied"]]);
@@ -115,23 +115,23 @@ describe("a script that goes wrong", () => {
 		const executor = new QuickJsExecutor();
 		const execute = (code: string) => executor.execute(code, { deadline: new Deadline(5_000), invoke: async () => ({ value: {} }) });
 		const other = execute("await new Promise((r) => setTimeout(r, 300)); return 'fine';");
-		assert.match((await execute("const a = []; for (;;) a.push([a.length]);")).error!, /out of memory/);
+		assert.match((await execute("const most = new Uint8Array(55e6); const a = []; for (;;) a.push([a.length]);")).error!, /out of memory/);
 		assert.equal((await execute("return 1;")).value, 1);
 		assert.equal((await other).value, "fine");
 	});
 
-	it("isn't given as long as its tools may take to wait for them without awaiting", async () => {
+	it("isn't given as long as its tools may take to wait for them without awaiting", { timeout: 10_000 }, async () => {
 		const deadline = new Deadline(60_000);
 		const startedAt = Date.now();
-		const result = await new QuickJsExecutor().execute("while (!tart.status().text) {}", {
+		const result = await new QuickJsExecutor({ stretchMs: 300 }).execute("while (!tart.status().text) {}", {
 			deadline,
 			invoke: async () => {
-				deadline.startTool(60_000);
+				deadline.startTool(1_000);
 				return { value: null };
 			},
 		});
-		assert.match(result.error!, /computed for 10s without awaiting anything/);
-		assert.ok(Date.now() - startedAt < 13_000);
+		assert.match(result.error!, /computed for 0.3s without awaiting anything/);
+		assert.ok(Date.now() - startedAt < 4_000);
 	});
 
 	it("is told when it forgets to await in a loop", async () => {
@@ -150,7 +150,7 @@ describe("a script stuck in a built-in that never yields", () => {
 	];
 
 	it("is stopped, says what it leaves behind, and holds up no other", { timeout: 30_000 }, async () => {
-		const executor = new QuickJsExecutor();
+		const executor = new QuickJsExecutor({ stuckMs: 300 });
 		const stuck = STUCK.map(async (code) => {
 			const caller = new AbortController();
 			const limits = new RequestLimits(caller.signal);
@@ -162,7 +162,7 @@ describe("a script stuck in a built-in that never yields", () => {
 					setTimeout(() => {
 						cancelledAt = Date.now();
 						caller.abort();
-					}, 300);
+					}, 50);
 					return { value: null };
 				},
 			});
@@ -170,7 +170,7 @@ describe("a script stuck in a built-in that never yields", () => {
 			assert.deepEqual(result.logs, ["before"]);
 			assert.ok(cancelledAt > 0 && Date.now() - cancelledAt < 4_000, `${Date.now() - cancelledAt}ms: ${code}`);
 		});
-		await new Promise((resolve) => setTimeout(resolve, 600));
+		await new Promise((resolve) => setTimeout(resolve, 200));
 		const startedAt = Date.now();
 		const other = await executor.execute("return (await tart.status()).n;", { deadline: new Deadline(5_000), invoke: async () => ({ kind: "reply", value: { n: 7 } }) });
 		assert.equal(other.value, 7);
@@ -181,7 +181,7 @@ describe("a script stuck in a built-in that never yields", () => {
 	it("still cleans up when the built-in ends by itself", async () => {
 		const caller = new AbortController();
 		const called: string[] = [];
-		const result = await new QuickJsExecutor().execute('try { await tart.a(); "x".repeat(5e6).split("").reverse(); await tart.b(); } finally { await tart.tidy(); }', {
+		const result = await shared.execute('try { await tart.a(); "x".repeat(5e6).split("").reverse(); await tart.b(); } finally { await tart.tidy(); }', {
 			deadline: new Deadline(60_000, new RequestLimits(caller.signal)),
 			invoke: async (name) => {
 				called.push(name);
@@ -232,7 +232,7 @@ describe("a reply the script never looked into", () => {
 	it("is the same to it as any other", async () => {
 		const reply = { kind: "reply" as const, value: { data: { a: [1, { $: "odd" }] }, images: [{ index: 0, bytes: 3 }] } };
 		const results = async (body: string) => {
-			const { value, images, error, logs } = await new QuickJsExecutor().execute(`const r = await tart.x(); ${body}`, { deadline: new Deadline(5_000), invoke: async () => reply });
+			const { value, images, error, logs } = await shared.execute(`const r = await tart.x(); ${body}`, { deadline: new Deadline(5_000), invoke: async () => reply });
 			return { value, images, error, logs };
 		};
 		for (const body of ["return r;", "return { r, again: [r] };", "return { ...r };", "return Object.freeze(r);", "delete r.images; return r;", "r.note = 1; return r;", "r.data.a.push(3); return r;", "r.data = 5; return r;", "delete r.images; r.other = 2; return [r, Object.keys(r), JSON.stringify(r)];", "console.log(r); return r.data.a[1];"]) {

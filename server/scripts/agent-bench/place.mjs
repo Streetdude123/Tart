@@ -13,15 +13,22 @@ const LUAU_SECONDS = 30;
 const asLuau = (name, value) => `local ${name} = game:GetService("HttpService"):JSONDecode([==[${JSON.stringify(value)}]==]);`;
 const file = (name) => readFileSync(join(HERE, name), "utf8");
 
+let game;
+
 /** Every script and remote of the game, from its Rojo project, with where it goes. */
 export function gameScripts(endpoint) {
+	game ??= readGame();
+	return game.map((script) => ({ ...script, source: script.source?.replace("@@ENDPOINT@@", endpoint) }));
+}
+
+function readGame() {
 	const map = JSON.parse(execFileSync("rojo", ["sourcemap", join(GAME, "default.project.json"), "--include-non-scripts"], { encoding: "utf8" }));
 	const found = [];
 	const visit = (node, path) => {
 		for (const child of node.children ?? []) {
 			const own = [...path, child.name];
 			const source = child.filePaths?.find((name) => name.endsWith(".luau"));
-			if (source) found.push({ path: own, className: child.className, source: readFileSync(join(GAME, source), "utf8").replaceAll("\r\n", "\n").replace("@@ENDPOINT@@", endpoint) });
+			if (source) found.push({ path: own, className: child.className, source: readFileSync(join(GAME, source), "utf8").replaceAll("\r\n", "\n") });
 			else if (path.length > 0 && !child.children) found.push({ path: own, className: child.className });
 			visit(child, own);
 		}

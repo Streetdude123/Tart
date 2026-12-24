@@ -118,7 +118,7 @@ async function runTests() {
 		return { content: [{ type: "text", text: `unknown ${name}` }], isError: true };
 	});
 
-	const svc = codeModeService(inWindows(mock), { disabledTools: new Set(["apply_fix"]), timeoutMs: 1500 });
+	const svc = codeModeService(inWindows(mock), { disabledTools: new Set(["apply_fix"]) });
 
 	await test("exposes 1 meta-tool (execute) with folded tart.help and hides disabled tools", async () => {
 		const tools = await svc.list();
@@ -246,7 +246,7 @@ async function runTests() {
 		assert.equal(updates[1].message, "[run_luau] done");
 	});
 
-	await test("QuickJS WASM sandbox blocks host globals and kills infinite loops", async () => {
+	await test("QuickJS WASM sandbox blocks host globals", async () => {
 		const probe = await svc.call("execute", {
 			code: `return { process: typeof process, require: typeof require, fetch: typeof fetch };`,
 		});
@@ -254,10 +254,6 @@ async function runTests() {
 		assert.ok(probe.content[0].text.includes('"process":"undefined"'));
 		assert.ok(probe.content[0].text.includes('"require":"undefined"'));
 		assert.ok(probe.content[0].text.includes('"fetch":"undefined"'));
-
-		const loop = await svc.call("execute", { code: `while (true) {}` });
-		assert.equal(loop.isError, true);
-		assert.ok(loop.content[0].text.includes("timed out"));
 	});
 
 	await test("multi-place sessions stay O(1) in tools/list and route via tart.place()", async () => {

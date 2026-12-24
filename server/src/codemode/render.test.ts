@@ -169,8 +169,10 @@ describe("what a return prints", () => {
 			invoke: async () => ({ value: null }),
 		});
 		assert.equal(results.error, undefined);
+		// Each read of `value` unpacks all of it again.
+		const returned = results.value as unknown[][];
 		for (const [index, value] of values.entries()) {
-			const text = renderReturn((results.value as unknown[][])[index]![0]);
+			const text = renderReturn(returned[index]![0]);
 			assert.deepEqual(Reader.read(text), value, text);
 		}
 	});

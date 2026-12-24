@@ -1,46 +1,51 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
-import test from "node:test";
+import test, { after, before } from "node:test";
 import { connectPlugin, pluginTools, sandbox, startClient, textOf } from "./harness.mjs";
 
 /** Characters every agent pays in every session: the tool list plus the server's instructions. */
-const UPFRONT_BUDGET = 2_800;
-const HYBRID_BUDGET = 7_950;
-
-async function withServer(t, options) {
-	const box = await sandbox();
-	const client = startClient(box, options);
-	t.after(async () => {
-		await client.stop();
-		box.remove();
-	});
-	return { box, client, welcome: await client.initialize() };
-}
+const UPFRONT_BUDGET = { code: 2_800, hybrid: 7_950 };
 
 const listBytes = async (client) => JSON.stringify((await client.request("tools/list")).tools);
 
-test("the up-front text stays under budget and names every tool", async (t) => {
-	const { client, welcome } = await withServer(t);
-	const { tools } = await client.request("tools/list");
-	const size = JSON.stringify(tools).length + welcome.instructions.length;
-	assert.ok(size <= UPFRONT_BUDGET, `up-front text is ${size} characters, over the ${UPFRONT_BUDGET} budget`);
-	for (const { name, tags } of pluginTools) {
-		assert.equal(tools[0].description.includes(name), !tags?.internal, name);
+const servers = {};
+before(async () => {
+	for (const mode of ["code", "hybrid"]) {
+		const box = await sandbox();
+		const client = startClient(box, { env: { TART_MODE: mode, TART_MAX_MESSAGE_MB: "20" } });
+		const { instructions } = await client.initialize();
+		servers[mode] = { box, client, instructions, first: await listBytes(client) };
+	}
+});
+after(async () => {
+	for (const { box, client } of Object.values(servers)) {
+		await client.stop();
+		box.remove();
 	}
 });
 
-test("hybrid mode's up-front text stays under its own budget", async (t) => {
-	const { client, welcome } = await withServer(t, { env: { TART_MODE: "hybrid" } });
-	const size = (await listBytes(client)).length + welcome.instructions.length;
-	assert.ok(size <= HYBRID_BUDGET, `up-front text is ${size} characters, over the ${HYBRID_BUDGET} budget`);
+// First, because a call waits a while for windows that just closed.
+test("a window is told how large a message may be, and a query there reads the running playtest as data, without the wait for output", async () => {
+	const { box, client } = servers.code;
+	const edit = await connectPlugin(box);
+	assert.equal(edit.welcome.maxMessageBytes, 20 * 1024 * 1024);
+	const peer = await edit.playtest({
+		role: "server",
+		onCall: () => ({ structuredContent: { ok: true, value: { total: 3, counts: { Part: 3 } }, logs: [] } }),
+	});
+	const result = await client.execute({ code: 'return (await tart.query({ class: "Part", count: true, context: "server" })).data.counts;' });
+	assert.equal(textOf(result), '{"Part":3}');
+	assert.equal(peer.calls[0].arguments._quiet, true);
+	assert.equal(edit.calls.length, 0);
 });
 
-for (const mode of ["code", "hybrid"]) {
-	test(`the tool list keeps its bytes whatever connects (${mode})`, async (t) => {
-		const { box, client } = await withServer(t, { env: { TART_MODE: mode } });
-		const first = await listBytes(client);
-		const same = async (when) => assert.equal(await listBytes(client), first, when);
+for (const [mode, budget] of Object.entries(UPFRONT_BUDGET)) {
+	test(`the up-front text stays under budget, and keeps its bytes whatever connects (${mode})`, async () => {
+		const { box, client, instructions, first } = servers[mode];
+		const size = first.length + instructions.length;
+		assert.ok(size <= budget, `up-front text is ${size} characters, over the ${budget} budget`);
 
+		const same = async (when) => assert.equal(await listBytes(client), first, when);
 		const edit = await connectPlugin(box);
 		await same("a place connected");
 		const peer = await edit.playtest({ role: "server", alsoClient: true });
@@ -48,15 +53,19 @@ for (const mode of ["code", "hybrid"]) {
 		await peer.close();
 		const older = await connectPlugin(box, { placeName: "Older Plugin", tools: pluginTools.slice(0, 5) });
 		await same("a second place with an older plugin connected");
-		const newer = { name: "future_tool", description: "Not in the snapshot.", inputSchema: { type: "object" } };
-		await connectPlugin(box, { placeName: "Newer Plugin", tools: [...pluginTools, newer] });
+		const future = { name: "future_tool", description: "Not in the snapshot.", inputSchema: { type: "object" } };
+		const newer = await connectPlugin(box, { placeName: "Newer Plugin", tools: [...pluginTools, future] });
 		await same("a third place with a newer plugin connected");
-		await edit.close();
-		await older.close();
-		await same("two places closed");
+		for (const window of [edit, older, newer]) await window.close();
+		await same("they all closed");
 		assert.deepEqual(client.notifications.map((message) => message.method), []);
 	});
 }
+
+test("the up-front text names every tool", async () => {
+	const [{ description }] = (await servers.code.client.request("tools/list")).tools;
+	for (const { name, tags } of pluginTools) assert.equal(description.includes(name), !tags?.internal, name);
+});
 
 test("the tool list doesn't wait for the bridge", { timeout: 10_000 }, async (t) => {
 	const box = await sandbox();
@@ -71,22 +80,4 @@ test("the tool list doesn't wait for the bridge", { timeout: 10_000 }, async (t)
 	});
 	await client.initialize();
 	assert.equal((await client.request("tools/list")).tools[0].name, "execute");
-});
-
-test("a query comes back as data, reads a running playtest, and skips the wait for output", async (t) => {
-	const { box, client } = await withServer(t);
-	const edit = await connectPlugin(box);
-	const peer = await edit.playtest({
-		role: "server",
-		onCall: () => ({ structuredContent: { ok: true, value: { total: 3, counts: { Part: 3 } }, logs: [] } }),
-	});
-	const result = await client.execute({ code: 'return (await tart.query({ class: "Part", count: true, context: "server" })).data.counts;' });
-	assert.equal(textOf(result), '{"Part":3}');
-	assert.equal(peer.calls[0].arguments._quiet, true);
-	assert.equal(edit.calls.length, 0);
-});
-
-test("the plugin is told how large a message this server takes", async (t) => {
-	const { box } = await withServer(t, { env: { TART_MAX_MESSAGE_MB: "20" } });
-	assert.equal((await connectPlugin(box)).welcome.maxMessageBytes, 20 * 1024 * 1024);
 });

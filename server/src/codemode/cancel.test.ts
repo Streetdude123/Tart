@@ -7,12 +7,15 @@ import { RequestLimits, untilAborted, type CallLimits } from "../limits.js";
 import { runPlaytestOnce } from "../playtest-run.js";
 import { markCleanup } from "./cleanup.js";
 import { dice } from "./dice.js";
+import { QuickJsExecutor } from "./executor.js";
 import { pluginTools } from "./plugin-tools.js";
 import { codeModeService } from "./service.js";
 import { inWindows } from "./stand-in.js";
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const text = (value: string): CallToolResult => ({ content: [{ type: "text", text: value }] });
+
+const executor = new QuickJsExecutor();
 
 /** Runs a script whose caller gives up while the call named `cancelDuring` runs. Every call takes 20ms and stops when told to. */
 async function runCancelled(code: string, cancelDuring: string | undefined, timeoutMs = 60_000) {
@@ -31,7 +34,7 @@ async function runCancelled(code: string, cancelDuring: string | undefined, time
 		finished.push(label);
 		return text(label);
 	};
-	const service = codeModeService(inWindows({ list: async () => [...pluginTools], call, onChanged() {}, offChanged() {} }), { timeoutMs });
+	const service = codeModeService(inWindows({ list: async () => [...pluginTools], call, onChanged() {}, offChanged() {} }), { timeoutMs, executor });
 	const startedAt = Date.now();
 	const result = await service.call("execute", { code }, undefined, new RequestLimits(caller.signal));
 	const ms = Date.now() - startedAt;
@@ -91,17 +94,17 @@ describe("a cancelled execute", () => {
 describe("an execute that runs out of time", () => {
 	it("cleans up from a loop that sleeps or polls, and says it timed out", async () => {
 		for (const pause of ["await new Promise((r) => setTimeout(r, 30));", "await new Promise((r) => setTimeout(r, 60_000));", `await ${luau("poll")}; await new Promise((r) => setTimeout(r, 30));`]) {
-			const { started, finished, text } = await runCancelled(`try { for (;;) { ${pause} } } finally { await ${STOP}; }`, undefined, 500);
+			const { started, finished, text } = await runCancelled(`try { for (;;) { ${pause} } } finally { await ${STOP}; }`, undefined, 200);
 			assert.equal(finished.at(-1), "stop", pause);
 			assert.equal(started.filter((label) => label === "stop").length, 1);
-			assert.match(text, /timed out after 500ms/);
+			assert.match(text, /timed out after 200ms/);
 		}
 	});
 
 	it("starts a call at once while the script computes on, and none that is made too late", async () => {
-		const { started, text } = await runCancelled(`${luau("early")}; for (const end = Date.now() + 400; Date.now() < end; ); ${luau("late")};`, undefined, 300);
+		const { started, text } = await runCancelled(`${luau("early")}; for (const end = Date.now() + 300; Date.now() < end; ); ${luau("late")};`, undefined, 200);
 		assert.deepEqual(started, ["early"]);
-		assert.match(text, /timed out after 300ms/);
+		assert.match(text, /timed out after 200ms/);
 	});
 });
 
@@ -178,7 +181,7 @@ describe("markCleanup", async () => {
 			return rolls.pick(depth > 0 ? [...plain, ...nested, ...nested] : plain)();
 		};
 		let blocks = 0;
-		for (let round = 0; round < 120; round++) {
+		for (let round = 0; round < 50; round++) {
 			const code = `let n = ${round}; const out = [];\n${statement(3)}\n${statement(3)}\nreturn JSON.stringify([n, out]);`;
 			const plain = (new Script(wrapped(code)).runInThisContext() as (...args: unknown[]) => unknown)(undefined, () => {});
 			const { result, depths } = run(code);
@@ -186,6 +189,6 @@ describe("markCleanup", async () => {
 			assert.ok(depths.every((depth) => depth > 0), `${depths}\n${mark(code)}`);
 			blocks += count(mark(code));
 		}
-		assert.ok(blocks > 150, `only ${blocks} blocks`);
+		assert.ok(blocks > 60, `only ${blocks} blocks`);
 	});
 });

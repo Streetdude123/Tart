@@ -3,7 +3,7 @@
 
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,6 +59,21 @@ export function rewireEntry(source, port, token) {
 	return entry.replaceAll('plugin:GetSetting("', 'plugin:GetSetting("live_').replaceAll('plugin:SetSetting("', 'plugin:SetSetting("live_');
 }
 
+/**
+ * Names the copies of Gizmo in one Studio would share: each would destroy the other's way into the game's VM, and take
+ * the other's hooks in _G for its own. A client's number is an attribute in CoreGui, given by each one's own server.
+ */
+export function renameShared(plugin, label) {
+	const mine = `__GIZMOLIVE_${label}_`;
+	for (const entry of readdirSync(plugin, { recursive: true, withFileTypes: true })) {
+		if (!entry.name.endsWith(".luau")) continue;
+		const path = join(entry.parentPath ?? entry.path, entry.name);
+		const source = readFileSync(path, "utf8");
+		const own = source.replaceAll("__GIZMO_", mine).replace(/"Gizmo(_Panel|Player|ViewLend|ViewTake)"/g, `"GizmoLive_${label}_$1"`);
+		if (own !== source) writeFileSync(path, own);
+	}
+}
+
 function pluginFile(label) {
 	return join(OUT, "plugins", `GizmoLive-${label}.rbxmx`);
 }
@@ -82,6 +97,7 @@ function buildRepo(label, repo) {
 	const entry = join(dir, "plugin", "init.server.luau");
 	cpSync(join(repo, "src", "plugin"), join(dir, "plugin"), { recursive: true });
 	writeFileSync(entry, rewireEntry(readFileSync(entry, "utf8").replaceAll("\r\n", "\n"), PORTS[label], token));
+	renameShared(join(dir, "plugin"), label);
 	const project = join(dir, "plugin.project.json");
 	writeFileSync(project, JSON.stringify({ name: `GizmoLive-${label}`, tree: { $path: "plugin" } }));
 	mkdirSync(join(OUT, "plugins"), { recursive: true });

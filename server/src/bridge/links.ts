@@ -8,7 +8,7 @@ import type { Session } from "./session.js";
 const PREFIX = "peer ";
 const OPENED = "+";
 const GONE = "-";
-/** Its plugin is running, and which client it is, if it is one. */
+/** Its plugin has heard its window, and which client it is, if it is one. */
 const READY = /^ready(?: (\d+))?$/;
 const SOCKETS = "/playtest/";
 
@@ -53,6 +53,9 @@ export class LinkedSocket extends EventEmitter {
 	private address = "";
 	/** Which client of its playtest it is, as its window numbers them. */
 	player?: number;
+	private settle!: () => void;
+	/** Its window has said which client it is, if any, or the link is gone. A hello over its own socket can come first. */
+	readonly numbered = new Promise<void>((resolve) => (this.settle = resolve));
 	/** Set once it has said hello. */
 	peer?: Session;
 	/** The DataModel itself is gone, not just the way to it. */
@@ -71,6 +74,11 @@ export class LinkedSocket extends EventEmitter {
 	/** Its window's connection carries it, so it can't be more open than that. */
 	get readyState(): number {
 		return this.closed ? this.CLOSED : this.relay.readyState;
+	}
+
+	ready(player?: number): void {
+		this.player = player;
+		this.settle();
 	}
 
 	offerSocket(port: number): void {
@@ -97,6 +105,7 @@ export class LinkedSocket extends EventEmitter {
 		this.closed = true;
 		this.lost = lost;
 		this.withdrawSocket();
+		this.settle();
 		this.emit("close");
 		this.test.unlink(this);
 	}
@@ -133,15 +142,13 @@ export class LinkedPeers {
 			this.sockets.set(number, socket);
 			this.attach(socket);
 			socket.test.link(socket);
+			// Before its plugin has said anything, since each turn in a DataModel that is starting up takes a long frame.
+			socket.offerSocket(this.port);
 			return true;
 		}
 		const ready = READY.exec(word);
-		if (ready) {
-			const socket = this.sockets.get(number);
-			// Only now, so its hello can't get here before its number does.
-			if (socket) socket.player = ready[1] === undefined ? undefined : Number(ready[1]);
-			socket?.offerSocket(this.port);
-		} else if (word === GONE) this.sockets.get(number)?.drop(true);
+		if (ready) this.sockets.get(number)?.ready(ready[1] === undefined ? undefined : Number(ready[1]));
+		else if (word === GONE) this.sockets.get(number)?.drop(true);
 		else this.sockets.get(number)?.emit("message", body);
 		return true;
 	}

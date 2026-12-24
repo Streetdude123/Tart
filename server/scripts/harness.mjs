@@ -267,7 +267,7 @@ export async function openAsPeer(registry, id, port) {
 	const relay = { OPEN: 1, readyState: 1, send: (frame) => (url = frame.split(" ")[3]) };
 	const link = new LinkedSocket(1, window, relay, registry.openTest(window));
 	link.test.link(link);
-	link.player = 1;
+	link.ready(1);
 	link.offerSocket(port);
 	const socket = new WebSocket(url);
 	await once(socket, "open");

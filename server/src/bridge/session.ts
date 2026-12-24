@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { WebSocket } from "ws";
 import { config, log } from "../config.js";
 import { SharedContext } from "./context.js";
+import type { CallLimits } from "../limits.js";
 import type { Playtest } from "./playtest.js";
 import {
 	GizmoCloseCode,
@@ -39,6 +40,10 @@ interface PendingCall {
 	reject: (err: Error) => void;
 	timer: NodeJS.Timeout;
 	timeoutMs: number;
+	/** The latest it may still run, in epoch ms. Progress can't move it. */
+	deadline: number;
+	/** Stops listening for the caller giving up. */
+	unlisten: () => void;
 	onProgress?: (update: ProgressUpdate) => void;
 }
 
@@ -97,37 +102,64 @@ export class Session {
 		return this.tools.find((tool) => tool.name === name);
 	}
 
-	call(name: string, args: unknown, onProgress?: (update: ProgressUpdate) => void): Promise<ToolResult> {
-		if (this.closed) {
+	call(name: string, args: unknown, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits): Promise<ToolResult> {
+		// ws discards what is sent on a closing socket without saying so.
+		if (this.closed || this.socket.readyState !== this.socket.OPEN) {
 			return Promise.reject(new GizmoError(GizmoErrorCode.SessionClosed, `session for ${this.placeName} is closed`));
 		}
+		if (limits?.signal.aborted) return Promise.reject(limits.signal.reason as Error);
 
 		callsMade += 1;
 		const id = `${ID_PREFIX}-${callsMade}`;
 		const timeoutMs = this.getTool(name)?.timeoutMs ?? config.callTimeoutMs;
+		const deadline = limits?.deadline ?? Date.now() + config.maxCallMs;
 
 		return new Promise<ToolResult>((resolve, reject) => {
+			const callerEnded = () => this.abandon(id, limits!.signal.reason as Error);
+			limits?.signal.addEventListener("abort", callerEnded, { once: true });
 			const call: PendingCall = {
 				name,
 				resolve,
 				reject,
 				timeoutMs,
-				timer: this.startTimer(id, timeoutMs),
+				deadline,
+				timer: this.startTimer(id, timeoutMs, deadline),
+				unlisten: () => limits?.signal.removeEventListener("abort", callerEnded),
 			};
 			if (onProgress) call.onProgress = onProgress;
 
 			this.pending.set(id, call);
-			this.socket.send(JSON.stringify({ jsonrpc: "2.0", id, method: "tool/call", params: { name, arguments: args } }));
+			const params = { name, arguments: args, remainingMs: Math.max(0, deadline - Date.now()) };
+			this.socket.send(JSON.stringify({ jsonrpc: "2.0", id, method: "tool/call", params }));
 		});
 	}
 
-	private startTimer(id: string, timeoutMs: number): NodeJS.Timeout {
+	private startTimer(id: string, timeoutMs: number, deadline: number): NodeJS.Timeout {
+		const leftMs = deadline - Date.now();
 		return setTimeout(() => {
-			const call = this.pending.get(id);
-			if (!call) return;
-			this.pending.delete(id);
-			call.reject(new GizmoError(GizmoErrorCode.Timeout, `${call.name} did not respond within ${timeoutMs}ms`));
-		}, timeoutMs);
+			const problem = leftMs < timeoutMs ? "did not finish before its deadline" : `did not respond within ${timeoutMs}ms`;
+			this.abandon(id, new GizmoError(GizmoErrorCode.Timeout, `${this.pending.get(id)?.name} ${problem}`));
+		}, Math.max(0, Math.min(timeoutMs, leftMs)));
+	}
+
+	/** Studio hears it first, so nothing of the call starts once its caller has been told it is over. */
+	private abandon(id: string, reason: Error): void {
+		const call = this.take(id);
+		if (!call) return;
+		if (this.socket.readyState === this.socket.OPEN) {
+			this.socket.send(JSON.stringify({ jsonrpc: "2.0", method: "tool/cancel", params: { id } }));
+		}
+		call.reject(reason);
+	}
+
+	/** Ends the wait for a call. Whoever gets it back settles it. */
+	private take(id: string): PendingCall | undefined {
+		const call = this.pending.get(id);
+		if (!call) return undefined;
+		this.pending.delete(id);
+		clearTimeout(call.timer);
+		call.unlisten();
+		return call;
 	}
 
 	handleMessage(msg: IncomingMessage): void {
@@ -135,14 +167,14 @@ export class Session {
 		this.settle(msg);
 	}
 
-	/** A tool that reports progress is alive, so its timeout starts over. */
+	/** A tool that reports progress is alive, so its timeout starts over. Its deadline stays. */
 	handleProgress(params: ProgressParams): void {
 		const id = String(params.id);
 		const call = this.pending.get(id);
 		if (!call) return;
 
 		clearTimeout(call.timer);
-		call.timer = this.startTimer(id, call.timeoutMs);
+		call.timer = this.startTimer(id, call.timeoutMs, call.deadline);
 
 		const update: ProgressUpdate = { progress: params.progress };
 		if (params.total !== undefined) update.total = params.total;
@@ -152,13 +184,11 @@ export class Session {
 
 	private settle(response: JsonRpcResponse): void {
 		const id = String(response.id);
-		const call = this.pending.get(id);
+		const call = this.take(id);
 		if (!call) {
 			log(`ignoring a reply for unknown call ${response.id} from ${this.placeName}`);
 			return;
 		}
-		this.pending.delete(id);
-		clearTimeout(call.timer);
 
 		if (response.error) {
 			call.reject(new GizmoError(response.error.code, response.error.message));
@@ -177,11 +207,7 @@ export class Session {
 		if (this.closed) return;
 		this.closed = true;
 
-		for (const call of this.pending.values()) {
-			clearTimeout(call.timer);
-			call.reject(new GizmoError(GizmoErrorCode.SessionClosed, reason));
-		}
-		this.pending.clear();
+		for (const id of [...this.pending.keys()]) this.take(id)?.reject(new GizmoError(GizmoErrorCode.SessionClosed, reason));
 	}
 
 	closeSocket(code: number = GizmoCloseCode.Superseded, reason = "superseded"): void {

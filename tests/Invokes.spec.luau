@@ -351,6 +351,22 @@ Spec["calls past the buffer are counted, the newest are kept"] = function()
 	assert(vm.invokes.Lost() == 10 and #seen == 500 and seen[1].args[1] == 11 and seen[500].args[1] == 510)
 end
 
+Spec["a newer Gizmo in the same game takes over, and counts what it can't show"] = function()
+	local handler, vm = install(double)
+	handler(PLAYER, 1)
+	vm.calls()
+	handler(PLAYER, 2)
+	local newer = loadPlugin("Lib/Invokes", { globals = vm.environment })
+	local heard: { any } = {}
+	newer.Connect(function(call: any)
+		table.insert(heard, call.args[1])
+	end)
+	assert(newer.Lost() == 2 and #heard == 0)
+	handler(PLAYER, 3)
+	task.wait()
+	assert(heard[1] == 3)
+end
+
 local SCRIPT = "r.OnServerInvoke = function(player, x)\n\tprint(x)\nend"
 
 -- InvokeWatch in an edit window: `refuse` is the line Studio won't take, `failure` what the start says.

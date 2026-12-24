@@ -284,6 +284,22 @@ function Spec.ACancelledCaptureStopsBetweenShotsAndGivesTheViewBack()
 	expect("nothing left bound", world.bindings(), 0)
 end
 
+function Spec.APluginUnloadedMidCaptureGivesTheViewBack()
+	local world = studio({ running = true })
+	local caller = task.spawn(function()
+		Scope.Adopt(Scope.Root(Deadline.In(nil), 0))
+		world.Tool.Run({ context = "client", cameras = CAMERAS })
+	end)
+	while #world.seen < 1 do
+		task.wait()
+	end
+	task.cancel(caller)
+	Scope.CleanAll()
+	expect("camera back", world.camera.CFrame.Y, 2)
+	expect("nothing left bound", world.bindings(), 0)
+	expect("selection", world.selection[1], "a part")
+end
+
 function Spec.TheEditCameraComesBackAsItWas()
 	local world = studio({})
 	local result = world.Tool.Run({})

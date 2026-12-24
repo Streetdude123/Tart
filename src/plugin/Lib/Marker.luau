@@ -12,6 +12,7 @@ local MarkLines = require(script.Parent.MarkLines)
 local Marks = require(script.Parent.Marks)
 local Path = require(script.Parent.Parent.Path)
 local Profile = require(script.Parent.Profile)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 local Samples = require(script.Parent.Samples)
 
 export type Section = { script: string, fromLine: number, toLine: number, label: string }
@@ -241,14 +242,14 @@ function Marker.Place(scripts: { string }, sections: { Section }): Profile.Marke
 	local tallies: { Marks.Tally } = {}
 	local marker = {}
 
-	function marker.Remove()
+	marker.Remove = Scope.Owe(function()
 		for instance, ops in placed do
 			for line in ops do
 				pcall(debugger.RemoveBreakpoint, debugger, instance, line)
 			end
 		end
 		pcall(inGame, "Close")
-	end
+	end)
 
 	function marker.Begin()
 		inGame("Take")

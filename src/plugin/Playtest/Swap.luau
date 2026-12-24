@@ -98,6 +98,7 @@ function Swap.Start(replacements: { Replacement }, players: number): (string?, b
 	-- Whatever an earlier crash left is the wrong text to keep as an original.
 	local left = putBack()
 	if left then return left, restarted end
+	local restore = Scope.Owe(putBack)
 
 	for _, replacement in replacements do
 		local instance: any = replacement.instance
@@ -111,14 +112,14 @@ function Swap.Start(replacements: { Replacement }, players: number): (string?, b
 			instance.Source = carried
 		end)
 		if not written then
-			left = putBack()
+			left = restore()
 			return left or why or `couldn't write {instance:GetFullName()}`, restarted
 		end
 	end
 
 	local failure = Session.Start(math.clamp(players, 1, 8))
 	if not failure and #replacements > 0 then failure = untilCopied() end
-	left = putBack()
+	left = restore()
 	Session.EndIfCancelled()
 	if left or failure then return left or failure, restarted end
 

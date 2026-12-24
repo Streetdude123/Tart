@@ -149,6 +149,27 @@ Spec["a cancelled profile ends early, and its breakpoints go"] = function()
 	assert(os.clock() - startedAt < 5)
 end
 
+Spec["a plugin unloaded mid-profile takes its breakpoints with it"] = function()
+	local world: any, set: { [number]: any } = nil, {}
+	world = fakePlaytest({ pluginServices = { ScriptDebuggerService = {
+		AddBreakpoint = function(_: any, _: any, wanted: Break): any
+			set[wanted.Line] = wanted
+			return { Verified = true, Line = wanted.Line }
+		end,
+		RemoveBreakpoint = function(_: any, _: any, line: number)
+			set[line] = nil
+		end,
+	} } })
+	world.module("Shop", SHOP)
+	local caller = task.spawn(world.tool, "ProfileScripts", { observe = { seconds = 30 }, autoSections = { "ServerScriptService.Shop" } })
+	while next(set) == nil do
+		task.wait()
+	end
+	task.cancel(caller)
+	world.plugin("Exec/Scope").CleanAll()
+	assert(next(set) == nil, "breakpoints were left in the game")
+end
+
 Spec["autoSections joins counted calls with sampled time and names what never ran"] = function()
 	local body = profile({ autoSections = { "ServerScriptService.Shop" } }, function(_, hit)
 		for _ = 1, 3 do

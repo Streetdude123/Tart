@@ -201,6 +201,18 @@ Spec["what a crash left is put back by the next plugin that loads"] = function()
 	assert(next(state.tagged) == nil and #state.Swap.Recover() == 0)
 end
 
+Spec["a plugin unloaded while the test starts puts the original back"] = function()
+	local state = newWorld(false)
+	local caller = task.spawn(function()
+		Scope.Adopt(Scope.Root(Deadline.In(nil), 0))
+		start(state)
+	end)
+	assert(state.starts == 1 and state.fields.Source ~= "return 'old'")
+	task.cancel(caller)
+	Scope.CleanAll()
+	assert(state.fields.Source == "return 'old'" and next(state.tagged) == nil)
+end
+
 Spec["an original that can't be put back is said, and tried again next time"] = function()
 	local state = newWorld(true)
 	state.fields.Source = Original.Attach("return 'new'", "return 'old'")

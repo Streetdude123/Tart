@@ -7,6 +7,7 @@
 
 local RunService = game:GetService("RunService")
 
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local InvokePoints = require(script.Parent.InvokePoints)
 local Query = require(script.Parent.Parent.Lib.Query)
 local Scope = require(script.Parent.Parent.Exec.Scope)
@@ -144,10 +145,13 @@ function InvokeWatch.Playtest(players: number?): string
 	-- Its own thread, so a caller that gives up or is cancelled can't leave the logpoints behind.
 	local scope = Scope.Current()
 	task.spawn(function()
+		local own = Scope.Root(Deadline.In(nil), 0)
+		Scope.Adopt(own)
+		Scope.Cleanup(InvokeWatch.Remove)
 		-- Shares its deadline, so a cancel still ends the wait.
 		if scope then Scope.Adopt(scope) end
 		ok, answer = pcall(start, math.clamp(players or 1, 1, 8))
-		InvokeWatch.Remove()
+		Scope.Clean(own)
 		done = true
 	end)
 	while not done do

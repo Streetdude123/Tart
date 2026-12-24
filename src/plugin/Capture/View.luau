@@ -35,6 +35,16 @@ function View.With(camera: Camera, job: (aim: Aim) -> ()): (boolean, any)
 	local hold = CameraHold.new(camera, properties)
 	local selection = Selection:Get()
 	local connections: { RBXScriptConnection } = {}
+	local giveBack = Scope.Owe(function()
+		for _, connection in connections do
+			connection:Disconnect()
+		end
+		pcall(RunService.UnbindFromRenderStep, RunService, LEND)
+		pcall(RunService.UnbindFromRenderStep, RunService, TAKE)
+		pcall(hold.Release)
+		pcall(Selection.Set, Selection, selection)
+		busy = false
+	end)
 
 	local ok, problem = pcall(function()
 		Selection:Set({})
@@ -56,14 +66,7 @@ function View.With(camera: Camera, job: (aim: Aim) -> ()): (boolean, any)
 		end)
 	end)
 
-	for _, connection in connections do
-		connection:Disconnect()
-	end
-	pcall(RunService.UnbindFromRenderStep, RunService, LEND)
-	pcall(RunService.UnbindFromRenderStep, RunService, TAKE)
-	pcall(hold.Release)
-	pcall(Selection.Set, Selection, selection)
-	busy = false
+	giveBack()
 	return ok, problem
 end
 

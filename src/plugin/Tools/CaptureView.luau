@@ -407,7 +407,7 @@ function Tool.Run(arguments: Arguments): { [string]: any }
 		end)
 	end
 
-	local markers = if grabsWindow then createCornerMarkers() else nil
+	if grabsWindow then Scope.Cleanup(createCornerMarkers()) end
 	local okRun, runErr = View.With(camera, function(aim)
 		for index, shot: ShotPlan in shots do
 			if shot.pos and shot.lookAt then
@@ -423,9 +423,6 @@ function Tool.Run(arguments: Arguments): { [string]: any }
 			taken = index
 		end
 	end)
-	if markers then
-		markers:Destroy()
-	end
 	while sending > 0 and not Deadline.Passed(Scope.Deadline()) do
 		RunService.Heartbeat:Wait()
 	end

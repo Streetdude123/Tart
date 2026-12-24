@@ -354,7 +354,7 @@ end
 local SCRIPT = "r.OnServerInvoke = function(player, x)\n\tprint(x)\nend"
 
 -- InvokeWatch in an edit window: `refuse` is the line Studio won't take, `failure` what the start says.
-local function edit(scripts: { any }, options: { refuse: number?, failure: string?, crashes: boolean?, moves: boolean? }): (any, any)
+local function edit(scripts: { any }, options: { refuse: number?, failure: string?, crashes: boolean?, moves: boolean?, hangs: boolean? }): (any, any)
 	local studio: any = { set = {}, atStart = 0, awaited = {} }
 	local function count(): number
 		local total = 0
@@ -393,6 +393,7 @@ local function edit(scripts: { any }, options: { refuse: number?, failure: strin
 					return options.failure
 				end,
 				Await = function(clients: number)
+					if options.hangs then coroutine.yield() end
 					table.insert(studio.awaited, `{clients} with {count()}`)
 				end,
 			},
@@ -471,6 +472,14 @@ Spec["a caller that gives up doesn't leave logpoints behind"] = function()
 	task.wait(0.05)
 	assert(studio.atStart == 2 and studio.count() == 0)
 	assert(studio.limit == 9, "a cancel of the call wouldn't end its wait")
+end
+
+Spec["a plugin unloaded while the test starts takes its logpoints back"] = function()
+	local watch, studio = edit({ container("Shop", SCRIPT) }, { hangs = true })
+	task.spawn(watch.Playtest)
+	assert(studio.count() == 2)
+	loadPlugin("Exec/Scope").CleanAll()
+	assert(studio.count() == 0)
 end
 
 Spec["a unicode escape in an interpolated string isn't a hole"] = function()

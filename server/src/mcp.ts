@@ -472,7 +472,9 @@ function retryKeyFor(exposed: ExposedTool, args: Record<string, unknown>): strin
 
 	const key = args[RETRY_KEY];
 	if (typeof key !== "string" || key.length === 0) return undefined;
-	return `${exposed.session?.sessionId}:${exposed.tool.name}:${key}`;
+	// Two chats can choose the same key, and so can one chat for two different calls.
+	const call = Object.entries(args).sort(([a], [b]) => a.localeCompare(b));
+	return `${exposed.session?.sessionId}:${exposed.tool.name}:${JSON.stringify(call)}`;
 }
 
 /** Our tag names drop MCP's "Hint" suffix; this puts it back on the way out. */

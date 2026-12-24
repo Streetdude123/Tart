@@ -5,6 +5,7 @@ import type { ToolDefinition } from "../protocol.js";
 import { Playtest } from "./playtest.js";
 import { systemProcesses, type ProcessTable } from "./processes.js";
 import { Session } from "./session.js";
+import { handleFor, sanitizeName, type ReturningWindow, type Windows } from "./windows.js";
 
 export interface ExposedTool {
 	/** The name the MCP client sees — bare, or place-prefixed when 2+ places are known. */
@@ -30,22 +31,23 @@ interface Contributor {
 /** What an attach came to: the seat it took, or why it was refused and whether asking again could help. */
 export type Attached = { owner: Session; test: Playtest; index: number } | { problem: string; retry: boolean };
 
-const MAX_PREFIX = 24;
 const REMEMBERED_SHOWN = 3;
-
-function sanitize(placeName: string): string {
-	const cleaned = placeName.replace(/[^A-Za-z0-9_]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "");
-	return (cleaned || "place").slice(0, MAX_PREFIX);
-}
+/** A plugin that loses its socket retries after 1s, then 2s. */
+const RETURN_MS = 3_500;
 
 /**
  * Live sessions keyed by sessionId — one per Studio window, so the same place open
  * twice is two sessions — merged with the disk manifest so tools stay listed while
- * their place is closed. Emits "changed" whenever the exposed list shifts.
+ * their place is closed. Emits "changed" whenever the exposed list or the set of windows shifts.
  */
 export class SessionRegistry extends EventEmitter {
 	private readonly sessions = new Map<string, Session>();
 	private exposed = new Map<string, ExposedTool>();
+	/** By sessionId, and kept once given, so a window that reconnects is still called the same. */
+	private readonly handles = new Map<string, string>();
+	private readonly returning = new Map<string, ReturningWindow>();
+	private readonly settlesAt = Date.now() + RETURN_MS;
+	private announced = "";
 
 	constructor(
 		private readonly manifest: Manifest,
@@ -136,6 +138,7 @@ export class SessionRegistry extends EventEmitter {
 		}
 
 		this.sessions.set(session.sessionId, session);
+		this.returning.delete(session.sessionId);
 		// Only the window knows how a test it started is doing: it says which one it's still inside, if any.
 		const { test, testId } = session;
 		if (test?.live && test.byGizmo && test.id !== testId) test.end("the playtest ended");
@@ -147,6 +150,8 @@ export class SessionRegistry extends EventEmitter {
 
 	remove(session: Session): void {
 		if (this.sessions.get(session.sessionId) !== session) return;
+		const window = this.windows().open.find((open) => open.handle === this.handleOf(session));
+		if (window) this.returning.set(session.sessionId, { ...window, until: Date.now() + RETURN_MS });
 		this.sessions.delete(session.sessionId);
 		log(`${session.placeName} disconnected`);
 		this.rebuild();
@@ -197,8 +202,43 @@ export class SessionRegistry extends EventEmitter {
 		return lines;
 	}
 
-	resolve(exposedName: string): ExposedTool | undefined {
-		return this.exposed.get(exposedName);
+	/** Takes a name from the listing, or `<handle>__<tool>`, which means the same window however many are open. */
+	resolve(name: string): ExposedTool | undefined {
+		const [handle, base] = name.split("__");
+		for (const exposed of this.exposed.values()) {
+			if (exposed.session && exposed.tool.name === base && this.handleOf(exposed.session) === handle) return exposed;
+		}
+		return this.exposed.get(name);
+	}
+
+	windows(): Windows {
+		const prefixes = new Map<string, string>();
+		for (const { exposedName, session, tool } of this.exposed.values()) {
+			if (session) prefixes.set(session.sessionId, exposedName.slice(0, -tool.name.length).replace(/__$/, ""));
+		}
+		const open = [...this.sessions.values()]
+			.sort((a, b) => a.placeId.localeCompare(b.placeId) || a.sessionId.localeCompare(b.sessionId))
+			.map((session) => ({
+				handle: this.handleOf(session),
+				name: session.placeName,
+				placeId: session.placeId,
+				prefix: prefixes.get(session.sessionId) ?? "",
+			}));
+		const now = Date.now();
+		return { open, returning: [...this.returning.values()].filter(({ until }) => until > now), settlesAt: this.settlesAt };
+	}
+
+	windowNamed(handle: string): Session | undefined {
+		return [...this.sessions.values()].find((session) => this.handleOf(session) === handle);
+	}
+
+	private handleOf({ sessionId, placeName }: Session): string {
+		const known = this.handles.get(sessionId);
+		if (known) return known;
+		const taken = new Set(this.handles.values());
+		const handle = handleFor(placeName, sessionId, (candidate) => taken.has(candidate));
+		this.handles.set(sessionId, handle);
+		return handle;
 	}
 
 	private contributors(): Contributor[] {
@@ -254,9 +294,12 @@ export class SessionRegistry extends EventEmitter {
 			}
 		}
 
-		const changed = !sameListing(this.exposed, next);
+		const relisted = !sameListing(this.exposed, next);
 		this.exposed = next;
-		if (changed) this.emit("changed");
+		// One window can take another's place without a single tool name changing.
+		const windows = JSON.stringify(this.windows());
+		if (relisted || windows !== this.announced) this.emit("changed");
+		this.announced = windows;
 	}
 
 	/** One contributor means bare names. Two or more means everything is namespaced. */
@@ -265,13 +308,13 @@ export class SessionRegistry extends EventEmitter {
 
 		const counts = new Map<string, number>();
 		for (const contributor of contributors) {
-			const base = sanitize(contributor.placeName);
+			const base = sanitizeName(contributor.placeName);
 			counts.set(base, (counts.get(base) ?? 0) + 1);
 		}
 
 		// Two windows on one place, or two places sharing a name, both land here.
 		return contributors.map((contributor) => {
-			const base = sanitize(contributor.placeName);
+			const base = sanitizeName(contributor.placeName);
 			return (counts.get(base) ?? 0) > 1 ? `${base}_${contributor.discriminator.slice(-4)}` : base;
 		});
 	}

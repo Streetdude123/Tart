@@ -21,6 +21,8 @@ const { startBridge } = await import("../dist/bridge/server.js");
 const { studioSettings } = await import("../dist/studio-settings.js");
 
 studioSettings.breakMode = async () => "never";
+/** What follows an error whose variables nobody asked for. */
+const HINT = process.platform === "win32" ? "\nplaytest's variables: true shows its variables" : "";
 
 const root = fileURLToPath(new URL("../..", import.meta.url)).replace(/\\/g, "/").replace(/\/$/, "");
 const skip = spawnSync("lune", ["--version"]).status === 0 ? false : "lune isn't installed";
@@ -122,12 +124,13 @@ for (const sockets of [true, false]) {
 			const { text, isError } = await stop();
 			const [stopped, ...lines] = text.split("\n");
 			assert.deepEqual([stopped, isError], ["Playtest stopped. Studio is back in Edit mode.", false]);
-			assert.match(lines.join("\n"), /^game errors: (3 on the server, 1 on client 1; first: ServerScriptService\.Shop:12: boom|1 on client 1, 3 on the server; first: Players\.P\.PlayerScripts\.Hud:4: late)$/);
+			assert.ok(text.endsWith(HINT), text);
+			assert.match(lines.join("\n").replace(HINT.slice(1), "").trimEnd(), /^game errors: (3 on the server, 1 on client 1; first: ServerScriptService\.Shop:12: boom|1 on client 1, 3 on the server; first: Players\.P\.PlayerScripts\.Hud:4: late)$/);
 
 			await call(0, "playtest", { action: "start" });
 			await logs("server", [["error", "bare"], ...stack("ServerScriptService.Bare")]);
 			await pause(150);
-			assert.match((await call(0, "playtest", { action: "status" })).text, /clients?\.\ngame errors: 1 on the server: bare \(at ServerScriptService\.Bare:9\)$/);
+			assert.match((await call(0, "playtest", { action: "status" })).text.replace(HINT, ""), /clients?\.\ngame errors: 1 on the server: bare \(at ServerScriptService\.Bare:9\)$/);
 			await stop();
 		});
 

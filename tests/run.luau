@@ -12,6 +12,7 @@ local SPECS: { [string]: Spec } = {
 	CaptureView = require("./CaptureView.spec"),
 	GameVm = require("./GameVm.spec"),
 	GameVmInstall = require("./GameVmInstall.spec"),
+	Handover = require("./Handover.spec"),
 	JsonAndScene = require("./JsonAndScene.spec"),
 	PlaceIdentity = require("./PlaceIdentity.spec"),
 	Query = require("./Query.spec"),

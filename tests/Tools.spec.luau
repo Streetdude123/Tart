@@ -206,7 +206,7 @@ Spec["WatchAll watches events and names the functions it can't"] = function()
 		end,
 	})
 	local remotes = loadPlugin("Lib/Remotes", {
-		modules = { Path = {}, Portable = {}, Serialize = Serialize },
+		modules = { Path = {}, Handover = { IsOurs = function() return false end }, Serialize = Serialize },
 		globals = {
 			game = {
 				GetService = function(): any

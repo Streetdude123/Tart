@@ -328,7 +328,6 @@ function Steps.Begin(code: string): Step?
 		isOver = true
 		table.remove(running, table.find(running, open))
 		finishCut(open)
-		local what: string? = nil
 		if open.ok then
 			-- Behind the signals of its last changes, and after the reply.
 			task.defer(function()
@@ -338,10 +337,6 @@ function Steps.Begin(code: string): Step?
 			end)
 		else
 			open.hearing.Stop()
-			if not step.note and not open.isOwn then
-				what = open.hearing.Lost()
-				remember(open)
-			end
 		end
 		if scope then
 			inScope[scope] -= 1
@@ -351,6 +346,8 @@ function Steps.Begin(code: string): Step?
 			end
 		end
 		if open.ok or step.note or open.isOwn then return end
+		remember(open)
+		local what: string? = open.hearing.Lost()
 		step.note = if open.left then LEFT elseif open.refused or open.changed then UNRECORDED else nil
 		if what then step.note = `{step.note or UNRECORDED} It {what}, which undo can't bring back.` end
 	end

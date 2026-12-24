@@ -27,6 +27,7 @@ import { LinkedPeers, LinkedSocket, mayOpen, openedAt, type LinkedHello } from "
 import { PartJoiner, sendInFrames } from "./parts.js";
 import type { Playtest } from "./playtest.js";
 import { routeFor, ownerOf } from "./routing.js";
+import { studioSettings } from "../studio-settings.js";
 import { Session, type ProgressUpdate } from "./session.js";
 import type { SessionRegistry } from "./registry.js";
 import type { ToolService } from "../mcp.js";
@@ -546,6 +547,9 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 				return;
 			}
 			replyOk(socket, msg, { ...await test.ready(params.clients, Array.isArray(params.named) ? params.named : []) });
+			return;
+		case "test/breakMode":
+			replyOk(socket, msg, { mode: await studioSettings.breakMode() });
 			return;
 		case "test/stop":
 			replyOk(socket, msg, { problem: await test?.stop() });

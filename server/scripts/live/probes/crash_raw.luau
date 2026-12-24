@@ -1,6 +1,6 @@
 -- What Studio itself hands an OnStopped, which takes the place of the plugin's here: run it last in a test.
 -- ARGS.kind is how the fixture fails, ARGS.line sets a breakpoint there first, ARGS.logpoint makes it one that never
--- pauses, ARGS.step answers the first stop with a step, as "table" or "pair".
+-- pauses, ARGS.step answers the first stop with a step, as "table" or "pair", or asks for a "pause" and resumes.
 local debugger = game:GetService("ScriptDebuggerService")
 local LogService = game:GetService("LogService")
 local RunService = game:GetService("RunService")
@@ -34,7 +34,9 @@ debugger.OnStopped = function(stop)
 	add(event)
 	-- Whether the mode can be changed from in here is a question of its own.
 	event.canTurnOff = pcall(debugger.SetExceptionBreakMode, debugger, Enum.DebugBreakModeType.Never)
-	if ARGS.step and first then
+	if ARGS.step == "pause" and first then
+		debugger:Pause()
+	elseif ARGS.step and first then
 		if ARGS.step == "pair" then return Enum.DebuggerResumeType.StepOver, stop.ThreadIds[1] end
 		return { steppedType = Enum.DebuggerResumeType.StepOver, threadId = stop.ThreadIds[1] }
 	end

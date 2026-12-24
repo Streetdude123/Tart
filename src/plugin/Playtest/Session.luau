@@ -38,10 +38,13 @@ function Session.Await(clients: number, named: { number }?): (string?, number?)
 end
 
 -- Has every DataModel of the test listen for errors, this one too since the break mode is everyone's, then its server
--- turn it on. Someone who can't be reached leaves it off.
+-- turn it on. Someone who can't be reached leaves it off, and so does a person who chose to break on errors: afterwards it
+-- is set to never, which must be what they had.
 local function watchCrashes(players: number, isOver: () -> boolean)
 	local peers = Bridge.Test("await", { clients = players })
-	if not peers or not peers.ready or isOver() or not Crashes.Listen() then return end
+	if not peers or not peers.ready or isOver() then return end
+	local chosen = Bridge.Test("breakMode")
+	if not chosen or chosen.mode ~= "never" or isOver() or not Crashes.Listen() then return end
 	local function watch(where: { [string]: any }): boolean
 		where.action = "watch"
 		local reached, result = Bridge.Invoke("peer", where)

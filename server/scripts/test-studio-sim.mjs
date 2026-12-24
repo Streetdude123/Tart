@@ -18,6 +18,9 @@ const { Manifest } = await import("../dist/manifest.js");
 const { SessionRegistry } = await import("../dist/bridge/registry.js");
 const { localService } = await import("../dist/mcp.js");
 const { startBridge } = await import("../dist/bridge/server.js");
+const { studioSettings } = await import("../dist/studio-settings.js");
+
+studioSettings.breakMode = async () => "never";
 
 const root = fileURLToPath(new URL("../..", import.meta.url)).replace(/\\/g, "/").replace(/\/$/, "");
 const skip = spawnSync("lune", ["--version"]).status === 0 ? false : "lune isn't installed";
@@ -391,5 +394,24 @@ describe("either way", together, () => {
 		for (let tries = 0; tries < 200 && (await call(0, "hands", { press: "break mode" })).text !== "Unhandled"; tries++) await pause(10);
 		assert.equal(JSON.parse((await call(0, "hands", { press: "breakpoint", player: 1 })).text).isHeld, true);
 		assert.equal((await call(0, "hands", { press: "break mode" })).text, "Never");
+	});
+});
+
+// By itself, since what it changes is everyone's.
+describe("with a break mode of the person's own", { skip }, () => {
+	it("the debugger is left alone when the person chose to break on errors, or nobody can tell", async (t) => {
+		const never = studioSettings.breakMode;
+		t.after(() => (studioSettings.breakMode = never));
+		const { call } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
+		for (const mode of ["other", undefined]) {
+			let asked = 0;
+			studioSettings.breakMode = async () => (asked++, mode);
+			await call(0, "playtest", { action: "start" });
+			await until("the question", () => asked === 1);
+			await pause(300);
+			assert.equal((await call(0, "hands", { press: "break mode" })).text, "Never");
+			assert.equal(JSON.parse((await call(0, "hands", { press: "throw", player: 1 })).text).stops, 0);
+			await call(0, "playtest", { action: "stop" });
+		}
 	});
 });

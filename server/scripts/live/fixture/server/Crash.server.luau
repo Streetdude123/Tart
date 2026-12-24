@@ -1,6 +1,6 @@
 --!strict
 
--- Fails in the way the attribute LiveCrash on RunService asks for, for crashes.mjs. first/Crash.client.luau is the client's.
+-- Fails in the way the attribute LiveCrash on RunService asks for, for crash-questions.mjs. first/Crash.client.luau is the client's.
 local RunService = game:GetService("RunService")
 
 local function hurt(target: any, hp: number): (number, string, string)

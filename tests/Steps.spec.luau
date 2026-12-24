@@ -135,10 +135,10 @@ Spec["a failed run whose undo would lose something keeps everything, and says wh
 end
 
 Spec["a run that removes too much to hear of it all isn't rolled back"] = function()
-	for says, remove in { ["it destroyed at least 1000 instances"] = "Destroy", ["it may have destroyed some of over 1000 instances"] = "Parent" } do
+	for says, remove in { ["it destroyed at least 200 instances"] = "Destroy", ["it may have destroyed some of over 200 instances"] = "Parent" } do
 		local studio = open()
 		studio.person("Many", function()
-			for index = 1, 1001 do
+			for index = 1, 201 do
 				studio.part(`Many{index}`)
 			end
 		end)

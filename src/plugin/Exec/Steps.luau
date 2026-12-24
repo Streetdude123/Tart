@@ -58,10 +58,10 @@ local UNRECORDED = "Any changes it made are still there."
 local LOCKED = "^The Parent property of .* is locked, current parent: "
 local FRAMES_UNTIL_LOGGED = 3
 -- Hearing of a removal makes it a tenth slower, even with nothing done about it. One destroyed instance settles it.
-local MOST_REMOVALS = 1000
+local MOST_REMOVALS = 200
 -- The history doesn't follow Source or Archivable, and only code with one of these can set them, if through a library.
 -- Hearing of them makes setting any property half as slow again.
-local WAYS_TO_UNTRACKED = { "Source", "Archivable", "lib", "require", "state" }
+local WAYS_TO_UNTRACKED = { "Source", "Archivable", ".lib", "require", ".state" }
 local MOST_REMEMBERED = 10
 
 local count = 0

@@ -133,6 +133,7 @@ function Snippets.Tools(window: any, role: string, life: any, load: (path: strin
 		StudioCaptureService = { CanCaptureScreenshot = function() return false end },
 		HttpService = DataModel.HttpService({
 			isServer = role ~= "client",
+			streams = life.streams,
 			openSocket = function(): any
 				return { Closed = DataModel.Event(), Close = function() end }
 			end,

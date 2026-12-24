@@ -30,6 +30,7 @@ export type Options = {
 	overrides: { [string]: any }?,
 	request: ((options: any) -> any)?,
 	openSocket: ((options: any) -> any)?,
+	streams: { open: number }?,
 	warn: ((...any) -> ())?,
 }
 
@@ -39,7 +40,8 @@ local MAX_STREAM_CLIENTS = 4
 local guidCount = 0
 
 function DataModel.HttpService(options: Options): any
-	local streams = 0
+	-- One count for the whole DataModel, whoever opens them.
+	local streams = options.streams or { open = 0 }
 	return {
 		GenerateGUID = function(_: any, _braces: boolean?): string
 			guidCount += 1
@@ -61,14 +63,14 @@ function DataModel.HttpService(options: Options): any
 			return (options.request :: any)(request)
 		end,
 		CreateWebStreamClient = function(_: any, _kind: any, request: any): any
-			if streams >= MAX_STREAM_CLIENTS then
+			if streams.open >= MAX_STREAM_CLIENTS then
 				error("too many stream clients")
 			end
-			streams += 1
+			streams.open += 1
 			local client = (options.openSocket :: any)(request)
 			local isOpen = true
 			local function free()
-				if isOpen then streams -= 1 end
+				if isOpen then streams.open -= 1 end
 				isOpen = false
 			end
 			client.Closed:Connect(free)

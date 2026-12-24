@@ -41,7 +41,7 @@ local function say(event: { [string]: any })
 	stdio.write(serde.encode("json", event) .. "\n")
 end
 
-type Life = { dead: boolean, edit: boolean, close: any }
+type Life = { dead: boolean, edit: boolean, close: any, streams: { open: number } }
 
 local function transport(life: Life): (options: any) -> any
 	return function(options: any): any
@@ -122,7 +122,7 @@ local function replyTool(number: number): any
 end
 
 local function boot(window: any, role: string, test: any?, extraTools: { any }, links: any, number: number?): any
-	local life: Life = { dead = false, edit = role == "edit", close = nil }
+	local life: Life = { dead = false, edit = role == "edit", close = nil, streams = { open = 0 } }
 	local studio = {
 		EditModeActive = role == "edit",
 		EndTest = function()
@@ -137,6 +137,7 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 		isServer = role ~= "client",
 		isClient = role == "edit",
 		openSocket = transport(life),
+		streams = life.streams,
 		services = {
 			StudioTestService = if role == "edit" then window.testService else studio,
 			Players = { LocalPlayer = if number then { UserId = -number } else nil },

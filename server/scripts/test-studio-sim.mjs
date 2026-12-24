@@ -341,16 +341,21 @@ describe("either way", together, () => {
 		for (const player of [undefined, 1, 2]) {
 			assert.deepEqual(JSON.parse(await hands("throw", { player })), { isHeld: false, stops: 1, locals: "locals: hp = 7" });
 		}
-		await hands("join");
-		await until("the late client", () => attached(sessions[0]) === 4);
-		await mode("Never");
-		await call(0, "playtest", { action: "stop" });
+		await hands("stop");
+		await until("its end", () => attached(sessions[0]) === 0);
 
 		// Nobody listens in a test the person starts, so nothing of ours may be left for it.
 		await hands("multiplayer", { players: 1 });
 		await until("their test", () => attached(sessions[0]) === 2);
 		assert.equal(await hands("break mode"), "Never");
 		assert.equal(JSON.parse(await hands("throw", { player: 1 })).stops, 0);
+		await call(0, "playtest", { action: "stop" });
+
+		await call(0, "playtest", { action: "start", players: 2 });
+		await mode("Unhandled");
+		await hands("join");
+		await until("the late client", () => attached(sessions[0]) === 4);
+		await mode("Never");
 	});
 
 	it("a breakpoint the person set holds a test Tart started", async (t) => {

@@ -36,8 +36,17 @@ function Part.Run(request: Request): (boolean, string)
 			return false, `{stalled}. No event ran.`
 		end
 		local function start(...: any)
-			local ok: boolean, raised: any = pcall(run, ...)
-			if not ok then error(Failure.Text(raised), 0) end
+			local step = if Runner.Record then Runner.Record(spec.code) else nil
+			local ok: boolean, raised: any
+			if step then
+				ok, raised = pcall(step.Run, run, ...)
+				step.Finish()
+			else
+				ok, raised = pcall(run, ...)
+			end
+			if ok then return end
+			local note: string? = if step then step.note else nil
+			error(if note then `{Failure.Text(raised)}. {note}` else Failure.Text(raised), 0)
 		end
 		table.insert(compiled, { at = spec.at, blocking = spec.blocking, label = spec.label, run = start })
 	end

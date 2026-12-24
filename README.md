@@ -263,7 +263,7 @@ Every tool is callable as `await tart.<name>(args)` in Code Mode (or directly in
 |---|---|
 | `status` / `tart_status` | Connected Studio places, bridge owner PID, and token path. |
 | `query` | Single-call structured query across roots (`class`, `fields`, `exclude`, `scope`, `count`), in Edit mode or a running playtest (`context`). |
-| `run_luau` | Runs Luau in Edit mode or a live playtest server/client, returning structured JSON values and capped prints (`tart.Make`, `tart.Scene.Lint`, `tart.lib`, `tart.state`). In a playtest it runs in the game's own VM, so `require` returns the live module; `vm: "plugin"` is for what only Studio may do. |
+| `run_luau` | Runs Luau in Edit mode or a live playtest server/client, returning structured JSON values and capped prints (`tart.Make`, `tart.Scene.Lint`, `tart.lib`, `tart.state`). In Edit mode each call that changes something is one undo step, which `tart.Undo()` takes back. In a playtest it runs in the game's own VM, so `require` returns the live module; `vm: "plugin"` is for what only Studio may do. |
 | `define` / `libs` | Persist reusable Luau module(s) per place as `tart.lib.<Name>` across turns (`{ name, source }` or batch `{ libs }`). |
 | `capture_view` | Captures 1–6 preset or custom 3D camera angles into a single high-res labeled JPEG contact sheet, from Edit mode or a running client. With `context: "client"` and no camera, it is exactly what the player sees, HUD included; cameras hide the HUD. |
 | `get_tree` | Indented instance tree under one or more roots, collapsing repeated siblings. |

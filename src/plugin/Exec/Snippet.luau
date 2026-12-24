@@ -67,9 +67,13 @@ function Snippet.Run(request: Request): Outcome
 	local stalled: string? = Libs.Preload(`{request.code}\n{request.waitUntil or ""}`, request.deadline)
 	if stalled then return failed(`{stalled}. Code did not run.`) end
 
-	local ok: boolean, produced: any =
-		Runner.Run(chunk, { deadline = request.deadline, waitUntil = predicate }, request.env or Libs.Env)
-	if not ok then return failed(produced) end
+	local ok: boolean, produced: any, note: string? =
+		Runner.Run(chunk, { deadline = request.deadline, waitUntil = predicate, code = request.code }, request.env or Libs.Env)
+	if not ok then
+		local outcome = failed(produced)
+		if note then outcome.text = `{outcome.text}\n{note}` end
+		return outcome
+	end
 
 	return Snippet.Answer(produced, request.format)
 end

@@ -8,6 +8,7 @@ local roblox: any = require("@lune/roblox")
 local task = require("@lune/task")
 
 local DataModel = require("./DataModel")
+local History = require("./History")
 local PluginLinks = require("./PluginLinks")
 local Scripts = require("./Scripts")
 local broken = require("./broken")
@@ -146,6 +147,7 @@ function World.new(window: any, role: string, test: any?, number: number?, life:
 	for _, name in CONTAINERS do
 		world.services[name] = place[name]
 	end
+	world.services.ChangeHistoryService = if role == "edit" then History.new(place) else History.none()
 	world.workspace = {
 		GetChildren = function(): { any } return {} end,
 		GetAttribute = function(_: any, name: string): any return attributes[name] end,

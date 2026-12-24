@@ -33,6 +33,8 @@ local enums = setmetatable({}, {
 -- Fills `forSnippets` with what a snippet sees, for the timeline's events too.
 function Snippets.Tools(window: any, role: string, life: any, load: (path: string) -> any, world: any, forSnippets: { [string]: any }, kept: { [string]: any }): { any }
 	local Deadline, Runner, Scope = load("Exec/Deadline"), load("Exec/Runner"), load("Exec/Scope")
+	local Steps = load("Exec/Steps")
+	if role == "edit" then Runner.Record = Steps.Begin end
 	local logs: { { severity: string, text: string } } = {}
 	local messageOut: { (...any) -> () } = {}
 
@@ -183,6 +185,7 @@ function Snippets.Tools(window: any, role: string, life: any, load: (path: strin
 		local tart: any = {
 			state = kept,
 			OnEnd = Scope.OnEnd,
+			Undo = Steps.Undo,
 			Make = function(className: string, properties: any, parent: any?): any
 				local made = world.new(className)
 				for name, value in properties do
@@ -210,10 +213,12 @@ function Snippets.Tools(window: any, role: string, life: any, load: (path: strin
 		local environment = world.environment(if isGame then world.game else world.plugin, base)
 		environment.tart = tart
 		environment.task = tasks
+		local note: string? = nil
 		local ok, value = pcall(luau.load :: any, arguments.code, { debugName = "snippet", environment = environment })
 		if ok then
-			ok, value = Runner.Run(value, { deadline = Deadline.Within(Scope.Deadline(), arguments.timeoutSeconds or 10) })
+			ok, value, note = Runner.Run(value, { deadline = Deadline.Within(Scope.Deadline(), arguments.timeoutSeconds or 10), code = arguments.code })
 		end
+		if note then value = `{value}\n{note}` end
 		if not arguments._quiet then
 			task.wait()
 			if unheard > 0 then

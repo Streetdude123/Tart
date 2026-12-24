@@ -68,6 +68,9 @@ input:Tap("W", 0.4)              -- always released
 input:Hold("LeftShift")          -- released at teardown
 input:Click(640, 400)            -- "left" | "right" | "middle"
 input:Drag(100, 100, 300, 200)
+input:Touch({640, 400})          -- tap; a second argument holds: ({640, 400}, 1)
+input:Touch({100, 500, 300, 500}, 0.3)                        -- swipe through any number of points
+input:Touch({{300, 400, 200, 400}, {500, 400, 600, 400}}, 0.5) -- pinch: one list per finger
 input:Type("hello")
 input:Scroll(640, 400, -3)
 ```

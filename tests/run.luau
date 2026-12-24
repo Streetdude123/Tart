@@ -29,6 +29,7 @@ local SPECS: { [string]: Spec } = {
 	Shortening = require("./Shortening.spec"),
 	Swap = require("./Swap.spec"),
 	ToolSnapshot = require("./ToolSnapshot.spec"),
+	Touch = require("./Touch.spec"),
 	Wire = require("./Wire.spec"),
 }
 

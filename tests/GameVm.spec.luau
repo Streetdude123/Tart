@@ -730,4 +730,15 @@ Spec["an assertion may use a library that takes a while to load, and an error ob
 	expectContains(assertion("return { left = 3 }"), "left = 3")
 end
 
+Spec["a game that is slow to start is waited for again, not started over"] = function()
+	local world = fakePlaytest({ startsAfter = 1.4 })
+	local early = run(world, "return 1", { timeoutSeconds = 1 })
+	assert(not early.ok)
+	expectContains(early.value, "after 1s")
+	expectContains(early.value, "so nothing ran")
+	local bridge = world.container:FindFirstChild("__TART_GameBridge")
+	assert(run(world, "return 1", { timeoutSeconds = 1 }).value == 1, "the second call began again from nothing")
+	assert(world.container:FindFirstChild("__TART_GameBridge") == bridge)
+end
+
 return Spec

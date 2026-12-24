@@ -12,6 +12,12 @@ const MARK = "@@live@@";
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** The smallest sample that `share` of them don't exceed. */
+export function percentile(samples, share) {
+	const sorted = [...samples].sort((a, b) => a - b);
+	return sorted[Math.max(0, Math.ceil(sorted.length * share) - 1)];
+}
+
 export function median(samples) {
 	const sorted = [...samples].sort((a, b) => a - b);
 	const middle = sorted.length >> 1;
@@ -98,6 +104,20 @@ export class Studio {
 			text: reply.content.filter((block) => block.type === "text").map((block) => block.text).join("\n"),
 			images: reply.content.filter((block) => block.type === "image").map((block) => Buffer.from(block.data, "base64")),
 		};
+	}
+
+	/** Sends `code` and has its caller go away once `ready` resolves. False when this build's client can't do that. */
+	async cancelled(code, luau, ready) {
+		const reply = this.#client.execute({ code: `const studio = ${this.#handle}; ${code}`, luau });
+		if (!reply.cancel) {
+			await reply.catch(() => {});
+			return false;
+		}
+		// An answer that still comes has nobody to go to.
+		reply.catch(() => {});
+		await ready();
+		reply.cancel();
+		return true;
 	}
 
 	/** Runs a file from probes/ and gives back what it returned. */

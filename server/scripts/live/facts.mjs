@@ -47,9 +47,9 @@ export class Facts {
 	}
 }
 
-/** Runs `job` with an address that takes any POST whole and any WebSocket, so only Studio's own limit can refuse one. */
+/** Runs `job` with an address that takes any POST whole and any WebSocket, and never answers a GET, so only Studio's own limit can refuse one. */
 export async function withSink(job) {
-	const server = createServer((request, response) => request.resume().once("end", () => response.end("ok")));
+	const server = createServer((request, response) => request.resume().once("end", () => request.method === "GET" || response.end("ok")));
 	const sockets = new WebSocketServer({ server });
 	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 	try {

@@ -33,6 +33,7 @@
     "ReplicatedStorage": {
       "OddValues": { "$path": "shared/OddValues.luau" },
       "TextSamples": { "$path": "shared/TextSamples.luau" },
+      "Stories": { "$path": "shared/Stories" },
       "Remotes": {
         "$className": "Folder",
         "Plain": { "$className": "RemoteEvent" },
@@ -41,6 +42,7 @@
         "Anonymous": { "$className": "RemoteFunction" }
       }
     },
+    "HttpService": { "$properties": { "HttpEnabled": true } },
     "ServerScriptService": { "Fixture": { "$path": "server" } },
     "StarterGui": {
       "HUD": {

@@ -15,6 +15,7 @@ const USAGE = `node server/scripts/live/run.mjs [options]
   --list            every check, what it proves and what each phase opens
   --only a,b        these checks or phases (${phases.map((phase) => phase.name).join(", ")})
   --starts N        solo starts to measure (10)
+  --rounds N        calls of each kind in --bench (40), and plain rounds in settle-in-test (500)
   --allow-capture   ask Studio for screenshot permission first; someone has to click Allow
   --record FILE     save the facts checks' answers, with the Studio version, over the ones in FILE
                     (${FACTS_FILE} is what the offline tests read)
@@ -29,6 +30,7 @@ const { values: options } = parseArgs({
 		list: { type: "boolean" },
 		only: { type: "string" },
 		starts: { type: "string", default: "10" },
+		rounds: { type: "string" },
 		"allow-capture": { type: "boolean" },
 		record: { type: "string" },
 		bench: { type: "boolean" },
@@ -42,6 +44,7 @@ const { values: options } = parseArgs({
 });
 
 const say = (line) => console.log(line);
+const rounds = options.rounds && Number(options.rounds);
 const firstLines = (err) => err.message.split("\n").slice(0, 2).join(" ");
 
 function selectedPhases() {
@@ -74,7 +77,7 @@ async function runChecks(studio, chosen, build) {
 	};
 	try {
 		for (const phase of chosen) {
-			const run = { studio, out, facts, starts: Number(options.starts), pluginSource: build.plugin, tell: (line) => say(`>>    ${line}`) };
+			const run = { studio, out, facts, starts: Number(options.starts), rounds, pluginSource: build.plugin, tell: (line) => say(`>>    ${line}`) };
 			const startedAt = performance.now();
 			say(`\n${phase.name}: ${phase.opens}`);
 			let blocked;
@@ -161,7 +164,7 @@ async function main() {
 	if (options.bench) {
 		const builds = options.port ? [chosenBuild()] : [chosenBuild("original"), chosenBuild("this")];
 		const results = [];
-		for (const build of builds) results.push([build.label, await withStudio(build, (studio) => bench(studio, say))]);
+		for (const build of builds) results.push([build.label, await withStudio(build, (studio) => bench(studio, say, rounds))]);
 		bench.print(results, say);
 		return;
 	}

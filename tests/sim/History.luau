@@ -6,7 +6,7 @@
 -- - a recording with no changes leaves no step but still clears the redo, and Append makes a step like Commit
 -- - a Cancelled recording is taken back and can be redone
 -- - something made and gone again leaves no step, but a property or tag set and set back does
--- - Source isn't tracked, nor is anything under an instance that isn't Archivable
+-- - Source and Archivable aren't tracked, nor is anything under an instance that isn't Archivable
 -- - an instance that was Destroy()ed doesn't come back, nor does anything in it, and Studio warns of each that is locked
 
 local task = require("@lune/task")
@@ -67,7 +67,7 @@ function History.new(place: any, isDeferred: boolean?): any
 			if rawget(at, "raw").Archivable == false then return end
 			at = at.Parent
 		end
-		if isPlaying or key == "Source" then return end
+		if isPlaying or key == "Source" or key == "Archivable" then return end
 		table.insert(stream, { instance = instance, key = key, before = before, after = after })
 	end)
 

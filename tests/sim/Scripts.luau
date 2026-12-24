@@ -82,7 +82,7 @@ function Scripts.root(instance: any): any
 end
 
 function Scripts.new(className: string, name: string, parent: any?, source: string?): any
-	local raw: any = { ClassName = className, Name = name, Source = source }
+	local raw: any = { ClassName = className, Name = name, Source = source, Archivable = true }
 	local self: any = setmetatable({ isInstance = true, raw = raw, children = {}, changed = PluginLinks.signal(), points = {}, origin = nil }, {
 		__index = function(self: any, key: string): any
 			if methods[key] then return methods[key] end
@@ -95,6 +95,7 @@ function Scripts.new(className: string, name: string, parent: any?, source: stri
 				if rawget(self, "isDestroyed") then
 					error(`The Parent property of {raw.Name} is locked, current parent: NULL, new parent {if value then value.Name else "NULL"}`)
 				end
+				if value == self then error(`Attempt to set {raw.Name} as its own parent`) end
 				local leaving = rawget(top, "onLeaving")
 				if leaving and raw.Parent and not (value and Scripts.root(value) == top) then leaving(self) end
 				if raw.Parent then

@@ -107,7 +107,8 @@ Spec["a failed run whose undo would lose something keeps everything, and says wh
 			inner:Destroy()
 		end },
 		{ code = "script.Source = x", says = "it set the Source of 1 script,", change = function(studio) studio.folder.Module.Source = "return 2" end },
-		{ says = "added or removed 1 instance not Archivable", change = function(studio) studio.folder.Loose.Parent = nil end },
+		{ says = "it changed 1 instance the undo history skips", change = function(studio) studio.folder.Loose.Parent = nil end },
+		{ code = "part.Archivable = false", says = "it changed 1 instance the undo history skips", change = function(studio) studio.folder.Old.Archivable = false end },
 	}
 	for _, case in cases do
 		for _, isDeferred in { false, true } do
@@ -130,6 +131,25 @@ Spec["a failed run whose undo would lose something keeps everything, and says wh
 			expectContains(note, case.says)
 			assert(studio.has("New") and studio.has("Module") and #studio.printed == 0, "it was half undone")
 		end
+	end
+end
+
+Spec["a run that removes too much to hear of it all isn't rolled back"] = function()
+	for says, remove in { ["it destroyed at least 1000 instances"] = "Destroy", ["it may have destroyed some of over 1000 instances"] = "Parent" } do
+		local studio = open()
+		studio.person("Many", function()
+			for index = 1, 1001 do
+				studio.part(`Many{index}`)
+			end
+		end)
+		local _, _, note = studio.run("clear", function()
+			for _, part in studio.folder:GetChildren() do
+				if remove == "Destroy" then part:Destroy() else part.Parent = nil end
+			end
+			error("broken")
+		end)
+		expectContains(note, says)
+		assert(#studio.printed == 0)
 	end
 end
 

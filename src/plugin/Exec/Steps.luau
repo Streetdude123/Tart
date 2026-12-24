@@ -42,12 +42,11 @@ type Open = {
 	refused: boolean,
 	-- Tells whether anything changed, when an empty recording would cost the person their redo.
 	changed: (() -> boolean)?,
-	-- Counts what an undo of it so far wouldn't bring back.
-	losses: () -> Losses,
-	unhear: () -> (),
+	hearing: Hearing,
 }
 
-type Losses = { destroyed: number, rewritten: number, untracked: number }
+-- What an undo of a run so far wouldn't bring back.
+type Hearing = { Lost: () -> string?, Stop: () -> (), Forget: () -> () }
 
 local TITLE_LENGTH = 40
 local ROLLED_BACK = "Its changes were rolled back."
@@ -58,9 +57,12 @@ local UNRECORDED = "Any changes it made are still there."
 -- What Studio prints for each instance an undo can't put back.
 local LOCKED = "^The Parent property of .* is locked, current parent: "
 local FRAMES_UNTIL_LOGGED = 3
--- Only code with one of these can set the Source of a script, if through a library. Hearing of that costs a call for
--- every property set in the place.
-local WAYS_TO_SOURCE = { "Source", "lib", "require", "state" }
+-- Hearing of a removal makes it a tenth slower, even with nothing done about it. One destroyed instance settles it.
+local MOST_REMOVALS = 1000
+-- The history doesn't follow Source or Archivable, and only code with one of these can set them, if through a library.
+-- Hearing of them makes setting any property half as slow again.
+local WAYS_TO_UNTRACKED = { "Source", "Archivable", "lib", "require", "state" }
+local MOST_REMEMBERED = 10
 
 local count = 0
 -- In the order they began.
@@ -70,7 +72,8 @@ local inScope: { [any]: number } = setmetatable({}, { __mode = "k" }) :: any
 -- What tart.Undo took back last, whose redo isn't the person's to lose.
 local undoneHere: string? = nil
 -- What an undo of each step wouldn't bring back, for those that lost something.
-local lostBy: { [string]: string } = {}
+local lostBy: { [string]: () -> string? } = {}
+local remembered: { string } = {}
 local undoing = 0
 
 local function top(): string?
@@ -138,68 +141,100 @@ local function watch(): () -> boolean
 	end
 end
 
--- Hears what leaves the place and which scripts are rewritten, except what came during the run: an undo removes that.
-local function hear(code: string): (() -> Losses, () -> ())
-	local isNew: { [Instance]: boolean }, gone: { [Instance]: boolean }, rewritten: { [Instance]: boolean } = {}, {}, {}
+local function counted(number: number, noun: string): string
+	return `{number} {noun}{if number == 1 then "" else "s"}`
+end
+
+-- A normal instance refuses itself as its parent for another reason, and neither try changes anything.
+local function isDestroyed(instance: Instance): boolean
+	if instance.Parent then return false end
+	local _, problem: any = pcall(function()
+		instance.Parent = instance
+	end)
+	return string.find(tostring(problem), "is locked", 1, true) ~= nil
+end
+
+-- Hears what leaves the place and what the history doesn't follow, except of what came during the run: an undo removes
+-- that.
+local function hear(code: string): Hearing
+	local isNew: { [Instance]: boolean }, gone: { [Instance]: boolean } = {}, {}
+	local rewritten: { [Instance]: boolean }, wasArchivable: { [Instance]: boolean } = {}, {}
+	local heard = 0
+	local removing: RBXScriptConnection
+	removing = game.DescendantRemoving:Connect(function(instance: Instance)
+		heard += 1
+		if heard > MOST_REMOVALS then
+			removing:Disconnect()
+		elseif not isNew[instance] and not isOutsidePlace(instance) then
+			gone[instance] = true
+		end
+	end)
 	local connections: { RBXScriptConnection } = {
+		removing,
 		game.DescendantAdded:Connect(function(instance: Instance)
 			if not gone[instance] then isNew[instance] = true end
 		end),
-		game.DescendantRemoving:Connect(function(instance: Instance)
-			if not isNew[instance] and not isOutsidePlace(instance) then gone[instance] = true end
-		end),
 	}
-	for _, way in WAYS_TO_SOURCE do
+	for _, way in WAYS_TO_UNTRACKED do
 		if not string.find(code, way, 1, true) then continue end
 		table.insert(connections, (game :: any).ItemChanged:Connect(function(instance: Instance, property: string)
-			if property == "Source" and not isNew[instance] then rewritten[instance] = true end
+			if property == "Source" then
+				if not isNew[instance] then rewritten[instance] = true end
+			elseif property == "Archivable" and wasArchivable[instance] == nil and not isNew[instance] then
+				wasArchivable[instance] = not instance.Archivable
+			end
 		end))
 		break
 	end
 
-	local function losses(): Losses
-		local found: Losses = { destroyed = 0, rewritten = 0, untracked = 0 }
-		for _ in rewritten do
-			found.rewritten += 1
-		end
-		-- The history leaves these out, whether they came or went.
-		for instance in isNew do
-			if instance.Archivable == false and instance.Parent and not isOutsidePlace(instance) then found.untracked += 1 end
-		end
-		if not next(gone) then return found end
-		-- Nothing says that an instance is destroyed, but its Parent is locked then.
-		local elsewhere = Instance.new("Folder")
+	local hearing: Hearing = {} :: any
+	-- Such as "destroyed 41 instances", or nil when an undo brings everything back.
+	function hearing.Lost(): string?
+		local destroyed, scripts, skipped = 0, 0, 0
 		for instance in gone do
-			if instance.Parent then continue end
-			if pcall(function() instance.Parent = elsewhere end) then
-				instance.Parent = nil
-				if instance.Archivable == false then found.untracked += 1 end
-			else
-				found.destroyed += 1
+			if isDestroyed(instance) then
+				destroyed += 1
+			elseif not instance.Parent and not instance.Archivable then
+				skipped += 1
 			end
 		end
-		return found
+		for instance in isNew do
+			if not instance.Archivable and instance.Parent and not isOutsidePlace(instance) then skipped += 1 end
+		end
+		for instance, was in wasArchivable do
+			if instance.Archivable ~= was and not gone[instance] then skipped += 1 end
+		end
+		for _ in rewritten do
+			scripts += 1
+		end
+		local parts: { string } = {}
+		if heard > MOST_REMOVALS then
+			table.insert(parts, if destroyed > 0 then `destroyed at least {destroyed} instances` else `may have destroyed some of over {MOST_REMOVALS} instances it removed`)
+		elseif destroyed > 0 then
+			table.insert(parts, `destroyed {counted(destroyed, "instance")}`)
+		end
+		if scripts > 0 then table.insert(parts, `set the Source of {counted(scripts, "script")}`) end
+		if skipped > 0 then table.insert(parts, `changed {counted(skipped, "instance")} the undo history skips (Archivable)`) end
+		return if #parts > 0 then table.concat(parts, " and ") else nil
 	end
-	return losses, function()
+	function hearing.Stop()
 		for _, connection in connections do
 			connection:Disconnect()
 		end
 		table.clear(connections)
 	end
+	-- What it made is most of what it holds, and only a rollback asks about that.
+	function hearing.Forget()
+		table.clear(isNew)
+	end
+	return hearing
 end
 
-local function counted(number: number, noun: string): string
-	return `{number} {noun}{if number == 1 then "" else "s"}`
-end
-
--- Such as "destroyed 41 instances", or nil when an undo brings everything back.
-local function lost(open: Open): string?
-	local losses: Losses = open.losses()
-	local parts: { string } = {}
-	if losses.destroyed > 0 then table.insert(parts, `destroyed {counted(losses.destroyed, "instance")}`) end
-	if losses.rewritten > 0 then table.insert(parts, `set the Source of {counted(losses.rewritten, "script")}`) end
-	if losses.untracked > 0 then table.insert(parts, `added or removed {counted(losses.untracked, "instance")} not Archivable`) end
-	return if #parts > 0 then table.concat(parts, " and ") else nil
+-- For tart.Undo to say. Few, since each holds on to what its run removed.
+local function remember(open: Open)
+	lostBy[open.name] = open.hearing.Lost
+	table.insert(remembered, open.name)
+	if #remembered > MOST_REMEMBERED then lostBy[table.remove(remembered, 1) :: string] = nil end
 end
 
 -- A place may have its signals deferred, those from the engine included.
@@ -258,11 +293,9 @@ function Steps.Begin(code: string): Step?
 	local scope: any = Scope.Current()
 	if isInside(scope) then return nil end
 
-	local losses, unhear = hear(code)
 	local open: Open = {
 		name = newName(title(code)),
-		losses = losses,
-		unhear = unhear,
+		hearing = hear(code),
 		isOwn = string.find(code, "ChangeHistoryService", 1, true) ~= nil,
 		waited = false,
 		ok = false,
@@ -296,18 +329,19 @@ function Steps.Begin(code: string): Step?
 		table.remove(running, table.find(running, open))
 		finishCut(open)
 		local what: string? = nil
-		if open.isOwn or step.note then
-			open.unhear()
-		elseif open.ok then
+		if open.ok then
 			-- Behind the signals of its last changes, and after the reply.
 			task.defer(function()
-				open.unhear()
-				lostBy[open.name] = lost(open) :: any
+				open.hearing.Stop()
+				open.hearing.Forget()
+				if not open.isOwn then remember(open) end
 			end)
 		else
-			open.unhear()
-			what = lost(open)
-			lostBy[open.name] = what :: any
+			open.hearing.Stop()
+			if not step.note and not open.isOwn then
+				what = open.hearing.Lost()
+				remember(open)
+			end
 		end
 		if scope then
 			inScope[scope] -= 1
@@ -335,10 +369,10 @@ function Steps.Begin(code: string): Step?
 			-- What ran meanwhile may have changed something, which is then in a step of its own on top.
 			if cut(`Changes after {open.name}`) ~= "empty" then return end
 		end
-		open.unhear()
-		local what: string? = lost(open)
+		open.hearing.Stop()
+		local what: string? = open.hearing.Lost()
 		if what then
-			lostBy[open.name] = what
+			remember(open)
 			step.note = `Its changes are still there: it {what}, which undo can't bring back.`
 			return
 		end
@@ -395,9 +429,7 @@ function Steps.Undo(): string
 	if not History then error("only the edit session has undo steps", 2) end
 	local latest: Open? = running[#running]
 	-- An edit of the code that asks is its own last step.
-	if latest and not latest.isOwn and not latest.changed and cutFor(latest) == "made" then
-		lostBy[latest.name] = lost(latest) :: any
-	end
+	if latest and not latest.isOwn and not latest.changed and cutFor(latest) == "made" then remember(latest) end
 	local name: string? = top()
 	if not name or not string.find(name, "^Tart %d+:") then
 		error(if name then `the last undo step is "{name}", which isn't an agent's` else "there is nothing to undo", 2)
@@ -405,7 +437,8 @@ function Steps.Undo(): string
 	local ok: boolean, problem: any = undoTop()
 	if not ok then error(problem, 2) end
 	undoneHere = name
-	local what: string? = lostBy[name]
+	local lost = lostBy[name]
+	local what: string? = if lost then lost() else nil
 	return if what then `{name} (it {what}, which undo can't bring back)` else name
 end
 

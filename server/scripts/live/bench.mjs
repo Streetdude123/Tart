@@ -99,12 +99,13 @@ async function answersInTest(studio) {
 	}
 }
 
-/** The original's test server can close before it has answered the stop. Then the test still ended, but untimed. */
-async function stopped(studio) {
+/** The original can lose its own test and then can't end it. `other` does, and that stop goes untimed. */
+async function stopped(studio, other) {
 	try {
 		return await studio.stop();
 	} catch (err) {
-		if (!(await studio.cleanUp()).clean) throw err;
+		if (!(await other.cleanUp()).clean) throw err;
+		studio.mayBeRunning = false;
 	}
 }
 
@@ -122,14 +123,14 @@ export async function bench(studios, say, rounds = ROUNDS) {
 		for (let round = 0; round < SOLO_STARTS; round++) {
 			for (const { studio, starts, stops } of round % 2 ? builds.toReversed() : builds) {
 				starts.push(await studio.start());
-				const stop = await stopped(studio);
+				const stop = await stopped(studio, builds.at(-1).studio);
 				if (stop) stops.push(stop);
 				if (stop && stop.gone === undefined) throw new Error("a playtest wouldn't end, so the rest wasn't timed");
 			}
 		}
 		for (const { rows, starts, stops } of builds) {
 			rows["playtest start"] = { p50: median(starts) };
-			const row = (of) => (stops.length > 0 ? { p50: median(stops.map(of)) } : { problem: "it never said the test ended" });
+			const row = (of) => (stops.length > 0 ? { p50: median(stops.map(of)) } : { problem: "it couldn't end its own test" });
 			rows["playtest stop, answered"] = row((stop) => stop.answered);
 			rows["playtest stop, really gone"] = row((stop) => stop.gone);
 		}

@@ -6,6 +6,8 @@
 -- "stop" is how a playtest ends: EndTest only works from inside the test server, which the edit
 -- session isn't.
 
+local Breakpoints = require(script.Parent.Parent.Playtest.Breakpoints)
+
 type Result = {
 	content: { { type: "text", text: string } },
 	isError: boolean?,
@@ -28,6 +30,7 @@ Tool.Definition = {
 }
 
 function Tool.Run(): Result
+	Breakpoints.ClearAll()
 	local ok, failure = pcall(function()
 		(game:GetService("StudioTestService") :: any):EndTest("stopped by Gizmo")
 	end)

@@ -15,15 +15,26 @@ export type Breakpoints = {
 
 local Breakpoints = {}
 
+local everyone: { [Breakpoints]: boolean } = {}
+
+-- Removes those of every job here. For just before a test ends: with one in a busy loop Studio took up to 7 s to stop,
+-- and once crashed.
+function Breakpoints.ClearAll()
+	for points in table.clone(everyone) do
+		points.Clear()
+	end
+end
+
 function Breakpoints.new(): Breakpoints
 	local debugger: any = game:GetService("ScriptDebuggerService" :: any)
 	local ours: { [Instance]: { [number]: boolean } } = {}
 	local replaced: { string } = {}
 	local covered: { string } = {}
 
-	local self = {}
+	local self = {} :: Breakpoints
 
 	function self.Set(instance: Instance, wanted: any): any
+		everyone[self] = true
 		local lines = ours[instance] or {}
 		ours[instance] = lines
 		if not lines[wanted.Line] and debugger:RemoveBreakpoint(instance, wanted.Line) then
@@ -50,6 +61,7 @@ function Breakpoints.new(): Breakpoints
 			end
 			ours[instance] = nil
 		end
+		if next(ours) == nil then everyone[self] = nil end
 	end
 
 	function self.Notice(): string?

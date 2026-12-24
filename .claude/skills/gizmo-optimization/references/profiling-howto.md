@@ -1,6 +1,6 @@
-# Profiling how-to — operating `profile_scripts`, `sections`, and LibMP
+# Profiling how-to: `profile_scripts`, `sections` and LibMP
 
-Use this reference for measurement setup and LibMP details. See [candidate workflow](candidate-workflow.md) for decisions about targets, rollout, and rollback.
+Decisions about targets, rollout and rollback are in [candidate workflow](candidate-workflow.md).
 
 ### Building fake data
 
@@ -12,12 +12,13 @@ Ways to get realistic arguments, most to least realistic:
 
 1. **Capture real ones.** Server-side `gizmo.Remotes.WatchAll(game.ReplicatedStorage.Remotes)`,
    play for a few seconds (or drive input from a client timeline event), then
-   `gizmo.Remotes.Shapes()` gives a real sample argument set per remote. Copy those into `setup`.
+   `gizmo.Remotes.Shapes()` gives a real argument set per remote in `args`. Copy those into `setup`.
+   RemoteFunctions need the playtest started with `gizmo.Remotes.Playtest()` (gizmo-debugging).
 2. **Use what's in the world.** In Play Solo there's a player and a character:
    `local char = game.Players:GetPlayers()[1].Character`. Rigs in `ServerStorage` can be
    `:Clone()`d into Workspace inside `setup` (they live in the playtest only; nothing is saved).
-3. **Build tables shaped like the real state.** Read the module with `vm = "game"` first
-   (`return SomeModule.State`) to see the real shape, then construct one.
+3. **Build tables shaped like the real state.** Read the live module first with
+   `run_luau { context = "server" }` to see the real shape, then construct one.
 4. **Vary per call.** The function you return receives the call index: `return function(i) ... end`
    — use it to pick a different entity, different position, or rotate through a pool, so a cache
    inside the function doesn't turn your benchmark into a cache-hit benchmark.
@@ -48,16 +49,15 @@ Things that will bite:
   You'll see small scopes and a long wall time. Use `gizmo.Bench.Run` for wall time on those, and
   profile the non-yielding sub-functions instead.
 - **`vm = "plugin"`** gives a fresh module copy with none of the game's state. Only for pure
-  functions. `gizmo` is in scope in either VM.
+  functions.
 
 ### Hammering a block that is not a function
 
 Most of the cost in a god-script is not in a function you can name. It is the **body of a per-tick
 handler**, the **inside of a `for` over entities**, a section that closes over twenty upvalues and
-early-returns the moment anything is nil. You still have to fire it — and you still have to fire it
-at its real rate. Three routes, in order of fidelity. Try them in this order.
+early-returns the moment anything is nil. Three routes, best first.
 
-**1. `sections` on the live code — highest fidelity, use it whenever you can.** Name the lines in
+**1. `sections` on the live code.** Name the lines in
 the script Studio is showing; the real block runs with the real state at the real cadence, and you
 get its runs, total, average, max and worst frame. Limits: the block has to occur naturally often
 enough, you cannot choose its rate, and part of a loop's body can't be timed, only the whole loop.
@@ -99,8 +99,7 @@ something it expected is missing. Fix the cause, not the symptom:
 - **a `pcall` around the interesting part** → a copied block that throws is silently a cheap
   benchmark. Temporarily replace it with a direct call in the copy so the error surfaces.
 
-**Step 3 — prove it ran the code you think it did.** This is the step everyone skips and the reason
-"the numbers look impossibly small" is a gotcha in the main skill. Put a counter inside the copied
+**Step 3 — prove it ran the code you think it did.** Put a counter inside the copied
 block and compare it with the calls the tool reports:
 
 ```lua
@@ -130,9 +129,7 @@ is fragile. Put the extracted block in a ModuleScript, plant it via `try_scripts
 timeline, and `require` it from a three-line `setup`. That also lets you hammer it from a
 `run_timeline` event with `gizmo.Profile.Hammer`, which is where old-vs-new comparisons belong.
 
-**Step 6 — the faithfulness ledger.** A copied block is a reproduction, and the report has to say so.
-Give it a short table — it takes thirty seconds and it is the difference between a measurement and a
-guess:
+**Step 6 — say what was faked.** A copied block is a reproduction, so the report needs a short table:
 
 | what | real / stubbed / faked | which way it biases |
 |---|---|---|
@@ -141,9 +138,6 @@ guess:
 | the branch | driven by setting `ShiverStacks = 1` | matches the real trigger |
 | the cache | warm from the first call | **under**-reads: cold calls do real work |
 | `FireAllClients` | left in | over-reads if clients are absent to receive it |
-
-Then quote the figure with that caveat attached, and never present an extracted block as though it
-were the live function.
 
 ### Sizing the load
 
@@ -169,8 +163,6 @@ Anything earlier is evicted and you'll be reading the tail of your load. So:
 - `calls / (seconds * 60)` is calls per frame; the tool computes it unless you set `perFrame`.
   20 calls per frame at 0.5ms each is 10ms per frame — visible, but not a lockup. If you want
   the "one call a frame, what does it cost" number instead, set `perFrame = 1` and lower `calls`.
-- More frames means a bigger dump. Past ~6 MB it won't fit one socket message and the tool
-  says so; lower `frameLimit` or raise `GIZMO_MAX_MESSAGE_MB` on the server.
 - `warmup` (default 5) runs first so the first-call lazy init isn't in the numbers.
 
 ### Capturing without costing frames
@@ -217,9 +209,8 @@ in `references/examples/`.
   to the place, so ask).
 - **Let it settle first.** `09` and `10` wait 5-10 s before the first capture, so join and load
   spikes don't fill the ring and get read as the steady state.
-- **Clean up on every path.** Iterators, then the session, `:Dispose()`d, including the early
-  return when `OpenFromBuffer` fails (every example does `if session then session:Dispose() end`).
-  Turn capture off when you're done. `LibMP.GetMemUsed()` climbing means a leaked session or array.
+- **Clean up on every path**, including the early return when `OpenFromBuffer` fails: `:Dispose()` the
+  iterators, then the session, and turn capture off. `LibMP.GetMemUsed()` climbing means a leak.
 
 ### Sections — what they can and can't do
 
@@ -236,7 +227,8 @@ no script changes, nothing restarts, and error line numbers stay right. Rules:
   "40 runs, 200 more returned" means the numbers describe 40 calls out of 240.
 - Every hit costs a little, so a function called thousands of times a frame runs slower while it's
   counted. Compare its sampled time with a run without `autoSections` before quoting it.
-- Your own breakpoint on one of those lines is replaced.
+- The user's own breakpoint on one of those lines is replaced, and the reply names it. Tell them, since Gizmo
+  can't put it back.
 
 ### Ranking `prim.*` labels from a capture
 
@@ -278,7 +270,7 @@ frame", but say so when you quote the numbers.
 
 ```
 == Combat.ResolveHit ==
-600 calls in 2.01s
+600 calls in 2.01s, ~11.2 KB allocated per call
 capture: 128 frames over 2140ms -- CPU frame mean 16.7ms, p95 24.1ms, max 41.3ms (frame 87 / abs 12345)
 Luau heap: 41.2 MB -> 47.9 MB (+6.7)
 
@@ -312,12 +304,12 @@ How to read it:
 - **`Sleep` [Runtime] at the top of the self-time list** is the engine idling until the next
   frame — headroom, not cost. If it's the biggest thing, the load you sent wasn't heavy enough to
   matter at this frame rate. Ignore it and read the next rows; don't try to optimize it away.
-- **`$Script`** is every un-labelled Luau scope — the engine can't tell you which script.
-  The sampled functions listed under the scopes say which ones it was.
+- **`$Script`** is every un-labelled Luau scope. The sampled functions listed under the scopes say
+  which ones it was. Without LibMP in the place, that list is all you get.
 - **`Lua/GC` / `Luau/GC`** climbing with a rising heap delta means the function allocates. The fix is
   in the allocation, not in the GC.
-- **Heap delta** over 2 seconds is a leak or churn. +6.7 MB for 600 calls is ~11 KB a call —
-  look for tables/strings/instances created per call.
+- **Heap delta** over 2 seconds is a leak or churn. Look for tables, strings and instances created
+  per call.
 - **Frame ids**: `frame N` is the index in the capture, `abs M` is the engine's frame number. Use
   both when you tell the user; abs is what the MicroProfiler UI shows.
 - **Physics/Render/Network groups** in the top list that have nothing to do with your load are
@@ -330,9 +322,9 @@ How to read it:
 
 ### Digging deeper
 
-The last capture stays in memory in the context that took it. `run_luau { context = "server" }`
-(plugin VM — the default) gets these — and if you already know you'll want two of them, put both
-in one snippet returning one table:
+The last capture stays in memory in the VM that took it. After `profile_scripts`, read it with
+`run_luau { context = "server", vm = "plugin" }`. After `Hammer` or `Observe` in a timeline event, leave
+`vm` out.
 
 ```lua
 local session = gizmo.Profile.Session()          -- LibMP session over the last capture
@@ -504,7 +496,6 @@ return string.format("base=%.2f +10k=%.2f recovered=%.2f", base, loaded, recover
       "code": "local _, drift = gizmo.Tool('search_scripts', { drift = true })\nlocal _, logs = gizmo.Tool('get_logs', { context = 'server', severity = 'error', sinceSeconds = 60 })\nctx.drift = drift\nctx.serverErrors = if logs:find('^no log lines') then 0 else 1"
     }
   ],
-  "assertion": "return ctx.delta.better and ctx.equiv.passed and ctx.serverErrors == 0 and ctx.drift:find('agree') ~= nil"
+  "assertion": "return ctx.delta.better and ctx.equiv.passed and ctx.serverErrors == 0 and ctx.drift:find('agree on all') ~= nil"
 }
 ```
-

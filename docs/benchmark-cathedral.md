@@ -10,7 +10,7 @@ A repeatable Roblox Studio building benchmark comparing MCP backends (e.g., **Gi
    - All **8 original full-resolution reference screenshots** (overview, low front, elevated front, left side elevation, skybridge/spire close-up, rear apse, interior gallery view, and high interior nave view).
    - **2×2 overlapping tiled quadrants** of every screenshot (32 tiles total, ~5% overlap per seam) so fine architectural details (rose window spokes, jamb/knight statues, Greek-key frieze, double-tiered flying buttresses, roof rafters, interior vaulted ribs, wheel chandeliers, compass-rose floor medallion, and pews) are legible at native resolution.
 4. **Strict Tool Isolation:**
-   - **Gizmo MCP run:** Only Gizmo MCP (`gizmo.execute` in code mode, including `gizmo.define`, `gizmo.Scene.Lint`, etc.) for all Studio building, querying, and linting. Use Roblox Studio MCP `screen_capture` (batched in parallel where possible) solely for visual verification while native Gizmo capture is unavailable.
+   - **Gizmo MCP run:** Only Gizmo MCP (`execute` in code mode, including `gizmo.define`, `gizmo.Scene.Lint` and `gizmo.capture_view`); zero Roblox Studio MCP calls. The 2026-12-14 baseline predates `capture_view` and used Roblox's `screen_capture` for the visual review.
    - **Roblox MCP run:** Only Roblox Studio MCP (`execute_luau`, `screen_capture`, etc.); zero Gizmo MCP calls.
    - **Primary Comparison Metric (Build-Only):** Count **only the tokens, steps, cost, and time spent building the cathedral** — excluding errors, retries/repeats, and screenshot/visual-review turns — so backend build efficiency is compared cleanly without capture or error noise.
 5. **Metrics to Record:**

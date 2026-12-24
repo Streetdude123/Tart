@@ -152,7 +152,7 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 					return run()
 				end,
 			},
-			["Log/Buffer"] = { written = 0, Since = function() return {} end },
+			["Log/Buffer"] = { written = 0, Since = function() return {}, 0 end },
 			["Exec/Host"] = { Explain = function(problem: string): string return problem end },
 			-- The game's VM is this one, so a timeline's context needs no second copy.
 			["Exec/GameVm"] = {
@@ -279,6 +279,15 @@ for _, spec in config.windows do
 				window.finish()
 			elseif arguments.press == "refuse" then
 				window.refuses = true
+			elseif arguments.press == "stall" then
+				for _, link in window.linked do
+					if link.number ~= arguments.player then continue end
+					link.toEdit.frozen = true
+					task.delay(arguments.seconds, function()
+						link.toEdit.frozen = false
+						link.toEdit.deliver()
+					end)
+				end
 			elseif arguments.press == "freeze" or arguments.press == "leave" then
 				for index, link in window.linked do
 					if link.number == arguments.player then

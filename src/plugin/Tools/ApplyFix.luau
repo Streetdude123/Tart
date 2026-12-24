@@ -166,9 +166,10 @@ function Tool.Run(arguments: { script: string?, source: string?, check: string?,
 		table.insert(lines, "check passed")
 	end
 
-	local _, logs = Bridge.Invoke("get_logs", { context = "server", severity = "error", sinceSeconds = 30 }, 10)
+	local reached, logs = Bridge.Invoke("get_logs", { context = "server", severity = "error", sinceSeconds = 30 }, 10)
+	if not reached then return revert(`the server's log couldn't be read: {tostring(logs)}`) end
 	local errorText = ""
-	for _, item in (logs and logs.content) or {} do
+	for _, item in logs.content or {} do
 		if type(item.text) == "string" then
 			errorText ..= item.text
 		end
@@ -179,7 +180,8 @@ function Tool.Run(arguments: { script: string?, source: string?, check: string?,
 
 	if Deadline.Cancelled(Scope.Deadline()) then return revert("the call was cancelled") end
 
-	table.insert(lines, "no server errors since the restart")
+	local gone = string.match(errorText, "^no log lines matched; (%d+) older lines")
+	table.insert(lines, `no server errors {if gone then `in the lines still held; {gone} earlier ones are lost` else "since the restart"}`)
 	table.insert(lines, "The playtest is running the applied code -- have the user play it now.")
 	return text(table.concat(lines, "\n"))
 end

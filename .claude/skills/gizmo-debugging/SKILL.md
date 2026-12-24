@@ -9,18 +9,19 @@ Live debugging needs a playtest: `playtest { action = "start" }`, or a `run_time
 
 ## A module's real state
 
-The plugin's VM has its own `require` cache. `require(SomeModule)` from the plugin builds a **fresh copy**, so it looks newly initialised and hides what the game accumulated. `gizmo.Game` runs against the game's own cache:
+In a playtest, `run_luau` runs in the game's own VM, so `require` returns the module the game's scripts hold, with its live state:
 
 ```lua
-local ok, state = gizmo.Game.Require("ServerScriptService.Combat.StateModule")
-
-local ok, text = gizmo.Game.Run([[
-    local Effects = require(game.ReplicatedStorage.Modules.Effects)
-    return { active = Effects.Active, count = #Effects.Queue }
-]])
+-- run_luau { context = "server" }
+local Effects = require(game.ReplicatedStorage.Modules.Effects)
+return { active = Effects.Active, count = #Effects.Queue }
 ```
 
-Or `run_luau { context = "server", vm = "game", code = "..." }`. Results come back as plain data, since functions can't cross VMs. In a playtest `vm` is `"game"` unless you say otherwise; `vm = "plugin"` is for what only Studio may do, like reading `Source`.
+`vm = "plugin"` is for what only Studio may do. A `require` there makes a fresh copy, which looks newly started and hides what the game built up. From that VM, `gizmo.Game.Require(path, field?)` and `gizmo.Game.Run(source)` reach the live module. Both return `ok, text, data`.
+
+## What the player sees
+
+`capture_view { context = "client" }` with nothing else is the player's exact view, HUD included. With `target`, `angles` or `cameras` it hides the HUD and puts up to 6 views in one image. For UI alone, use `screenshot_ui`.
 
 ## Remote traffic
 
@@ -31,9 +32,10 @@ ctx.traffic = gizmo.Remotes.Report()
 ```
 
 - **RemoteEvent** is observed: an extra `OnServerEvent` listener can't change behaviour.
-- **RemoteFunction** has one callback, so its calls are only seen in a playtest started from edit with `gizmo.Remotes.Playtest(players?)`. The answer names the handlers it can't watch; `Report()` then lists the calls.
-- `WatchAll` catches remotes made later. `Watch(remote)` does one, `Calls()` gives the raw list, `Clear()` empties it.
+- **RemoteFunction** has one callback, so its calls are only seen in a playtest you start from edit with `gizmo.Remotes.Playtest(players?)`. It stops a playtest that is already running, and names the handlers it can't watch. `Report()` in that playtest lists the calls.
+- `WatchAll` also catches remotes made later. `Watch(remote)` does one, `Calls()` gives the raw list, `Clear()` empties it.
 - Watch server-side to see what clients send, client-side to see what the server pushes.
+- To attack your own handlers with that traffic, set `ctx.shapes = gizmo.Remotes.Shapes()` in a server event, then `ctx.attack = gizmo.Exploit.FromTraffic(ctx:Await("shapes"))` in a client event: it replays each remote with broken arguments and lists what the server accepted.
 
 ## Reviewing remote handlers
 
@@ -60,7 +62,7 @@ ctx.hit = gizmo.Bench.Summarise(report)
 
 ## Without Studio
 
-Same-frame repeats, several players or network delay reproduce faster offline with [gizmo-headless](../gizmo-headless/SKILL.md), if r-engine is installed. Write the repro as a failing playtest, then fix it here against the real engine.
+Same-frame repeats and network delay reproduce faster offline with [gizmo-headless](../gizmo-headless/SKILL.md), if r-engine is installed. Write the repro as a failing playtest, then fix it here against the real engine.
 
 ## Output and errors
 

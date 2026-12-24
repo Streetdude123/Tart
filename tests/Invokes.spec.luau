@@ -351,10 +351,26 @@ Spec["calls past the buffer are counted, the newest are kept"] = function()
 	assert(vm.invokes.Lost() == 10 and #seen == 500 and seen[1].args[1] == 11 and seen[500].args[1] == 510)
 end
 
+Spec["a newer Gizmo in the same game takes over, and counts what it can't show"] = function()
+	local handler, vm = install(double)
+	handler(PLAYER, 1)
+	vm.calls()
+	handler(PLAYER, 2)
+	local newer = loadPlugin("Lib/Invokes", { globals = vm.environment })
+	local heard: { any } = {}
+	newer.Connect(function(call: any)
+		table.insert(heard, call.args[1])
+	end)
+	assert(newer.Lost() == 2 and #heard == 0)
+	handler(PLAYER, 3)
+	task.wait()
+	assert(heard[1] == 3)
+end
+
 local SCRIPT = "r.OnServerInvoke = function(player, x)\n\tprint(x)\nend"
 
 -- InvokeWatch in an edit window: `refuse` is the line Studio won't take, `failure` what the start says.
-local function edit(scripts: { any }, options: { refuse: number?, failure: string?, crashes: boolean?, moves: boolean? }): (any, any)
+local function edit(scripts: { any }, options: { refuse: number?, failure: string?, crashes: boolean?, moves: boolean?, hangs: boolean? }): (any, any)
 	local studio: any = { set = {}, atStart = 0, awaited = {} }
 	local function count(): number
 		local total = 0
@@ -372,12 +388,20 @@ local function edit(scripts: { any }, options: { refuse: number?, failure: strin
 			studio.set[`{instance.name}:{line}`] = true
 			return { Verified = point.Line ~= options.refuse, Line = line, Message = "no" }
 		end,
-		RemoveBreakpoint = function(_: any, instance: any, line: number)
+		RemoveBreakpoint = function(_: any, instance: any, line: number): boolean
+			local was = studio.set[`{instance.name}:{line}`] ~= nil
 			studio.set[`{instance.name}:{line}`] = nil
+			return was
 		end,
 	}
+	local globals = { game = { GetService = function(_: any, name: string): any
+		return if name == "ScriptDebuggerService" then debugger elseif name == "RunService" then { IsEdit = function(): boolean
+			return true
+		end } else name
+	end } }
 	local watch = loadPlugin("Playtest/InvokeWatch", {
 		modules = {
+			Breakpoints = loadPlugin("Playtest/Breakpoints", { globals = globals }),
 			InvokePoints = Game.points,
 			Query = { Find = function(): any
 				return scripts
@@ -393,15 +417,12 @@ local function edit(scripts: { any }, options: { refuse: number?, failure: strin
 					return options.failure
 				end,
 				Await = function(clients: number)
+					if options.hangs then coroutine.yield() end
 					table.insert(studio.awaited, `{clients} with {count()}`)
 				end,
 			},
 		},
-		globals = { game = { GetService = function(_: any, name: string): any
-			return if name == "ScriptDebuggerService" then debugger elseif name == "RunService" then { IsEdit = function(): boolean
-				return true
-			end } else name
-		end } },
+		globals = globals,
 	})
 	return watch, studio
 end
@@ -434,13 +455,15 @@ Spec["a watched start sets its logpoints first and takes them back once the serv
 		container("Loader", "require(123456)"),
 		container("Plain", "print(1)"),
 	}, {})
+	studio.set["Shop:2"] = true
 	local answer = watch.Playtest(2)
 	assert(studio.atStart == 2 and studio.count() == 0)
 	assert(studio.awaited[1] == "0 with 2" and studio.awaited[2] == "2 with 0", table.concat(studio.awaited, ", "))
-	for _, expected in { "1 OnServerInvoke", "a breakpoint of yours", "Gui: ", "Spare: ", "Act: ", "asset 123456" } do
+	for _, expected in { "1 OnServerInvoke", "The user's breakpoint(s) at Shop:2 are gone", "Gui: ", "Spare: ", "Act: ", "asset 123456" } do
 		assert(string.find(answer, expected, 1, true), `{expected} missing in {answer}`)
 	end
 	assert(not string.find(answer, "Plain", 1, true))
+	assert(not string.find(watch.Playtest(2), "are gone", 1, true))
 end
 
 Spec["a client handler keeps its logpoints until the clients are up"] = function()
@@ -471,6 +494,14 @@ Spec["a caller that gives up doesn't leave logpoints behind"] = function()
 	task.wait(0.05)
 	assert(studio.atStart == 2 and studio.count() == 0)
 	assert(studio.limit == 9, "a cancel of the call wouldn't end its wait")
+end
+
+Spec["a plugin unloaded while the test starts takes its logpoints back"] = function()
+	local watch, studio = edit({ container("Shop", SCRIPT) }, { hangs = true })
+	task.spawn(watch.Playtest)
+	assert(studio.count() == 2)
+	loadPlugin("Exec/Scope").CleanAll()
+	assert(studio.count() == 0)
 end
 
 Spec["a unicode escape in an interpolated string isn't a hole"] = function()

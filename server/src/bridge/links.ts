@@ -9,8 +9,15 @@ const PREFIX = "peer ";
 const OPENED = "+";
 const GONE = "-";
 const SOCKETS = "/playtest/";
+/** A window links its DataModels in the frames right behind its hello. */
+const LINKING_MS = 1_000;
+/** How long a linked DataModel may take to say hello before nobody waits for it any more. */
+const HELLO_MS = 10_000;
 
-/** Where a DataModel may open a socket of its own. Each works once, and is only ever said over that DataModel's link. */
+/**
+ * Where a DataModel may open a socket of its own. Whoever opens one is that DataModel, without a token, so each works
+ * once, is only ever said over that DataModel's link, and is taken back when the DataModel settles for the link.
+ */
 const addresses = new Map<string, LinkedSocket>();
 
 /** Whether a connection may open here: anywhere, but as a DataModel's own socket only at an address it was given. */
@@ -41,6 +48,8 @@ export class LinkedSocket extends EventEmitter {
 	readonly OPEN = 1;
 	readonly CLOSED = 3;
 	private closed = false;
+	private address = "";
+	readonly linkedAt = Date.now();
 	/** Set once it has said hello. */
 	peer?: Session;
 	/** The DataModel itself is gone, not just the way to it. */
@@ -62,10 +71,13 @@ export class LinkedSocket extends EventEmitter {
 	}
 
 	offerSocket(port: number): void {
-		const path = `${SOCKETS}${randomUUID()}`;
-		addresses.set(path, this);
-		this.once("close", () => addresses.delete(path));
-		this.send(`socket ws://127.0.0.1:${port}${path}`);
+		this.address = `${SOCKETS}${randomUUID()}`;
+		addresses.set(this.address, this);
+		this.send(`socket ws://127.0.0.1:${port}${this.address}`);
+	}
+
+	withdrawSocket(): void {
+		addresses.delete(this.address);
 	}
 
 	send(data: string): void {
@@ -81,6 +93,7 @@ export class LinkedSocket extends EventEmitter {
 		if (this.closed) return;
 		this.closed = true;
 		this.lost = lost;
+		this.withdrawSocket();
 		this.emit("close");
 		this.test.unlink(this);
 	}
@@ -89,6 +102,8 @@ export class LinkedSocket extends EventEmitter {
 /** The playtest DataModels one window relays for. Each frame of theirs arrives as `peer <number> <frame>`. */
 export class LinkedPeers {
 	private readonly sockets = new Map<number, LinkedSocket>();
+	private readonly since = Date.now();
+	private linked = 0;
 
 	constructor(
 		private readonly window: Session,
@@ -97,7 +112,16 @@ export class LinkedPeers {
 		/** The window's playtest that a new DataModel is part of. */
 		private readonly testFor: () => Playtest,
 		private readonly attach: (socket: LinkedSocket) => void,
+		/** How many the window said it would link at once. */
+		private readonly due = 0,
 	) {}
+
+	/** Some are still on their way, so it isn't settled who client 1 is, nor that there is no playtest. */
+	get gathering(): boolean {
+		const now = Date.now();
+		if (this.linked < this.due && now < this.since + LINKING_MS) return true;
+		return [...this.sockets.values()].some((socket) => !socket.peer && now < socket.linkedAt + HELLO_MS);
+	}
 
 	/** Hands on a frame that belongs to a DataModel, and says whether it did. */
 	take(frame: Buffer): boolean {
@@ -111,6 +135,7 @@ export class LinkedPeers {
 		const word = body.length === 1 ? body.toString("latin1") : "";
 
 		if (word === OPENED) {
+			this.linked += 1;
 			this.sockets.get(number)?.drop();
 			const socket = new LinkedSocket(number, this.window, this.relay, this.testFor());
 			socket.once("close", () => this.sockets.delete(number));

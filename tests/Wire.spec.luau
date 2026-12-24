@@ -290,6 +290,11 @@ Spec["a call asked for again runs only if it never got here"] = function()
 	assert(string.find(answerTo("a-2", true), unsure, 1, true))
 	assert(answerTo("a-2", "here") == "ran", "a later one overtook it")
 	assert(answerTo("a-4", true) == "ran")
+
+	-- Client 1 may have left, and this may be who was client 2.
+	plugin.dispatch.oneOfSeveral = true
+	assert(string.find(answerTo("a-5", true), unsure, 1, true))
+	assert(answerTo("a-5", "here") == "ran")
 end
 
 Spec["it remembers a bounded number of calls, only small answers, and no older server's numbers"] = function()

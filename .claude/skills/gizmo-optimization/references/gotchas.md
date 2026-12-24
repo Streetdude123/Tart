@@ -6,14 +6,11 @@ Open this reference when a result looks wrong.
   script. Say so; don't optimize the thing you were asked about if it isn't the thing.
 - **The game hitches every time you capture** → the snapshot or the walk landed in one frame. See
   "Capturing without costing frames" in the howto.
-
 - **Observe shows nothing script-shaped** → nobody was playing during the window, or the load
   driver hadn't started yet. Put the `Observe` a second after the `Wander` events begin.
 - **`autoSections` shows `?` for calls** → the row says why. A function on one line, or one that starts
   with a loop, has no line that runs once per call; its time is still sampled.
 - **Calls are 0 but there's time** → the function was already running when the window opened.
-- **`apply_fix` says the sync never landed** → the Rojo plugin isn't connected. It already reverted
-  the file; connect Rojo and call it again.
 - **Equiv reports differing error messages on probes only** → the two versions fail the same
   inputs differently (`attempt to iterate over nil` vs `attempt to get length of nil`). Behaviour
   change on bad input; usually fine, always in the report.
@@ -28,11 +25,8 @@ Open this reference when a result looks wrong.
   pasted into a script with script analysis on and Studio truncated it. Get the release file.
 - **Capture too big** → lower `frameLimit`, or fewer threads' worth of work in the frame (stop
   other test clients).
-- **Playtest restart lost state** → the user had something set up in a running playtest and
-  `try_scripts` or `apply_fix` restarted it. Warn before either when a playtest is already up.
-- **Two Studio windows** → playtest DataModels attach to whichever window's plugin connected
-  last, so `where = "server"` can point at the wrong window's test and the first window's socket
-  can drop when a test starts. One Studio window while profiling.
+- **Playtest restart lost state** → `try_scripts` and `apply_fix` restart a running playtest. Warn the
+  user first if they had something set up in it.
 - **Studio's copy of the script isn't the one on disk** → `search_scripts { drift = true }` before
   you read lines for `sections`; line numbers must match what Studio has.
 - **The function is a method on an object** → `setup` builds or fetches the object and returns a
@@ -41,24 +35,6 @@ Open this reference when a result looks wrong.
   non-yielding pieces separately.
 - **Numbers look impossibly small** → the function early-returned on your fake data. Check the
   section labels inside it ran (`n` > 0).
-- **`vm: "game"` fails with `payload must be a ModuleScript`** → the game-VM bridge is unavailable
-  in this build. Use `context = "server"` / `"client"` with the default plugin VM instead: instance
-  reads, property reads/writes and `os.clock()` micro-benchmarks all work there. What you lose is
-  the shared `require` cache and the game’s `_G` — a `_G.X` read in that context returns nil even
-  when the game has set it, so never conclude "this global is nil, so that line errors every frame"
-  from there.
-- **`run_luau` cancels at 10 s unless you pass `timeoutSeconds` (max 60)** → "the snippet was still running after 10s and was stopped".
-  Split long measurements — sample 6 s twice rather than 12 s once — and return the uptime with the
-  numbers so the halves still line up on the same x-axis.
-- **The Output window is flooded** → a place that logs continuously (missing assets, failed
-  animations) buries `print` before `get_logs` can read it, and `run_luau` returns only ~400
-  characters. Return a compact `string.format` of the four numbers you need; do not plan to print a
-  report and read it back.
-- **A sampling loop trips the repeat guard** → calling `run_luau` with a near-identical body several
-  times gets flagged as repeating a call. Vary the snippet per sample (frame count, label) and it
-  passes.
-- **A warning that you are repeating a tool call may be spurious** → it is worth checking the
-  arguments actually differed before abandoning a working sampling loop.
 - **Labels registered but `enter=0 exit=0`** → an unbalanced `debug.profilebegin`/`profileend` pair
   (begin outside a time gate, end inside). It corrupts the scope stack and zeroes every label in
   that script. Grep for a begin and its matching end sitting at different indent levels.
@@ -85,12 +61,3 @@ Open this reference when a result looks wrong.
   this primitive cost the frame"; say it is inclusive when you quote it.
 - **A shipped `debug.profilebegin` label built with `..`** → the concatenation allocates a string
   per call and costs more than the scope it labels. Labels that stay in the code are literals only.
-- **Capture left running after a hand-written `Observe`** → `EnableCapture(false)` was never
-  called, and every frame since has been paying for a ring buffer nobody reads. Check it before
-  measuring the next arm.
-- **Worst frame is nowhere near your label** → your function isn't the problem; the spike is
-  physics, GC, rendering, or a different script. Say so; don't optimize the thing you were asked
-  about if it isn't the thing.
-- **The game hitches every time you capture** → the snapshot or the walk is landing in one frame.
-  Smaller frame limit, capture off between windows, walk spread over frames, walk a slot in Edit
-  mode, or take it to Lute. See "Capturing without costing frames" in `profiling-howto.md`.

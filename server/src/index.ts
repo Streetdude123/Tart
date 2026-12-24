@@ -3,7 +3,7 @@ import { execFile, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { WebSocket, WebSocketServer } from "ws";
-import { BridgeLink, type Attempt } from "./bridge-link.js";
+import { BridgeLink, RefusedError, type Attempt } from "./bridge-link.js";
 import { build } from "./build-stamp.js";
 import { config, log } from "./config.js";
 import { loadOrCreateToken } from "./auth.js";
@@ -130,7 +130,8 @@ async function connectWithin(attempts: number, onLost: () => void): Promise<Tool
 async function attachToBridge({ again, onLost }: Attempt, serveHere: () => Promise<ToolService>): Promise<ToolService> {
 	try {
 		return await connectWithin(again && config.autoDaemon ? RETURN_CONNECT_ATTEMPTS : 1, onLost);
-	} catch {
+	} catch (err) {
+		if (err instanceof RefusedError) throw err;
 		// Nothing is listening yet.
 	}
 	if (config.autoDaemon) {
@@ -169,7 +170,6 @@ async function main(): Promise<void> {
 		}),
 	);
 	await startMcp(link);
-	await link.ready();
 	log(`token at ${config.tokenPath}, cached tools at ${config.manifestPath}`);
 
 	const shutdown = () => process.exit(0);

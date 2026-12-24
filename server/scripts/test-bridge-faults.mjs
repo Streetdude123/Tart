@@ -1,0 +1,179 @@
+// What one connection sends must stay that connection's problem.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { request } from "node:http";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import WebSocket from "ws";
+import { connectPlugin, sandbox, startClient } from "./harness.mjs";
+
+const entry = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "index.js");
+const textOf = (reply) => reply.content.map((block) => block.text).join("\n");
+const LARGE = 9_000_000;
+
+async function withBridge(t, env = {}) {
+	const box = await sandbox();
+	Object.assign(box.env, env);
+	const bridge = spawn(process.execPath, [entry, "--bridge"], { env: box.env, stdio: ["ignore", "ignore", "pipe"] });
+	let printed = "";
+	bridge.stderr.on("data", (chunk) => (printed += chunk));
+	t.after(() => {
+		bridge.kill();
+		box.remove();
+	});
+	return { box, bridge, printed: () => printed };
+}
+
+/** Sends `frames` on a connection of their own and waits until the bridge has answered or dropped it. */
+function say(box, frames) {
+	return new Promise((resolve) => {
+		const socket = new WebSocket(`ws://127.0.0.1:${box.port}`);
+		const heard = [];
+		const done = () => {
+			clearTimeout(timer);
+			socket.terminate();
+			resolve(heard);
+		};
+		const timer = setTimeout(done, 300);
+		socket.on("open", () => frames.forEach((frame) => socket.send(frame)));
+		socket.on("message", (raw) => heard.push(JSON.parse(raw.toString())));
+		socket.on("close", done);
+		socket.on("error", done);
+	});
+}
+
+function get(box, path, headers = {}) {
+	return new Promise((resolve) => {
+		const asked = request({ host: "127.0.0.1", port: box.port, path, headers }, (reply) => resolve(reply.resume().statusCode));
+		asked.on("error", (err) => resolve(err.code));
+		asked.end();
+	});
+}
+
+test("nothing a connection sends ends the bridge", async (t) => {
+	const { box, bridge, printed } = await withBridge(t);
+	const window = await connectPlugin(box);
+	const token = readFileSync(join(box.home, "token"), "utf8").trim();
+	const hello = (params) => JSON.stringify({ jsonrpc: "2.0", id: 1, method: "session/hello", params });
+	const accepted = hello({ token, protocolVersion: 3, sessionId: "odd", placeId: "9", placeName: "Odd", tools: [] });
+	const alive = (what) => assert.equal(bridge.exitCode, null, `${what} ended it:\n${printed()}`);
+
+	for (const frame of ["null", "5", "[]", hello({ token: "é".repeat(token.length) }), hello(null)]) {
+		await say(box, [frame]);
+		alive(frame);
+	}
+	assert.equal(await get(box, "//"), 404);
+	alive("GET //");
+	assert.equal(await get(box, "/peer/poll?session=x", { "X-GIZMO-Token": "\xe9".repeat(token.length) }), 401);
+	alive("an odd HTTP token");
+	for (const odd of [{ id: 2, method: 5 }, { id: 2, method: "tool/progress" }, { id: 2, result: { content: [null] } }]) {
+		const socket = new WebSocket(`ws://127.0.0.1:${box.port}`);
+		await new Promise((resolve) => socket.once("open", resolve));
+		socket.send(accepted);
+		await new Promise((resolve) => socket.once("message", resolve));
+		socket.send(JSON.stringify(odd));
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		socket.terminate();
+		alive(JSON.stringify(odd));
+	}
+	assert.equal((await window.request("bridge/ping")).result.ok, true);
+});
+
+test("a call too large for one frame, but not for the bridge, reaches Studio once, through a shared bridge", { timeout: 30_000 }, async (t) => {
+	const { box } = await withBridge(t, { GIZMO_MAX_MESSAGE_MB: "10" });
+	const studio = await connectPlugin(box, { onCall: ({ arguments: { code } }) => ({ content: [{ type: "text", text: `got ${code.length}` }] }) });
+	const session = startClient(box);
+	t.after(() => session.stop());
+	await session.initialize();
+	const run = (length) => session.execute({ code: `return gizmo.run_luau({ code: "x".repeat(${length}), format: "text" })` });
+	const answer = await run(LARGE);
+	assert.equal(textOf(answer), `got ${LARGE}`);
+	assert.equal(studio.calls.length, 1);
+	const tooLarge = await run(LARGE + 2_000_000);
+	assert.match(textOf(tooLarge), /It is \d+ MB and Gizmo's bridge takes 10 MB, so nothing was sent to Studio/);
+});
+
+/** An edit window with one playtest DataModel linked, as the frames on its socket. */
+async function linkedWindow(t, box) {
+	const { welcome, close } = await connectPlugin(box);
+	await close();
+	assert.equal(welcome.relay, true);
+	const token = readFileSync(join(box.home, "token"), "utf8").trim();
+	const open = async (url) => {
+		const socket = new WebSocket(url);
+		const heard = [];
+		const waiting = new Set();
+		socket.on("message", (raw) => {
+			heard.push(raw.toString());
+			for (const check of waiting) check();
+		});
+		t.after(() => socket.terminate());
+		await once(socket, "open");
+		const next = (what, pattern) =>
+			new Promise((resolve, reject) => {
+				const timer = setTimeout(() => reject(new Error(`no ${what} among ${heard.join("\n")}`)), 3_000);
+				const check = () => {
+					const found = heard.map((text) => pattern.exec(text)).find(Boolean);
+					if (!found) return;
+					clearTimeout(timer);
+					waiting.delete(check);
+					resolve(found);
+				};
+				waiting.add(check);
+				check();
+			});
+		return { socket, heard, next };
+	};
+	const window = await open(`ws://127.0.0.1:${box.port}`);
+	const tools = [{ name: "reply", description: "x", inputSchema: { type: "object" } }];
+	window.socket.send(JSON.stringify({ id: 1, method: "session/hello", params: { token, protocolVersion: 3, sessionId: "w", placeId: "1", placeName: "W", tools } }));
+	await window.next("welcome", /"relay":true/);
+	window.socket.send("peer 1 +");
+	const [, address] = await window.next("address", /^peer 1 socket (\S+)$/);
+	const hello = JSON.stringify({ id: 1, method: "session/hello", params: { sessionId: "p", role: "server", remembersCalls: true } });
+	return { window, address, hello, open };
+}
+
+test("what a playtest DataModel asked for is cancelled when its own socket drops", async (t) => {
+	const { box } = await withBridge(t);
+	const { window, address, hello, open } = await linkedWindow(t, box);
+	const own = await open(address);
+	own.socket.send(hello);
+	await own.next("welcome", /"peerIndex":0/);
+	own.socket.send(JSON.stringify({ id: 2, method: "tool/invoke", params: { name: "reply", arguments: { context: "plugin" } } }));
+	const [, id] = await window.next("call", /"id":"([^"]+)","method":"tool\/call"/);
+	own.socket.terminate();
+	await window.next("cancel", new RegExp(`"method":"tool/cancel","params":{"id":"${id}"}`));
+});
+
+test("an address Studio didn't use is worth nothing once its DataModel says hello over the link", async (t) => {
+	const { box } = await withBridge(t);
+	const { window, address, hello } = await linkedWindow(t, box);
+	window.socket.send(`peer 1 ${hello}`);
+	await window.next("welcome", /^peer 1 .*"peerIndex":0/);
+	const late = new WebSocket(address);
+	const [outcome] = await Promise.race([once(late, "error"), once(late, "open")]);
+	late.terminate();
+	assert.match(String(outcome?.message), /Unexpected server response: 401/);
+});
+
+test("a session the bridge refuses soon says why, and stays to say it again", async (t) => {
+	const { box, printed } = await withBridge(t);
+	await connectPlugin(box);
+	const elsewhere = await sandbox();
+	const session = startClient({ env: { ...elsewhere.env, GIZMO_PORT: String(box.port) } });
+	t.after(async () => {
+		await session.stop();
+		elsewhere.remove();
+	});
+	await session.initialize();
+	while (!printed().includes("bad token")) await new Promise((resolve) => setTimeout(resolve, 20));
+	for (let ask = 0; ask < 2; ask++) {
+		const asked = Date.now();
+		assert.match(textOf(await session.execute({ code: "return gizmo.places()" })), /refused this session \(invalid token\)\. Nothing was sent to Studio/);
+		assert.ok(Date.now() - asked < 10_000);
+	}
+});

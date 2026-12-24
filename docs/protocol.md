@@ -289,7 +289,8 @@ then sends each again with the same `id` and `"again"`:
 
 Ids are `<process>-<number>`, numbered as calls are made. With `"again": "here"` this is the DataModel the call was sent
 to, so an unknown id above the newest one forgotten from its process never got here. With `"again": true` the server isn't
-sure of that, so only an id above the newest one that arrived from its process counts as new.
+sure of that, so only an id above the newest one that arrived from its process counts as new, and in a test client none
+does: it may have taken the number of one that left.
 
 A plugin that doesn't say `remembersCalls` would run a call twice, so the server fails the call instead, saying it may or
 may not have run. A call the server never sent is simply sent.
@@ -413,7 +414,7 @@ says who the DataModel is and when it's gone. Over its own socket, the edit sess
 | frame | direction | meaning |
 |---|---|---|
 | `peer <number> +` | to the server | Studio linked a DataModel. Its plugin may not be running yet |
-| `peer <number> socket <url>` | to the plugin | where the DataModel may open a socket of its own. It works once |
+| `peer <number> socket <url>` | to the plugin | where the DataModel may open a socket of its own. It works once, until the DataModel says hello here instead |
 | `peer <number> <frame>` | both | one frame of that DataModel's own conversation, JSON or a `part …` |
 | `peer <number> -` | both | the DataModel is gone, or the server is done with it |
 
@@ -434,7 +435,9 @@ Between the two plugins, the edit session sends `up <greeting>` when it has a se
 test side returns the greeting before its hello, so anything it sent to an earlier connection is told apart and dropped.
 
 When the edit session disconnects its DataModels stay linked, and they all say hello again once it's back.
-An edit session that reconnects mid-test sends the `testId` it was given.
+An edit session that reconnects mid-test sends the `testId` it was given, and how many DataModels are `linked` to it. A
+call for a playtest waits until that many have said hello again, so it can't reach another player, or be told there is no
+playtest.
 
 A Studio without the service can't be reached in a playtest, and the plugin says so.
 

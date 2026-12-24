@@ -295,7 +295,8 @@ Spec["run_luau's output is whole, or says how many messages and characters are g
 			local text: string = string.rep(pick({ "a", "\u{3042}", "x\n", "[error] " }), math.random(1, size))
 			logged[index] = { cursor = index, time = 0, severity = "print", text = text }
 		end
-		local lines: { string }, clipped: boolean = excerpt(logged)
+		local lost: number = pick({ 0, 7 })
+		local lines: { string }, clipped: boolean = excerpt(logged, lost)
 		local reply: string = table.concat(lines, "\n")
 		assert(#reply < 7000 and utf8.len(reply), "too long, or cut in half")
 
@@ -306,6 +307,8 @@ Spec["run_luau's output is whole, or says how many messages and characters are g
 			if dropped then
 				gone, cut = tonumber(dropped) :: number, true
 				index += gone
+			elseif lost > 0 and index == 0 and string.find(line, "^  …%(7 earlier lines are lost") then
+				cut = true
 			elseif string.find(line, "^  %[print%] ") then
 				messages += 1
 				index += 1

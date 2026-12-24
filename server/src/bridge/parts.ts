@@ -43,3 +43,16 @@ export class PartJoiner {
 const PREFIX = "part ";
 const HEADER = /^part (\w{1,32}) (\d{1,6}) (\d{1,6}) /;
 const MAX_HEADER = 64;
+
+/** The most a sender puts in one frame, as Wire.luau has it. */
+const FRAME_BYTES = 4 * 1024 * 1024;
+let named = 0;
+
+/** A message as the frames a PartJoiner puts back together. */
+export function framesOf(message: Buffer): Buffer[] {
+	if (message.length <= FRAME_BYTES) return [message];
+	named += 1;
+	const count = Math.ceil(message.length / FRAME_BYTES);
+	return Array.from({ length: count }, (_, index) =>
+		Buffer.concat([Buffer.from(`${PREFIX}${named} ${index + 1} ${count} `), message.subarray(index * FRAME_BYTES, (index + 1) * FRAME_BYTES)]));
+}

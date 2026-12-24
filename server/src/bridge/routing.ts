@@ -15,11 +15,18 @@ export interface Routed {
 
 const NO_PLAYTEST = 'no playtest is running. Start one with playtest({action:"start"}), or use run_timeline, which starts and stops its own.';
 
-export function routeFor(plugin: Session, args: Record<string, unknown>): Routed {
+const GATHERING_POLL_MS = 20;
+
+/** Finds nothing, and no problem either, when the window's connection drops meanwhile. */
+export async function routeFor(plugin: Session, args: Record<string, unknown>): Promise<Routed> {
 	const context = args.context;
 	if (context === undefined || context === "plugin" || context === "edit") {
 		return { target: plugin };
 	}
+
+	const isSettled = () => !plugin.links?.gathering || (context === "server" && plugin.peers.server?.isOpen);
+	while (plugin.isOpen && !isSettled()) await new Promise((resolve) => setTimeout(resolve, GATHERING_POLL_MS));
+	if (!plugin.isOpen) return {};
 
 	if (context === "server") {
 		const server = plugin.peers.server;

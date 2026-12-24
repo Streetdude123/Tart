@@ -245,7 +245,7 @@ Code Mode is on by default, and you can switch anytime with `GIZMO_MODE`:
 | `GIZMO_MODE` | What you get |
 |---|---|
 | `code` *(default)* | One `execute` tool running JS/TS in QuickJS with `gizmo.*`, `gizmo.status()`, and `gizmo.help()`. Lowest token usage and fastest multi-step workflows. |
-| `hybrid` | `execute` alongside direct core tools. |
+| `hybrid` | `execute` alongside `run_luau`, `query` and `playtest` as direct tools. |
 | `classic` | Every individual tool exposed directly to the MCP client. |
 
 Handy CLI flags:
@@ -261,10 +261,10 @@ Every tool is callable as `await gizmo.<name>(args)` in Code Mode (or directly i
 | Tool | What it does |
 |---|---|
 | `status` / `gizmo_status` | Connected Studio places, bridge owner PID, and token path. |
-| `query` | Single-call structured Edit-mode query across roots (`class`, `fields`, `exclude`, `scope`, `count`). |
-| `run_luau` | Runs Luau in Edit mode or a live playtest server/client, returning structured JSON values and capped prints (`gizmo.Make`, `gizmo.Scene.Lint`, `gizmo.lib`, `gizmo.state`). |
+| `query` | Single-call structured query across roots (`class`, `fields`, `exclude`, `scope`, `count`), in Edit mode or a running playtest (`context`). |
+| `run_luau` | Runs Luau in Edit mode or a live playtest server/client, returning structured JSON values and capped prints (`gizmo.Make`, `gizmo.Scene.Lint`, `gizmo.lib`, `gizmo.state`). In a playtest it runs in the game's own VM, so `require` returns the live module; `vm: "plugin"` is for what only Studio may do. |
 | `define` / `libs` | Persist reusable Luau module(s) per place as `gizmo.lib.<Name>` across turns (`{ name, source }` or batch `{ libs }`). |
-| `capture_view` | Captures 1–6 preset or custom 3D camera angles (exterior or interior) into a single high-res labeled JPEG contact sheet (Windows and macOS). |
+| `capture_view` | Captures 1–6 preset or custom 3D camera angles into a single high-res labeled JPEG contact sheet, from Edit mode or a running client. With `context: "client"` and no camera, it is exactly what the player sees, HUD included; cameras hide the HUD. |
 | `get_tree` | Indented instance tree under one or more roots, collapsing repeated siblings. |
 | `search_scripts` | Luau pattern search across scripts, plus optional `drift: true` Studio-vs-disk diff. |
 | `count_lines` | Script line counts (largest first) with a hot-loop indicator. |
@@ -277,16 +277,16 @@ Every tool is callable as `await gizmo.<name>(args)` in Code Mode (or directly i
 | `inspect_style` | Explains which `StyleSheet` rules matched (or missed) an instance. |
 | `upload_image` | Uploads a PNG to Roblox via Open Cloud and returns its `rbxassetid://`. |
 | **Playtesting & Debugging** · `gizmo-timeline`, `gizmo-debugging` | |
-| `playtest` | Start, stop, inspect, or run a one-shot `action: "run"` playtest with server/client Luau and logs in one call. |
+| `playtest` | Start, stop, inspect, or run a one-shot `action: "run"` playtest with server/client Luau and logs in one call. A playtest belongs to the Studio window that started it, one started by hand included, and `stop` succeeds only once the test has closed. |
 | `run_timeline` | Batched multi-peer test across Studio, server, and clients on a shared clock with `ctx:Await(...)` and assertions. |
 | **Performance** · `gizmo-optimization` | |
-| `profile_scripts` | MicroProfiler captures: real-load baselines and/or hammering specific functions. |
+| `profile_scripts` | Where frame time goes, by function, under real load and/or while hammering specific functions. Frames, engine scopes and heap also need LibMP in the place. |
 | `lint_hotpaths` | Static check for frame-time hazards (tree walks, Heartbeat allocations, polling loops). |
 | `try_scripts` | Playtest with swapped script source before writing anything to disk. |
 | `apply_fix` | Writes a fix to the Rojo source file, re-runs your playtest check, and reverts if it fails. |
 | `optimization_ledger` | Per-place log of what has been profiled, tried, and shipped. |
 
-Running multiple Studio windows at once? In Code Mode use `gizmo.place("My_Game_3f2a")` with a handle from `gizmo.places()`, or the place's name if only one window shows it. A handle stays the same while other windows open and close. Hybrid mode's direct tools take the same thing as `place` (in Classic Mode tools are prefixed like `testing_zone__run_luau`).
+Running multiple Studio windows at once? In Code Mode use `gizmo.place("My_Game_3f2a")` with a handle from `await gizmo.places()`, or the place's name if only one window shows it. A handle stays the same while other windows open and close. Hybrid mode's direct tools take the same thing as `place` (in Classic Mode tools are prefixed like `testing_zone__run_luau`).
 
 ## Configuration
 
@@ -325,7 +325,7 @@ claude mcp add gizmo -e GIZMO_PROJECT="D:/MyGame/default.project.json" -- node "
 
 Run `gizmo.status()` first — it shows who owns the bridge port, which places are connected, and where the token file lives.
 
-- **No sessions connected:** Check the Studio panel. `refused` means a mismatched token or old plugin build; `connecting` forever means nothing is listening on that port; `not connected` means Connect hasn't been clicked.
+- **No sessions connected:** Check the Studio panel. `refused` means a mismatched token or old plugin build; `reconnecting` over and over means nothing is listening on that port; `not connected` means Connect hasn't been clicked.
 - **Stale bridge:** Run `node server/dist/index.js --stop-bridge` and let the next MCP call spawn a fresh one.
 - **Updates say `not a git clone` or `git not on PATH`:** Install from a git clone rather than `npx`, and set `GIZMO_GIT` if your MCP client strips `PATH`.
 

@@ -49,7 +49,7 @@ Before building anything, sort the whole scene into two short lists and show the
 
 If the user hasn't said whether they want meshes, ask in the same message and recommend yes. If they say no or can't answer, build the second list from parts. Then work through the lists and tick things off, so nothing small gets skipped or rushed. Skip the lists and the question for small edits. Never install anything.
 
-**Making them:** EditableMesh in Studio. Save `references/Loft.luau` once per place with `gizmo.define({ name: "Loft", source })`, then in `run_luau` use `gizmo.lib.Loft`:
+**Making them:** EditableMesh in Studio. Save `references/Loft.luau` once per place with `await gizmo.define({ name: "Loft", source })`, then in `run_luau` use `gizmo.lib.Loft`:
 
 | call | for |
 |---|---|

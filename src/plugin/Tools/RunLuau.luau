@@ -146,18 +146,18 @@ local function run(arguments: Arguments): Result
 	local function runCode(): Snippet.Outcome
 		return if vm == "game" then GameVm.Snippet(request) else Snippet.Run(request)
 	end
-	local outcome: Snippet.Outcome, logged: { Buffer.Entry }
+	local outcome: Snippet.Outcome, logged: { Buffer.Entry }, gone: number
 	if arguments._quiet then
-		outcome, logged = runCode(), {}
+		outcome, logged, gone = runCode(), {}, 0
 	else
-		outcome, logged = Settle.Run(runCode)
+		outcome, logged, gone = Settle.Run(runCode)
 	end
 	local ok: boolean = outcome.ok
 	local rendered: string = outcome.text or ""
 	-- It rides back untouched: work for the Gizmo server, like writing a Canvas out as a PNG.
 	local directive = outcome.directive
 
-	local cappedLines, logsTruncated = excerpt(logged)
+	local cappedLines, logsTruncated = excerpt(logged, gone)
 
 	-- The server writes the text for a structured result, so a success doesn't send its value twice.
 	if ok and wantsJson and not directive then

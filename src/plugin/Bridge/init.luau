@@ -15,6 +15,7 @@
 -- Bridge.ApplyUpdate(kind, id)       the person clicked Update; applies only the commit / sha named
 -- Bridge.Invoke(name, arguments)      call another tool, in any context, through the server
 -- Bridge.Test(action, params)         starts, asks about or ends this window's playtest, which the server keeps
+-- Bridge.ReportErrors(report)         tells the server what a playtest's scripts threw
 -- Bridge.Ctx*                         the timeline's shared context, which the server holds
 -- Bridge.OnContext(fn)                fn(key, value) for each change another DataModel makes to it, nil when cleared
 --
@@ -570,6 +571,11 @@ end
 -- A notification: it reaches the server ahead of the event's own reply, so nothing has to wait for it.
 function Bridge.CtxNote(text: string): boolean
 	return (send({ jsonrpc = "2.0", method = "ctx/note", params = { text = text } }))
+end
+
+-- A notification too, so a call that ends the playtest right after can't overtake it.
+function Bridge.ReportErrors(report: any): boolean
+	return state.handshakeOk and (send({ jsonrpc = "2.0", method = "test/errors", params = report }))
 end
 
 function Bridge.CtxClear(): boolean

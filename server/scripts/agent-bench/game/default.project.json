@@ -1,0 +1,20 @@
+{
+  "name": "Harbor",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "Remotes": {
+        "$className": "Folder",
+        "BuyBait": { "$className": "RemoteEvent" },
+        "GiftFish": { "$className": "RemoteEvent" },
+        "GiftReceipt": { "$className": "RemoteEvent" }
+      },
+      "Shared": { "$path": "shared" }
+    },
+    "ServerScriptService": {
+      "Game": { "$path": "server" },
+      "Ambience": { "$path": "ambience" }
+    },
+    "StarterPlayer": { "StarterPlayerScripts": { "Hud": { "$path": "client/Hud.client.luau" } } }
+  }
+}

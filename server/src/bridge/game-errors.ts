@@ -1,0 +1,110 @@
+import type { ToolResult } from "../protocol.js";
+import type { Playtest } from "./playtest.js";
+import type { Session } from "./session.js";
+
+/** One text a DataModel's scripts threw, how often, and where when the text itself doesn't say. */
+interface Thrown {
+	text: string;
+	at?: string;
+	count: number;
+	/** The variables where it happened. */
+	locals?: string;
+}
+
+interface Report {
+	total: number;
+	list: Thrown[];
+}
+
+const LABEL = "game errors: ";
+const MAX_SHOWN_CHARS = 240;
+const MAX_LOCALS_CHARS = 160;
+/** What Log/Errors.luau puts between the lines of one error. Replies indent them instead. */
+const LINE_BREAK = " | ";
+/** Replies an agent judges a playtest by. */
+const SUMS_UP = new Set(["playtest", "run_timeline"]);
+
+/** The first line of each error in a reply, as run_luau, run_timeline and get_logs all write one. */
+const errorsIn = (reply: string): string[] => [...reply.matchAll(/\[error\] (.+)/g)].map(([, text]) => text!);
+
+const isReport = (value: unknown): value is Report => typeof (value as Report)?.total === "number" && Array.isArray((value as Report).list);
+
+/** What one playtest's scripts threw, as each of its DataModels last reported it. */
+export class GameErrors {
+	private readonly reports = new Map<string, Report>();
+	/** Errors that replies have shown, some of them before their report got here. */
+	private readonly shown = new Set<string>();
+	/** How many a snippet's reply has been told of, so the next one only hears of more. */
+	private told = 0;
+
+	/** Each report counts from the start of the test, so a repeated or late one does no harm. */
+	report(from: Session, sent: unknown): void {
+		if (isReport(sent)) this.reports.set(from.role === "server" ? "the server" : `client ${from.player}`, sent);
+	}
+
+	sawText(reply: string): void {
+		for (const text of errorsIn(reply)) this.shown.add(text);
+	}
+
+	/** One line about the errors no reply has shown, or nothing when there are none. `reply` is the one it goes into. */
+	line(reply: string): string | undefined {
+		const { thrown, counts, total } = this.unseen(reply);
+		if (total === 0) return undefined;
+		const [first] = thrown;
+		// A DataModel names a limited number of texts, so there can be more errors than it named.
+		if (!first) return `${LABEL}${counts.join(", ")}, besides those shown`;
+		const cut = (text: string, limit: number) => (text.length > limit ? `${text.slice(0, limit)}…` : text);
+		return `${LABEL}${counts.join(", ")}${thrown.length > 1 ? "; first" : ""}: ${cut(first.text, MAX_SHOWN_CHARS)}${first.at ? ` (at ${first.at})` : ""}${first.locals ? `${LINE_BREAK}${cut(first.locals, MAX_LOCALS_CHARS)}` : ""}`;
+	}
+
+	/** The same, only when there are more than the last time this was asked. */
+	news(reply: string): string | undefined {
+		const { total } = this.unseen(reply);
+		if (total <= this.told) return undefined;
+		this.told = total;
+		return this.line(reply);
+	}
+
+	private unseen(reply: string): { thrown: Thrown[]; counts: string[]; total: number } {
+		const shown = [...this.shown, ...errorsIn(reply)];
+		const isShown = ({ text }: Thrown) => {
+			const start = text.split(LINE_BREAK, 1)[0]!;
+			return start !== "" && shown.some((line) => line.startsWith(start));
+		};
+		const thrown: Thrown[] = [];
+		const counts: string[] = [];
+		let total = 0;
+		for (const [where, report] of this.reports) {
+			const seen = report.list.filter(isShown);
+			const left = report.total - seen.reduce((sum, { count }) => sum + count, 0);
+			if (left <= 0) continue;
+			thrown.push(...report.list.filter((one) => !seen.includes(one)));
+			counts.push(`${left} on ${where}`);
+			total += left;
+		}
+		return { thrown, counts, total };
+	}
+}
+
+/** Called before a tool runs. Gives what puts the game's errors into its reply, for the playtest it ran in, started or ended. */
+export function errorsDuring(window: Session): (tool: string, inGame: boolean, reply: ToolResult) => ToolResult {
+	const before = window.test;
+	const running: Playtest | undefined = before?.live ? before : undefined;
+	return (tool, inGame, reply) => {
+		const errors = (window.test === before ? running : window.test)?.errors;
+		if (!errors) return reply;
+		const data = reply.structuredContent;
+		const text = data ? [data.logs, data.value].flat().filter((line) => typeof line === "string").join("\n") : reply.content.map((block) => (block.type === "text" ? block.text : "")).join("\n");
+		// A script may drop the data it got, and then nobody saw them.
+		if (!data) errors.sawText(text);
+		const line = SUMS_UP.has(tool) ? errors.line(text) : inGame && tool === "run_luau" ? errors.news(text) : undefined;
+		if (!line) return reply;
+		return {
+			...reply,
+			content: [...reply.content, { type: "text", text: line }],
+			...(data ? { structuredContent: { ...data, gameErrors: line.slice(LABEL.length) } } : {}),
+		};
+	};
+}
+
+export const isErrorLine = (text: string): boolean => text.startsWith(LABEL);

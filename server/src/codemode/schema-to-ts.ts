@@ -142,7 +142,13 @@ export const BUILD_GUIDE = `Building in Studio
 - Build one model per call with tart.Make(class, props, parent), and keep repeated helpers with tart.define.
 - When done, return tart.Scene.Lint(root) and fix what it lists (skipped means unchecked), then look at it with tart.capture_view({target}).`;
 
-const TOPICS: Readonly<Record<string, string>> = { build: BUILD_GUIDE, building: BUILD_GUIDE };
+/** For whoever has the Luau on disk already, and would otherwise type it out again. */
+const FILES_GUIDE = `Luau from a file
+- "@path/to/file.luau" works wherever Luau goes: execute's luau (alone or as {name: "@path"}), run_luau's code, playtest's server and client, a timeline event's code, define's source, try_scripts' source.
+- Only .luau and .lua files under the folder the agent was started in. The path is relative to that folder, and the file is read anew each time.
+- Errors name the file and its own lines. \`edits\` after it changes the copy that was sent, not the file.`;
+
+const TOPICS: Readonly<Record<string, string>> = { build: BUILD_GUIDE, building: BUILD_GUIDE, file: FILES_GUIDE, files: FILES_GUIDE };
 
 /** On-demand documentation behind `tart.help`: a tool's name, a topic, or words to look for. */
 export function searchCatalog(tools: readonly Tool[], asked = "", full = false): string {
@@ -153,7 +159,7 @@ export function searchCatalog(tools: readonly Tool[], asked = "", full = false):
 	const exact = tools.find((tool) => tool.name === name);
 	if (exact) return describeTool(exact, full);
 	if (name.length === 0) {
-		return [...tools.map((tool) => `${tool.name}: ${summarize(tool.description, MAX_PARAM_SUMMARY)}`), "build: rules for building scenes and models"].join("\n");
+		return [...tools.map((tool) => `${tool.name}: ${summarize(tool.description, MAX_PARAM_SUMMARY)}`), "build: rules for building scenes and models", "files: running Luau from a file as \"@path\""].join("\n");
 	}
 
 	const terms = asked.toLowerCase().split(/\s+/).filter(Boolean);

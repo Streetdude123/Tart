@@ -19,7 +19,7 @@ local ScopeKind: any = (Enum :: any).ScriptVariableScope
 local MAX_FRAMES = 3
 local MAX_NAMES = 6
 local MAX_FIELDS = 4
-local MAX_LINE = 200
+local MAX_LINE = 140
 local MAX_TEXT = 40
 -- Shorter runs of letters and digits are more likely names than keys.
 local KEY_LENGTH = 20

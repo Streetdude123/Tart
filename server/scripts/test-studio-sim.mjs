@@ -101,6 +101,33 @@ for (const sockets of [true, false]) {
 			assert.equal((await call(0, "playtest", { action: "status" })).text, "No playtest is attached to this window.");
 		});
 
+		it("the reply that ends a playtest says what its game threw, and only that", async (t) => {
+			const { call } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }], { sockets });
+			const logs = (context, entries, says) => call(0, "logs", { context, entries, says });
+			const stack = (path) => [["info", "Stack Begin"], ["info", `Script '${path}', Line 9`], ["info", "Stack End"]];
+			const stop = () => call(0, "playtest", { action: "stop" });
+
+			await call(0, "playtest", { action: "start" });
+			await logs("server", [["print", "hello"], ["error", "Failed to load sound"], ["error", "user_Other.rbxmx.Main:3: noise"],
+				["error", "oops"], ...stack("cloud_12.Main"), ["error", "ServerScriptService.Old:1: before this test", 3600]]);
+			assert.deepEqual(await stop(), { text: "Playtest stopped. Studio is back in Edit mode.", isError: false });
+
+			await call(0, "playtest", { action: "start" });
+			await logs("client", [["error", "Players.P.PlayerScripts.Hud:4: late"]]);
+			await logs("server", [["error", "ServerScriptService.Shop:12: boom"], ...stack("ServerScriptService.Shop"), ["error", "ServerScriptService.Shop:12: boom"],
+				["error", "bare"], ...stack("ServerScriptService.Bare"), ["error", "ServerScriptService.Seen:1: seen"]], "[error] ServerScriptService.Seen:1: seen");
+			const { text, isError } = await stop();
+			const [stopped, ...lines] = text.split("\n");
+			assert.deepEqual([stopped, isError], ["Playtest stopped. Studio is back in Edit mode.", false]);
+			assert.match(lines.join("\n"), /^game errors: (3 on the server, 1 on client 1; first: ServerScriptService\.Shop:12: boom|1 on client 1, 3 on the server; first: Players\.P\.PlayerScripts\.Hud:4: late)$/);
+
+			await call(0, "playtest", { action: "start" });
+			await logs("server", [["error", "bare"], ...stack("ServerScriptService.Bare")]);
+			await pause(150);
+			assert.match((await call(0, "playtest", { action: "status" })).text, /clients?\.\ngame errors: 1 on the server: bare \(at ServerScriptService\.Bare:9\)$/);
+			await stop();
+		});
+
 		it("a playtest keeps its identity and age across a lost edit connection", async (t) => {
 			const { registry, sessions, call, dropEdit } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }], { sockets });
 			await call(0, "playtest", { action: "start", players: 2 });

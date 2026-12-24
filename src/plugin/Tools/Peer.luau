@@ -7,6 +7,7 @@
 -- session isn't. "watch" has the debugger read the variables of errors here, see Playtest/Crashes.
 
 local Crashes = require(script.Parent.Parent.Playtest.Crashes)
+local Errors = require(script.Parent.Parent.Log.Errors)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 
 type Result = Reply.Result
@@ -37,6 +38,7 @@ function Tool.Run(arguments: { action: string?, players: number? }): Result
 		return Reply.Text("watching")
 	end
 	Crashes.Stop()
+	Errors.Flush()
 	local ok, failure = pcall(function()
 		(game:GetService("StudioTestService") :: any):EndTest("stopped by Tart")
 	end)

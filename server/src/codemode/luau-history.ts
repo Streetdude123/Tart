@@ -10,7 +10,7 @@ interface SentLuau {
 	code: string;
 }
 
-type EditOutcome = { ok: true; sent: SentLuau } | { ok: false; error: string };
+type EditOutcome = { ok: true; sent: SentLuau; from: LuauPayload } | { ok: false; error: string };
 
 const MAX_ENTRIES = 20;
 const PREVIEW_CHARS = 80;
@@ -52,7 +52,7 @@ export class LuauHistory {
 		let closest = { editIndex: -1, matches: 0 };
 		for (const sent of [...this.entries].reverse()) {
 			const result = applyEdits(sent.luau, edits);
-			if (result.ok) return { ok: true, sent: { luau: result.luau, code: sent.code } };
+			if (result.ok) return { ok: true, sent: { luau: result.luau, code: sent.code }, from: sent.luau };
 			if (result.editIndex > closest.editIndex || (result.editIndex === closest.editIndex && closest.matches === 0)) closest = result;
 		}
 

@@ -34,6 +34,8 @@ local Buffer = {
 	written = 0,
 	-- What Tart's own logpoints print. Lines holding it are left out, so nobody pays to read them.
 	OWN = "[Tart is watching this line]",
+	-- Told of every entry, those from before the hook included.
+	heard = nil :: ((entry: Entry) -> ())?,
 }
 
 local entries: { Entry } = table.create(CAPACITY)
@@ -64,6 +66,7 @@ local function push(messageType: Enum.MessageType, text: string, when: number, c
 		unclaimed[message] = nil
 		break
 	end
+	if Buffer.heard then Buffer.heard(entry) end
 end
 
 -- Puts `locals` with the one error they are about.

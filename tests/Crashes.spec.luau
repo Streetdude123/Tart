@@ -100,7 +100,10 @@ end
 
 Spec["a table on the line shows one level, and none of its own tables"] = function()
 	local model = watched()
+	local heard: string? = nil
+	model.Buffer.heard = function(entry: any) heard = entry.locals end
 	model.throw("attempt to index nil with 'sword'", 5, { variable("config", "table: 0x1", "table", { Children = { variable("price", 3), variable("deep", "table: 0x2", "table"), variable("apiToken", "abc") } }) })
+	assert(heard == model.lines()[1], "who hears of errors as they come got no variables")
 	assert(model.lines()[1] == "locals: config = {price = 3, apiToken = <hidden>, …}", model.lines()[1])
 end
 

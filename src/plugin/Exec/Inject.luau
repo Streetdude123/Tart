@@ -42,7 +42,8 @@ function Inject.Compile(source: string, parameters: string?): (((...any) -> ...a
 	end
 
 	local module: ModuleScript = created
-	module.Name = `chunk{counter}`
+	-- The server marks code it read from a file, so errors name that file. Line 1 is still line 1.
+	module.Name = string.match(source, "^%-%-%[%[@([^%]\n]+)%]%]") or `chunk{counter}`
 	module.Parent = Host.Scratch()
 	local ok, chunk = pcall(require :: any, module)
 	pcall(function()

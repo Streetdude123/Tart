@@ -9,6 +9,7 @@ local RunService = game:GetService("RunService")
 
 local Bridge = require(script.Parent.Parent.Bridge)
 local Links = require(script.Parent.Parent.Bridge.Links)
+local Errors = require(script.Parent.Parent.Log.Errors)
 local Link = require(script.Parent.Parent.Bridge.Transport.Link)
 
 local NUMBER = "TartPlayer"
@@ -24,6 +25,7 @@ end
 -- Kept in the DataModel, so a window whose own plugin was reloaded can be told.
 local function numbered(given: number?)
 	CoreGui:SetAttribute(NUMBER, given)
+	Errors.Tell(Bridge.ReportErrors)
 end
 
 function Attach.Start()

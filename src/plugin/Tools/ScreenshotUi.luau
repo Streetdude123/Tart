@@ -257,13 +257,16 @@ end
 -- ScreenGuis in a container draw by DisplayOrder, then by the order they were added.
 local function screenGuisUnder(container: Instance): { ScreenGui }
 	local guis = {}
-	for _, child in container:GetChildren() do
+	local place: { [ScreenGui]: number } = {}
+	for index, child in container:GetChildren() do
 		if child:IsA("ScreenGui") and child.Enabled then
 			table.insert(guis, child)
+			place[child] = index
 		end
 	end
 	table.sort(guis, function(a, b)
-		return a.DisplayOrder < b.DisplayOrder
+		if a.DisplayOrder ~= b.DisplayOrder then return a.DisplayOrder < b.DisplayOrder end
+		return place[a] < place[b]
 	end)
 	return guis
 end

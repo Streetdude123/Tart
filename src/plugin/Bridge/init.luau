@@ -15,6 +15,7 @@
 -- Bridge.ApplyUpdate(kind, id)       the person clicked Update; applies only the commit / sha named
 -- Bridge.Invoke(name, arguments)      call another tool, in any context, through the server
 -- Bridge.Test(action, params)         starts, asks about or ends this window's playtest, which the server keeps
+-- Bridge.ReportErrors(report)         tells the server what a playtest's scripts threw
 -- Bridge.Ctx*                         the timeline's shared context, which the server holds
 -- Bridge.OnContext(fn)                fn(key, value) for each change another DataModel makes to it, nil when cleared
 --
@@ -32,6 +33,7 @@ local HttpService = game:GetService("HttpService")
 local ContextStore = require(script.ContextStore)
 local Dispatch = require(script.Dispatch)
 local Deadline = require(script.Parent.Exec.Deadline)
+local encode = require(script.Parent.Exec.Json)
 local Links = require(script.Links)
 local PlaceIdentity = require(script.PlaceIdentity)
 local Registry = require(script.Registry)
@@ -104,19 +106,10 @@ local function report(signal: string, word: string, line: string)
 	end
 end
 
-local function encode(message: { [string]: any }): (boolean, string)
-	local ok, encoded = pcall(HttpService.JSONEncode, HttpService, message)
-	if ok and utf8.len(encoded) then
-		return true, encoded
-	end
-	-- Only bytes that aren't UTF-8 can be helped, and looking for them is only worth it once something failed.
-	return pcall(HttpService.JSONEncode, HttpService, Serialize.Encodable(message))
-end
-
 -- A silent failure means Claude waits out the whole timeout for a reply that never comes, so the
 -- reason goes back to the caller.
 local function send(message: { [string]: any }): (boolean, string?, number?)
-	local ok, encoded = encode(message)
+	local ok, encoded = pcall(encode, message)
 	if not ok then
 		return false, encoded
 	end
@@ -376,22 +369,15 @@ end
 -- Yields, so it can only be called from a tool's own thread -- Dispatch spawns one per call, so
 -- blocking here holds up that call and nothing else on the socket.
 local function request(method: string, params: { [string]: any }, deadline: Deadline.Deadline): (boolean, any)
-	local thread = coroutine.running()
-	local early: { any }? = nil
-	local waiting = false
-	ask(method, params, deadline, function(ok: boolean, payload: any)
-		if waiting then
-			-- Its run may have been stopped meanwhile.
-			if coroutine.status(thread) == "suspended" then task.spawn(thread, ok, payload) end
-		else
-			early = { ok, payload }
-		end
+	local answered = Deadline.Gate()
+	local ok: boolean, answer: any = false, nil
+	ask(method, params, deadline, function(...: any)
+		ok, answer = ...
+		answered.Open()
 	end)
-	if early then
-		return early[1], early[2]
-	end
-	waiting = true
-	return coroutine.yield()
+	-- `ask` keeps to the deadline and always answers.
+	answered.Wait(Deadline.In(nil))
+	return ok, answer
 end
 
 function Bridge.Request(method: string, params: { [string]: any }, timeout: number?): (boolean, any)
@@ -572,25 +558,24 @@ function Bridge.CtxAwait(key: string, timeout: number): any
 		return value
 	end
 
-	local thread = coroutine.running()
-	local cancel: () -> ()
-	local settled = false
-	local function settle(result: any)
-		if settled then
-			return
-		end
-		settled = true
-		cancel()
-		task.spawn(thread, result)
-	end
-	cancel = ContextStore.OnNext(key, settle)
-	task.delay(timeout, settle, nil)
-	return coroutine.yield()
+	local arrived = Deadline.Gate()
+	local callOff = ContextStore.OnNext(key, function(written: any)
+		value = written
+		arrived.Open()
+	end)
+	arrived.Wait(Deadline.In(timeout))
+	callOff()
+	return value
 end
 
 -- A notification: it reaches the server ahead of the event's own reply, so nothing has to wait for it.
 function Bridge.CtxNote(text: string): boolean
 	return (send({ jsonrpc = "2.0", method = "ctx/note", params = { text = text } }))
+end
+
+-- A notification too, so a call that ends the playtest right after can't overtake it.
+function Bridge.ReportErrors(report: any): boolean
+	return state.handshakeOk and (send({ jsonrpc = "2.0", method = "test/errors", params = report }))
 end
 
 function Bridge.CtxClear(): boolean

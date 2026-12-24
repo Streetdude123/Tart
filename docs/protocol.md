@@ -367,6 +367,11 @@ edit session drives it:
 | `test/await` | `clients`: how many, `named?`: which numbers | `ready`, `reason` when it isn't, and `player`, the client that a call naming none reaches. The playtest knows how long its DataModels may take |
 | `test/stop` | — | once it's over: `problem` when it couldn't be ended |
 
+A playtest's own DataModels send one of these, `test/errors`, as a notification: `total`, how many errors the game's
+scripts have thrown since the DataModel started, and `list`, up to 20 texts with `count`, `at` when the text doesn't say
+where, and `locals`. It goes out as errors happen and before the DataModel ends the test, never for a game without
+errors. The server adds one line on them to replies of `playtest` and `run_timeline`, leaving out what a reply has shown.
+
 A playtest is over when the last of its DataModels is gone. One that Tart started also waits for `test/ended`, because
 Studio won't start another before then. From the moment its server is gone it is *closing*: nothing joins it, and
 `test/*` first waits for the rest to go. So a `test/stop` that succeeds has left nothing behind, and a new test can start.

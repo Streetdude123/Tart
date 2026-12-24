@@ -50,7 +50,12 @@ function Snippet.Answer(produced: any, format: string?): Outcome
 		if not ok then return failed(`the code ran, but {data}`) end
 		outcome.data = data
 	end
-	if format ~= "json" then outcome.text = Serialize.Render(produced) end
+	if format ~= "json" then
+		-- What it returned may have metamethods of its own.
+		local ok: boolean, text: any = pcall(Serialize.Render, produced)
+		if not ok then return failed(`the code ran, but what it returned can't be shown: {Failure.Text(text)}`) end
+		outcome.text = text
+	end
 	return outcome
 end
 

@@ -11,6 +11,8 @@
 local MAX_DEPTH = 5
 local MAX_ELEMENTS = 60
 local MAX_STRING = 400
+-- Across the whole value: tables that all refer to each other are few, and the ways through them are not.
+local MAX_ENTRIES = 20_000
 local INDENT = "  "
 
 local ROWS = {
@@ -29,6 +31,9 @@ local PATHS = {
 	referenceCost = 4; -- `P1..` stands in for the prefix
 	legendCost = 14; -- `local P1 = ""` plus its newline
 }
+
+-- What a walk may still visit.
+type Budget = { entries: number }
 
 type PathLegend = {
 	prefixes: { string },
@@ -175,7 +180,7 @@ local function isPathCandidate(text: string): boolean
 end
 
 -- Mirrors render's walk and caps, so every name the legend picks is used in what gets printed.
-local function collectPaths(value: any, depth: number, open: { [any]: boolean }, found: { string })
+local function collectPaths(value: any, depth: number, open: { [any]: boolean }, found: { string }, budget: Budget)
 	if #found >= PATHS.maxScanned then return end
 	local kind: string = typeof(value)
 	if kind == "string" then
@@ -193,15 +198,17 @@ local function collectPaths(value: any, depth: number, open: { [any]: boolean },
 	local visitedCount: number = 0
 	for index: number = 1, arrayLength do
 		visitedCount += 1
-		if visitedCount > MAX_ELEMENTS then break end
-		collectPaths(value[index], depth + 1, open, found)
+		if visitedCount > MAX_ELEMENTS or budget.entries <= 0 then break end
+		budget.entries -= 1
+		collectPaths(value[index], depth + 1, open, found, budget)
 	end
 	for key: any, item: any in value do
 		if type(key) == "number" and key % 1 == 0 and key >= 1 and key <= arrayLength then continue end
 		visitedCount += 1
-		if visitedCount > MAX_ELEMENTS then break end
-		collectPaths(key, depth + 1, open, found)
-		collectPaths(item, depth + 1, open, found)
+		if visitedCount > MAX_ELEMENTS or budget.entries <= 0 then break end
+		budget.entries -= 1
+		collectPaths(key, depth + 1, open, found, budget)
+		collectPaths(item, depth + 1, open, found, budget)
 	end
 	open[value] = nil
 end
@@ -316,7 +323,7 @@ local function renderCell(value: any, legend: PathLegend?): string
 end
 
 -- Columns are the union of every row's keys, so a field some rows leave out shows as nil.
-local function renderRows(rows: { any }, depth: number, legend: PathLegend?): string?
+local function renderRows(rows: { any }, depth: number, legend: PathLegend?, budget: Budget): string?
 	if getmetatable(rows :: any) then return nil end
 	local rowCount: number = #rows
 	if rowCount < ROWS.minRows or rowCount > MAX_ELEMENTS or depth + 1 >= MAX_DEPTH then return nil end
@@ -347,6 +354,7 @@ local function renderRows(rows: { any }, depth: number, legend: PathLegend?): st
 	if seenRows ~= rowCount or #columns < 2 then return nil end
 	if filledCells < rowCount * #columns * ROWS.minFilledShare then return nil end
 
+	budget.entries -= rowCount + filledCells
 	table.sort(columns)
 	local pad: string = string.rep(INDENT, depth)
 	local lines: { string } = {}
@@ -365,7 +373,7 @@ local function renderRows(rows: { any }, depth: number, legend: PathLegend?): st
 	return table.concat(lines)
 end
 
-local function render(value: any, depth: number, open: { [any]: boolean }, legend: PathLegend?): string
+local function render(value: any, depth: number, open: { [any]: boolean }, legend: PathLegend?, budget: Budget): string
 	if type(value) ~= "table" then
 		return renderLeaf(value, legend)
 	end
@@ -378,7 +386,7 @@ local function render(value: any, depth: number, open: { [any]: boolean }, legen
 	if depth >= MAX_DEPTH then
 		return "<table, too deep>"
 	end
-	local compact: string? = renderRows(value, depth, legend)
+	local compact: string? = renderRows(value, depth, legend, budget)
 	if compact then return compact end
 	open[value] = true
 
@@ -387,28 +395,30 @@ local function render(value: any, depth: number, open: { [any]: boolean }, legen
 	local arrayLength = #value
 
 	for index = 1, arrayLength do
-		if #lines >= MAX_ELEMENTS then
+		if #lines >= MAX_ELEMENTS or budget.entries <= 0 then
 			break
 		end
-		table.insert(lines, `{pad}{render(value[index], depth + 1, open, legend)},`)
+		budget.entries -= 1
+		table.insert(lines, `{pad}{render(value[index], depth + 1, open, legend, budget)},`)
 	end
 	for key, item in value do
 		if type(key) == "number" and key % 1 == 0 and key >= 1 and key <= arrayLength then
 			continue
 		end
-		if #lines >= MAX_ELEMENTS then
+		if #lines >= MAX_ELEMENTS or budget.entries <= 0 then
 			break
 		end
-		local name = if isIdentifier(key) then key else `[{render(key, depth + 1, open, legend)}]`
-		table.insert(lines, `{pad}{name} = {render(item, depth + 1, open, legend)},`)
+		budget.entries -= 1
+		local name = if isIdentifier(key) then key else `[{render(key, depth + 1, open, legend, budget)}]`
+		table.insert(lines, `{pad}{name} = {render(item, depth + 1, open, legend, budget)},`)
 	end
 	open[value] = nil
 
-	if #lines == 0 then
-		return "{}"
-	end
 	local total = 0
 	for _ in value do total += 1 end
+	if total == 0 then
+		return "{}"
+	end
 	if total > #lines then
 		table.insert(lines, `{pad}-- {total - #lines} more entries not shown`)
 	end
@@ -419,8 +429,6 @@ end
 -- how much text fits in a message is the bridge's to say.
 local JSON_MAX_DEPTH = 100
 local JSON_MAX_ENTRIES = 1_000_000
-
-type Budget = { entries: number }
 
 local function jsonNumber(value: number): any
 	if value ~= value then return "NaN" end
@@ -480,6 +488,9 @@ local function toJson(value: any, depth: number, open: { [any]: boolean }, budge
 	if kind == "EnumItem" or kind == "Enum" then
 		return tostring(value)
 	end
+	if kind == "buffer" then
+		return RENDERERS.buffer(value)
+	end
 	if kind ~= "table" then
 		return `<{kind} {tostring(value)}>`
 	end
@@ -527,17 +538,17 @@ end
 
 function Serialize.Render(value: any): string
 	local found: { string } = {}
-	collectPaths(value, 0, {}, found)
+	collectPaths(value, 0, {}, found, { entries = MAX_ENTRIES })
 	local legend: PathLegend? = chooseLegend(found)
 	if not legend then
-		return render(value, 0, {}, nil)
+		return render(value, 0, {}, nil, { entries = MAX_ENTRIES })
 	end
 
 	local lines: { string } = {}
 	for _, prefix: string in legend.prefixes do
 		table.insert(lines, `local {legend.names[prefix]} = {quote(prefix)}`)
 	end
-	table.insert(lines, render(value, 0, {}, legend))
+	table.insert(lines, render(value, 0, {}, legend, { entries = MAX_ENTRIES }))
 	return table.concat(lines, "\n")
 end
 

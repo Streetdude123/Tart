@@ -51,7 +51,7 @@ export const undo = [
 		name: "undo-facts",
 		proves: "ChangeHistoryService does what Steps.luau stands on; the rest says whether Cancel would do better and what the replies may promise",
 		async run({ studio }) {
-			const answers = await studio.probe("undo", { timeoutSeconds: 30 });
+			const answers = await studio.probe("undo_history", { timeoutSeconds: 30 });
 			const wrong = Object.entries(WANTED).filter(([name, want]) => answers[name] !== want).map(([name, want]) => `${name} should be ${want}`);
 			if (answers.emptyMs > MOST_EMPTY_MS) wrong.push(`an empty recording should cost under ${MOST_EMPTY_MS} ms`);
 			const said = Object.entries(answers).sort(([a], [b]) => a.localeCompare(b)).map(([name, answer]) => `${name}: ${typeof answer === "number" ? answer.toFixed(3) : answer}`);

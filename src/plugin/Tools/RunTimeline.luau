@@ -3,7 +3,9 @@
 local Bridge = require(script.Parent.Parent.Bridge)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Dispatch = require(script.Parent.Parent.Bridge.Dispatch)
+local Failure = require(script.Parent.Parent.Exec.Failure)
 local Inject = require(script.Parent.Parent.Exec.Inject)
+local Libs = require(script.Parent.Parent.Exec.Libs)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 local Runner = require(script.Parent.Parent.Exec.Runner)
 local Runtime = require(script.Parent.Parent.Timeline.Runtime)
@@ -157,14 +159,18 @@ local function runAssertion(source: string, values: { [string]: any }): (boolean
 	end
 
 	local env = require(script.Parent.Parent.Env)
+	local stalled = Libs.Preload(source, Scope.Deadline())
+	if stalled then
+		return false, `the assertion didn't run: {stalled}`
+	end
 	local ok, produced = Runner.Run(run, { deadline = Scope.Deadline(), what = "the assertion" }, Runtime.Context("assertion", values), nil, env)
 	if not ok then
-		return false, `the assertion errored: {produced}`
+		return false, `the assertion errored: {Failure.Text(produced)}`
 	end
 	if produced == true then
 		return true, "assertion passed"
 	end
-	return false, `assertion returned {tostring(produced)}`
+	return false, `assertion returned {Serialize.Render(produced)}`
 end
 
 function Tool.Run(arguments: {

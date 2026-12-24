@@ -224,4 +224,20 @@ Spec["screenshot_ui sends the model or the elements, never both"] = function()
 	end
 end
 
+Spec["ScreenGuis that share a DisplayOrder are drawn in the order they were added"] = function()
+	local container = node("Folder", "PlayerGui", nil)
+	local place = { AbsolutePosition = Vector2.new(0, 0), AbsoluteRotation = 0, ZIndex = 1, ClipsDescendants = false }
+	for index = 1, 12 do
+		local gui = node("ScreenGui", `Gui{index}`, container, {
+			DisplayOrder = 0, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, AbsolutePosition = Vector2.new(0, 0),
+		})
+		local fields: { [string]: any } = table.clone(place)
+		fields.AbsolutePosition = Vector2.new(index, 0)
+		node("Frame", "Card", gui, fields)
+	end
+	for index, drawn in shoot(container, false, false).nodes do
+		assert(drawn.x == index, `{drawn.x} came {index}`)
+	end
+end
+
 return Spec

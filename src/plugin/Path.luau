@@ -56,6 +56,8 @@ function Path.Resolve(path: string): (Instance?, string?)
 	local segments = split(path)
 	local first: number = if segments[1] == "game" then 2 else 1
 	local start: Instance = game
+	-- Luau's own name for it.
+	if segments[first] == "workspace" then segments[first] = "Workspace" end
 	if segments[first] then
 		-- A service that has never been touched isn't a child of game yet, so FindFirstChild
 		-- alone would miss half the DataModel.

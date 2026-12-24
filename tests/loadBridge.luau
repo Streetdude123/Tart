@@ -27,6 +27,7 @@ return function(modules: { [string]: any }, globals: { [string]: any }, http: an
 
 	local Links = load("Bridge/Links", {})
 	local all: { [string]: any } = {
+		Json = load("Exec/Json", { Serialize = Serialize }),
 		Links = Links,
 		Relay = load("Bridge/Relay", { Links = Links }),
 		Serialize = Serialize,

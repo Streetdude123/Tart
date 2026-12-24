@@ -25,6 +25,8 @@ export type Options = {
 	-- workspace.SignalBehavior is Immediate, as in older places.
 	immediate: boolean?,
 	bridge: any?,
+	-- A game still loading, whose scripts wait this long to start.
+	startsAfter: number?,
 	-- More services only the plugin may use, by name.
 	pluginServices: { [string]: any }?,
 }
@@ -88,7 +90,7 @@ return function(options: Options?): any
 					end
 				end
 				if key == "Parent" and value and className == (if isServer then "Script" else "LocalScript") then
-					task.spawn(execute, self, running)
+					if given.startsAfter then task.delay(given.startsAfter, execute, self, running) else task.spawn(execute, self, running) end
 				end
 			end,
 		})

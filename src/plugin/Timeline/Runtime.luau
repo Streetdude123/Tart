@@ -8,6 +8,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Bridge = require(script.Parent.Parent.Bridge)
 local Scope = require(script.Parent.Parent.Exec.Scope)
+local Aim = require(script.Parent.Aim)
 
 local Runtime = {}
 
@@ -81,8 +82,13 @@ local OVERRUN = 0.1
 -- setup step wants. Running late is recorded rather than silently shifting everything after it.
 function Runtime.Run(events: { Event }, ctx: any, input: any, tart: any, duration: number, note: (string) -> ()): boolean
 	local succeeded: boolean = true
+	-- table.sort may swap equals, and events of one time go in the order given.
+	local place: { [Event]: number } = {}
+	for index, event in events do
+		place[event] = index
+	end
 	table.sort(events, function(a, b)
-		return a.at < b.at
+		return if a.at ~= b.at then a.at < b.at else place[a] < place[b]
 	end)
 
 	local started = os.clock()
@@ -188,23 +194,44 @@ function Runtime.Input(): any
 		input.Release(self, name)
 	end
 
-	function input.Move(_: any, x: number, y: number)
-		attempt(`Move to {x},{y}`, function()
-			virtual:SendMousePosition(Vector2.new(x, y))
+	-- A place in a call is x, y from the corner of the full screen, or a GuiObject. Returns what comes after it too.
+	local function place(what: string, isPress: boolean, values: { any }, at: number): (Vector2?, number)
+		local value: any = values[at]
+		if typeof(value) == "Instance" then
+			local point, why = Aim.At(value, isPress, what ~= "Touch")
+			if not point then table.insert(input.problems, `{what}: {why}`) end
+			return point, at + 1
+		end
+		local x, y = tonumber(value), tonumber(values[at + 1])
+		if x and y then return Vector2.new(x, y), at + 2 end
+		table.insert(input.problems, `{what} wants x, y or a GuiObject, not {typeof(value)}`)
+		return nil, at
+	end
+
+	local function move(to: Vector2)
+		attempt(`Move to {to.X},{to.Y}`, function()
+			virtual:SendMousePosition(to)
 		end)
 	end
 
-	function input.Click(self: any, x: number, y: number, button: string?)
-		local name = button or "left"
+	function input.Move(_: any, ...: any)
+		local to = place("Move", false, { ... }, 1)
+		if to then move(to) end
+	end
+
+	function input.Click(_: any, ...: any)
+		local values = { ... }
+		local at, after = place("Click", true, values, 1)
+		if not at then return end
+		local name = values[after] or "left"
 		local which = BUTTONS[name]
 		if not which then
 			table.insert(input.problems, `no mouse button named "{name}"`)
 			return
 		end
 
-		local at = Vector2.new(x, y)
-		input.Move(self, x, y)
-		local pressed = attempt(`Click {name} at {x},{y}`, function()
+		move(at)
+		local pressed = attempt(`Click {name} at {at.X},{at.Y}`, function()
 			virtual:SendMouseButton(at, which, true)
 		end)
 		if not pressed then
@@ -219,11 +246,15 @@ function Runtime.Input(): any
 		end)
 	end
 
-	function input.Drag(self: any, x1: number, y1: number, x2: number, y2: number, steps: number?)
-		local count = math.max(steps or 10, 1)
-		local from, to = Vector2.new(x1, y1), Vector2.new(x2, y2)
+	function input.Drag(_: any, ...: any)
+		local values = { ... }
+		local from, second = place("Drag", true, values, 1)
+		if not from then return end
+		local to, after = place("Drag", false, values, second)
+		if not to then return end
+		local count = math.max(values[after] or 10, 1)
 
-		input.Move(self, x1, y1)
+		move(from)
 		local pressed = attempt("Drag press", function()
 			virtual:SendMouseButton(from, Enum.UserInputType.MouseButton1, true)
 		end)
@@ -246,20 +277,21 @@ function Runtime.Input(): any
 		end)
 	end
 
-	-- A finger is the points it goes through, {x, y, x, y, ...}; pass a list of them for several. They touch
+	-- A finger is the places it goes through, {x, y, x, y, ...}; pass a list of them for several. They touch
 	-- down together, move for `seconds` and lift together, so one point is a tap or a hold and two a drag.
 	function input.Touch(_: any, gesture: any, seconds: number?)
 		local paths: { { Vector2 } } = {}
 		local longest = 0
-		for _, numbers in if type(gesture) == "table" and type(gesture[1]) == "table" then gesture else { gesture } do
+		if typeof(gesture) ~= "table" then gesture = { gesture } end
+		for _, places in if typeof(gesture[1]) == "table" then gesture else { gesture } do
 			local path: { Vector2 } = {}
-			for index = 1, if type(numbers) == "table" then #numbers - 1 else 0, 2 do
-				table.insert(path, Vector2.new(numbers[index], numbers[index + 1]))
-			end
-			if #path == 0 or #numbers % 2 ~= 0 then
-				table.insert(input.problems, "Touch wants {x, y}, {x1, y1, x2, y2, ...} or a list of those")
-				return
-			end
+			local index = 1
+			repeat
+				local point: Vector2?
+				point, index = place("Touch", #places == 1, places, index)
+				if not point then return end
+				table.insert(path, point)
+			until index > #places
 			longest = math.max(longest, #path)
 			table.insert(paths, path)
 		end
@@ -324,9 +356,13 @@ function Runtime.Input(): any
 		end)
 	end
 
-	function input.Scroll(_: any, x: number, y: number, amount: number)
+	function input.Scroll(_: any, ...: any)
+		local values = { ... }
+		local at, after = place("Scroll", false, values, 1)
+		if not at then return end
+		local amount = values[after]
 		attempt(`Scroll {amount}`, function()
-			virtual:SendPointerAction(Vector2.new(x, y), { Wheel = amount })
+			virtual:SendPointerAction(at, { Wheel = amount })
 		end)
 	end
 

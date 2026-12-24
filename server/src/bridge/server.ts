@@ -179,6 +179,11 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 			return;
 		}
 
+		if (msg.method === "test/errors") {
+			ownerOf(session, (id) => registry.get(id))?.test?.errors.report(session, msg.params);
+			return;
+		}
+
 		if (msg.method.startsWith("test/")) {
 			await handleTest(socket, msg, session, registry);
 			return;

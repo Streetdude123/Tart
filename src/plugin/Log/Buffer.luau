@@ -32,6 +32,8 @@ local Buffer = {
 	written = 0,
 	-- What Tart's own logpoints print. Lines holding it are left out, so nobody pays to read them.
 	OWN = "[Tart is watching this line]",
+	-- Told of every entry, those from before the hook included.
+	heard = nil :: ((entry: Entry) -> ())?,
 }
 
 local entries: { Entry } = table.create(CAPACITY)
@@ -40,13 +42,15 @@ local started = false
 local function push(messageType: Enum.MessageType, text: string, when: number, context: any)
 	if string.find(text, Buffer.OWN, 1, true) then return end
 	Buffer.written += 1
-	entries[(Buffer.written - 1) % CAPACITY + 1] = {
+	local entry: Entry = {
 		cursor = Buffer.written,
 		time = when,
 		severity = SEVERITY[messageType] or "print",
 		text = text,
 		context = context,
 	}
+	entries[(Buffer.written - 1) % CAPACITY + 1] = entry
+	if Buffer.heard then Buffer.heard(entry) end
 end
 
 function Buffer.Start()

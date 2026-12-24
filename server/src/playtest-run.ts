@@ -1,4 +1,5 @@
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
+import { isErrorLine } from "./bridge/game-errors.js";
 import type { ProgressUpdate } from "./bridge/session.js";
 import { RequestLimits, cleanupLimits, type CallLimits } from "./limits.js";
 import { errorResult } from "./results.js";
@@ -58,6 +59,11 @@ function textOf(result: CallToolResult): string {
 		.trim();
 }
 
+/** Without the line on the game's errors, which the reply to the stop has for the whole test. */
+function snippetText(result: CallToolResult): string {
+	return textOf({ content: result.content.filter((block) => block.type !== "text" || !isErrorLine(block.text)) });
+}
+
 export async function runPlaytestOnce(
 	service: ToolCaller,
 	playtestName: string,
@@ -111,7 +117,7 @@ export async function runPlaytestOnce(
 			if (typeof waitUntil === "string") callArgs.waitUntil = waitUntil;
 			const res = await service.call(prefix + "run_luau", callArgs, onProgress, limits);
 			if (res.isError) hadError = true;
-			sections.push(`server:\n${textOf(res)}`);
+			sections.push(`server:\n${snippetText(res)}`);
 			reportStep("server done");
 		}
 		if (typeof client === "string") {
@@ -119,7 +125,7 @@ export async function runPlaytestOnce(
 			if (typeof waitUntil === "string" && typeof server !== "string") callArgs.waitUntil = waitUntil;
 			const res = await service.call(prefix + "run_luau", callArgs, onProgress, limits);
 			if (res.isError) hadError = true;
-			sections.push(`client:\n${textOf(res)}`);
+			sections.push(`client:\n${snippetText(res)}`);
 			reportStep("client done");
 		}
 		if (logs) {
@@ -137,6 +143,7 @@ export async function runPlaytestOnce(
 
 	if (stopResult.isError) hadError = true;
 	if (stopResult.isError || sections.length === 0) sections.push(textOf(stopResult));
+	else sections.push(...stopResult.content.flatMap((block) => (block.type === "text" && isErrorLine(block.text) ? [block.text] : [])));
 	return {
 		content: [{ type: "text", text: sections.join("\n\n") }],
 		...(hadError ? { isError: true } : {}),

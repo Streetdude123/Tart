@@ -17,6 +17,7 @@ import { config, log } from "./config.js";
 import { callWithLibs } from "./lib-ship.js";
 import { unsure, type AskedCall } from "./bridge/calls.js";
 import { RequestLimits, type CallLimits } from "./limits.js";
+import { luauFiles } from "./luau-files.js";
 import { LIB_NAME_RE, defaultLibStore, hashSource } from "./libs.js";
 import { RETRY_KEY, type ToolDefinition, type ToolResult } from "./protocol.js";
 import { settle } from "./postprocess.js";
@@ -27,6 +28,7 @@ import { RetryCache } from "./retry-cache.js";
 import { DEFAULT_MAX_RETURN_CHARS, defaultSpillStore } from "./spill.js";
 import type { ExposedTool, SessionRegistry } from "./bridge/registry.js";
 import { routeFor } from "./bridge/routing.js";
+import { errorsDuring } from "./bridge/game-errors.js";
 import { findWindows, withWindows, withoutWindows } from "./bridge/windows.js";
 import type { ProgressUpdate, Session } from "./bridge/session.js";
 
@@ -252,7 +254,13 @@ const HYBRID_MODE_INSTRUCTIONS =
 export function enhancedService(service: ToolService): ToolService {
 	return {
 		list: async () => withServerTools(await service.list()),
-		call: async (name, args, onProgress, limits) => {
+		call: async (name, given, onProgress, limits) => {
+			let args: Record<string, unknown>;
+			try {
+				args = luauFiles.fill(name.replace(/^.*__/, ""), given);
+			} catch (err) {
+				return errorResult((err as Error).message);
+			}
 			if (/(^|__)playtest$/.test(name) && args.action === "run") {
 				return runPlaytestOnce(service, name, args, onProgress, limits);
 			}
@@ -394,13 +402,14 @@ async function callLocal(
 		}
 	}
 
+	const withErrors = errorsDuring(session);
 	try {
 		const { apiKey, ...withoutKey } = args;
 		// Stored here: it's the caller's secret, which Studio has no use for.
 		const stored = exposed.tool.name === "upload_image" && typeof apiKey === "string" && apiKey.trim() !== "" ? `[remembered the API key in ${storeApiKey(apiKey)}]` : undefined;
 		if (stored && !args.file && !args.root) return { content: [{ type: "text", text: stored }] };
 		const reply = await callWithLibs(session, target, exposed.tool.name, stored ? withoutKey : conditional ? readArgs : args, onProgress, limits, asked && { ...asked, here: registry.windowNamed(name.split("__")[0]!) === target });
-		const settled = await settle(exposed.tool.name, reply);
+		const settled = withErrors(exposed.tool.name, target !== session, await settle(exposed.tool.name, reply));
 		if (stored) settled.content.push({ type: "text", text: stored });
 		const result = conditional ? validateRead(exposed, readArgs, ifRevision, settled) : settled;
 		// Only a real reply is cached: a timeout is exactly what's worth retrying.

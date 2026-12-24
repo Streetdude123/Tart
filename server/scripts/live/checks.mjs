@@ -3,12 +3,14 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { clicks } from "./clicks.mjs";
 import { editConnections, leavesNothing, soloConnections, twoConnections } from "./connections.mjs";
 import { swapTwo, swapWith, toolsEngine, touch } from "./engine.mjs";
 import { withSink } from "./facts.mjs";
 import { otherTart } from "./neighbour.mjs";
 import { measurePicture } from "./pictures.mjs";
 import { median, ms, sleep } from "./studio.mjs";
+import { runErrors } from "./run-errors.mjs";
 import { styles } from "./styles.mjs";
 
 const BIG_STRING_CHUNKS = 196_608;
@@ -704,7 +706,7 @@ export const phases = [
 		opens: "Play Solo in the fixture window, started and stopped once per --starts",
 		prepare: (run) => startWith(run, 1),
 		checks: [
-			...solo, ...screenshots, touch, ...soloConnections,
+			...solo, ...screenshots, touch, clicks, ...soloConnections,
 			factsSolo, stopTruth, bootOrder("server"), bootOrder("client"), leavesNothing("solo-leaves-nothing"),
 		],
 	},
@@ -718,5 +720,6 @@ export const phases = [
 		},
 		checks: [swapTwo, ...twoClients.slice(0, -1), ...twoConnections, twoClients.at(-1), leavesNothing("two-leaves-nothing")],
 	},
+	{ name: "errors", opens: "Play Solo three times, once with a script of the check's own that throws", checks: runErrors },
 	{ name: "by-hand", opens: "whatever you start: it asks you to press Play", onRequest: true, checks: byHand },
 ];

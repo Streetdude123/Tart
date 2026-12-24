@@ -16,7 +16,7 @@ const RETURN_MS = 45_000;
 
 export const killedServer = {
 	name: "killed-server",
-	seconds: 170,
+	seconds: 105,
 	proves: `HTTP requests still finish after each of ${ROUNDS} playtests that lost Tart's server for good while their client was starting`,
 	/** `studio` goes through the original's server, which has to outlive the one that is killed. */
 	async run({ studio }) {

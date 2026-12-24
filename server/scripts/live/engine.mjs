@@ -68,9 +68,10 @@ export const touch = {
 };
 
 const WATCHED = {
-	server: { where: SERVER, wanted: ["Named"], direction: "client to server" },
+	server: { where: SERVER, wanted: ["Named", "Anonymous", "Plain"], direction: "client to server" },
 	client: { where: CLIENT, wanted: ["Ask"], direction: "server to client" },
 };
+/** What the fixture's handlers answer. Anonymous's result can't be read, and an event has none. */
 const ANSWERS = { Named: (asked) => asked * 2, Ask: (asked) => asked + 1000 };
 const numberIn = (text) => Number(String(text).match(/-?\d+/)?.[0]);
 
@@ -83,21 +84,25 @@ const hubName = (pluginSource) => readFileSync(`${pluginSource}/Playtest/InvokeH
 export const toolsEngine = [
 	{
 		name: "remotes-both-ways",
-		seconds: 8,
-		proves: "tart.Remotes.Playtest records RemoteFunction calls and their results in both directions, without touching a script's text",
+		seconds: 5,
+		proves: "tart.Remotes.Playtest records RemoteFunction calls and their results in both directions, those of a handler without a name and plain events too, without touching a script's text",
 		async run({ studio }) {
 			studio.mayBeRunning = true;
 			const { result, wrong, kept } = await keepingSources(studio, () => studio.luau("return tart.Remotes.Playtest()", { timeoutSeconds: 60 }));
 			const values = [];
 			for (const [side, { where, wanted, direction }] of Object.entries(WATCHED)) {
-				const seen = await studio.probe("invoke_calls", { args: { wanted }, ...where });
+				const seen = await studio.probe("invoke_calls", { args: { wanted, answered: wanted.filter((name) => ANSWERS[name]) }, ...where });
 				for (const name of wanted) {
 					const call = seen[name];
-					if (!call?.results) {
+					if (!call || (ANSWERS[name] && !call.results)) {
 						wrong.push(`${name} in the ${side}: ${call ? `no result seen (${call.problem})` : "no call seen"}`);
 						continue;
 					}
 					if (call.direction !== direction) wrong.push(`${name} is said to go ${call.direction}`);
+					if (!ANSWERS[name]) {
+						values.push(`${name} seen`);
+						continue;
+					}
 					const expected = ANSWERS[name](numberIn(call.args));
 					if (numberIn(call.results) !== expected) wrong.push(`${name}${call.args} is said to answer ${call.results}`);
 					values.push(`${name} ${call.args} -> ${call.results}`);
@@ -110,7 +115,8 @@ export const toolsEngine = [
 		name: "logpoints-gone",
 		seconds: 6,
 		proves: "the logpoints of Remotes.Playtest are gone from the next playtest, server and client",
-		async run({ studio, pluginSource }) {
+		async run(run) {
+			const { studio, pluginSource } = run;
 			const hub = hubName(pluginSource);
 			studio.mayBeRunning = true;
 			// Only a watched test shows that the hub is there to be missed.
@@ -119,7 +125,8 @@ export const toolsEngine = [
 			}
 			const watched = await isWatched(studio, hub);
 			await studio.stop();
-			await studio.start();
+			// It needs a next test, and swap-one needs one started this way.
+			run.swappedOne = await swapWith(studio, 1);
 			const later = await isWatched(studio, hub);
 			const tell = (found) => sides.map(([side], index) => `${side} ${found[index] ? "yes" : "no"}`).join(", ");
 			return { ok: watched.every(Boolean) && !later.some(Boolean), value: `logpoints ran in the watched test: ${tell(watched)}; in the next one: ${tell(later)}` };
@@ -127,10 +134,11 @@ export const toolsEngine = [
 	},
 	{
 		name: "swap-one",
-		seconds: 7,
+		seconds: ({ wants }) => (wants("logpoints-gone") ? 0 : 5),
 		proves: "try_scripts with 1 player runs the candidate and leaves every script of the place byte-identical",
-		async run({ studio }) {
-			await studio.stop();
+		async run({ studio, swappedOne }) {
+			if (swappedOne) return swappedOne;
+			if (studio.mayBeRunning) await studio.stop();
 			return swapWith(studio, 1);
 		},
 	},

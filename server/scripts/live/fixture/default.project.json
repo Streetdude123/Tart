@@ -23,16 +23,11 @@
       "Blue": {
         "$className": "Part",
         "$properties": { "Size": [12, 12, 12], "CFrame": { "CFrame": { "position": [30, 6, -40], "orientation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]] } }, "Anchored": true, "Color": [0.1, 0.2, 1] }
-      },
-      "Board": {
-        "$className": "Part",
-        "$properties": { "Size": [32, 18, 1], "CFrame": { "CFrame": { "position": [80, 9, 80], "orientation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]] } }, "Anchored": true, "Color": [0.08, 0.09, 0.11] }
       }
     },
     "ReplicatedFirst": { "$path": "first" },
     "ReplicatedStorage": {
       "OddValues": { "$path": "shared/OddValues.luau" },
-      "TextSamples": { "$path": "shared/TextSamples.luau" },
       "Stories": { "$path": "shared/Stories" },
       "Snoop": { "$path": "shared/Snoop.luau" },
       "Remotes": {

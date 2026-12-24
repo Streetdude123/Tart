@@ -120,7 +120,7 @@ export async function bench(studios, say, rounds = ROUNDS) {
 		for (const { studio } of builds) await answersInTest(studio);
 		await measure(builds, LIVE, rounds);
 		await builds.at(-1).studio.stop();
-		for (let round = 0; round < SOLO_STARTS; round++) {
+		for (let round = 0; round < Math.min(SOLO_STARTS, rounds); round++) {
 			for (const { studio, starts, stops } of round % 2 ? builds.toReversed() : builds) {
 				starts.push(await studio.start());
 				const stop = await stopped(studio, builds.at(-1).studio);

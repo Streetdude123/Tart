@@ -16,8 +16,10 @@ const USAGE = `node server/scripts/live/run.mjs [options]
   --prepare         build the fixture place and the test plugins, then say what to install; needs no Studio
   --list            every check, what it proves and what each phase opens
   --only a,b        these checks or phases (${phases.map((phase) => phase.name).join(", ")})
-  --starts N        solo starts to measure (5)
-  --rounds N        calls of each kind in --bench (40), and plain rounds in settle-in-test (500)
+  --all             also the slow, rare ones: ${phases.filter((phase) => phase.onRequest).map((phase) => phase.name).join(", ")}; and the most rounds of the
+                    others. One asks you to press Play, and one ends the fixture's Studio and opens it again
+  --starts N        solo starts in boot-order (5)
+  --rounds N        calls of each kind in --bench (40), and plain rounds in settle-in-test (100, 500 with --all)
   --allow-capture   ask Studio for screenshot permission first; someone has to click Allow
   --record FILE     save the facts checks' answers, with the Studio version, over the ones in FILE
                     (${FACTS_FILE} is what the offline tests read)
@@ -31,6 +33,7 @@ const { values: options } = parseArgs({
 		prepare: { type: "boolean" },
 		list: { type: "boolean" },
 		only: { type: "string" },
+		all: { type: "boolean", default: false },
 		starts: { type: "string", default: "5" },
 		rounds: { type: "string" },
 		"allow-capture": { type: "boolean" },
@@ -47,10 +50,11 @@ const { values: options } = parseArgs({
 
 const say = (line) => console.log(line);
 const rounds = options.rounds && Number(options.rounds);
+const starts = Number(options.starts);
 const firstLines = (err) => err.message.split("\n").slice(0, 2).join(" ");
 
 function selectedPhases() {
-	if (!options.only) return phases.filter((phase) => !phase.onRequest);
+	if (!options.only) return phases.filter((phase) => options.all || !phase.onRequest);
 	const wanted = new Set(options.only.split(",").map((name) => name.trim()));
 	const known = new Set(phases.flatMap((phase) => [phase.name, ...phase.checks.map((check) => check.name)]));
 	const unknown = [...wanted].filter((name) => !known.has(name));
@@ -72,10 +76,11 @@ async function runChecks(studio, chosen, build, bridge) {
 	mkdirSync(out, { recursive: true });
 	const facts = new Facts();
 	const summary = new Summary();
-	const expected = new Map(chosen.map((phase) => [phase, estimate(phase, Number(options.starts))]));
+	const wants = (name) => chosen.some((phase) => phase.checks.some((check) => check.name === name));
+	const asked = { starts, all: options.all, wants };
+	const expected = new Map(chosen.map((phase) => [phase, estimate(phase, asked)]));
 	const seconds = [...expected.values()].reduce((total, each) => total + each, 0);
 	say(`${chosen.flatMap((phase) => phase.checks).length} checks, about ${spoken(seconds)}`);
-	const wants = (name) => chosen.some((phase) => phase.checks.some((check) => check.name === name));
 	const cleanUp = async (when) => {
 		const { clean, detail } = await studio.cleanUp();
 		if (!clean) summary.add("FAIL", `clean after ${when}`, detail);
@@ -85,7 +90,7 @@ async function runChecks(studio, chosen, build, bridge) {
 		for (const phase of chosen) {
 			// A window behind a server of someone's own needn't be a process here, and others may be.
 			const windows = options.port ? () => undefined : studioWindows;
-			const run = { studio, build, studioWindows: windows, out, facts, starts: Number(options.starts), rounds, pluginSource: build.plugin, wants, tap: bridge.tap, killBridge: () => bridge.kill(), tell: (line) => say(`>>    ${line}`) };
+			const run = { studio, build, studioWindows: windows, out, facts, ...asked, rounds, pluginSource: build.plugin, tap: bridge.tap, killBridge: () => bridge.kill(), tell: (line) => say(`>>    ${line}`) };
 			const startedAt = performance.now();
 			say(`\n${phase.name}: ${phase.opens}`);
 			let blocked;
@@ -95,12 +100,14 @@ async function runChecks(studio, chosen, build, bridge) {
 					report(summary, check, "FAIL", blocked);
 					continue;
 				}
+				const checkedAt = performance.now();
 				try {
 					const { ok, value, skip } = await check.run(run);
 					report(summary, check, skip ? "skip" : ok ? "pass" : "FAIL", skip ?? value);
 				} catch (err) {
 					report(summary, check, "FAIL", firstLines(err));
 				}
+				summary.time(check.name, (performance.now() - checkedAt) / 1000);
 			}
 			if (studio.mayBeRunning) await cleanUp(phase.name);
 			summary.phase(phase.name, (performance.now() - startedAt) / 1000, expected.get(phase));
@@ -157,8 +164,11 @@ function chosenBuild(label) {
 async function main() {
 	if (options.help) return say(USAGE);
 	if (options.list) {
-		for (const phase of phases) {
-			say(`${phase.name}: ${phase.opens}; about ${spoken(estimate(phase, Number(options.starts)))}`);
+		const listed = phases.map((phase) => ({ ...phase, seconds: estimate(phase, { starts, all: options.all, wants: () => true }) }));
+		const usual = listed.filter((phase) => options.all || !phase.onRequest).reduce((total, { seconds }) => total + seconds, 0);
+		say(`about ${spoken(usual)} for a run${options.all ? " with --all" : ", without the phases marked --all"}\n`);
+		for (const phase of listed) {
+			say(`${phase.name}: ${phase.opens}; about ${spoken(phase.seconds)}${phase.onRequest ? " (--all)" : ""}`);
 			for (const check of phase.checks) say(`  ${check.name.padEnd(20)}  ${check.proves}`);
 		}
 		return;

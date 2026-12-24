@@ -82,7 +82,7 @@ const CORE: { name: string; note: string; omit?: string[] }[] = [
 		omit: ["format"],
 		note: 'data:{ok,value,logs}. In Luau: gizmo.Find(roots?,class) Rows(list,{"Name","path"}) Count(list) Grep(script,pattern) Make(class,props,parent) state lib',
 	},
-	{ name: "query", note: "edit-mode reads. data:{total,rows|counts}" },
+	{ name: "query", note: "reads without Luau. data:{total,rows|counts}" },
 	{ name: "playtest", note: "run: start, server then client Luau, logs, stop" },
 	{ name: "capture_view", note: "camera {name,pos,lookAt,fov?}" },
 ];
@@ -99,10 +99,10 @@ export function buildDeclaration(isHidden: (tool: string) => boolean): string {
 		.filter((name) => !isHidden(name) && !CORE.some((core) => core.name === name));
 
 	return [
-		"gizmo.* return Promise<{data?,text?,images?}> and throw on failure. Return an `images` entry to see it.",
+		"Await every gizmo.* call: it gives {data?,text?,images?} and throws on failure. Return an `images` entry to see it.",
 		...lines,
 		...(isHidden("define") ? [] : ["define({name,source}) // keep a Luau module for this place as gizmo.lib.<name>; libs() lists them"]),
-		"place(name).<tool>() // needed when several places are open; places():string[]",
+		"place(name).<tool>() // needed when several places are open; places() lists them",
 		"out(id,{offset?,limit?,grep?}) // rest of a clipped reply",
 		"status()",
 		`help(name) // arguments of any tool: ${others.join(", ")}`,

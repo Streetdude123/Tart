@@ -10,7 +10,6 @@ import { pluginTools } from "./codemode/plugin-tools.js";
 import { renderReturn } from "./codemode/render.js";
 import { searchCatalog } from "./codemode/schema-to-ts.js";
 import { LibStore } from "./libs.js";
-import { queryTool } from "./query.js";
 import { SpillStore } from "./spill.js";
 
 function tempDir(prefix: string): string {
@@ -252,27 +251,8 @@ describe("codeModeService token efficiency", () => {
 		assert.equal(calls.length, 1);
 	});
 
-	it("returns query results as data, from a running playtest too", async () => {
-		const live = pluginTools.map((tool) => (tool.name === "query" ? queryTool("query") : tool));
-		const { calls, run } = serve(live, () => ({
-			content: [{ type: "text", text: "returned: ..." }],
-			structuredContent: { ok: true, value: { total: 3 }, logs: [] },
-		}));
-		assert.equal(await run('return (await gizmo.query({ class: "Part", context: "server" })).data.total;'), "3");
-		assert.equal(calls[0]!.name, "run_luau");
-		assert.equal(calls[0]!.args.context, "server");
-		assert.equal(calls[0]!.args.format, "json");
-	});
-
 	it("answers with the last call when a script forgets to return", async () => {
 		const { run } = serve(pluginTools, ok);
 		assert.equal(await run("await gizmo.get_tree({});"), "(no `return`; the last call, get_tree, gave this)\n\nok");
-	});
-
-	it("points a builder at the build rules once", async () => {
-		const { run } = serve(pluginTools, ok);
-		const build = `return gizmo.run_luau({ code: 'gizmo.Make("Part", {}, workspace)' });`;
-		assert.match(await run(build), /help\("build"\)/);
-		assert.equal(await run(build), "ok");
 	});
 });

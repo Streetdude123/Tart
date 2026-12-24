@@ -271,19 +271,21 @@ async function runTests() {
 		];
 		const multiMock = makeMockService(multiTools, async (name, args) => ({
 			content: [{ type: "text", text: JSON.stringify({ target: name, path: args.path }) }],
+			_meta: { places: ["PlaceA", "PlaceB"].map((prefix) => ({ name: prefix, placeId: prefix, prefix })) },
 		}));
 		const multiSvc = codeModeService(multiMock);
 		assert.ok(!JSON.stringify(await multiSvc.list()).includes("PlaceA"));
 
 		const res = await multiSvc.call("execute", {
 			code: `
-				const places = gizmo.places();
+				const places = await gizmo.places();
 				const a = await gizmo.place("PlaceA").get_tree({ path: "Workspace" });
 				const b = await gizmo.place("PlaceB").get_tree({ path: "Lighting" });
 				return { places, a: a.data, b: b.data };
 			`,
 		});
 		assert.equal(res.isError, undefined, res.content?.[0]?.text);
+		assert.ok(res.content[0].text.includes('"places":["PlaceA","PlaceB"]'));
 		assert.ok(res.content[0].text.includes('"target":"PlaceA__get_tree"'));
 		assert.ok(res.content[0].text.includes('"target":"PlaceB__get_tree"'));
 	});

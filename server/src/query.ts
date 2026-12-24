@@ -11,43 +11,31 @@ const properties = {
 	count: { type: "boolean" },
 };
 
-const LIVE_PROPERTIES = {
+/** Where to read: the server routes on these, they never reach the generated Luau. */
+const ROUTING = {
 	context: { type: "string", enum: ["plugin", "server", "client"], description: "Which DataModel. Defaults to plugin, the edit session." },
 	player: { type: "integer", description: "Which test client, 1-based, with context client." },
 };
 
-const DESCRIPTION =
-	"Prefer for Edit reads. Dotted root or roots, scope defaults to descendants. Filter by class (IsA), exclude subtrees by path. Return fields (properties, path, lines) for up to 60 matches plus total, or count:true for totals by class.";
-
-const LIVE_DESCRIPTION = DESCRIPTION.replace("Prefer for Edit reads.", "Reads instances without writing Luau.");
-
-/** Code Mode runs its own query, which can also read a running playtest. */
-export function liveQueryTool(name: string): Tool {
-	const tool = queryTool(name);
-	return {
-		...tool,
-		description: LIVE_DESCRIPTION,
-		inputSchema: { ...tool.inputSchema, properties: { ...properties, ...LIVE_PROPERTIES } },
-	};
-}
-
-/** False for a tool of the same name that a plugin brought itself. */
-export function isServerQuery(tool: Tool): boolean {
-	return tool.description === DESCRIPTION;
-}
-
-export function isLiveQuery(tool: Tool): boolean {
-	return tool.description === LIVE_DESCRIPTION;
-}
-
 export function queryTool(name: string): Tool {
 	return {
 		name,
-		description: DESCRIPTION,
-		inputSchema: { type: "object", properties, additionalProperties: false },
+		description:
+			"Reads instances without writing Luau. Dotted root or roots, scope defaults to descendants. Filter by class (IsA), exclude subtrees by path. Return fields (properties, path, lines) for up to 60 matches plus total, or count:true for totals by class.",
+		inputSchema: { type: "object", properties: { ...properties, ...ROUTING }, additionalProperties: false },
 		annotations: { readOnlyHint: true },
 		_meta: { "anthropic/alwaysLoad": true },
 	};
+}
+
+/** The run_luau call that answers a query. The generated Luau never logs, hence `_quiet`. */
+export function queryCall(args: Record<string, unknown>): Record<string, unknown> {
+	const { context, player, format, ...query } = args;
+	return { code: queryCode(query), _quiet: true, ...compact({ context, player, format }) };
+}
+
+function compact(fields: Record<string, unknown>): Record<string, unknown> {
+	return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
 }
 
 function literal(value: unknown): string {

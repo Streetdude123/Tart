@@ -73,12 +73,12 @@ test("places are found through gizmo.places(), by name, and in errors", async (t
 	const run = async (code) => textOf(await client.execute({ code }));
 
 	await connectPlugin(box, { placeName: "My Game", onCall: answer("My Game") });
-	assert.equal(await run("return gizmo.places();"), '["My Game"]');
+	assert.equal(await run("return await gizmo.places();"), '["My Game"]');
 	assert.equal(await run('return gizmo.place("My Game").get_tree({});'), "from My Game");
 	assert.match(await run('return gizmo.place("Other").get_tree({});'), /No open place "Other"\. Open: My Game\./);
 
 	await connectPlugin(box, { placeName: "Test Arena", onCall: answer("Test Arena") });
-	assert.equal(await run("return gizmo.places();"), '["My_Game","Test_Arena"]');
+	assert.equal(await run("return await gizmo.places();"), '["My_Game","Test_Arena"]');
 	assert.equal(await run('return gizmo.place("Test Arena").get_tree({});'), "from Test Arena");
 	assert.match(await run("return gizmo.get_tree({});"), /Several places are open: My_Game, Test_Arena\. Use gizmo\.place\("My_Game"\)\.get_tree/);
 	assert.match(await run('return gizmo.place("My Game").libs();'), /"place":"My Game"/);
@@ -102,4 +102,23 @@ test("a tool the connected plugin is too old to have says so", async (t) => {
 	const { box, client } = await withServer(t);
 	await connectPlugin(box, { tools: pluginTools.filter((tool) => tool.name !== "capture_view") });
 	assert.match(textOf(await client.execute({ code: "return gizmo.capture_view();" })), /too old to have capture_view/);
+});
+
+test("a query comes back as data, reads a running playtest, and skips the wait for output", async (t) => {
+	const { box, client } = await withServer(t);
+	const edit = await connectPlugin(box);
+	const peer = await connectPlugin(box, {
+		role: "server",
+		linkId: edit.sessionId,
+		onCall: () => ({ structuredContent: { ok: true, value: { total: 3, counts: { Part: 3 } }, logs: [] } }),
+	});
+	const result = await client.execute({ code: 'return (await gizmo.query({ class: "Part", count: true, context: "server" })).data.counts;' });
+	assert.equal(textOf(result), '{"Part":3}');
+	assert.equal(peer.calls[0].arguments._quiet, true);
+	assert.equal(edit.calls.length, 0);
+});
+
+test("the plugin is told how large a message this server takes", async (t) => {
+	const { box } = await withServer(t, { env: { GIZMO_MAX_MESSAGE_MB: "20" } });
+	assert.equal((await connectPlugin(box)).welcome.maxMessageBytes, 20 * 1024 * 1024);
 });

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { extendPlaytestTool } from "../playtest-run.js";
 import type { ToolDefinition } from "../protocol.js";
-import { liveQueryTool } from "../query.js";
+import { queryTool } from "../query.js";
 
 const SNAPSHOT = new URL("../../plugin-tools.json", import.meta.url);
 
@@ -17,7 +17,7 @@ export const pluginTools: readonly Tool[] = (JSON.parse(readFileSync(SNAPSHOT, "
 		const tool = { name, description, inputSchema, ...(example ? { example } : {}) } as Tool;
 		return name === "playtest" ? extendPlaytestTool(tool) : tool;
 	})
-	.concat(liveQueryTool("query"))
+	.concat(queryTool("query"))
 	.sort((a, b) => a.name.localeCompare(b.name));
 
 const names: ReadonlySet<string> = new Set(pluginTools.map((tool) => tool.name));

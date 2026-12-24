@@ -58,7 +58,7 @@ const ERROR_HINTS: readonly ErrorHint[] = [
 
 const LUAU_SYNTAX_RE = /\b(?:local\s+\w+|elseif\b|then\b|end\b)|--\[\[|\bfor\s+\w+(?:\s*,\s*\w+)?\s+in\b/;
 const MODULE_SYNTAX_RE = /(?:^|\n)\s*(?:import|export)\s+/;
-const UNAWAITED_GIZMO_RE = /(?<!await\s)(?<!return\s)\bgizmo\.(?!place\b|places\b)\w+\s*\(/;
+const UNAWAITED_GIZMO_RE = /(?<!await\s)(?<!return\s)\bgizmo\.(?!place\b)\w+\s*\(/;
 const PARAM_ERROR_RE = /missing required|invalid param|must be a|unknown action|expected .* got/i;
 
 /** Normalizes a tool name by stripping underscores and lowercasing so `runLuau` matches `run_luau`. */

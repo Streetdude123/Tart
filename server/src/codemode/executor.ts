@@ -10,7 +10,6 @@ import {
 
 export interface ExecutionOptions {
 	timeoutMs: number;
-	places: readonly string[];
 	/** Optional raw Luau source (string or map of name -> source) exposed as frozen `globalThis.luau`. */
 	luau?: string | Record<string, string>;
 	/** Invokes an underlying Gizmo tool and returns JSON-serializable data or throws. `place` is what `gizmo.place()` was given. */
@@ -89,7 +88,7 @@ const __builtins = {
 		__gizmoInvoke("gizmo_help", typeof asked === "object" && asked ? asked : { tool: asked, ...__options(opts) }),
 	out: (id, opts) =>
 		__gizmoInvoke("gizmo_out", typeof id === "object" && id ? id : { id: String(id ?? ""), ...__options(opts) }),
-	places: () => __gizmoPlaces.slice(),
+	places: () => __gizmoInvoke("gizmo_places"),
 	place: (name) => __bind(String(name)),
 };
 __builtins.search = __builtins.help;
@@ -163,7 +162,6 @@ class Sandbox {
 		});
 
 		try {
-			this.setGlobal("__gizmoPlaces", JSON.stringify(options.places));
 			if (options.luau !== undefined) this.setGlobal("luau", `Object.freeze(${JSON.stringify(options.luau)})`);
 
 			// Raw JS first; Node's type stripper only runs when QuickJS rejects the syntax.

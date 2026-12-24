@@ -32,7 +32,8 @@ export const config = {
 	stateDir,
 	tokenPath: join(stateDir, "token"),
 	manifestPath: join(stateDir, "tools.json"),
-	bridgePidPath: join(stateDir, "bridge.pid"),
+	// Not bridge.pid: sessions from builds that wrote that file stop whichever bridge it names.
+	bridgePidPath: join(stateDir, "bridge-daemon.pid"),
 	autoDaemon: process.env.GIZMO_NO_DAEMON !== "1",
 	callTimeoutMs: Number(process.env.GIZMO_TIMEOUT_MS) || DEFAULT_CALL_TIMEOUT_MS,
 	codeTimeoutMs: Number(process.env.GIZMO_CODE_TIMEOUT_MS) || DEFAULT_CODE_TIMEOUT_MS,

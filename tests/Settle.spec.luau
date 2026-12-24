@@ -12,7 +12,7 @@ local loadPlugin = require("./loadPlugin")
 
 local Spec = {}
 
-type Outcome = { recorded: { string }, frames: number, pings: number, printedBeforePing: number }
+type Outcome = { recorded: { string }, frames: number, pings: number, printedBeforePing: number, finishedAfterOneReply: boolean }
 
 local function resume(target: any, ...: any): thread
 	local thread: thread = if type(target) == "function" then coroutine.create(target) else target
@@ -28,7 +28,7 @@ local function settleAfter(snippet: (task: any, print: (text: string) -> ()) -> 
 	local awaitingReply: { thread } = {}
 	local printed: { string } = {}
 	local recorded: { string } = {}
-	local outcome: Outcome = { recorded = {}, frames = 0, pings = 0, printedBeforePing = 0 }
+	local outcome: Outcome = { recorded = {}, frames = 0, pings = 0, printedBeforePing = 0, finishedAfterOneReply = false }
 	local finished: boolean = false
 
 	local fakeTask = {
@@ -46,7 +46,7 @@ local function settleAfter(snippet: (task: any, print: (text: string) -> ()) -> 
 			Bridge = {
 				Ping = function(): boolean
 					outcome.pings += 1
-					outcome.printedBeforePing = #printed
+					if outcome.pings == 1 then outcome.printedBeforePing = #printed end
 					if reply ~= nil then
 						table.insert(awaitingReply, coroutine.running())
 						return coroutine.yield()
@@ -90,6 +90,8 @@ local function settleAfter(snippet: (task: any, print: (text: string) -> ()) -> 
 	end)
 	record()
 	resumeAll(awaitingReply, reply)
+	outcome.finishedAfterOneReply = finished
+	resumeAll(awaitingReply, reply)
 	while not finished do
 		assert(outcome.frames < 3, "Settle never returned")
 		outcome.frames += 1
@@ -105,11 +107,12 @@ local function neverCalled(): boolean
 	error("the reply decides")
 end
 
-local function expect(outcome: Outcome, recorded: string, frames: number)
+local function expect(outcome: Outcome, recorded: string, frames: number, pings: number?)
 	local got: string = table.concat(outcome.recorded, " ")
 	assert(got == recorded, `recorded "{got}", expected "{recorded}"`)
 	assert(outcome.frames == frames, `took {outcome.frames} frames, expected {frames}`)
-	assert(outcome.pings == 1, `sent {outcome.pings} pings`)
+	assert(outcome.pings == (pings or 1), `sent {outcome.pings} pings`)
+	assert(not outcome.finishedAfterOneReply, "one reply ended the wait")
 	-- A ping sent before deferred work has printed was measured to miss that work's output.
 	assert(outcome.printedBeforePing >= 2, `pinged after {outcome.printedBeforePing} of the first two lines`)
 end
@@ -127,30 +130,30 @@ local function printNested(task: any, print: (text: string) -> ())
 	end)
 end
 
-function Spec.AReplyEndsTheWaitWithoutAFrame()
-	expect(settleAfter(printNested, neverCalled, true), "direct deferred nested deepest", 0)
+function Spec.TwoRepliesEndTheWaitWithoutAFrame()
+	expect(settleAfter(printNested, neverCalled, true), "direct deferred nested deepest", 0, 2)
 end
 
-function Spec.AnOlderServersRefusalWaitsOneFrame()
-	expect(settleAfter(printNested, neverCalled, false), "direct deferred nested deepest", 1)
+function Spec.AnOlderServersRefusalWaitsTwoFrames()
+	expect(settleAfter(printNested, neverCalled, false), "direct deferred nested deepest", 2)
 end
 
-function Spec.NoWebsocketWaitsOneFrame()
+function Spec.NoWebsocketWaitsTwoFrames()
 	expect(settleAfter(printNested, function(): boolean
 		return false
-	end), "direct deferred nested deepest", 1)
+	end), "direct deferred nested deepest", 2)
 end
 
-function Spec.AFailedSendWaitsOneFrame()
+function Spec.AFailedSendWaitsTwoFrames()
 	expect(settleAfter(printNested, function(): boolean
 		error("the socket is closing")
-	end), "direct deferred nested deepest", 1)
+	end), "direct deferred nested deepest", 2)
 end
 
-function Spec.ASilentServerWaitsOneFrame()
+function Spec.ASilentServerWaitsTwoFrames()
 	expect(settleAfter(printNested, function(): boolean
 		return coroutine.yield()
-	end), "direct deferred nested deepest", 1)
+	end), "direct deferred nested deepest", 2)
 end
 
 -- A connected Bridge whose server accepts the hello, then answers every request with `answer`.

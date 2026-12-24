@@ -239,8 +239,8 @@ local function measure(arguments: any, marker: Profile.Marker?): ({ string }, bo
 	if Profile.LastBuffer then
 		table.insert(
 			parts,
-			"The last capture is still open in this context: a run_luau or timeline event here can "
-				.. "reopen it with gizmo.Profile.Session() and walk it with LibMP directly."
+			'The last capture is still held here: run_luau with vm = "plugin" in this context can reopen it with '
+				.. "gizmo.Profile.Session() and walk it with LibMP."
 		)
 	end
 	return parts, failed

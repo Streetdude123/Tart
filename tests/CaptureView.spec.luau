@@ -300,6 +300,15 @@ function Spec.APluginUnloadedMidCaptureGivesTheViewBack()
 	expect("selection", world.selection[1], "a part")
 end
 
+function Spec.EveryAngleItKnowsIsOffered()
+	local world = studio({})
+	local offered = world.Tool.Definition.inputSchema.properties.angles.items.enum
+	expect("offered", table.concat(offered, " "), "back front iso left ne nw right top")
+	for _, angle in offered do
+		expect(angle, world.Tool.Run({ angles = { angle } }).postProcess.angles[1], angle)
+	end
+end
+
 function Spec.TheEditCameraComesBackAsItWas()
 	local world = studio({})
 	local result = world.Tool.Run({})

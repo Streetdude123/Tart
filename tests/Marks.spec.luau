@@ -170,6 +170,15 @@ Spec["a plugin unloaded mid-profile takes its breakpoints with it"] = function()
 	assert(next(set) == nil, "breakpoints were left in the game")
 end
 
+Spec["the reply names the VM that can reopen the capture"] = function()
+	local world = fakePlaytest()
+	world.plugin("Lib/Profile").LastBuffer = buffer.create(1)
+	local said = world.tool("ProfileScripts", { observe = { seconds = 0.1 } }).content[1].text
+	local vm = string.match(said, 'run_luau with vm = "(%w+)"')
+	local reply = world.tool("RunLuau", { code = "return gizmo.Profile.LastBuffer ~= nil", vm = vm })
+	expectContains(reply.content[1].text, "returned: true")
+end
+
 Spec["autoSections joins counted calls with sampled time and names what never ran"] = function()
 	local body = profile({ autoSections = { "ServerScriptService.Shop" } }, function(_, hit)
 		for _ = 1, 3 do

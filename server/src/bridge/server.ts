@@ -336,8 +336,6 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 	};
 
 	const teardown = (reason: string) => {
-		clearTimeout(handshakeTimer);
-		cancelAllAsked(socket);
 		if (!session) return;
 		// A DataModel that is gone answers nothing, but one that only lost its connection may be back in a moment.
 		if (link?.lost) session.dispose("the playtest DataModel it ran in closed");
@@ -353,7 +351,11 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 	};
 
 	socket.on("error", (err) => (link ? log(`a playtest's socket errored: ${err.message}`) : teardown(`the Studio connection errored: ${err.message}`)));
-	socket.on("close", () => clearTimeout(handshakeTimer));
+	socket.on("close", () => {
+		clearTimeout(handshakeTimer);
+		// Its answers went to this connection, so whoever asked has been told it is lost.
+		cancelAllAsked(socket);
+	});
 	// A DataModel whose own socket drops says hello again over its link, and until then its calls wait where they are.
 	(link ?? socket).on("close", () => {
 		teardown("the Studio connection closed");

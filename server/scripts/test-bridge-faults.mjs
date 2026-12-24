@@ -1,6 +1,7 @@
 // What one connection sends must stay that connection's problem.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { request } from "node:http";
 import { dirname, join } from "node:path";
@@ -93,4 +94,57 @@ test("a call too large for one frame, but not for the bridge, reaches Studio onc
 	assert.equal(studio.calls.length, 1);
 	const tooLarge = await run(LARGE + 2_000_000);
 	assert.match(textOf(tooLarge), /It is \d+ MB and Gizmo's bridge takes 10 MB, so nothing was sent to Studio/);
+});
+
+/** An edit window with one playtest DataModel linked, as the frames on its socket. */
+async function linkedWindow(t, box) {
+	const { welcome, close } = await connectPlugin(box);
+	await close();
+	assert.equal(welcome.relay, true);
+	const token = readFileSync(join(box.home, "token"), "utf8").trim();
+	const open = async (url) => {
+		const socket = new WebSocket(url);
+		const heard = [];
+		const waiting = new Set();
+		socket.on("message", (raw) => {
+			heard.push(raw.toString());
+			for (const check of waiting) check();
+		});
+		t.after(() => socket.terminate());
+		await once(socket, "open");
+		const next = (what, pattern) =>
+			new Promise((resolve, reject) => {
+				const timer = setTimeout(() => reject(new Error(`no ${what} among ${heard.join("\n")}`)), 3_000);
+				const check = () => {
+					const found = heard.map((text) => pattern.exec(text)).find(Boolean);
+					if (!found) return;
+					clearTimeout(timer);
+					waiting.delete(check);
+					resolve(found);
+				};
+				waiting.add(check);
+				check();
+			});
+		return { socket, heard, next };
+	};
+	const window = await open(`ws://127.0.0.1:${box.port}`);
+	const tools = [{ name: "reply", description: "x", inputSchema: { type: "object" } }];
+	window.socket.send(JSON.stringify({ id: 1, method: "session/hello", params: { token, protocolVersion: 3, sessionId: "w", placeId: "1", placeName: "W", tools } }));
+	await window.next("welcome", /"relay":true/);
+	window.socket.send("peer 1 +");
+	const [, address] = await window.next("address", /^peer 1 socket (\S+)$/);
+	const hello = JSON.stringify({ id: 1, method: "session/hello", params: { sessionId: "p", role: "server", remembersCalls: true } });
+	return { window, address, hello, open };
+}
+
+test("what a playtest DataModel asked for is cancelled when its own socket drops", async (t) => {
+	const { box } = await withBridge(t);
+	const { window, address, hello, open } = await linkedWindow(t, box);
+	const own = await open(address);
+	own.socket.send(hello);
+	await own.next("welcome", /"peerIndex":0/);
+	own.socket.send(JSON.stringify({ id: 2, method: "tool/invoke", params: { name: "reply", arguments: { context: "plugin" } } }));
+	const [, id] = await window.next("call", /"id":"([^"]+)","method":"tool\/call"/);
+	own.socket.terminate();
+	await window.next("cancel", new RegExp(`"method":"tool/cancel","params":{"id":"${id}"}`));
 });

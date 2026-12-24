@@ -14,7 +14,7 @@ The plugin's VM has its own `require` cache. `require(SomeModule)` from the plug
 ```lua
 local ok, state = gizmo.Game.Require("ServerScriptService.Combat.StateModule")
 
-local ok, text = gizmo.Game.Eval([[
+local ok, text = gizmo.Game.Run([[
     local Effects = require(game.ReplicatedStorage.Modules.Effects)
     return { active = Effects.Active, count = #Effects.Queue }
 ]])

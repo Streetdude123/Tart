@@ -128,7 +128,7 @@ const statusOf = async (t, only, broken) => {
 const all = (names, status) => Object.fromEntries(names.map((name) => [name, status]));
 
 const CONNECTIONS = [
-	"other-plugins", "refused-stream", "big-code", "touch", "own-sockets", "cancel-nested", "socket-cut", "slots-full", "solo-leaves-nothing",
+	"other-plugins", "refused-stream", "big-code", "long-code-in-test", "touch", "own-sockets", "cancel-nested", "socket-cut", "slots-full", "solo-leaves-nothing",
 	"remotes-both-ways", "logpoints-gone", "swap-one", "swap-two", "two-sockets", "window-cut", "bridge-killed", "two-leaves-nothing",
 ];
 
@@ -139,7 +139,6 @@ test("the connection and engine checks pass against a Studio that works", { skip
 
 // Each check meets a Studio broken in the one way it is there to notice.
 for (const [broken, only] of [
-	// "drops on 9 MB" fails big-code too, but only after two minutes.
 	[["errors name the URL", "taps press nothing", "the server can't cancel", "runs a call again"], ["refused-stream", "touch", "cancel-nested", "socket-cut"]],
 	[["no own sockets", "streams are taken"], ["other-plugins", "own-sockets", "slots-full", "solo-leaves-nothing", "two-sockets", "two-leaves-nothing"]],
 	[["clients get no logpoints", "breakpoints stay", "Source comes back changed"], ["remotes-both-ways", "logpoints-gone", "swap-one", "swap-two"]],
@@ -150,6 +149,11 @@ for (const [broken, only] of [
 		assert.deepEqual(found, all(only, "FAIL"), output);
 	});
 }
+
+test("a Studio that can't take a large frame still gets large code", { skip }, async (t) => {
+	const { output, found } = await statusOf(t, ["big-code"], ["drops on 9 MB"]);
+	assert.deepEqual(found, { "big-code": "pass" }, output);
+});
 
 test("any other place is refused before anything runs in it", { skip }, async (t) => {
 	const { code, output, results } = await live(t, ["--only", "edit"], { name: "Burritos.rbxl" });

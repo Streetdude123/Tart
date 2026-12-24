@@ -76,6 +76,8 @@ export interface HelloParams {
 	uptime?: number;
 	/** The plugin knows which calls it was sent before, so one sent `again` doesn't run twice. */
 	remembersCalls?: boolean;
+	/** The plugin puts a message back together that comes in parts. */
+	parts?: boolean;
 }
 
 export interface ToolsChangedParams {

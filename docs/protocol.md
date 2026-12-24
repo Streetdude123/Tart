@@ -111,6 +111,8 @@ The server replies:
 frame: `part <name> <index> <count> <text>`, with a `name` of up to 32 letters and digits that no other unfinished message
 uses, and `index` counting from 1. The texts joined are the message. An older server sends neither field and takes 8 MB.
 
+A plugin that says `"parts": true` in its hello gets messages past 4 MB the same way. One that doesn't gets them whole.
+
 **`protocolVersion` is required and must be `3`.** A mismatch is refused at the handshake
 with an error naming both versions (`plugin speaks v2, this server speaks v3`) rather than
 letting it turn into strange behaviour halfway through a session. Bump it in your plugin
@@ -419,7 +421,7 @@ says who the DataModel is and when it's gone. Over its own socket, the edit sess
 
 `number` is the window's own count, never reused. Each one is a connection of its own to everything above
 (`bridge/links.ts`), and belongs to its window because it came through it. Its hello needs only `sessionId`, `role`,
-`alsoClient?`, `player?`, `studioPlayer?`, `uptime?` and `remembersCalls?`: the token, place and tools are the window's.
+`alsoClient?`, `player?`, `studioPlayer?`, `uptime?`, `remembersCalls?` and `parts?`: the token, place and tools are the window's.
 
 A client's number is its own for the whole test. The hello reply gives it as `player`, and the client says it back in every
 later hello. The first time that is the number Studio gave its player (`studioPlayer`), or, when another client has had

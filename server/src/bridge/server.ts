@@ -437,6 +437,7 @@ async function handleHello(
 		tools,
 	);
 	session.remembersCalls = params.remembersCalls === true;
+	session.takesParts = params.parts === true;
 	if (typeof params.revision === "number") {
 		session.revision = params.revision;
 		session.reportedRevision = params.revision;
@@ -530,6 +531,7 @@ function handleLinkedHello(
 	link.withdrawSocket();
 	const session = new Session(socket, params.sessionId, window.placeId, window.placeName, window.tools);
 	session.remembersCalls = params.remembersCalls === true;
+	session.takesParts = params.parts === true;
 	session.role = params.role;
 	session.alsoClient = params.alsoClient === true;
 	session.linkId = window.sessionId;

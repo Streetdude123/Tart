@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PartJoiner } from "./parts.js";
+import { PartJoiner, framesOf } from "./parts.js";
 
 const frame = (text: string) => Buffer.from(text);
 
@@ -23,4 +23,13 @@ test("a message missing a part, or past the limit, is dropped and holds nothing 
 	assert.equal(joiner.take(frame("part b 2 2 12345678")), undefined);
 	assert.equal(joiner.take(frame("part c 1 2 12345")), undefined);
 	assert.equal(joiner.take(frame("part c 2 2 67890"))?.toString(), "1234567890");
+});
+
+test("a large message is cut between characters, and comes back whole", () => {
+	const message = Buffer.from("aあ".repeat(2_500_000));
+	const frames = framesOf(message);
+	assert.equal(frames.length, 3);
+	for (const cut of frames) assert.ok(Buffer.from(cut.toString()).equals(cut), "a frame ends inside a character");
+	const joiner = new PartJoiner(message.length);
+	assert.ok(frames.map((cut) => joiner.take(cut)).at(-1)?.equals(message));
 });

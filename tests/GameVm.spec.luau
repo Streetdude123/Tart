@@ -484,15 +484,17 @@ Spec["Hammer returns the load's own numbers and leaves nothing in the game"] = f
 		local _, _, outcomes = tart.Profile.Hammer({
 			{ label = "good", setup = "return function(i) if i == 2 then error({ code = 'ODD' }) end end", calls = 3, seconds = 1 },
 			{ label = "bad", setup = "return 5" },
+			{ label = "typo", setup = "local rig = 1\nreturn rig +* 2" },
 			{ label = "table", setup = "error({ code = 'NO_RIG' })" },
 		}, { dump = false, vm = VM })
-		return { outcomes.good.calls, outcomes.good.errors, outcomes.bad.error, outcomes.table.error }]]
+		return { outcomes.good.calls, outcomes.good.errors, outcomes.bad.error, outcomes.table.error, outcomes.typo.error }]]
 	for _, vm in { "game", "plugin" } do
 		for _, from in { "game", "plugin" } do
 			local value = run(world, (string.gsub(code, "VM", `"{vm}"`)), { vm = from }).value
 			assert(value[1] == 3 and value[2] == 1, tostring(value))
 			expectContains(value[3], "setup must return a function, it returned number")
 			expectContains(value[4], "NO_RIG")
+			assert(string.find(value[5], ":2:", 1, true), `not the setup's own line: {value[5]}`)
 		end
 	end
 	assert(#world.replicated.children == 1, "a result was left in ReplicatedStorage")

@@ -14,7 +14,7 @@ local Wire = loadPlugin("Bridge/Wire", { modules = { Serialize = Serialize } })
 local MB = 1024 * 1024
 -- What the server takes in one frame: maxFrameBytes in config.ts.
 local FRAME_LIMIT = 8 * MB
-local NEW_SERVER = { maxMessageBytes = 64 * MB, parts = true }
+local SERVER = { maxMessageBytes = 64 * MB }
 
 local Spec: { [string]: () -> () } = {}
 
@@ -31,14 +31,13 @@ end
 
 Spec["a message is cut only when one frame can't take it"] = function()
 	local long: string = string.rep("a\u{3042}", 3 * MB)
-	local frames: { string } = Wire.Frames(long, NEW_SERVER)
+	local frames: { string } = Wire.Frames(long, SERVER)
 	assert(#frames == 3 and joined(frames) == long, "the pieces aren't the message")
-	assert(#Wire.Frames(string.rep("a", 3 * MB), NEW_SERVER) == 1)
+	assert(#Wire.Frames(string.rep("a", 3 * MB), SERVER) == 1)
 end
 
-Spec["an older server gets whole messages, or the reason there can't be one"] = function()
-	assert(#Wire.Frames(string.rep("a", 7 * MB), {}) == 1)
-	local frames, why = Wire.Frames(string.rep("a", 9 * MB), {})
+Spec["a message the server wouldn't take comes back with the reason"] = function()
+	local frames, why = Wire.Frames(string.rep("a", 9 * MB), { maxMessageBytes = 8 * MB })
 	assert(frames == nil and string.find(why, "9 MB", 1, true), why)
 end
 
@@ -132,7 +131,7 @@ Spec["a big message crosses in parts, up to the size the server named"] = functi
 end
 
 Spec["a request that never reaches the server fails at once and says so"] = function()
-	local session = connect(NEW_SERVER)
+	local session = connect(SERVER)
 	session.refuse = true
 	local answer = request(session, {})
 	assert(answer[1] == false and string.find(answer[2], "couldn't send post/process: ", 1, true), tostring(answer[2]))
@@ -141,7 +140,7 @@ end
 Spec["a tool whose result can't be sent still answers, with why"] = function()
 	local session = connect({ maxMessageBytes = MB, parts = true })
 	session.registry.byName.big = { Run = function(): string return string.rep("a", 2 * MB) end }
-	local call: string = serde.encode("json", { jsonrpc = "2.0", id = "c1", method = "tool/call", params = { name = "big" } })
+	local call: string = serde.encode("json", { jsonrpc = "2.0", id = "c1", method = "tool/call", params = { name = "big", remainingMs = 60000 } })
 	session.receive(call)
 	runDeferred(session)
 	local reply: any = serde.decode("json", session.sent[2])
@@ -150,7 +149,7 @@ Spec["a tool whose result can't be sent still answers, with why"] = function()
 end
 
 Spec["bytes that aren't UTF-8 are escaped where a message is encoded, and nothing else changes"] = function()
-	local session = connect(NEW_SERVER)
+	local session = connect(SERVER)
 	request(session, { note = "caf\u{e9}", raw = "a\255b", list = { "\254" } })
 	local params: any = serde.decode("json", session.sent[2]).params
 	assert(params.note == "caf\u{e9}" and params.raw == "a\\255b" and params.list[1] == "\\254", session.sent[2])
@@ -185,6 +184,7 @@ local function dispatcher(run: (arguments: any, call: any) -> any)
 		call = function(id: any, params: any?)
 			local full: any = table.clone(params or {})
 			full.name = "tool"
+			full.remainingMs = full.remainingMs or 60000
 			dispatch.Handle(send, { id = id, method = "tool/call", params = full })
 		end,
 		cancel = function(id: any) dispatch.Handle(send, { method = "tool/cancel", params = { id = id } }) end,
@@ -197,7 +197,7 @@ local function dispatcher(run: (arguments: any, call: any) -> any)
 end
 
 Spec["ctx values cross as the game's side sends them, and one that can't says which key"] = function()
-	local session = connect(NEW_SERVER)
+	local session = connect(SERVER)
 	local odd = setmetatable({}, { __tostring = function(): string return "odd" end })
 	session.bridge.CtxSet("spot", { at = 0 / 0, [2] = "two", odd = odd }, "plugin")
 	runDeferred(session)
@@ -227,20 +227,14 @@ local function invoking(session: Session): (any, () -> ())
 end
 
 Spec["a tool called by a tool gets the time that is left, and is cancelled with it"] = function()
-	for _, server in { { cancelInvoke = true, parts = true }, NEW_SERVER } :: { any } do
-		local session = connect(server)
-		local answer, cancel = invoking(session)
-		local asked: any = serde.decode("json", session.sent[2])
-		assert(asked.params.depth == 2 and asked.params.remainingMs <= 5000 and asked.params.remainingMs > 4000)
-		cancel()
-		assert(answer.ok == false and string.find(answer.why, "cancelled", 1, true), tostring(answer.why))
-		-- An older server would answer a message it doesn't know.
-		assert(#session.sent == (if server.cancelInvoke then 3 else 2))
-		if server.cancelInvoke then
-			local told: any = serde.decode("json", session.sent[3])
-			assert(told.method == "tool/cancel" and told.params.id == asked.id and told.id == nil)
-		end
-	end
+	local session = connect(SERVER)
+	local answer, cancel = invoking(session)
+	local asked: any = serde.decode("json", session.sent[2])
+	assert(asked.params.depth == 2 and asked.params.remainingMs <= 5000 and asked.params.remainingMs > 4000)
+	cancel()
+	assert(answer.ok == false and string.find(answer.why, "cancelled", 1, true), tostring(answer.why))
+	local told: any = serde.decode("json", session.sent[3])
+	assert(#session.sent == 3 and told.method == "tool/cancel" and told.params.id == asked.id and told.id == nil)
 end
 
 Spec["an answer that can't be sent still says the libraries arrived"] = function()
@@ -292,18 +286,17 @@ Spec["a call asked for again runs only if it never got here"] = function()
 	assert(answerTo("a-4", true) == "ran")
 end
 
-Spec["it remembers a bounded number of calls, only small answers, and no older server's numbers"] = function()
+Spec["it remembers a bounded number of calls, and only small answers"] = function()
 	local size: number = 10
 	local plugin = dispatcher(function(): string return string.rep("a", size) end)
 	for index = 1, 60 do
 		plugin.call(`a-{index}`)
-		plugin.call(index)
 		plugin.runHeld()
 	end
 	size = 100 * 1024
 	plugin.call("a-61")
 	plugin.runHeld()
-	assert(#plugin.sent == 121)
+	assert(#plugin.sent == 61)
 
 	local function answerTo(id: string): string
 		plugin.call(id, { again = "here" })
@@ -335,11 +328,6 @@ Spec["a call cancelled before it starts never runs, and one that's running is ou
 	plugin.cancel("a-1")
 	plugin.cancel("a-9")
 	assert(#plugin.sent == before + 2 and plugin.sent[before + 2].method == "tool/ended" and plugin.sent[before + 2].params.id == "a-9")
-
-	-- An older server sends no time, which is no limit.
-	plugin.call("a-3")
-	plugin.runHeld()
-	assert(deadlines[2].limit == math.huge)
 end
 
 return Spec

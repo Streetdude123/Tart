@@ -44,7 +44,7 @@ for (const mode of ["code", "hybrid"]) {
 
 		const edit = await connectPlugin(box);
 		await same("a place connected");
-		const peer = await connectPlugin(box, { role: "server", linkId: edit.sessionId, alsoClient: true });
+		const peer = await edit.playtest({ role: "server", alsoClient: true });
 		await same("a playtest started");
 		await peer.close();
 		const older = await connectPlugin(box, { placeName: "Older Plugin", tools: pluginTools.slice(0, 5) });
@@ -83,9 +83,8 @@ test("a tool the connected plugin is too old to have says so", async (t) => {
 test("a query comes back as data, reads a running playtest, and skips the wait for output", async (t) => {
 	const { box, client } = await withServer(t);
 	const edit = await connectPlugin(box);
-	const peer = await connectPlugin(box, {
+	const peer = await edit.playtest({
 		role: "server",
-		linkId: edit.sessionId,
 		onCall: () => ({ structuredContent: { ok: true, value: { total: 3, counts: { Part: 3 } }, logs: [] } }),
 	});
 	const result = await client.execute({ code: 'return (await gizmo.query({ class: "Part", count: true, context: "server" })).data.counts;' });

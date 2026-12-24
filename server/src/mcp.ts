@@ -220,7 +220,6 @@ function handleLibs(registry: SessionRegistry, args: Record<string, unknown>): C
 	return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data };
 }
 
-/** `_meta.places` is for sessions from an older build, which can share this bridge and route with it. */
 function statusReport(registry: SessionRegistry): CallToolResult {
 	const lines = [`gizmo pid ${process.pid} on port ${config.port}`, ...registry.describe()];
 	if (!registry.hasSessions()) {
@@ -230,7 +229,7 @@ function statusReport(registry: SessionRegistry): CallToolResult {
 				"'not connected' means Connect wasn't pressed, 'connecting' that never ends means nothing listens on that port.",
 		);
 	}
-	return { content: [{ type: "text", text: lines.join("\n") }], _meta: { places: registry.windows().open } };
+	return { content: [{ type: "text", text: lines.join("\n") }] };
 }
 
 export function localService(registry: SessionRegistry): ToolService {
@@ -423,7 +422,7 @@ async function callLocal(
 
 	try {
 		const reply = await callWithLibs(session, target, exposed.tool.name, conditional ? readArgs : args, onProgress, limits, asked && { ...asked, here: registry.windowNamed(name.split("__")[0]!) === target });
-		const settled = await settle(await awaitPeers(registry, session, reply));
+		const settled = await settle(reply);
 		const result = withRevisionNotice(
 			conditional ? validateRead(exposed, readArgs, ifRevision, settled) : settled,
 			session,
@@ -434,29 +433,6 @@ async function callLocal(
 	} catch (err) {
 		return errorResult((err as Error).message);
 	}
-}
-
-/**
- * A plugin from before test/start hands back before Studio has launched anything, and asks for the wait
- * here. A current one starts and awaits its playtest itself.
- */
-async function awaitPeers(registry: SessionRegistry, session: Session, reply: ToolResult): Promise<ToolResult> {
-	if (reply.postProcess?.kind !== "awaitPeers") return reply;
-	const { postProcess, ...rest } = reply;
-	const players = typeof postProcess.players === "number" ? postProcess.players : 1;
-	const test = session.test?.live ? session.test : registry.beginTest(session, false);
-	test.expect(players);
-	const { ready, reason } = await test.ready(players);
-	if (!ready) rest.isError = true;
-	const note = ready
-		? `Server and ${players} client(s) are connected.`
-		: `But ${reason}, so server and client calls may fail. Studio's output has any [Gizmo] warnings.`;
-	// some clients join text blocks with nothing between them
-	const last = rest.content[rest.content.length - 1];
-	if (last?.type === "text") {
-		return { ...rest, content: [...rest.content.slice(0, -1), { ...last, text: `${last.text} ${note}` }] };
-	}
-	return { ...rest, content: [...rest.content, { type: "text", text: note }] };
 }
 
 /**

@@ -112,7 +112,6 @@ function Tool.Run(arguments: { action: string?, script: string?, entry: { [strin
 	if entry then
 		return text(renderEntry(arguments.script :: string, entry))
 	end
-	-- A server from before `existed` can't tell a clear from a misspelled path.
 	return text(if payload.existed then `cleared {arguments.script}` else `the ledger has no {arguments.script}`)
 end
 

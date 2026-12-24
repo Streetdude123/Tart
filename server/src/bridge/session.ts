@@ -30,8 +30,6 @@ export class Session {
 	private closed = false;
 	/** Calls that were cancelled and haven't answered yet, so their code may still be running here. */
 	readonly cancelled = new Set<string>();
-	/** Whether this DataModel can say what became of a call it was sent before. An older plugin would run it again. */
-	remembersCalls = false;
 
 	/** Bumped by the plugin whenever it changes the place. */
 	revision?: number;
@@ -41,7 +39,7 @@ export class Session {
 	role: SessionRole = "plugin";
 	/** Set on a peer: the sessionId of the edit session whose playtest it belongs to. */
 	linkId?: string;
-	/** Set on a peer: the playtest it belongs to. */
+	/** Set on an edit session: the playtest it says it is running. */
 	testId?: string;
 	/** Play Solo is one DataModel wearing both hats, so it answers to server and client alike. */
 	alsoClient = false;

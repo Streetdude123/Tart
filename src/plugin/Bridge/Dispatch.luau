@@ -58,8 +58,6 @@ end
 
 local function remember(id: any, name: string, deadline: Deadline.Deadline): Known
 	local call: Known = { name = name, state = "running", deadline = deadline }
-	-- An older server counts from 1 on every connection, so its numbers don't name a call.
-	if type(id) ~= "string" then return call end
 	known[id] = call
 	local process, number = numbered(id)
 	if process then
@@ -143,8 +141,7 @@ local function start(send: Send, id: any, params: any)
 		send({ jsonrpc = "2.0", id = id, result = textResult(why, true) })
 		return
 	end
-	local remaining = params.remainingMs
-	local call = remember(id, params.name, Deadline.In(if type(remaining) == "number" then remaining / 1000 else nil))
+	local call = remember(id, params.name, Deadline.In(params.remainingMs / 1000))
 	-- Deferred, so a cancel that arrived right behind it is heard first.
 	task.defer(runTool, send, id, call, params.name, params.arguments)
 end

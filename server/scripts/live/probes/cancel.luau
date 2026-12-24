@@ -51,7 +51,7 @@ end
 
 marks:SetAttribute(MARK, nil)
 local id = `live-{game:GetService("HttpService"):GenerateGUID(false)}`
-live.Dispatch.Handle(send, { id = id, method = "tool/call", params = { name = name, arguments = arguments } })
+live.Dispatch.Handle(send, { id = id, method = "tool/call", params = { name = name, arguments = arguments, remainingMs = 60000 } })
 local started = untilTrue(START_SECONDS, function()
 	return reply ~= nil or isWaiting()
 end)

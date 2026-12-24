@@ -316,7 +316,6 @@ class Studio {
 	private open(number: number, socket: object, id: string): Session {
 		const tools = [{ name: "echo", description: "", inputSchema: {}, timeoutMs: TOOL_TIMEOUT_MS }];
 		const session = new Session(socket as WebSocket, id, "1", "Place", tools as never);
-		session.remembersCalls = true;
 		this.sessions.set(number, session);
 		this.upSince.set(number, Date.now());
 		return session;
@@ -526,40 +525,32 @@ test("nothing is sent for a caller already gone, and a call on a closing socket 
 	await assert.rejects(session.call("echo", {}), /closed before echo was sent, so it didn't run$/);
 	socket.readyState = 1;
 	const after = new Session(socket as unknown as WebSocket, "window", "1", "Place", []);
-	dropped.giveBack(after); // even an older plugin, which remembers nothing, can't have run it
+	dropped.giveBack(after);
 	const { id } = JSON.parse(sent[0]!) as { id: string };
 	after.handleMessage({ jsonrpc: "2.0", id, result: { content: [] } } as IncomingMessage);
 	await waiting;
 });
 
-test("a plugin that remembers its calls is asked what became of one, and one that doesn't leaves it unsure", async () => {
+test("a plugin that comes back is asked what became of a call", async () => {
 	const sent: { id: string; params: { again?: string } }[] = [];
 	const socket = { OPEN: 1, readyState: 1, send: (text: string) => sent.push(JSON.parse(text)) } as unknown as WebSocket;
-	for (const remembersCalls of [true, false]) {
-		const before = new Session(socket, "window", "1", "Place", []);
-		const answer = before.call("echo", {});
-		const { id } = sent.pop()!;
-		const dropped = new DroppedCalls();
-		dropped.hold(before, "the connection closed");
-		const after = new Session(socket, "window", "1", "Place", []);
-		after.remembersCalls = remembersCalls;
-		dropped.giveBack(after);
-		if (remembersCalls) {
-			assert.deepEqual(sent.splice(0).map((message) => [message.id, message.params.again]), [[id, "here"]]);
-			after.handleMessage({ jsonrpc: "2.0", id, result: { content: [] } } as IncomingMessage);
-			await answer;
-		} else {
-			assert.deepEqual(sent, []);
-			await assert.rejects(answer, /may or may not have run/);
-		}
-		assert.equal(after.hasPendingCalls, false);
-	}
+	const before = new Session(socket, "window", "1", "Place", []);
+	const answer = before.call("echo", {});
+	const { id } = sent.pop()!;
+	const dropped = new DroppedCalls();
+	dropped.hold(before, "the connection closed");
+	const after = new Session(socket, "window", "1", "Place", []);
+	dropped.giveBack(after);
+	assert.deepEqual(sent.map((message) => [message.id, message.params.again]), [[id, "here"]]);
+	after.handleMessage({ jsonrpc: "2.0", id, result: { content: [] } } as IncomingMessage);
+	await answer;
+	assert.equal(after.hasPendingCalls, false);
 });
 
 test("a replaced connection that closes later doesn't lose the calls it left", async () => {
 	const sent: { method: string; id: string; params: { id: string } }[] = [];
 	const socket = { OPEN: 1, readyState: 1, send: (text: string) => sent.push(JSON.parse(text)) };
-	const open = () => Object.assign(new Session(socket as unknown as WebSocket, "window", "1", "Place", []), { remembersCalls: true });
+	const open = () => new Session(socket as unknown as WebSocket, "window", "1", "Place", []);
 	const before = open();
 	const caller = new AbortController();
 	const cancelled = before.call("echo", {}, undefined, { signal: caller.signal, deadline: Date.now() + 1_000 });

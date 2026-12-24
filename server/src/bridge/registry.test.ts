@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it, mock } from "node:test";
 import type { WebSocket } from "ws";
 import type { Manifest } from "../manifest.js";
+import { LinkedSocket } from "./links.js";
 import { SessionRegistry } from "./registry.js";
 import { Playtest } from "./playtest.js";
 import { Session } from "./session.js";
@@ -23,11 +24,12 @@ it("isBusy while a call is in flight or a playtest is attached, so the bridge wo
 
 	const peer = new Session(socket, "peer", "1", "Place", []);
 	peer.role = "server";
-	peer.linkId = "studio";
-	const attached = registry.attachPeer(peer);
-	assert.ok("test" in attached);
+	const link = new LinkedSocket(1, studio, socket, registry.openTest(studio));
+	link.test.link(link);
+	const test = registry.attachLinked(peer, link, 0);
 	assert.equal(registry.isBusy(), true);
-	attached.test.leave(peer);
+	test.leave(peer);
+	link.drop(true);
 	assert.equal(registry.isBusy(), false);
 
 	registry.beginTest(studio, true);

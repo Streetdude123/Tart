@@ -1,6 +1,7 @@
 // An isolated server, a real stdio MCP client and a stand-in for the Studio plugin, for tests and benchmarks.
 
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -8,6 +9,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
+import { LinkedSocket } from "../dist/bridge/links.js";
+import { PROTOCOL_VERSION } from "../dist/protocol.js";
 
 const SERVER_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CONNECT_TIMEOUT_MS = 10_000;
@@ -132,13 +135,39 @@ async function openSocket(box) {
 }
 
 /**
- * Connects as a Studio window (or, with `role` and `linkId`, one of its playtest peers). Without a
- * `placeName` it is an unsaved place. `onCall` answers tool calls, after the libraries that came along
- * are stored, as in RunLuau.luau; `acknowledges: false` is a plugin from before it said so. A call it was sent
- * before gets its first answer, as in Dispatch.luau, unless it's a plugin from before that.
+ * Connects as a Studio window. Without a `placeName` it is an unsaved place. `onCall` answers tool calls, after the
+ * libraries that came along are stored, as in RunLuau.luau. A call it was sent before gets its first answer, as in
+ * Dispatch.luau. `playtest` links a DataModel of a playtest and connects it at the address it is given.
  */
-export async function connectPlugin(box, { placeName, placeId, tools = pluginTools, onCall, acknowledges = true, remembersCalls = true, ...hello } = {}) {
+export async function connectPlugin(box, { placeName, placeId, tools = pluginTools, onCall } = {}) {
 	const place = placeName === undefined ? UNSAVED : { placeName, placeId: placeId ?? String(nextPlaceId++) };
+	const token = () => readFileSync(join(box.home, "token"), "utf8").trim();
+	const params = () => ({ token: token(), protocolVersion: PROTOCOL_VERSION, ...place, tools });
+	let links = 0;
+	const addresses = new Map();
+	const window = await connectSession(() => openSocket(box), params, onCall, (frame) => {
+		const [, number, url] = /^peer (\d+) socket (.+)$/.exec(frame) ?? [];
+		addresses.get(number)?.(url);
+		return frame.startsWith("peer ");
+	});
+	const playtest = async ({ onCall: answer, ...hello }) => {
+		const number = String(++links);
+		const url = await new Promise((resolve) => {
+			addresses.set(number, resolve);
+			window.send(`peer ${number} +`);
+		});
+		const open = () => new Promise((resolve, reject) => {
+			const socket = new WebSocket(url);
+			socket.once("open", () => resolve(socket));
+			socket.once("error", reject);
+		});
+		const peer = await connectSession(open, () => hello, answer);
+		return { ...peer, close: () => window.send(`peer ${number} -`) };
+	};
+	return { ...window, playtest };
+}
+
+async function connectSession(open, hello, onCall, takes = () => false) {
 	const sessionId = randomUUID();
 	const calls = [];
 	const cancelled = [];
@@ -155,18 +184,18 @@ export async function connectPlugin(box, { placeName, placeId, tools = pluginToo
 		for (const lib of args._libsDeleted ?? []) libs.delete(lib);
 		if (args._defineLib) libs.set(args._defineLib.name, args._defineLib.source);
 		const result = (await onCall?.(params)) ?? { content: [{ type: "text", text: "ok" }] };
-		return syncs && acknowledges ? { ...result, libsSynced: true } : result;
+		return syncs ? { ...result, libsSynced: true } : result;
 	};
 
 	const connect = async () => {
-		socket = await openSocket(box);
-		const token = readFileSync(join(box.home, "token"), "utf8").trim();
+		socket = await open();
 		const own = socket;
 		const send = (message) => own.send(JSON.stringify({ jsonrpc: "2.0", ...message }));
 		own.on("error", () => {}); // the server is often killed first
 
 		const accepted = new Promise((resolve, reject) => {
 			own.on("message", async (raw) => {
+				if (takes(raw.toString())) return;
 				const message = JSON.parse(raw.toString());
 				if (message.id === 0 && message.method === undefined) {
 					if (message.error) reject(new Error(message.error.message));
@@ -180,11 +209,11 @@ export async function connectPlugin(box, { placeName, placeId, tools = pluginToo
 				}
 				if (message.method !== "tool/call") return;
 				const { id, params } = message;
-				if (!remembersCalls || !answers.has(id)) answers.set(id, run(id, params));
+				if (!answers.has(id)) answers.set(id, run(id, params));
 				send({ id, result: await answers.get(id) });
 			});
 		});
-		send({ id: 0, method: "session/hello", params: { token, protocolVersion: 3, sessionId, ...place, tools, remembersCalls, ...hello } });
+		send({ id: 0, method: "session/hello", params: { sessionId, ...hello() } });
 		return accepted;
 	};
 	const close = () =>
@@ -199,6 +228,7 @@ export async function connectPlugin(box, { placeName, placeId, tools = pluginToo
 		cancelled,
 		libs,
 		welcome: await connect(),
+		send: (frame) => socket.send(frame),
 		close,
 		/** The server's reply to a request of the plugin's own. */
 		request: (method, params) => {
@@ -216,4 +246,17 @@ export async function connectPlugin(box, { placeName, placeId, tools = pluginToo
 			return { back: new Promise((resolve) => setTimeout(resolve, RETRY_MS)).then(connect) };
 		},
 	};
+}
+
+/** For a bridge in this process: opens a socket as a playtest DataModel of the registry's window `id`. */
+export async function openAsPeer(registry, id, port) {
+	const window = registry.get(id);
+	let url;
+	const relay = { OPEN: 1, readyState: 1, send: (frame) => (url = frame.split(" ")[3]) };
+	const link = new LinkedSocket(1, window, relay, registry.openTest(window));
+	link.test.link(link);
+	link.offerSocket(port);
+	const socket = new WebSocket(url);
+	await once(socket, "open");
+	return socket;
 }

@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { codeModeService } from "../dist/codemode/service.js";
+import { inWindows } from "../dist/codemode/stand-in.js";
 
 const FAKE_PNG_B64 = Buffer.from("fake-png-binary-payload-1234567890").toString("base64");
 
@@ -118,7 +119,7 @@ async function runTests() {
 		return { content: [{ type: "text", text: `unknown ${name}` }], isError: true };
 	});
 
-	const svc = codeModeService(mock, { disabledTools: new Set(["apply_fix"]), timeoutMs: 1500 });
+	const svc = codeModeService(inWindows(mock), { disabledTools: new Set(["apply_fix"]), timeoutMs: 1500 });
 
 	await test("exposes 1 meta-tool (execute) with folded gizmo.help and hides disabled tools", async () => {
 		const tools = await svc.list();
@@ -160,7 +161,7 @@ async function runTests() {
 	});
 
 	await test("hybrid mode exposes execute alongside direct core tools", async () => {
-		const hybridSvc = codeModeService(mock, { hybrid: true, disabledTools: new Set(["apply_fix"]) });
+		const hybridSvc = codeModeService(inWindows(mock), { hybrid: true, disabledTools: new Set(["apply_fix"]) });
 		const tools = await hybridSvc.list();
 		assert.deepEqual(
 			tools.map((t) => t.name),
@@ -271,9 +272,8 @@ async function runTests() {
 		];
 		const multiMock = makeMockService(multiTools, async (name, args) => ({
 			content: [{ type: "text", text: JSON.stringify({ target: name, path: args.path }) }],
-			_meta: { places: ["PlaceA", "PlaceB"].map((prefix) => ({ name: prefix, placeId: prefix, prefix })) },
 		}));
-		const multiSvc = codeModeService(multiMock);
+		const multiSvc = codeModeService(inWindows(multiMock));
 		assert.ok(!JSON.stringify(await multiSvc.list()).includes("PlaceA"));
 
 		const res = await multiSvc.call("execute", {

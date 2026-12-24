@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
+import { PROTOCOL_VERSION } from "../dist/protocol.js";
 
 const placeId = process.argv[2] ?? "1234567890";
 const placeName = process.argv[3] ?? "Gizmo Test Place";
@@ -59,7 +60,7 @@ socket.on("open", () => {
 		jsonrpc: "2.0",
 		id: 1,
 		method: "session/hello",
-		params: { token, protocolVersion: 3, sessionId, placeId, placeName, tools },
+		params: { token, protocolVersion: PROTOCOL_VERSION, sessionId, placeId, placeName, tools },
 	});
 });
 

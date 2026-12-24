@@ -11,7 +11,7 @@ import { Session } from "../dist/bridge/session.js";
 import { SessionRegistry } from "../dist/bridge/registry.js";
 import { startBridge } from "../dist/bridge/server.js";
 import { classicTools, localService } from "../dist/mcp.js";
-import { PROTOCOL_VERSION } from "../dist/protocol.js";
+import { openAsPeer } from "./harness.mjs";
 
 function editSession(id, messages) {
 	const socket = { readyState: 1, OPEN: 1, send: raw => messages.push(JSON.parse(raw)) };
@@ -70,42 +70,34 @@ async function openBridge(t, sessions) {
 		Object.assign(config, previous);
 		rmSync(folder, { recursive: true, force: true });
 	});
-	const token = loadOrCreateToken();
+	loadOrCreateToken();
 	const registry = new SessionRegistry({ record() {}, all: () => new Map() });
 	for (const [id, messages] of Object.entries(sessions)) registry.add(editSession(id, messages));
 	const server = await startBridge(registry, localService(registry));
 	t.after(() => server.close());
-	return { registry, connect: () => connectSolo(t, token, server.address().port) };
+	return { registry, connect: async () => {
+		const solo = await connectSolo(t, await openAsPeer(registry, "edit", server.address().port));
+		sessions.edit.length = 0;
+		return solo;
+	} };
 }
 
 async function soloPeer(t, sessions) {
 	return (await openBridge(t, sessions)).connect();
 }
 
-async function connectSolo(t, token, port) {
-	const socket = new WebSocket("ws://127.0.0.1:" + port);
+async function connectSolo(t, socket) {
 	t.after(() => socket.terminate());
-	await once(socket, "open");
 	const received = [];
 	socket.on("message", raw => received.push(JSON.parse(raw)));
 	const send = (method, params, id) => socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
 	send("session/hello", {
-		token, protocolVersion: PROTOCOL_VERSION, sessionId: "solo", placeId: "edit",
-		role: "server", linkId: "edit", alsoClient: true,
+		sessionId: "solo", role: "server", alsoClient: true,
 	}, 1);
 	await once(socket, "message");
 	assert.equal(received.shift().result.ok, true);
 	return { received, send, socket };
 }
-
-test("a ping is answered with nothing but ok, and reaches no other session", { timeout: 5000 }, async t => {
-	const edit = [];
-	const { received, send, socket } = await soloPeer(t, { edit });
-	send("bridge/ping", {}, 2);
-	await once(socket, "message");
-	assert.deepEqual(received, [{ jsonrpc: "2.0", id: 2, result: { ok: true } }]);
-	assert.deepEqual(edit, []);
-});
 
 test("timeline notifications stay in one place and reach each solo peer once", { timeout: 5000 }, async t => {
 	const updates = [], other = [];

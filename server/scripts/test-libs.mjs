@@ -16,7 +16,7 @@ const { SessionRegistry } = await import("../dist/bridge/registry.js");
 const { startBridge } = await import("../dist/bridge/server.js");
 const { defaultLibStore } = await import("../dist/libs.js");
 const { localService } = await import("../dist/mcp.js");
-const { PROTOCOL_VERSION } = await import("../dist/protocol.js");
+const { openAsPeer } = await import("./harness.mjs");
 
 // An environment port of 0 reads as unset, which would reach for a real Gizmo's port.
 config.port = 0;
@@ -46,19 +46,17 @@ test("a timeline part gets the libraries, which count as sent only once the plug
 	registry.add(editSession("place", calls, () => (synced ? { ...ok, libsSynced: true } : ok)));
 
 	const server = await startBridge(registry, service);
-	const socket = new WebSocket("ws://127.0.0.1:" + server.address().port);
+	const socket = await openAsPeer(registry, "place", server.address().port);
 	t.after(() => {
 		socket.terminate();
 		server.close();
 	});
-	await once(socket, "open");
 	const ask = async (id, method, params) => {
 		socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
 		return JSON.parse((await once(socket, "message"))[0]).result;
 	};
 	await ask(1, "session/hello", {
-		token: loadOrCreateToken(), protocolVersion: PROTOCOL_VERSION, sessionId: "peer", placeId: "other",
-		role: "server", linkId: "place",
+		sessionId: "peer", role: "server",
 	});
 	const part = id => ask(id, "tool/invoke", { name: "timeline_part", arguments: { context: "plugin", events: [] } });
 
@@ -95,7 +93,7 @@ test("run_timeline sends libraries ahead for an assertion once, however the asse
 	defaultLibStore.set("assert", "Kit", "return {}");
 	const calls = [];
 	const registry = new SessionRegistry({ record() {}, all: () => new Map() });
-	registry.add(editSession("assert", calls, () => ok));
+	registry.add(editSession("assert", calls, () => ({ ...ok, libsSynced: true })));
 	const service = localService(registry);
 	const names = () => calls.splice(0).map(call => [call.name, Object.keys(call.arguments._libs ?? {})]);
 

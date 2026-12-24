@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { WebSocket } from "ws";
-import type { HelloParams } from "../protocol.js";
+import type { SessionRole } from "../protocol.js";
 import type { Playtest } from "./playtest.js";
 import type { Session } from "./session.js";
 
@@ -29,12 +29,18 @@ export function openedAt(path = "/"): LinkedSocket | undefined {
 }
 
 /** All a DataModel says of itself, because its window has already said the rest. */
-export type LinkedHello = Pick<HelloParams, "sessionId" | "role" | "alsoClient" | "uptime" | "remembersCalls"> & {
+export interface LinkedHello {
+	sessionId: string;
+	role: SessionRole;
+	/** Play Solo is one DataModel that is both server and client, so it registers as both. */
+	alsoClient?: boolean;
+	/** Seconds the DataModel has been running, so a reconnect doesn't reset the playtest's age. */
+	uptime?: number;
 	/** The number a client was given in this playtest, once it has one. */
 	player?: number;
 	/** Which of a multiplayer test's players a client is, when Studio numbered them. */
 	studioPlayer?: number;
-};
+}
 
 /**
  * One playtest DataModel's link to the Studio window that spawned it, looking like a socket. It exists from when Studio

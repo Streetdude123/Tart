@@ -42,13 +42,13 @@ local Transport = require(script.Transport)
 local WebSocket = require(script.Transport.WebSocket)
 local Wire = require(script.Wire)
 
-local PROTOCOL_VERSION = 3
+-- The same as in the server's protocol.ts.
+local PROTOCOL_VERSION = 4
 local BACKOFF_START = 1
 local BACKOFF_MAX = 30
 -- Retries start over at a second only after a connection that lasted this long. Two windows sharing a sessionId take it
 -- from each other after good handshakes, and would otherwise do so every second.
 local GOOD_SECONDS = 10
-local OLD_SERVER = "the running Gizmo server is older than this plugin; restart it"
 
 local Bridge = {}
 
@@ -196,14 +196,10 @@ function handleRawMessage(raw: string)
 		if state.as and state.as.numbered then state.as.numbered(result.player) end
 		local connection = state.connection :: Transport.Connection
 		if not state.as and Links.supported then
-			if result.relay then
-				Relay.Up(function(frame: string)
-					connection.send({ frame })
-				end)
-				send({ jsonrpc = "2.0", method = "test/linked" })
-			else
-				warn(`[Gizmo] this window's playtests can't be reached: {OLD_SERVER}.`)
-			end
+			Relay.Up(function(frame: string)
+				connection.send({ frame })
+			end)
+			send({ jsonrpc = "2.0", method = "test/linked" })
 		end
 		local count = #Registry.definitions
 		-- The same four characters the server adds to tool names when two windows share a name.
@@ -259,7 +255,6 @@ local function buildHello(): { [string]: any }?
 				player = if as.player then as.player() else nil,
 				studioPlayer = if as.studioPlayer then as.studioPlayer() else nil,
 				uptime = time(),
-				remembersCalls = true,
 			},
 		}
 	end
@@ -277,7 +272,6 @@ local function buildHello(): { [string]: any }?
 			tools = Registry.definitions,
 			testId = state.testId,
 			players = Relay.Players(),
-			remembersCalls = true,
 		},
 	}
 end
@@ -372,8 +366,8 @@ local function ask(method: string, params: { [string]: any }, deadline: Deadline
 	callOff = Deadline.OnPassed(deadline, function()
 		local waiting = pending[id]
 		if not waiting then return end
-		-- What it started has no caller any more. A server from before this can't be told.
-		if method == "tool/invoke" and state.server.cancelInvoke then
+		-- What it started has no caller any more.
+		if method == "tool/invoke" then
 			send({ jsonrpc = "2.0", method = "tool/cancel", params = { id = id } })
 		end
 		waiting(false, if Deadline.Cancelled(deadline)
@@ -504,18 +498,10 @@ function Bridge.Test(action: string, params: { [string]: any }?): (any?, string?
 	if not Links.supported then
 		return nil, Links.OLD_STUDIO
 	end
-	if state.relaying and state.handshakeOk and not state.server.relay then
-		return nil, OLD_SERVER
-	end
 	-- Only a wait ends with the call that asked for it: a cancelled call still has to stop what it started.
 	local ok, payload = request(`test/{action}`, params or {}, if action == "await" then Scope.Deadline() else Deadline.In(nil))
-	if ok then
-		return payload, nil
-	end
-	if string.find(payload, "unknown method", 1, true) then
-		return nil, OLD_SERVER
-	end
-	return nil, payload
+	if not ok then return nil, payload end
+	return payload, nil
 end
 
 -- Calls another tool, in whatever context `arguments.context` names, through the server. This is

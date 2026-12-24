@@ -29,9 +29,6 @@ interface Contributor {
 	session?: Session;
 }
 
-/** What an attach came to: the playtest it joined, or why it was refused and whether asking again could help. */
-export type Attached = { owner: Session; test: Playtest } | { problem: string; retry: boolean };
-
 const REMEMBERED_SHOWN = 3;
 
 /**
@@ -57,35 +54,8 @@ export class SessionRegistry extends EventEmitter {
 		return this.sessions.get(sessionId);
 	}
 
-	/**
-	 * A playtest DataModel hangs off the edit session rather than joining the registry. It runs the
-	 * same plugin and knows the same tools, but listing it would advertise every tool a second
-	 * time — what it's actually for is being somewhere a call can be sent.
-	 */
-	attachPeer(peer: Session, uptimeSeconds = 0): Attached {
-		const owner = peer.linkId ? this.sessions.get(peer.linkId) : undefined;
-		if (!owner) {
-			const problem = peer.testId
-				? `the Studio window that started it isn't connected (session ${peer.linkId})`
-				: "Gizmo couldn't tell which connected Studio window it belongs to. Start it with Gizmo's playtest tool instead";
-			return { problem, retry: true };
-		}
-		peer.linkId = owner.sessionId;
-
-		let test = owner.test;
-		if (test && peer.testId === test.id && !test.live) return { problem: `that playtest is over: ${test.ended}`, retry: false };
-		if (test?.live && peer.testId && peer.testId !== test.id) return { problem: "a newer playtest took its place", retry: false };
-
-		// The window is certain by now and runs one test at a time, so a second server means the first one's test is over.
-		const second = peer.role === "server" && !peer.testId && test?.server && test.server.sessionId !== peer.sessionId;
-		if (!test?.live || (second && !test.byGizmo)) test = this.beginTest(owner, false, peer.testId);
-		peer.testId = test.id;
-
-		return this.join(peer, owner, test, uptimeSeconds);
-	}
-
-	/** Seats a DataModel that came through its own window's link, so there is nothing to work out about where it belongs. */
-	attachLinked(peer: Session, link: LinkedSocket, uptimeSeconds: number): Attached {
+	/** A playtest DataModel joins its window's playtest and not the registry, which would list every tool a second time. */
+	attachLinked(peer: Session, link: LinkedSocket, uptimeSeconds: number): Playtest {
 		const owner = link.window;
 		// A window runs one test at a time, so a second server means the first one's test is over.
 		if (peer.role === "server" && link.test.server && link.test.server.sessionId !== peer.sessionId) {
@@ -95,17 +65,11 @@ export class SessionRegistry extends EventEmitter {
 		const { test } = link;
 		if (link.peer) test.succeed(link.peer, peer);
 		link.peer = peer;
-		peer.testId = test.id;
-		const attached = this.join(peer, owner, test, uptimeSeconds);
+		test.join(peer, uptimeSeconds);
 		// The window outlives this process and this connection, so it keeps what the next one needs to give no number twice.
 		owner.notify(JSON.stringify({ jsonrpc: "2.0", method: "test/numbered", params: { players: test.players } }));
-		return attached;
-	}
-
-	private join(peer: Session, owner: Session, test: Playtest, uptimeSeconds: number): Attached {
-		test.join(peer, uptimeSeconds);
 		log(`playtest ${peer.role === "server" ? "server" : `client ${peer.player}`} attached to ${owner.placeName}`);
-		return { owner, test };
+		return test;
 	}
 
 	/** The playtest a DataModel that Studio has just linked to this window is part of. */

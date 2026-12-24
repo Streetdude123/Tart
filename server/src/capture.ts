@@ -238,18 +238,12 @@ export function framePath(batchId: string, angle: unknown): string {
 
 const grabsWindow = process.platform === "win32" && process.env.GIZMO_CAPTURE === "window";
 
-/** How the plugin should hand frames over. One from before tiles knows only "pixels" and the window grab. */
-export function captureMethod(directive: Record<string, unknown> = {}): string {
-	if (grabsWindow) return "window";
-	return directive.tiles === true ? TILE_FORMATS : "pixels";
-}
+/** How the plugin should hand frames over. */
+export const captureMethod = grabsWindow ? "window" : TILE_FORMATS;
 
 export async function captureStudioFrame(directive: Record<string, unknown>): Promise<string> {
 	const batchId = safeSegment(directive.batchId, `batch-${Date.now()}`);
-	if (!grabsWindow) {
-		if (directive.pixels === undefined) return "[capture_view needs a newer Gizmo plugin here — update it from the Studio panel]";
-		return receiveFrame({ ...directive, batchId });
-	}
+	if (!grabsWindow) return receiveFrame({ ...directive, batchId });
 	const titleHint = typeof directive.placeName === "string" ? directive.placeName.slice(0, 64) : "";
 	const outPath = framePath(batchId, directive.angle);
 

@@ -69,5 +69,7 @@ describe("BridgeLink", () => {
 
 		const stuck = new BridgeLink(() => new Promise(() => {}), { readyTimeoutMs: 20 });
 		await assert.rejects(stuck.call("x", {}), /Nothing was sent to Studio/);
+		const refused = new BridgeLink(({ again }) => (again ? new Promise(() => {}) : Promise.reject(new Error("invalid token"))), { retryMs: 1, readyTimeoutMs: 20 });
+		await assert.rejects(refused.call("x", {}), /: invalid token\. Nothing was sent to Studio/);
 	});
 });

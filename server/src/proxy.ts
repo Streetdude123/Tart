@@ -5,7 +5,7 @@ import { currentToken } from "./auth.js";
 import { GizmoCloseCode, PROTOCOL_VERSION, type JsonRpcResponse } from "./protocol.js";
 import type { AskedCall } from "./bridge/calls.js";
 import { framesOf } from "./bridge/parts.js";
-import { LostError, NotSentError } from "./bridge-link.js";
+import { LostError, NotSentError, RefusedError } from "./bridge-link.js";
 import type { CallLimits } from "./limits.js";
 import type { ToolService } from "./mcp.js";
 import type { ProgressUpdate } from "./bridge/session.js";
@@ -93,7 +93,7 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 						offChanged: (listener) => void listeners.delete(listener),
 					});
 				},
-				reject,
+				(err: Error) => reject(ready || dropped ? err : new RefusedError(`the one on port ${config.port} refused this session (${err.message})`)),
 			);
 		});
 

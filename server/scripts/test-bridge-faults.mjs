@@ -159,3 +159,21 @@ test("an address Studio didn't use is worth nothing once its DataModel says hell
 	late.terminate();
 	assert.match(String(outcome?.message), /Unexpected server response: 401/);
 });
+
+test("a session the bridge refuses soon says why, and stays to say it again", async (t) => {
+	const { box, printed } = await withBridge(t);
+	await connectPlugin(box);
+	const elsewhere = await sandbox();
+	const session = startClient({ env: { ...elsewhere.env, GIZMO_PORT: String(box.port) } });
+	t.after(async () => {
+		await session.stop();
+		elsewhere.remove();
+	});
+	await session.initialize();
+	while (!printed().includes("bad token")) await new Promise((resolve) => setTimeout(resolve, 20));
+	for (let ask = 0; ask < 2; ask++) {
+		const asked = Date.now();
+		assert.match(textOf(await session.execute({ code: "return gizmo.places()" })), /refused this session \(invalid token\)\. Nothing was sent to Studio/);
+		assert.ok(Date.now() - asked < 10_000);
+	}
+});

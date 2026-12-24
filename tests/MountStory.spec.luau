@@ -12,9 +12,18 @@ local Scope = loadPlugin("Exec/Scope")
 local shown: any = nil
 
 -- Mounts a story as Dispatch would run the tool. `shoot` is what screenshot_ui does. Returns the tool's outcome and
--- what is in StarterGui afterwards.
-local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?, controls: any?, place: any?): (boolean, any, { any })
+-- what is in StarterGui afterwards. `renders` holds the Heartbeats on which the story adds something.
+local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?, controls: any?, place: any?, renders: { number }?, drawn: any?): (boolean, any, { any })
 	local mounted: { any } = {}
+	local beat: number = 0
+	local added: () -> ()
+	local heartbeat = { Wait = function()
+		beat += 1
+		if table.find(renders or {}, beat) then
+			shown.elements += 1
+			added()
+		end
+	end }
 	local starterGui = { FindFirstChild = function(): any
 		return mounted[1]
 	end }
@@ -24,8 +33,9 @@ local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?
 		return "Card.Card.story"
 	end }
 	local tool = loadPlugin("Tools/MountStory", {
+		drawn = drawn,
 		modules = {
-			AuditUi = {},
+			AuditUi = { Run = shoot },
 			Failure = { Text = tostring },
 			Path = { Resolve = function(path: string): any
 				if path == "Card.Card.story" then return story end
@@ -50,14 +60,22 @@ local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?
 				local created: any = { Destroy = function()
 					table.clear(mounted)
 				end }
+				if class == "Frame" then
+					created.GetChildren = function(): any return table.create(shown.elements, "element") end
+					created.DescendantAdded = { Connect = function(_: any, heard: () -> ()): any
+						added = heard
+						return { Disconnect = function() end }
+					end }
+				end
 				if class == "ScreenGui" then
 					shown = created
+					shown.elements = if renders then 0 else 1
 					table.insert(mounted, created)
 				end
 				return created
 			end },
 			game = { GetService = function(_: any, name: string): any
-				return if name == "StarterGui" then starterGui elseif name == "ScriptEditorService" and place
+				return if name == "StarterGui" then starterGui elseif name == "RunService" then { Heartbeat = heartbeat } elseif name == "ScriptEditorService" and place
 					then { GetEditorSource = function(_: any, module: any): string return module.Source end }
 					else { FindFirstChild = function(): any return if place then place.Design else nil end }
 			end },
@@ -140,6 +158,32 @@ Spec["a picture without its styles says so, and why"] = function()
 		local text: string = reply.content[1].text
 		assert(string.find(text, "without ReplicatedStorage.Design", 1, true) and string.find(text, why, 1, true), text)
 	end
+end
+
+Spec["a story whose framework needs a few Heartbeats is read once it has rendered and been drawn, after one wait"] = function()
+	local waits: number = 0
+	local ok, reply = mount(function(): any
+		assert(shown.elements == 3 and shown.drawnWith == 3, `{shown.elements} elements, {shown.drawnWith} of them drawn`)
+		return { content = {} }
+	end, nil, { audit = true }, nil, nil, { 3, 4, 8 }, { Frames = function(): boolean
+		waits += 1
+		shown.drawnWith = shown.elements
+		return true
+	end })
+	assert(ok, reply)
+	assert(waits == 1, `waited {waits} times`)
+end
+
+Spec["a story that shows nothing is still read, soon"] = function()
+	local startedAt = os.clock()
+	local ok, reply = mount(picture, nil, nil, nil, nil, {})
+	assert(ok, reply)
+	assert(os.clock() - startedAt < 2)
+end
+
+Spec["a story mounted with the display off says its styles may be missing"] = function()
+	local ok, reply = mount(picture, nil, nil, nil, nil, nil, { Frames = function(): boolean return false end })
+	assert(ok and string.find(reply.content[1].text, "Studio isn't drawing", 1, true), reply.content[1].text)
 end
 
 return Spec

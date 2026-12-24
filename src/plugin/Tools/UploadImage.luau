@@ -5,6 +5,7 @@
 -- the Tart server over Open Cloud, because Studio's own CreateAssetAsync isn't enabled
 -- everywhere yet; the plugin's job is to say what to upload and who should own it.
 
+local Styled = require(script.Parent.Parent.Capture.Styled)
 local Path = require(script.Parent.Parent.Path)
 local Canvas = require(script.Parent.Parent.Lib.Canvas)
 local Reply = require(script.Parent.Parent.Exec.Reply)
@@ -108,9 +109,11 @@ function Tool.Run(arguments: {
 			return Reply.Fail(problem :: string)
 		end
 		local image: EditableImage? = nil
+		local stale: string? = nil
 		if found:IsA("EditableImage") then
 			image = found
 		elseif found:IsA("ImageLabel") or found:IsA("ImageButton") then
+			stale = Styled.Await()
 			local content = (found :: any):GetStyled("ImageContent") :: Content
 			local object = if content.SourceType == Enum.ContentSourceType.Object then content.Object else nil
 			if object and object:IsA("EditableImage") then
@@ -118,7 +121,7 @@ function Tool.Run(arguments: {
 			end
 		end
 		if not image then
-			return Reply.Fail(`{found:GetFullName()} isn't an EditableImage or an image label showing one`)
+			return Reply.Fail(`{found:GetFullName()} isn't an EditableImage or an image label showing one{if stale then `. {stale}` else ""}`)
 		end
 		if not job.allowSmall then
 			return Reply.Fail(`{found:GetFullName()} is {image.Size.X}x{image.Size.Y}, and assets should be 4096px on the long side: upload a file, or pass allowSmall = true`)

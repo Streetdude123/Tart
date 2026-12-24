@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { bench } from "./live/bench.mjs";
 import { COMPARING, renameShared, rewireEntry } from "./live/build.mjs";
 import { styles } from "./live/styles.mjs";
+import { encodePng, Surface } from "../dist/image.js";
 import { Facts, NOT_RECORDED, readFacts } from "./live/facts.mjs";
 import { sandbox, startClient } from "./harness.mjs";
 
@@ -219,14 +220,24 @@ test("the style checks pass on the answers hoped for, and each fails on one that
 			missingStroke: "raised GetStyled: Selector segment 'UIStroke' not found (pseudo-instance does not exist)",
 		},
 		tokens: { one: "21", two: "21", stored: "$LiveAlias" },
-		soon: { frames: 1, ms: 16, value: "31" },
+		soon: { ms: 16, value: "31", corner: "0, 8" },
 	};
-	const spoiled = { unset: { ok: false }, nested: { class: "0" }, phantom: { missingCorner: "0, 8" }, tokens: { two: "0" }, soon: { frames: 9 } };
-	const run = (check, change) => check.run({ studio: { probe: async (_, { args }) => ({ ...hoped[args.ask], ...change?.[args.ask] }) } });
+	const spoiled = { unset: { ok: false }, nested: { class: "0" }, phantom: { missingCorner: "0, 8" }, tokens: { two: "0" }, soon: { value: "0" } };
+	const plain = (red, green, blue) => {
+		const surface = new Surface(2, 2);
+		surface.pixels.set(Array.from({ length: 4 }, () => [red, green, blue, 255]).flat());
+		return encodePng(surface);
+	};
+	const answers = { text: "7 of 8 checks failed: 1 boxes, 0 painted plates\nBackgroundColor3 rgb(255, 0, 0), from a rule", images: [plain(255, 0, 0)] };
+	const run = (check, change, raw) => check.run({ studio: { probe: async (_, { args }) => ({ ...hoped[args.ask], ...change?.[args.ask] }), raw: async () => ({ ...answers, ...raw }) } });
 	for (const check of styles) {
 		const good = await run(check);
 		assert.equal(good.ok, true, good.value);
 		assert.equal((await run(check, spoiled)).ok, false, check.name);
+	}
+	const soon = styles.find((check) => check.name === "style-soon");
+	for (const unstyled of [{ text: answers.text.replace("1 boxes", "2 boxes") }, { text: answers.text.replace("from a rule", "class default") }, { images: [plain(255, 255, 255)] }]) {
+		assert.equal((await run(soon, undefined, unstyled)).ok, false);
 	}
 });
 

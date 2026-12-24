@@ -10,6 +10,7 @@
 
 local Bridge = require(script.Parent.Parent.Bridge)
 local Canvas = require(script.Parent.Parent.Lib.Canvas)
+local Styled = require(script.Parent.Parent.Capture.Styled)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 local Style = require(script.Parent.Parent.Lib.Style)
 local Path = require(script.Parent.Parent.Path)
@@ -281,6 +282,8 @@ local function modelOf(root: Instance): string?
 	end)
 	return if ok then encoded else nil
 end
+
+Tool.Before = Styled.Await
 
 function Tool.Run(arguments: { root: string?, scale: number?, name: string? }): (Result, { [string]: any }?)
 	local root: Instance

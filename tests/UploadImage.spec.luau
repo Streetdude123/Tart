@@ -38,4 +38,26 @@ Spec["an image whose pixels can't be had says why"] = function()
 	assert(not string.find(refused.content[1].text, "too big", 1, true))
 end
 
+Spec["an image that a style gives a label is read once it is drawn"] = function()
+	local shows: any = { SourceType = "None" }
+	local pixels = { Size = { X = 64, Y = 64 }, IsA = function(): boolean return true end }
+	local label = { Name = "Label", GetFullName = function(): string return "Label" end, IsA = function(_: any, class: string): boolean
+		return class == "ImageLabel"
+	end, GetStyled = function(): any return shows end }
+	local reply, job = loadPlugin("Tools/UploadImage", {
+		drawn = { Frames = function(): boolean
+			shows = { SourceType = "Object", Object = pixels }
+			return true
+		end },
+		modules = {
+			Path = { Resolve = function(): any return label end },
+			Canvas = { Base64Pixels = function(): string return "AAAA" end },
+		},
+		globals = { Enum = { ContentSourceType = { Object = "Object" } }, game = { GetService = function(): any
+			return { GetUserId = function(): number return 7 end }
+		end } },
+	}).Run({ root = "Label", allowSmall = true })
+	assert(not reply.isError and job.pixels == "AAAA", reply.content[1].text)
+end
+
 return Spec

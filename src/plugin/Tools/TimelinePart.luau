@@ -8,12 +8,16 @@ local RunService = game:GetService("RunService")
 
 local Bridge = require(script.Parent.Parent.Bridge)
 local Buffer = require(script.Parent.Parent.Log.Buffer)
-local Env = require(script.Parent.Parent.Env)
-local Inject = require(script.Parent.Parent.Exec.Inject)
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
+local GameVm = require(script.Parent.Parent.Exec.GameVm)
 local Libs = require(script.Parent.Parent.Exec.Libs)
-local Runtime = require(script.Parent.Parent.Timeline.Runtime)
+local Settle = require(script.Parent.Parent.Log.Settle)
+local Wire = require(script.Parent.Parent.Exec.Wire)
+local Part = require(script.Parent.Parent.Timeline.Part)
 
 local MAX_LOG_LINES = 60
+-- For everything before the first event: reaching the game and loading libraries.
+local PREPARE_SECONDS = 10
 
 type Result = {
 	content: { { type: "text", text: string } },
@@ -41,71 +45,66 @@ Tool.Definition = {
 	timeoutMs = 300000,
 }
 
+local partsInGame = 0
+
+-- Keys rather than values, so what crosses is the latest and a late item can't undo a newer one.
+local news = Wire.Queue(function(key: string)
+	GameVm.Call(Deadline.In(PREPARE_SECONDS), "Learn", key, Bridge.CtxRead(key))
+end)
+
+Bridge.OnContext(function(key: string)
+	if partsInGame > 0 then news.Push(key) end
+end)
+
+local function runInGame(request: Part.Request, prepare: Deadline.Deadline): (boolean, string)
+	partsInGame += 1
+	local ok: boolean, succeeded: any, report: any = pcall(function(): ...any
+		GameVm.Call(prepare, "Seed", Bridge.CtxValues())
+		news.Drained()
+		request.prepare = Deadline.Send(prepare)
+		return GameVm.Call(prepare, "Timeline", request)
+	end)
+	partsInGame -= 1
+	if not ok then error(succeeded, 0) end
+	return succeeded, report
+end
+
 local function runEvents(arguments: { events: any, duration: number?, origin: string? }): Result
 	local events = arguments.events
 	if type(events) ~= "table" then
 		return { content = { { type = "text", text = "events must be an array" } }, isError = true }
 	end
 
-	local connection = Bridge.Connection()
-	local origin = arguments.origin or connection.role
-	local ctx = Runtime.Context(origin)
-
-	-- Compiled up front, all of them, before the clock starts: an event that doesn't compile
-	-- should stop the run rather than fire a hole in the middle of it.
-	local watchedRequire, copiedModule = Inject.WatchedRequire()
-	local compiled: { Runtime.Event } = {}
-	for index, spec in events do
-		local run, problem = Inject.Compile(spec.code, "require, ctx, input, gizmo")
-		if not run then
-			local label = spec.label or `events[{index}]`
-			return {
-				content = { { type = "text", text = `{label} didn't compile: {problem}` } },
-				isError = true,
-			}
-		end
-		Libs.Preload(spec.code)
-		local function start(...: any): ...any
-			return run(watchedRequire, ...)
-		end
-		table.insert(compiled, { at = spec.at, blocking = spec.blocking, label = spec.label, run = start })
-	end
-
-	-- Input only exists on a client: UserInputService is client-side, and a virtual keypress on
-	-- the server would have nothing to press against.
-	local input = if RunService:IsClient() then Runtime.Input() else nil
+	local prepare = Deadline.In(PREPARE_SECONDS)
 	local cursor = Buffer.written
-
-	local succeeded: boolean = Runtime.Run(compiled, ctx, input, Env.Proxy, arguments.duration or 0, function(text: string): ()
-		ctx:Note(text)
-	end)
-
-	if input then
-		input:ReleaseEverything()
-		for _, problem in input.problems do
-			ctx:Note(`input: {problem}`)
-		end
+	local request: Part.Request = {
+		events = events,
+		duration = arguments.duration,
+		origin = arguments.origin or Bridge.Connection().role,
+		prepare = Deadline.Send(prepare),
+	}
+	local function note(text: string)
+		Bridge.CtxNote(`[{request.origin}] {text}`)
 	end
 
-	local copied = copiedModule()
-	if copied then
-		ctx:Note(`{copied} was a fresh copy here, not the running game's; gizmo.Game.Require reads the live one`)
+	local called: boolean, succeeded: any, report: any = pcall(if RunService:IsEdit() then Part.Run else runInGame, request, prepare)
+	if not called then
+		return { content = { { type = "text", text = tostring(succeeded) } }, isError = true }
 	end
 
 	-- Output goes back as context notes rather than in this reply, because run_timeline reads the
 	-- context and never sees the individual replies.
-	task.wait()
+	Settle.Wait()
 	local logged = Buffer.Since(cursor)
 	for index, entry in logged do
 		if index > MAX_LOG_LINES then
-			ctx:Note(`... and {#logged - MAX_LOG_LINES} more lines of output`)
+			note(`... and {#logged - MAX_LOG_LINES} more lines of output`)
 			break
 		end
-		ctx:Note(`[{entry.severity}] {entry.text}`)
+		note(`[{entry.severity}] {entry.text}`)
 	end
 
-	if not succeeded then return { content = { { type = "text", text = "event failed" } }, isError = true } end
-	return { content = { { type = "text", text = `{origin} ran {#compiled} event(s)` } } }
+	return { content = { { type = "text", text = report } }, isError = not succeeded }
 end
 
 function Tool.Run(arguments: {

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import type { WebSocket } from "ws";
 import { config, log } from "../config.js";
 import { SharedContext } from "./context.js";
@@ -27,7 +28,13 @@ export interface ProgressUpdate {
 	message?: string;
 }
 
+// A plugin answers on whichever connection is open when it finishes, which may be a later one, or another bridge's.
+// So an id names one call for good: no two connections or processes ever hand out the same one.
+const ID_PREFIX = randomBytes(4).toString("hex");
+let callsMade = 0;
+
 interface PendingCall {
+	name: string;
 	resolve: (result: ToolResult) => void;
 	reject: (err: Error) => void;
 	timer: NodeJS.Timeout;
@@ -37,8 +44,7 @@ interface PendingCall {
 
 /** One connected Studio window. */
 export class Session {
-	private readonly pending = new Map<number, PendingCall>();
-	private nextId = 1;
+	private readonly pending = new Map<string, PendingCall>();
 	private closed = false;
 
 	/** Bumped by the plugin whenever it changes the place. */
@@ -96,15 +102,17 @@ export class Session {
 			return Promise.reject(new GizmoError(GizmoErrorCode.SessionClosed, `session for ${this.placeName} is closed`));
 		}
 
-		const id = this.nextId++;
+		callsMade += 1;
+		const id = `${ID_PREFIX}-${callsMade}`;
 		const timeoutMs = this.getTool(name)?.timeoutMs ?? config.callTimeoutMs;
 
 		return new Promise<ToolResult>((resolve, reject) => {
 			const call: PendingCall = {
+				name,
 				resolve,
 				reject,
 				timeoutMs,
-				timer: this.startTimer(id, name, timeoutMs),
+				timer: this.startTimer(id, timeoutMs),
 			};
 			if (onProgress) call.onProgress = onProgress;
 
@@ -113,12 +121,12 @@ export class Session {
 		});
 	}
 
-	private startTimer(id: number, name: string, timeoutMs: number): NodeJS.Timeout {
+	private startTimer(id: string, timeoutMs: number): NodeJS.Timeout {
 		return setTimeout(() => {
 			const call = this.pending.get(id);
 			if (!call) return;
 			this.pending.delete(id);
-			call.reject(new GizmoError(GizmoErrorCode.Timeout, `${name} did not respond within ${timeoutMs}ms`));
+			call.reject(new GizmoError(GizmoErrorCode.Timeout, `${call.name} did not respond within ${timeoutMs}ms`));
 		}, timeoutMs);
 	}
 
@@ -129,11 +137,12 @@ export class Session {
 
 	/** A tool that reports progress is alive, so its timeout starts over. */
 	handleProgress(params: ProgressParams): void {
-		const call = this.pending.get(Number(params.id));
+		const id = String(params.id);
+		const call = this.pending.get(id);
 		if (!call) return;
 
 		clearTimeout(call.timer);
-		call.timer = this.startTimer(Number(params.id), "the call", call.timeoutMs);
+		call.timer = this.startTimer(id, call.timeoutMs);
 
 		const update: ProgressUpdate = { progress: params.progress };
 		if (params.total !== undefined) update.total = params.total;
@@ -142,7 +151,7 @@ export class Session {
 	}
 
 	private settle(response: JsonRpcResponse): void {
-		const id = Number(response.id);
+		const id = String(response.id);
 		const call = this.pending.get(id);
 		if (!call) {
 			log(`ignoring a reply for unknown call ${response.id} from ${this.placeName}`);

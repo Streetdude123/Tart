@@ -3,6 +3,8 @@
 -- Reusable Luau libraries shipped from the Gizmo server, exposed to every snippet as
 -- `gizmo.lib.<Name>`. The source is stored on arrival and compiled once per hash, on first use.
 
+local Deadline = require(script.Parent.Deadline)
+local Failure = require(script.Parent.Failure)
 local Inject = require(script.Parent.Inject)
 local LibCache = require(script.Parent.LibCache)
 
@@ -11,20 +13,16 @@ export type LibPayload = {
 	source: string,
 }
 
-local LOAD_TIMEOUT = 10
-
 local Libs = {
 	-- What a library gets as `gizmo`. Env sets it, because Env requires this module.
 	Env = nil :: any,
 }
 
-local function load(_: string, source: string): any
-	local ok: boolean, produced: any = Inject.Run(source, Libs.Env, LOAD_TIMEOUT)
-	if not ok then error(produced, 0) end
-	return produced
-end
-
-local cache: LibCache.Cache = LibCache.new(load)
+local cache: LibCache.Cache = LibCache.new(function(_: string, source: string): any
+	local chunk, problem = Inject.Compile(source)
+	if not chunk then error(problem, 0) end
+	return (chunk(Libs.Env))
+end, Failure.Text)
 
 Libs.Table = cache.Table
 
@@ -42,15 +40,20 @@ local function extractExports(value: any): { string }
 	return keys
 end
 
--- Compiles right away, and keeps the version already here when the new one fails.
-function Libs.Define(name: string, hash: string, source: string): (boolean, any)
-	local ok: boolean, produced: any = pcall(load, name, source)
-	if not ok then
-		return false, `lib {name}: {tostring(produced)}`
+local function mentioned(code: string): { string }
+	local sources: { [string]: string } = {}
+	for name: string, entry in cache.Entries() do
+		sources[name] = entry.payload
 	end
-	cache.Remove(name)
-	cache.Set(name, hash, source)
-	cache.Table[name] = produced
+	return LibCache.Mentioned(code, sources)
+end
+
+-- Loads right away, and keeps the version already here when the new one fails.
+function Libs.Define(name: string, hash: string, source: string, deadline: Deadline.Deadline): (boolean, any)
+	local stalled: string? = Libs.Preload(source, deadline)
+	if stalled then return false, stalled end
+	local ok: boolean, produced: any = cache.Define(name, hash, source, deadline)
+	if not ok then return false, produced end
 	return true, extractExports(produced)
 end
 
@@ -63,19 +66,13 @@ function Libs.Sync(incoming: { [string]: LibPayload }?, deleted: { string }?)
 	end
 end
 
-function Libs.Mentioned(code: string): { string }
-	local sources: { [string]: string } = {}
-	for name: string, entry in cache.Entries() do
-		sources[name] = entry.payload
-	end
-	return LibCache.Mentioned(code, sources)
+-- Loads what `code` mentions, since a library that yields can't load inside __index. Returns which one
+-- was still loading at the deadline.
+function Libs.Preload(code: string, deadline: Deadline.Deadline): string?
+	return cache.Preload(mentioned(code), deadline)
 end
 
-function Libs.Preload(code: string)
-	cache.Preload(Libs.Mentioned(code))
-end
-
-function Libs.Sources(): { [string]: { hash: string, payload: string } }
+function Libs.Sources(): { [string]: LibCache.Source }
 	return cache.Entries()
 end
 

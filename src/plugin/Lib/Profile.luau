@@ -14,14 +14,15 @@
 
 local CollectionService = game:GetService("CollectionService")
 local EncodingService = game:GetService("EncodingService")
-local HttpService = game:GetService("HttpService")
 local InsertService = game:GetService("InsertService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local Bridge = require(script.Parent.Parent.Bridge)
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
+local Failure = require(script.Parent.Parent.Exec.Failure)
 local GameVm = require(script.Parent.Parent.Exec.GameVm)
-local Inject = require(script.Parent.Parent.Exec.Inject)
+local Snippet = require(script.Parent.Parent.Exec.Snippet)
 
 local Profile = {}
 
@@ -32,8 +33,9 @@ local DEFAULT_TOP = 15
 local DEFAULT_CALLS = 500
 local DEFAULT_SECONDS = 2
 local DEFAULT_WARMUP = 5
+-- On top of a target's own seconds, for its setup, its warmup and one slow last call.
+local SETUP_SECONDS = 30
 local DEFAULT_FRAME_LIMIT = 128
-local RESULT_NAME = "__GIZMO_ProfileResult"
 
 Profile.LastBuffer = nil :: buffer?
 -- How many of LastBuffer's newest frames belong to its window; older ones are an earlier window's.
@@ -573,7 +575,7 @@ function Profile.Summarise(report: Report): string
 	return table.concat(lines, "\n")
 end
 
--- The load loop as source, because it runs in the game VM where nothing of ours is in scope.
+-- The load loop as source, so it runs in whichever VM the setup asks for.
 local function loadSource(target: Target): string
 	local calls = target.calls or DEFAULT_CALLS
 	local seconds = target.seconds or DEFAULT_SECONDS
@@ -582,92 +584,82 @@ local function loadSource(target: Target): string
 	return string.format(
 		[[
 local RunService = game:GetService("RunService")
-local HttpService = game:GetService("HttpService")
 local label = %q
-local result = { label = label }
 local function setup()
 %s
 end
-local ok, fn = pcall(setup)
-if not ok then
-	result.error = "setup errored: " .. tostring(fn)
-elseif type(fn) ~= "function" then
-	result.error = "setup must return a function, it returned " .. typeof(fn)
-else
-	for _ = 1, %d do
-		pcall(fn, 0)
-	end
-	local made, errors, firstError = 0, 0, nil
-	local allocatedKb = 0
-	local inFrame = 0
-	local started = os.clock()
-	local deadline = started + %s
-	while made < %d and os.clock() < deadline do
-		made += 1
-		local heapBefore = collectgarbage("count")
-		debug.setmemorycategory(label)
-		debug.profilebegin(label)
-		local passed, failure = pcall(fn, made)
-		debug.profileend()
-		debug.resetmemorycategory()
-		local grew = collectgarbage("count") - heapBefore
-		if grew > 0 then
-			allocatedKb += grew
-		end
-		if not passed then
-			errors += 1
-			firstError = firstError or tostring(failure)
-		end
-		inFrame += 1
-		if inFrame >= %d then
-			inFrame = 0
-			RunService.Heartbeat:Wait()
-		end
-	end
-	result.calls = made
-	result.errors = errors
-	result.firstError = firstError
-	result.seconds = os.clock() - started
-	result.allocatedKbPerCall = if made > 0 then allocatedKb / made else 0
+local fn = setup()
+if type(fn) ~= "function" then
+	error("setup must return a function, it returned " .. typeof(fn), 0)
 end
-local holder = game:GetService("ReplicatedStorage"):FindFirstChild(%q) or Instance.new("StringValue")
-holder.Name = %q
-holder.Archivable = false
-holder.Value = HttpService:JSONEncode(result)
-holder.Parent = game:GetService("ReplicatedStorage")
+for _ = 1, %d do
+	pcall(fn, 0)
+end
+local made, errors, firstError = 0, 0, nil
+local allocatedKb = 0
+local inFrame = 0
+local started = os.clock()
+local deadline = started + %s
+while made < %d and os.clock() < deadline do
+	made += 1
+	local heapBefore = collectgarbage("count")
+	debug.setmemorycategory(label)
+	debug.profilebegin(label)
+	local passed, failure = pcall(fn, made)
+	debug.profileend()
+	debug.resetmemorycategory()
+	local grew = collectgarbage("count") - heapBefore
+	if grew > 0 then
+		allocatedKb += grew
+	end
+	if not passed then
+		errors += 1
+		if errors == 1 then
+			firstError = failure
+		end
+	end
+	inFrame += 1
+	if inFrame >= %d then
+		inFrame = 0
+		RunService.Heartbeat:Wait()
+	end
+end
+return {
+	calls = made,
+	errors = errors,
+	firstError = firstError,
+	seconds = os.clock() - started,
+	allocatedKbPerCall = if made > 0 then allocatedKb / made else 0,
+}
 ]],
 		target.label,
 		target.setup,
 		warmup,
 		tostring(seconds),
 		calls,
-		perFrame,
-		RESULT_NAME,
-		RESULT_NAME
+		perFrame
 	)
 end
 
 local function runLoad(target: Target, vm: string?, env: any?): (any?, string?)
 	local source = loadSource(target)
-	local ok, failure
+	local limit = (target.seconds or DEFAULT_SECONDS) + SETUP_SECONDS
+	local request: Snippet.Request = { code = source, deadline = Deadline.In(limit), format = "json" }
+	local outcome: Snippet.Outcome
 	if vm == "plugin" then
-		ok, failure = Inject.Run(source, env or {}, (target.seconds or DEFAULT_SECONDS) + 30)
+		request.env = env
+		outcome = Snippet.Run(request)
 	else
-		ok, failure = GameVm.Run(source)
+		outcome = GameVm.Snippet(request)
 	end
-	if not ok then
-		return nil, tostring(failure)
+	if not outcome.ok then
+		return nil, outcome.text
 	end
-	local holder = ReplicatedStorage:FindFirstChild(RESULT_NAME)
-	if not holder or not holder:IsA("StringValue") then
-		return nil, "the load ran but left no result behind"
+	local data: any = outcome.data
+	if data.errors > 0 then
+		data.firstError = Failure.Text(data.firstError)
 	end
-	local decoded, result = pcall(HttpService.JSONDecode, HttpService, holder.Value)
-	holder:Destroy()
-	if not decoded then
-		return nil, `couldn't read the load's result: {result}`
-	end
-	return result, nil
+	return data, nil
 end
 
 local function safeName(name: string): string
@@ -723,15 +715,11 @@ function Profile.Hammer(targets: { Target }, options: HammerOptions?): (string, 
 			outcome.error = `load failed: {loadProblem}`
 			table.insert(header, outcome.error :: string)
 			failed = true
-		elseif loadResult.error then
-			outcome.error = loadResult.error
-			table.insert(header, loadResult.error)
-			failed = true
 		else
 			outcome.calls = loadResult.calls
 			outcome.errors = loadResult.errors
 			outcome.seconds = loadResult.seconds
-			outcome.allocatedKbPerCall = loadResult.allocatedKbPerCall or 0
+			outcome.allocatedKbPerCall = loadResult.allocatedKbPerCall
 			local line = string.format(
 				"%d calls in %.2fs, ~%.1f KB allocated per call",
 				loadResult.calls,

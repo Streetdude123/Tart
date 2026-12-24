@@ -4,14 +4,18 @@
 --
 -- Where it runs is the server's business, not this file's: a call naming a live context is routed
 -- to the copy of the plugin loaded into that DataModel, and this same code runs there. So the only
--- choice left here is which VM inside that DataModel -- the plugin's, or the game's own.
+-- choice left here is which VM inside that DataModel -- the game's own, or the plugin's.
+
+local RunService = game:GetService("RunService")
 
 local Buffer = require(script.Parent.Parent.Log.Buffer)
-local Env = require(script.Parent.Parent.Env)
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local GameVm = require(script.Parent.Parent.Exec.GameVm)
-local Inject = require(script.Parent.Parent.Exec.Inject)
 local Libs = require(script.Parent.Parent.Exec.Libs)
-local Serialize = require(script.Parent.Parent.Exec.Serialize)
+local Settle = require(script.Parent.Parent.Log.Settle)
+local Snippet = require(script.Parent.Parent.Exec.Snippet)
+-- Loaded for what snippets see as `gizmo`, which it hands to Libs.
+require(script.Parent.Parent.Env)
 
 local MAX_TIMEOUT = 60
 local MAX_OUTPUT_LINES = 200
@@ -32,8 +36,8 @@ Tool.Definition = {
 		.. "values, not JSON: tables, Instances and datatypes print as Luau, lists of similar tables "
 		.. "print as compact rows, and a repeated path prefix is named once (P1). context picks the "
 		.. "DataModel: plugin is Studio's edit session, server and client are a live playtest (start "
-		.. "one with the playtest tool first). vm = game shares the running game's require cache, the "
-		.. "only way to see the state a module has built up. Helpers on `gizmo`: Find(roots?, "
+		.. "one with the playtest tool first). server and client code runs in the game's own VM, "
+		.. "so require returns the live module. Helpers on `gizmo`: Find(roots?, "
 		.. "classOrPredicate?) lists descendants, of the place's services by default; Rows(instances, "
 		.. "{\"Name\", \"path\", \"lines\", label = function(instance)}) gives one row per instance, nil "
 		.. "where a property is missing; Count(instances) counts by ClassName; Grep(scriptOrSource, "
@@ -63,9 +67,8 @@ Tool.Definition = {
 			},
 			vm = {
 				type = "string",
-				description = "plugin (default) or game. game shares the running scripts' require "
-					.. "cache, so require(SomeModule) hands back the live one rather than a fresh "
-					.. "copy. Needs a playtest.",
+				description = "Leave out. plugin, in a playtest, is for work only Studio may do, and "
+					.. "there require builds a fresh copy instead of returning the live module.",
 				enum = { "plugin", "game" },
 			},
 			waitUntil = {
@@ -90,20 +93,6 @@ Tool.Definition = {
 	tags = { title = "Run Luau", destructive = true },
 	timeoutMs = 70000,
 }
-
--- MessageOut lands one or two frames after the print that caused it, so the snippet's last lines
--- would be missing without waiting until a frame goes by with nothing new.
-local OUTPUT_SETTLE = { minFrames = 3, maxFrames = 15 }
-
-local function WaitForOutputToSettle()
-	for frame = 1, OUTPUT_SETTLE.maxFrames do
-		local writtenBefore: number = Buffer.written
-		task.wait()
-		if frame >= OUTPUT_SETTLE.minFrames and Buffer.written == writtenBefore then
-			return
-		end
-	end
-end
 
 local function capLoggedLines(logged: { { severity: string, text: string } }): ({ string }, boolean)
 	if #logged == 0 then
@@ -158,10 +147,12 @@ function Tool.Run(arguments: {
 	-- The server sets this for code it knows can't log, which skips the wait for trailing output.
 	_quiet: boolean?,
 }): Result
+	local deadline = Deadline.In(math.clamp(arguments.timeoutSeconds or 10, 1, MAX_TIMEOUT))
+
 	-- Server-initiated library definition/compile check
 	local defineLib = arguments._defineLib
 	if type(defineLib) == "table" and type(defineLib.name) == "string" and type(defineLib.source) == "string" then
-		local okDef, exportsOrErr = Libs.Define(defineLib.name, tostring(defineLib.hash or ""), defineLib.source)
+		local okDef, exportsOrErr = Libs.Define(defineLib.name, tostring(defineLib.hash or ""), defineLib.source, deadline)
 		if not okDef then
 			return { content = { { type = "text", text = tostring(exportsOrErr) } }, isError = true }
 		end
@@ -184,72 +175,43 @@ function Tool.Run(arguments: {
 		return { content = { { type = "text", text = "waitUntil needs a Luau body" } }, isError = true }
 	end
 
-	local timeout = math.clamp(arguments.timeoutSeconds or 10, 1, MAX_TIMEOUT)
 	local cursor = Buffer.written
 
 	local wantsJson: boolean = arguments.format == "json"
-	local ok: boolean
-	local rendered: string = ""
-	local jsonValue: any = nil
-	local directive: { [string]: any }? = nil
-	local copied: string? = nil
-
-	if arguments.vm == "game" then
-		ok, rendered, jsonValue = GameVm.Run(code, {
-			timeoutSeconds = timeout,
-			waitUntil = waitUntil,
-			format = if wantsJson then "json" else "text",
-		})
-	else
-		Libs.Preload(`{code}\n{waitUntil or ""}`)
-		local watchedRequire, copiedModule = Inject.WatchedRequire()
-		local produced: any
-		ok, produced = Inject.Run(code, Env.Proxy, timeout, waitUntil, watchedRequire)
-		copied = copiedModule()
-		-- A snippet asks for work on the Gizmo server -- writing a Canvas recording out as a PNG, or
-		-- its own bytes out as a file -- by returning a table with a postProcess field. It rides back untouched.
-		directive = if ok and type(produced) == "table" then produced.postProcess else nil
-
-		if directive then
-			rendered = `a {tostring(directive.kind)} job for the Gizmo server to finish`
-		elseif not ok then
-			rendered = tostring(produced)
-		elseif wantsJson then
-			ok, jsonValue = pcall(Serialize.ToJsonValue, produced)
-			if not ok then rendered = `the code ran, but {jsonValue}` end
-		else
-			rendered = Serialize.Render(produced)
-		end
-	end
+	-- Code about the running game belongs in its VM, where require returns the modules it's using.
+	local vm: string = arguments.vm or (if RunService:IsEdit() then "plugin" else "game")
+	local request: Snippet.Request = {
+		code = code,
+		waitUntil = waitUntil,
+		deadline = deadline,
+		format = if wantsJson then "json" else "text",
+	}
+	local outcome: Snippet.Outcome = if vm == "game" then GameVm.Snippet(request) else Snippet.Run(request)
+	local ok: boolean = outcome.ok
+	local rendered: string = outcome.text or ""
+	-- It rides back untouched: work for the Gizmo server, like writing a Canvas out as a PNG.
+	local directive = outcome.directive
 
 	if not arguments._quiet then
-		WaitForOutputToSettle()
+		Settle.Wait()
 	end
 	local logged = Buffer.Since(cursor)
 	local cappedLines, logsTruncated = capLoggedLines(logged)
-
-	local note: string? = if copied
-		then `{copied} was a fresh copy here, not the running game's; vm="game" reads the live one`
-		else nil
 
 	-- The server writes the text for a structured result, so a success doesn't send its value twice.
 	if ok and wantsJson and not directive then
 		local structuredOnly: any = {
 			structuredContent = {
 				ok = true,
-				value = jsonValue,
+				value = outcome.data,
 				logs = cappedLines,
 				truncated = if logsTruncated then true else nil,
-				note = note,
 			},
 		}
 		return structuredOnly
 	end
 
 	local parts = { if ok then `returned: {rendered}` else `error: {rendered}` }
-	if note then
-		table.insert(parts, `note: {note}`)
-	end
 	if #cappedLines > 0 then
 		-- Studio logs everything to one place, so a noisy game script can land in here too.
 		table.insert(parts, `output during the run:\n{table.concat(cappedLines, "\n")}`)
@@ -262,7 +224,6 @@ function Tool.Run(arguments: {
 			value = rendered,
 			logs = cappedLines,
 			truncated = if logsTruncated then true else nil,
-			note = note,
 		}
 	end
 

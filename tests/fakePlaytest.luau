@@ -1,0 +1,327 @@
+--!strict
+
+-- A stand-in playtest DataModel holding the real plugin's modules. What it copies from Studio:
+-- - each VM has its own require cache (https://create.roblox.com/docs/reference/engine/globals/LuaGlobals)
+-- - scripts start after the code that parented them, Scripts on the server and LocalScripts on a client
+-- - OnInvoke runs on a thread of its own, so cancelling the caller doesn't stop it
+-- - tables cross a BindableFunction as copies, and only plain arrays or string-keyed ones survive
+--   (https://create.roblox.com/docs/scripting/events/bindable#argument-limitations)
+-- - writing Source needs a plugin
+
+local fs = require("@lune/fs")
+local luau = require("@lune/luau")
+local Roblox = require("@lune/roblox")
+local serde = require("@lune/serde")
+local task = require("@lune/task")
+
+export type Options = { isServer: boolean?, isEdit: boolean?, bridge: any? }
+
+type Vm = { isGame: boolean, required: { [any]: any } }
+
+return function(options: Options?): any
+	local given: Options = options or {}
+	local isServer = given.isServer ~= false
+	local methods: any = {}
+	local plugin: Vm = { isGame = false, required = {} }
+	local running: Vm = { isGame = true, required = {} }
+	local world: any = { notes = {} :: { string }, ctx = {} :: { [string]: any }, bridgeCalls = {} :: { any }, sent = {} :: { string } }
+	local execute: (instance: any, vm: Vm) -> any
+
+	local function new(className: string, vm: Vm): any
+		local fields: any = { ClassName = className, Name = className }
+		local self = setmetatable({ children = {}, attributes = {}, fields = fields }, {
+			__index = function(self: any, key: string): any
+				if methods[key] then return methods[key] end
+				return if fields[key] ~= nil then fields[key] else methods.FindFirstChild(self, key)
+			end,
+			__newindex = function(self: any, key: string, value: any)
+				if key == "Source" and vm.isGame then
+					error("The current thread cannot write 'Source' (lacking capability PluginOrOpenCloud)")
+				end
+				if key == "Parent" then
+					if fields.Parent then table.remove(fields.Parent.children, table.find(fields.Parent.children, self)) end
+					if value then table.insert(value.children, self) end
+				end
+				fields[key] = value
+				if key == "Parent" and value and className == (if isServer then "Script" else "LocalScript") then
+					task.defer(execute, self, running)
+				end
+			end,
+		})
+		return self
+	end
+	function methods.FindFirstChild(self: any, name: string): any
+		for _, child in self.children do
+			if child.fields.Name == name then return child end
+		end
+		return nil
+	end
+	function methods.GetChildren(self: any): any
+		return table.clone(self.children)
+	end
+	function methods.IsA(self: any, class: string): boolean
+		return self.fields.ClassName == class or class == "LuaSourceContainer" and self.fields.Source ~= nil
+	end
+	function methods.GetFullName(self: any): string
+		return self.fields.Name
+	end
+	function methods.Destroy(self: any)
+		self.Parent = nil
+	end
+	function methods.SetAttribute(self: any, name: string, value: any)
+		self.attributes[name] = value
+	end
+	function methods.GetAttribute(self: any, name: string): any
+		return self.attributes[name]
+	end
+	function methods.Clone(self: any): any
+		local copy = new(self.fields.ClassName, plugin)
+		copy.Name = self.fields.Name
+		if self.fields.Source then copy.Source = self.fields.Source end
+		for _, child in self.children do
+			child:Clone().Parent = copy
+		end
+		return copy
+	end
+	local function cross(value: any): any
+		assert(type(value) ~= "function", "a function can't cross a BindableFunction")
+		if type(value) ~= "table" or rawget(value, "fields") then return value end
+		assert(getmetatable(value) == nil, "a metatable can't cross a BindableFunction")
+		local copy: any, keys: number = {}, 0
+		for key, item in value do
+			keys += 1
+			copy[key] = cross(item)
+			assert(type(key) == (if #value > 0 then "number" else "string"), "a mixed table can't cross a BindableFunction")
+		end
+		assert(#value == 0 or #value == keys, "a sparse table can't cross a BindableFunction")
+		return copy
+	end
+	function methods.Invoke(self: any, ...: any): ...any
+		local arguments, results: any = table.pack(...), nil
+		for index = 1, arguments.n do
+			if type(arguments[index]) == "string" then table.insert(world.sent, arguments[index]) end
+			arguments[index] = cross(arguments[index])
+		end
+		task.spawn(function()
+			local returned = table.pack(self.fields.OnInvoke(table.unpack(arguments, 1, arguments.n)))
+			for index = 1, returned.n do
+				returned[index] = cross(returned[index])
+			end
+			results = returned
+		end)
+		while not results do
+			task.wait()
+		end
+		return table.unpack(results, 1, results.n)
+	end
+
+	local container = new("Folder", plugin)
+	container.Name = "PlayerScripts"
+	local heartbeat = {
+		Wait = function()
+			task.wait()
+		end,
+		Connect = function(): any
+			return { Disconnect = function() end }
+		end,
+	}
+	local replicated = new("Folder", plugin)
+	local shared: any = setmetatable({
+		ReplicatedStorage = replicated,
+		HttpService = {
+			JSONEncode = function(_: any, value: any): string
+				return serde.encode("json", value)
+			end,
+			JSONDecode = function(_: any, text: string): any
+				return serde.decode("json", text)
+			end,
+		},
+		Players = { LocalPlayer = {
+			FindFirstChild = function(): any
+				return container
+			end,
+		} },
+		RunService = {
+			Heartbeat = heartbeat,
+			IsEdit = function(): boolean
+				return given.isEdit == true
+			end,
+			IsServer = function(): boolean
+				return isServer
+			end,
+			IsClient = function(): boolean
+				return not isServer
+			end,
+		},
+		ServerScriptService = container,
+		CoreGui = new("CoreGui", plugin),
+		UserInputService = {
+			CreateVirtualInput = function(): any
+				return { SendKey = function(_: any, isDown: boolean, key: any)
+					table.insert(world.notes, `key {key} {isDown}`)
+				end }
+			end,
+		},
+	}, {
+		__index = function()
+			return {}
+		end,
+	})
+	local pluginOnly: any = {
+		ScriptEditorService = { GetEditorSource = function(_: any, target: any): string
+			return `{target.fields.Source}\n-- unsaved edit`
+		end },
+		StudioService = { GetUserId = function(): number
+			return 77
+		end },
+	}
+
+	local function gameFor(vm: Vm): any
+		return {
+			GetService = function(_: any, name: string): any
+				if pluginOnly[name] then
+					return if vm.isGame then error(`{name} needs a plugin (lacking capability Plugin)`) else pluginOnly[name]
+				end
+				return shared[name]
+			end,
+			FindFirstChild = function(_: any, name: string): any
+				return if name == "PlayerScripts" then container else nil
+			end,
+		}
+	end
+
+	function execute(instance: any, vm: Vm): any
+		local function load(target: any): any
+			if type(target) == "string" then
+				local from = if string.sub(target, 1, 6) == "@self/" then instance else instance.Parent
+				target = from[string.match(target, "[^/]+$") :: string]
+			end
+			assert(target, `{instance.Name} required nothing`)
+			if vm.required[target] == nil then vm.required[target] = execute(target, vm) end
+			return vm.required[target]
+		end
+		local environment: any = {
+			game = gameFor(vm),
+			script = instance,
+			task = task,
+			collectgarbage = function(): number
+				return 0
+			end,
+			debug = setmetatable({}, { __index = function()
+				return function() end
+			end }),
+			warn = function(text: string)
+				table.insert(world.notes, text)
+			end,
+			Enum = setmetatable({}, { __index = function(_: any, enum: string): any
+				return setmetatable({}, { __index = function(_: any, item: string): string
+					return item
+				end })
+			end }),
+			Instance = { new = function(className: string): any
+				return new(className, vm)
+			end },
+			typeof = function(value: any): string
+				return if type(value) == "table" and rawget(value, "fields") then "Instance" else typeof(value)
+			end,
+			require = load,
+		}
+		for name, value in Roblox :: any do
+			if environment[name] == nil then environment[name] = value end
+		end
+		return luau.load(instance.fields.Source, { debugName = instance.Name, environment = environment } :: any)()
+	end
+
+	local function mount(path: string, name: string): any
+		local isFolder = fs.isDir(path)
+		local source = if isFolder then `{path}/init.luau` else path
+		local instance = new(if fs.isFile(source) then "ModuleScript" else "Folder", plugin)
+		instance.Name = name
+		if fs.isFile(source) then instance.Source = fs.readFile(source) end
+		for _, entry in if isFolder then fs.readDir(path) else {} do
+			if string.match(entry, "^init%.") then continue end
+			mount(`{path}/{entry}`, (string.gsub(entry, "%.luau$", ""))).Parent = instance
+		end
+		return instance
+	end
+
+	local root = mount("src/plugin", "Gizmo")
+	local contextStore: any = nil
+	local bridge: any = {
+		Connection = function(): any
+			return { role = "server", maxMessageBytes = 1e6 }
+		end,
+		OnContext = function(listen: any)
+			contextStore.OnChange(listen)
+		end,
+		CtxSet = function(key: string, value: any)
+			world.beforeWrite()
+			contextStore.Write(key, value)()
+		end,
+		CtxRead = function(key: string): any
+			return world.ctx[key]
+		end,
+		CtxValues = function(): any
+			return world.ctx
+		end,
+		CtxSnapshot = function(): any
+			return { values = table.clone(world.ctx) }
+		end,
+		CtxNote = function(text: string): boolean
+			table.insert(world.notes, text)
+			return true
+		end,
+		Invoke = function(name: string, arguments: any): (boolean, any)
+			if name == "broken" then error("the socket is gone") end
+			table.insert(world.bridgeCalls, { name = name, arguments = arguments })
+			return true, { content = { { type = "text", text = `ran {name}` } } }
+		end,
+		Post = function(message: any): (boolean, string)
+			table.insert(world.bridgeCalls, message)
+			return true, "saved"
+		end,
+	}
+	plugin.required[root.Bridge] = bridge
+	plugin.required[root.Log.Buffer] = { written = 0, Since = function(): any
+		return {}
+	end }
+
+	plugin.required[root.Log.Settle] = { Wait = function() end }
+
+	world.container = container
+	world.replicated = replicated
+	function world.breakGame()
+		root.GameMain.Source = "error('main broke')"
+	end
+	-- Runs as a write from the game reaches the plugin.
+	world.beforeWrite = task.wait
+	-- Another context wrote to the timeline's ctx.
+	function world.hear(key: string, value: any)
+		contextStore.Set(key, value)
+	end
+	function world.hearClear()
+		contextStore.Clear()
+	end
+	function world.module(name: string, source: string, parent: any?): any
+		local module = new("ModuleScript", plugin)
+		module.Name = name
+		module.Source = source
+		module.Parent = parent or container
+		return module
+	end
+	-- Requires one of the plugin's modules in the plugin's VM.
+	function world.plugin(path: string): any
+		local target = root
+		for segment in string.gmatch(path, "[^/]+") do
+			target = target[segment]
+		end
+		if plugin.required[target] == nil then plugin.required[target] = execute(target, plugin) end
+		return plugin.required[target]
+	end
+	contextStore = world.plugin("Bridge/ContextStore")
+	world.ctx = contextStore.values
+	function world.tool(name: string, arguments: any): any
+		return world.plugin(`Tools/{name}`).Run(arguments)
+	end
+	return world
+end

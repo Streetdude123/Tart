@@ -134,7 +134,7 @@ local function load(path: string, folder: string): any
 	if loaded[path] == nil then
 		-- Locals rather than an environment, which would make Luau run the whole file three times slower.
 		local source: string = `local require, os = ... {files.readFile(`{path}.luau`)}`
-		loaded[path] = luau.load(source, { debugName = path } :: any)(function(target: string): any
+		loaded[path] = luau.load(source, { debugName = path, codegenEnabled = string.sub(path, 1, 4) == "src/" } :: any)(function(target: string): any
 			if string.sub(target, 1, 5) == "@lune" then return loaded[target] or (require :: any)(target) end
 			local wanted: string = resolve(folder, target)
 			if files.isDir(wanted) then return load(`{wanted}/init`, wanted) end

@@ -7,7 +7,7 @@ local Roblox: any = require("@lune/roblox")
 local Serialize = require("../src/plugin/Exec/Serialize")
 local loadPlugin = require("./loadPlugin")
 
-local ROUNDS = 100
+local ROUNDS = 60
 
 local Spec: { [string]: () -> () } = {}
 

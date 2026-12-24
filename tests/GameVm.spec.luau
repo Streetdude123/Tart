@@ -38,6 +38,13 @@ for side, isServer in { server = true, client = false } do
 	end
 end
 
+Spec["run_luau returns what was logged, and spends no frame on code that can't log"] = function()
+	local world = fakePlaytest()
+	world.logged = { { severity = "print", text = "heard" } }
+	expectContains(world.tool("RunLuau", { code = "return 1" }).content[1].text, "[print] heard")
+	assert(#world.tool("RunLuau", { code = "return 1", format = "json", _quiet = true }).structuredContent.logs == 0)
+end
+
 Spec["edit mode runs in the plugin, and vm = game says why it can't"] = function()
 	local world = fakePlaytest({ isEdit = true })
 	assert(run(world, "return 7").value == 7 and #world.container.children == 0)
@@ -122,11 +129,11 @@ Spec["a module that can't load in the game says so"] = function()
 	expectContains(run(world, "return 1").value, "couldn't load in the game's VM")
 end
 
-local function timeline(world: any, events: { any }, more: { [string]: any }?): any
+local function timeline(world: any, events: { any }, more: { [string]: any }?, deadline: any?): any
 	local arguments: any = more or {}
 	arguments.events = events
 	arguments.origin = "server"
-	return world.tool("TimelinePart", arguments)
+	return world.tool("TimelinePart", arguments, deadline)
 end
 
 Spec["timeline events share the game's modules, and ctx goes both ways"] = function()
@@ -173,9 +180,9 @@ Spec["an event that fails or doesn't compile fails the part, and libraries are s
 	local broken = timeline(world, { { at = 0, label = "typo", code = "return +" } }, {
 		_libs = { Kit = { hash = "1", source = "return {}" } },
 	})
-	assert(broken.isError and broken.structuredContent.libsSynced == true)
+	assert(broken.isError and broken.libsSynced == true)
 	expectContains(broken.content[1].text, "typo didn't compile")
-	assert(failed.structuredContent == nil)
+	assert(failed.libsSynced == nil)
 end
 
 Spec["a snippet reported as not run stays that way when its library finishes loading"] = function()
@@ -270,6 +277,175 @@ Spec["a timeline whose library never loads fires nothing"] = function()
 	expectContains(problem, "lib Hang was still loading after 0.05s. No event ran.")
 end
 
+-- A deadline that is cancelled after `seconds`.
+local function cancelled(world: any, seconds: number): any
+	local Deadline = world.plugin("Exec/Deadline")
+	local deadline = Deadline.In(nil)
+	task.delay(seconds, Deadline.Cancel, deadline)
+	return deadline
+end
+
+local COUNT = "local shop = game:FindFirstChild('PlayerScripts').Shop local function count() while true do shop:SetAttribute('n', (shop:GetAttribute('n') or 0) + 1) task.wait() end end "
+
+Spec["a cancelled snippet is stopped with every thread it started, and its cleanup runs"] = function()
+	for _, vm in { "game", "plugin" } do
+		local world = fakePlaytest()
+		local shop = world.module("Shop", SHOP)
+		local reply = world.tool("RunLuau", {
+			code = COUNT .. [[
+				gizmo.OnEnd(function() task.wait() shop:SetAttribute('cleaned', true) end)
+				task.spawn(function() task.defer(count) count() end)
+				coroutine.wrap(count)()
+				task.delay(0.3, function() shop:SetAttribute('late', true) end)
+				count()]],
+			vm = vm,
+			_quiet = true,
+		}, cancelled(world, 0.1))
+		expectContains(reply.content[1].text, "still running when the call was cancelled and was stopped")
+		assert(shop:GetAttribute("cleaned") == true, `{vm}: no cleanup`)
+		local count = shop:GetAttribute("n")
+		task.wait(0.3)
+		assert(count > 1 and shop:GetAttribute("n") == count and not shop:GetAttribute("late"), `{vm}: a thread went on`)
+	end
+end
+
+Spec["a snippet run by a snippet ends with it, and cleans up as soon as it returns"] = function()
+	for _, vm in { "game", "plugin" } do
+		local world = fakePlaytest()
+		local shop = world.module("Shop", SHOP)
+		local cleaned = "gizmo.OnEnd(function() game:FindFirstChild('PlayerScripts').Shop:SetAttribute('cleaned', true) end)"
+		assert(run(world, `gizmo.Game.Run("{cleaned}") return game:FindFirstChild('PlayerScripts').Shop:GetAttribute('cleaned')`, { vm = vm }).value == true)
+		shop:SetAttribute("cleaned", false)
+		world.tool("RunLuau", { code = `gizmo.Game.Run("{COUNT} {cleaned} count()")`, vm = vm }, cancelled(world, 0.1))
+		-- The plugin's side only has to have told the game by now.
+		task.wait(0.05)
+		local count = shop:GetAttribute("n")
+		task.wait(0.05)
+		assert(count > 1 and shop:GetAttribute("n") == count and shop:GetAttribute("cleaned") == true, vm)
+	end
+end
+
+Spec["a cancel ends waitUntil and a library's load, and the library loads again when next named"] = function()
+	for _, vm in { "game", "plugin" } do
+		local world = fakePlaytest()
+		local shop = world.module("Shop", SHOP)
+		local waiting = world.tool("RunLuau", { code = "return 1", waitUntil = "return false", vm = vm }, cancelled(world, 0.05))
+		expectContains(waiting.content[1].text, "when the call was cancelled. Code did not run.")
+
+		local source = `{COUNT} if not shop:GetAttribute('ready') then task.spawn(count) count() end return 5`
+		local loading = world.tool("RunLuau", {
+			code = "return gizmo.lib.Slow",
+			vm = vm,
+			_libs = { Slow = { hash = "1", source = source } },
+		}, cancelled(world, 0.1))
+		expectContains(loading.content[1].text, "lib Slow was still loading when the call was cancelled")
+		assert(loading.libsSynced == true)
+		local count = shop:GetAttribute("n")
+		task.wait(0.05)
+		assert(shop:GetAttribute("n") == count, "it went on loading")
+		shop:SetAttribute("ready", true)
+		assert(run(world, "return gizmo.lib.Slow", { vm = vm }).value == 5)
+	end
+end
+
+Spec["a snippet gets the time its caller has left, and so do the tools it calls"] = function()
+	for _, vm in { "game", "plugin" } do
+		local world = fakePlaytest()
+		local Deadline = world.plugin("Exec/Deadline")
+		local startedAt = os.clock()
+		local reply = world.tool("RunLuau", { code = "while true do task.wait() end", vm = vm }, Deadline.In(0.2))
+		expectContains(reply.content[1].text, "after 0.2s")
+		assert(os.clock() - startedAt < 2)
+
+		run(world, "gizmo.Tool('get_logs')", { vm = vm, timeoutSeconds = 7 })
+		local call = world.bridgeCalls[1]
+		assert(call.depth == 1 and call.deadline.limit == 7, `{call.depth} {call.deadline.limit}`)
+	end
+end
+
+Spec["a thread left behind by a snippet that returned goes on, on no one's time"] = function()
+	for _, vm in { "game", "plugin" } do
+		local world = fakePlaytest()
+		local Deadline = world.plugin("Exec/Deadline")
+		local deadline = Deadline.In(nil)
+		world.tool("RunLuau", { code = "task.spawn(function() task.wait(0.1) gizmo.Tool('late') end)", vm = vm }, deadline)
+		Deadline.Cancel(deadline)
+		task.wait(0.3)
+		assert(#world.bridgeCalls == 1 and not Deadline.Passed(world.bridgeCalls[1].deadline))
+	end
+end
+
+Spec["a read of a live module that never loads gives up with its call"] = function()
+	local world = fakePlaytest()
+	world.module("Hang", "while true do task.wait() end")
+	local reply = world.tool("RunLuau", {
+		code = "return gizmo.Game.Require('PlayerScripts.Hang')",
+		vm = "plugin",
+	}, cancelled(world, 0.1))
+	assert(reply.isError)
+	local ok, problem = pcall(world.plugin("Exec/GameVm").Call, world.plugin("Exec/Deadline").In(0.1), "Game.Require", "PlayerScripts.Hang")
+	assert(not ok)
+	expectContains(problem, "Game.Require was still running after 0.1s")
+end
+
+Spec["a cancelled timeline stops its events, cleans up and lets go of the keys"] = function()
+	local world = fakePlaytest({ isServer = false })
+	local shop = world.module("Shop", SHOP)
+	local reply = timeline(world, {
+		{ at = 0, code = "input:Hold('W') gizmo.OnEnd(function() ctx.cleaned = true end)" },
+		{ at = 0, code = `{COUNT} count()` },
+		{ at = 0.4, code = "ctx.late = true" },
+	}, { duration = 5 }, cancelled(world, 0.15))
+	expectContains(reply.content[1].text, "the timeline was still running when the call was cancelled")
+	local count = shop:GetAttribute("n")
+	task.wait(0.4)
+	assert(count > 1 and shop:GetAttribute("n") == count and world.ctx.late == nil)
+	assert(world.ctx.cleaned == true)
+	assert(table.concat(world.notes, ","):find("key W false", 1, true), table.concat(world.notes, ","))
+end
+
+Spec["a timeline cancelled while its library loads fires nothing"] = function()
+	local world = fakePlaytest()
+	local startedAt = os.clock()
+	local reply = timeline(world, { { at = 0, code = "ctx.ran = true gizmo.lib.Hang()" } }, {
+		_libs = { Hang = { hash = "1", source = "while true do task.wait() end" } },
+	}, cancelled(world, 0.1))
+	expectContains(reply.content[1].text, "still loading when the call was cancelled. No event ran.")
+	assert(world.ctx.ran == nil and os.clock() - startedAt < 3)
+end
+
+Spec["an assertion that never returns ends with its call"] = function()
+	local world = fakePlaytest({ isEdit = true })
+	local reply = world.tool("RunTimeline", {
+		events = { { at = 0, context = "plugin", code = "return" } },
+		duration = 0,
+		assertion = "while true do task.wait() end",
+	}, cancelled(world, 0.1))
+	expectContains(reply.content[1].text, "the assertion was still running")
+end
+
+Spec["every reply to a call that carried libraries says they arrived"] = function()
+	local libs = { Kit = { hash = "1", source = "return {}" } }
+	local cases: { any } = {
+		{ "RunLuau", { code = "return 1", format = "json" } },
+		{ "RunLuau", { code = "return +" } },
+		{ "RunLuau", { code = "" } },
+		{ "RunLuau", { code = "return 1", waitUntil = "" } },
+		{ "RunLuau", { _defineLib = { name = "A", source = "error('x')" } } },
+		{ "RunLuau", { code = "return 1", timeoutSeconds = {} } },
+		{ "TimelinePart", { events = "none" } },
+		{ "TimelinePart", { events = {} } },
+	}
+	for index, case in cases do
+		local world = fakePlaytest()
+		assert(world.tool(case[1], table.clone(case[2])).libsSynced == nil, `case {index} had none`)
+		case[2]._libs = libs
+		assert(world.tool(case[1], case[2]).libsSynced == true, `case {index}`)
+		case[2]._libs, case[2]._libsDeleted = nil, { "Kit" }
+		assert(world.tool(case[1], case[2]).libsSynced == true, `case {index} with deletions only`)
+	end
+end
+
 local LIBMP = [[
 local nothing = function() end
 local control = setmetatable({
@@ -298,6 +474,20 @@ Spec["Hammer returns the load's own numbers and leaves nothing in the game"] = f
 		end
 	end
 	assert(#world.replicated.children == 1, "a result was left in ReplicatedStorage")
+end
+
+Spec["a snippet stopped while it profiles leaves neither profiler on"] = function()
+	local on: any = {}
+	local world = fakePlaytest({ pluginServices = { ScriptProfilerService = {
+		ServerStart = function() on.sampler = true end,
+		ServerStop = function() on.sampler = false end,
+	} } })
+	world.module("LibMP", (string.gsub(LIBMP, "IsBackendReady", "EnableCapture = function(_, value) game:GetService('ServerScriptService'):SetAttribute('capture', value) end, IsBackendReady")), world.replicated)
+	for _, vm in { "game", "plugin" } do
+		on.sampler = nil
+		world.tool("RunLuau", { code = "gizmo.Profile.Observe(30)", vm = vm }, cancelled(world, 0.2))
+		assert(on.sampler == false and world.container:GetAttribute("capture") == false, `{vm}: {on.sampler}`)
+	end
 end
 
 Spec["a big or deep value comes back from the game whole, and one past the limit says the code ran"] = function()

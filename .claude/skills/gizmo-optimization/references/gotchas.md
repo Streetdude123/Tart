@@ -47,7 +47,7 @@ Open this reference when a result looks wrong.
   the shared `require` cache and the game’s `_G` — a `_G.X` read in that context returns nil even
   when the game has set it, so never conclude "this global is nil, so that line errors every frame"
   from there.
-- **`run_luau` cancels at 10 s unless you pass `timeoutSeconds` (max 60)** → "the snippet was still running after 10s and was cancelled".
+- **`run_luau` cancels at 10 s unless you pass `timeoutSeconds` (max 60)** → "the snippet was still running after 10s and was stopped".
   Split long measurements — sample 6 s twice rather than 12 s once — and return the uptime with the
   numbers so the halves still line up on the same x-axis.
 - **The Output window is flooded** → a place that logs continuously (missing assets, failed

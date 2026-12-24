@@ -13,6 +13,8 @@ export type LibPayload = {
 	source: string,
 }
 
+export type Shipped = { _libs: { [string]: LibPayload }?, _libsDeleted: { string }? }
+
 local Libs = {
 	-- What a library gets as `gizmo`. Env sets it, because Env requires this module.
 	Env = nil :: any,
@@ -64,6 +66,16 @@ function Libs.Sync(incoming: { [string]: LibPayload }?, deleted: { string }?)
 	for name: string, payload: LibPayload in incoming or ({} :: { [string]: LibPayload }) do
 		cache.Set(name, payload.hash, payload.source)
 	end
+end
+
+-- Runs a tool that was shipped libraries. Its reply says they arrived however it ends, because the server
+-- ships each one again until it hears so.
+function Libs.Answer(arguments: Shipped, run: () -> any): any
+	Libs.Sync(arguments._libs, arguments._libsDeleted)
+	local ok: boolean, result: any = pcall(run)
+	if not ok then result = { content = { { type = "text", text = Failure.Text(result) } }, isError = true } end
+	if arguments._libs or arguments._libsDeleted then result.libsSynced = true end
+	return result
 end
 
 -- Loads what `code` mentions, since a library that yields can't load inside __index. Returns which one

@@ -377,6 +377,9 @@ local function edit(scripts: { any }, options: { refuse: number?, failure: strin
 			end },
 			Session = {
 				Stop = function() end,
+				EndIfCancelled = function()
+					studio.limit = loadPlugin("Exec/Scope").Deadline().limit
+				end,
 				Start = function(): string?
 					studio.atStart = count()
 					return options.failure
@@ -451,10 +454,15 @@ end
 
 Spec["a caller that gives up doesn't leave logpoints behind"] = function()
 	local watch, studio = edit({ container("Shop", SCRIPT) }, {})
-	local caller = task.spawn(watch.Playtest)
+	local Scope = loadPlugin("Exec/Scope")
+	local caller = task.spawn(function()
+		Scope.Adopt(Scope.Root(loadPlugin("Exec/Deadline").In(9), 0))
+		watch.Playtest()
+	end)
 	pcall(task.cancel, caller)
 	task.wait(0.05)
 	assert(studio.atStart == 2 and studio.count() == 0)
+	assert(studio.limit == 9, "a cancel of the call wouldn't end its wait")
 end
 
 Spec["a unicode escape in an interpolated string isn't a hole"] = function()

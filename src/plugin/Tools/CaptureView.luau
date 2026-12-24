@@ -13,7 +13,9 @@ local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
 
 local Bridge = require(script.Parent.Parent.Bridge)
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Path = require(script.Parent.Parent.Path)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 local Session = require(script.Parent.Parent.Playtest.Session)
 local View = require(script.Parent.Parent.Capture.View)
 
@@ -153,8 +155,8 @@ local function framesDrawn(count: number): boolean
 	local connection: RBXScriptConnection = RunService.RenderStepped:Connect(function(): ()
 		drawn += 1
 	end)
-	local startedAt: number = os.clock()
-	while drawn < count and os.clock() - startedAt < FRAME_TIMEOUT do
+	local deadline = Deadline.Within(Scope.Deadline(), FRAME_TIMEOUT)
+	while drawn < count and not Deadline.Passed(deadline) do
 		RunService.Heartbeat:Wait()
 	end
 	connection:Disconnect()
@@ -162,8 +164,8 @@ local function framesDrawn(count: number): boolean
 end
 
 local function waitUntil(seconds: number, ready: () -> boolean): boolean
-	local deadline = os.clock() + seconds
-	while not ready() and os.clock() < deadline do
+	local deadline = Deadline.Within(Scope.Deadline(), seconds)
+	while not ready() and not Deadline.Passed(deadline) do
 		RunService.Heartbeat:Wait()
 	end
 	return ready()
@@ -395,7 +397,7 @@ function Tool.Run(arguments: Arguments): { [string]: any }
 		end
 		local picture = shoot(asSeen)
 		sending += 1
-		task.spawn(function()
+		Scope.Task.spawn(function()
 			local ok, outcome = pcall(function(): string?
 				local width, height = tileSize(picture.Resolution, #shots, maxSide)
 				return send(batchId, shot.name, scaled(picture, width, height), zstd)
@@ -424,7 +426,7 @@ function Tool.Run(arguments: Arguments): { [string]: any }
 	if markers then
 		markers:Destroy()
 	end
-	while sending > 0 do
+	while sending > 0 and not Deadline.Passed(Scope.Deadline()) do
 		RunService.Heartbeat:Wait()
 	end
 

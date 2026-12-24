@@ -1,0 +1,158 @@
+// The live runner end to end: its own process and server, against a simulated Studio playing the fixture.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { rewireEntry } from "./live/build.mjs";
+import { NOT_RECORDED, readFacts } from "./live/facts.mjs";
+import { sandbox, startClient } from "./harness.mjs";
+
+const root = fileURLToPath(new URL("../..", import.meta.url)).replace(/\\/g, "/").replace(/\/$/, "");
+const skip = spawnSync("lune", ["--version"]).status === 0 ? false : "lune isn't installed";
+
+async function listening(port) {
+	for (const deadline = Date.now() + 15_000; Date.now() < deadline; ) {
+		const open = await new Promise((resolve) => {
+			const socket = connect(port, "127.0.0.1", () => resolve(true));
+			socket.once("error", () => resolve(false));
+			socket.once("connect", () => socket.destroy());
+		});
+		if (open) return;
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+	assert.fail("the runner's server never listened");
+}
+
+/** Runs the runner with `args` against one simulated window. `onLine` sees each line it prints. */
+async function live(t, args, { name = "GizmoLiveFixture.rbxl", onLine } = {}) {
+	const box = await sandbox();
+	const token = randomBytes(32).toString("hex");
+	writeFileSync(join(box.home, "token"), token);
+	const runner = spawn(process.execPath, [join(root, "server/scripts/live/run.mjs"), "--port", String(box.port), "--home", box.home, ...args]);
+	let studio;
+	t.after(() => {
+		studio?.kill();
+		runner.kill();
+		box.remove();
+	});
+	let output = "";
+	const read = (chunk) => {
+		output += chunk;
+		for (const line of String(chunk).split("\n")) onLine?.(line, box);
+	};
+	runner.stdout.on("data", read);
+	runner.stderr.on("data", read);
+	const exited = new Promise((resolve) => runner.once("close", resolve));
+
+	await listening(box.port);
+	const setup = { root, port: String(box.port), token, links: true, windows: [{ name, placeId: 0 }] };
+	studio = spawn("lune", ["run", "tests/sim/Studio", JSON.stringify(setup)], { cwd: root });
+	const code = await exited;
+	const results = Object.fromEntries([...output.matchAll(/^(pass|FAIL|skip) {2}([\w-]+(?: \w+)*) {2,}(.*)$/gm)].map(([, status, check, value]) => [check, { status, value }]));
+	return { code, output, results };
+}
+
+const statuses = (results) => Object.fromEntries(Object.entries(results).map(([name, { status }]) => [name, status]));
+
+test("the live runner checks edit and a solo test, starts it as often as asked, and leaves nothing running", { skip }, async (t) => {
+	const only = "nested-prints,list-5000,log-bad-byte,message-context,both-answer,module-state,game-errors,remote-functions,"
+		+ "profile-counts,candidate-swap,captured-arguments,big-string,shared-ctx,timeout,player-view,stop-is-true,boot-order-server,boot-order-client";
+	const { code, output, results } = await live(t, ["--starts", "3", "--only", only]);
+	assert.deepEqual(statuses(results), {
+		...Object.fromEntries(only.split(",").map((name) => [name, "pass"])),
+		"remote-functions": "skip",
+		"profile-counts": "skip",
+		"candidate-swap": "skip",
+		"captured-arguments": "skip",
+		"player-view": "skip",
+		"clean after tools": "pass",
+		"clean after the run": "pass",
+	}, output);
+	assert.match(results["stop-is-true"].value, /^3 stops, 0 with links left/);
+	assert.match(results["player-view"].value, /CanCaptureScreenshot\(\) is false/);
+	assert.match(results["clean after the run"].value, /^0 playtest links/);
+	assert.equal(code, 0);
+});
+
+test("a check that throws fails on its own, and the playtest still ends", { skip }, async (t) => {
+	// The sim has no QueryDescendants and no Named remote.
+	const { code, output, results } = await live(t, ["--only", "query-descendants,both-answer"]);
+	assert.deepEqual(statuses(results), { "query-descendants": "FAIL", "both-answer": "pass", "clean after solo": "pass", "clean after the run": "pass" }, output);
+	assert.equal(code, 1);
+});
+
+test("two clients are told apart, and a test started by hand is found and stopped", { skip }, async (t) => {
+	let pressed;
+	const { code, output, results } = await live(t, ["--only", "two,by-hand"], {
+		onLine(line, box) {
+			if (!/Press Play/.test(line)) return;
+			pressed = (async () => {
+				const person = startClient(box);
+				await person.initialize();
+				await person.execute({ code: 'return await gizmo.hands({ press: "play" });' });
+				await person.stop();
+			})();
+		},
+	});
+	await pressed;
+	assert.deepEqual(statuses(results), {
+		"facts-two": "pass",
+		"two-attach": "pass",
+		"two-reach": "pass",
+		"two-stop": "pass",
+		"hand-started": "pass",
+		"clean after the run": "pass",
+	}, output);
+	assert.match(results["hand-started"].value, /started outside Gizmo/);
+	assert.equal(code, 0);
+});
+
+test("any other place is refused before anything runs in it", { skip }, async (t) => {
+	const { code, output, results } = await live(t, ["--only", "edit"], { name: "Burritos.rbxl" });
+	assert.match(output, /^refused: the connected place is Burritos_\w+, not GizmoLiveFixture/m);
+	assert.deepEqual(results, {});
+	assert.equal(code, 2);
+});
+
+test("--bench times every job and still ends the playtest", { skip }, async (t) => {
+	const { code, output } = await live(t, ["--bench"]);
+	assert.match(output, /run_luau in server +\d+ ms, \d+ ch/);
+	assert.match(output, /3-second timeline +3\d\d\d ms, \d+ ch/);
+	assert.match(output, /playtest stop, really gone +\d+ ms/);
+	assert.match(output, /capture_view, 2 views +failed/);
+	assert.match(output, /pass {2}clean {2}0 playtest links/);
+	assert.equal(code, 0);
+});
+
+test("the test plugin only wakes in the fixture, and keeps its own server and settings", () => {
+	const source = readFileSync(join(root, "src/plugin/init.server.luau"), "utf8").replaceAll("\r\n", "\n");
+	const entry = rewireEntry(source, 8801, "abc");
+	assert.ok(entry.indexOf("isFixture()") < entry.indexOf("require(script.Bridge)"));
+	assert.doesNotMatch(entry, /GetSetting\("(?!live_)|SetSetting\("(?!live_)/);
+	assert.throws(() => rewireEntry(source.replaceAll('"token"', '"key"'), 8801, "abc"), /update rewireEntry/);
+});
+
+// Kept to what the sim models; tests/Contract.spec.luau holds the other stand-in to the rest.
+const SIM_STANDS_FOR = [
+	"bootOrder", "deferOrder", "deferSelf", "editModeDuringSolo", "editModeDuringTwoClients", "eventOrder", "httpBody1024KB",
+	"httpBodyOver1024KB", "jsonGap", "jsonInfinity", "jsonMixedTable", "linkArrival", "linkCountSolo", "linkCountTwoClients", "linkLoss",
+	"printAfterTwoFrames", "printBeforeYield",
+];
+
+test("the simulated Studio answers as the real one did", { skip }, async (t) => {
+	const saved = join(mkdtempSync(join(tmpdir(), "gizmo-facts-")), "facts.json");
+	const { output } = await live(t, ["--only", "facts-edit,facts-solo,facts-two", "--record", saved]);
+	const [real, simulated] = [readFacts(), readFacts(saved)];
+	const unknown = SIM_STANDS_FOR.filter((name) => real[name] === NOT_RECORDED);
+	for (const name of SIM_STANDS_FOR) {
+		assert.equal(simulated[name].studio, "simulated", `the sim didn't answer ${name}\n${output}`);
+		if (!unknown.includes(name)) assert.equal(simulated[name].answer, real[name].answer, name);
+	}
+	console.log(`sim contract: ${SIM_STANDS_FOR.length - unknown.length} facts match Studio; not recorded, so unproven: ${unknown.join(", ") || "none"}`);
+	if (unknown.length > 0) t.diagnostic(`simulated answers: ${unknown.map((name) => `${name}=${simulated[name].answer}`).join("; ")}`);
+});

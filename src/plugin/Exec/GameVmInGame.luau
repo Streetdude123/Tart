@@ -4,6 +4,7 @@
 
 local Deadline = require(script.Parent.Deadline)
 local Failure = require(script.Parent.Failure)
+local Scope = require(script.Parent.Scope)
 local Snippet = require(script.Parent.Snippet)
 
 local GameVm = { Snippet = Snippet.Run }
@@ -15,7 +16,7 @@ function GameVm.Run(source: string, options: Options?): (boolean, string, any)
 	local outcome = Snippet.Run({
 		code = source,
 		waitUntil = given.waitUntil,
-		deadline = Deadline.In(given.timeoutSeconds),
+		deadline = Deadline.Within(Scope.Deadline(), given.timeoutSeconds),
 		format = given.format,
 	})
 	return outcome.ok, outcome.text or "", outcome.data

@@ -24,6 +24,7 @@ local Failure = require(script.Parent.Parent.Exec.Failure)
 local GameVm = require(script.Parent.Parent.Exec.GameVm)
 local Sampler = require(script.Parent.Sampler)
 local Samples = require(script.Parent.Samples)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 local Snippet = require(script.Parent.Parent.Exec.Snippet)
 
 local Profile = {}
@@ -192,8 +193,13 @@ function Profile.Capture(frameLimit: number?, load: () -> ()): (buffer?, string?
 	local unsampled: string? = nil
 	local function sampled(): (boolean, any)
 		unsampled = Sampler.Start()
+		-- A snippet can be stopped in the middle of this.
+		local callOff = if unsampled then nil else Scope.Cleanup(Sampler.Stop)
 		local ran, problem = pcall(load :: any)
-		if not unsampled then Sampler.Stop() end
+		if callOff then
+			callOff()
+			Sampler.Stop()
+		end
 		return ran, problem
 	end
 	local function readSamples()
@@ -216,6 +222,10 @@ function Profile.Capture(frameLimit: number?, load: () -> ()): (buffer?, string?
 	local frameCounter = RunService.Heartbeat:Connect(function()
 		frames += 1
 	end)
+	local callOff = Scope.Cleanup(function()
+		frameCounter:Disconnect()
+		control:EnableCapture(false)
+	end)
 	-- Two frames so the first frame of the load isn't also the frame the profiler woke up in.
 	RunService.Heartbeat:Wait()
 	RunService.Heartbeat:Wait()
@@ -224,6 +234,7 @@ function Profile.Capture(frameLimit: number?, load: () -> ()): (buffer?, string?
 
 	-- The last call's scope closes in the frame after it ran.
 	RunService.Heartbeat:Wait()
+	callOff()
 	frameCounter:Disconnect()
 	-- Recording costs every frame it's on, and nothing reads it until the next window.
 	control:EnableCapture(false)
@@ -679,7 +690,7 @@ end
 local function runLoad(target: Target, vm: string?, env: any?): (any?, string?)
 	local source = loadSource(target)
 	local limit = (target.seconds or DEFAULT_SECONDS) + SETUP_SECONDS
-	local request: Snippet.Request = { code = source, deadline = Deadline.In(limit), format = "json" }
+	local request: Snippet.Request = { code = source, deadline = Deadline.Within(Scope.Deadline(), limit), format = "json" }
 	local outcome: Snippet.Outcome
 	if vm == "plugin" then
 		request.env = env
@@ -746,6 +757,10 @@ function Profile.Hammer(targets: { Target }, options: HammerOptions?): (string, 
 	local failed = false
 
 	for _, target in targets do
+		if Deadline.Cancelled(Scope.Deadline()) then
+			table.insert(parts, `{target.label} and what follows didn't run: the call was cancelled`)
+			return table.concat(parts, "\n\n"), true, outcomes
+		end
 		local loadResult: any = nil
 		local loadProblem: string? = nil
 		local buf, why = Profile.Capture(settings.frameLimit or DEFAULT_FRAME_LIMIT, marked(settings.marker, function()
@@ -921,7 +936,7 @@ function Profile.Observe(seconds: number?, options: ObserveOptions?): (string, R
 	local hold = math.max(seconds or 3, 0.1)
 	local held = false
 	local buf, why = Profile.Capture(settings.frameLimit or MAX_FRAME_LIMIT, marked(settings.marker, function()
-		task.wait(hold)
+		Scope.Wait(hold)
 		held = true
 	end))
 	local title = `== observed {string.format("%.1f", hold)}s of the game as it runs ==\n`

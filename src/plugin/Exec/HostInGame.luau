@@ -2,6 +2,7 @@
 
 -- Stands in for Host.luau in the running game: asks the plugin for what only it may do.
 
+local Scope = require(script.Parent.Scope)
 local Wire = require(script.Parent.Wire)
 
 local Host = {}
@@ -16,7 +17,8 @@ end
 
 -- `target` names the plugin module that has `method`.
 function Host.Ask(target: string, method: string, ...: any): ...any
-	return Wire.Ask(plugin :: BindableFunction, target, method, ...)
+	local scope = Scope.Current()
+	return Wire.Ask(plugin :: BindableFunction, if scope and scope.call then scope.call else "", target, method, ...)
 end
 
 function Host.Scratch(): Instance?

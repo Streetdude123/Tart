@@ -43,7 +43,6 @@ export class OpenCall {
 	/** False until a connection took it, so nothing can have come of it. */
 	sent = false;
 	private timer?: NodeJS.Timeout;
-	private readonly endings = new Set<(reason?: Error) => void>();
 
 	constructor(
 		readonly id: string,
@@ -82,11 +81,6 @@ export class OpenCall {
 		among.set(this.id, this);
 	}
 
-	/** Told once, when it ends: why it failed, or nothing if it was answered. */
-	onEnd(listener: (reason?: Error) => void): void {
-		this.endings.add(listener);
-	}
-
 	succeed(result: ToolResult): void {
 		this.end();
 		this.resolve(result);
@@ -94,24 +88,23 @@ export class OpenCall {
 
 	fail(code: GizmoErrorCode, reason: string): void {
 		const error = new GizmoError(code, reason);
-		this.end(error);
+		this.end();
 		this.reject(error);
 	}
 
 	/** Studio hears it first, so nothing of the call starts once its caller has been told it is over. */
 	private abandon(reason: Error): void {
 		if (this.sent) this.among.cancel(this.id);
-		this.end(reason);
+		this.end();
 		this.reject(reason);
 	}
 
 	private readonly callerEnded = (): void => this.abandon(this.limits.signal.reason as Error);
 
-	private end(reason?: Error): void {
+	private end(): void {
 		clearTimeout(this.timer);
 		this.limits.signal.removeEventListener("abort", this.callerEnded);
 		this.among.delete(this.id);
-		for (const listener of this.endings) listener(reason);
 	}
 }
 

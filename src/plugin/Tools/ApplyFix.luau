@@ -8,7 +8,9 @@
 -- by the same tool, automatically, which is what lets it run unattended.
 
 local Bridge = require(script.Parent.Parent.Bridge)
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Path = require(script.Parent.Parent.Path)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 local Session = require(script.Parent.Parent.Playtest.Session)
 local Swap = require(script.Parent.Parent.Playtest.Swap)
 
@@ -41,8 +43,7 @@ Tool.Definition = {
 				description = "Luau body run in the game VM after the restart. Return true to pass; "
 					.. "anything else (a string, an Equiv result's text) fails and reverts. "
 					.. "`require(game.ServerStorage.__GIZMO_Previous_<Name>)` is the old module; "
-					.. "`require(game.ServerScriptService.<path>.__GIZMO_Equiv)` next to the game bridge "
-					.. "has Equiv.Check. Optional but strongly encouraged.",
+					.. "`gizmo.Equiv.Check` compares the two. Optional but strongly encouraged.",
 			},
 			players = {
 				type = "integer",
@@ -68,14 +69,14 @@ end
 -- Rojo pushes disk changes into Studio on its own clock; this is the only way to know it did.
 local function waitForSync(instance: Instance, wanted: string): boolean
 	local target = normalise(wanted)
-	local deadline = os.clock() + SYNC_TIMEOUT
+	local deadline = Deadline.Within(Scope.Deadline(), SYNC_TIMEOUT)
 	repeat
 		local current = Swap.ReadSource(instance)
 		if current and normalise(current) == target then
 			return true
 		end
 		task.wait(0.5)
-	until os.clock() >= deadline
+	until Deadline.Passed(deadline)
 	return false
 end
 
@@ -115,7 +116,9 @@ function Tool.Run(arguments: { script: string?, source: string?, check: string?,
 		return text(`NOT applied: {reason}\n{note}`, true)
 	end
 
-	if not waitForSync(instance, arguments.source :: string) then
+	local synced = waitForSync(instance, arguments.source :: string)
+	if Deadline.Cancelled(Scope.Deadline()) then return revert("the call was cancelled") end
+	if not synced then
 		return revert(
 			`wrote {file} but Studio's copy didn't change within {SYNC_TIMEOUT}s -- is the Rojo plugin connected?`
 		)
@@ -173,6 +176,8 @@ function Tool.Run(arguments: { script: string?, source: string?, check: string?,
 	if errorText ~= "" and not string.find(errorText, "^no log lines") then
 		return revert(`the server logged errors after the restart:\n{errorText}`)
 	end
+
+	if Deadline.Cancelled(Scope.Deadline()) then return revert("the call was cancelled") end
 
 	table.insert(lines, "no server errors since the restart")
 	table.insert(lines, "The playtest is running the applied code -- have the user play it now.")

@@ -2,6 +2,7 @@
 
 local Path = require(script.Parent.Parent.Path)
 local Query = require(script.Parent.Parent.Lib.Query)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 
 local DEFAULT_MAX_RESULTS = 50
 local HARD_MAX_RESULTS = 500
@@ -108,6 +109,7 @@ function Tool.Run(arguments: { root: string?, maxResults: number?, minLines: num
 	local unreadable = 0
 	local totalLines, totalCode = 0, 0
 	for _, instance in scripts do
+		Scope.Breathe()
 		-- Reading Source needs script injection allowed for the plugin.
 		local readable, source = pcall(function()
 			return (instance :: any).Source

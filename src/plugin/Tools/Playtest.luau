@@ -75,6 +75,7 @@ function Tool.Run(arguments: { action: string?, players: number? }): Result
 
 	local missing = Session.Await(players)
 	if missing then
+		Session.EndIfCancelled()
 		return text(`Playtest started, but {missing}. Studio's Output has any [Gizmo] warnings.`, true)
 	end
 	return text(`Playtest started. Server and {players} client(s) are connected.`)

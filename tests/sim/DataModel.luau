@@ -13,7 +13,7 @@ local task = require("@lune/task")
 local DataModel = {}
 
 -- Studio lets a running thread defer itself and then yield; Lune drops that resume.
-local studioTask = setmetatable({
+DataModel.task = setmetatable({
 	defer = function(target: any, ...: any): any
 		if type(target) ~= "thread" then return task.defer(target, ...) end
 		return task.delay(0, target, ...)
@@ -33,9 +33,11 @@ export type Options = {
 	warn: ((...any) -> ())?,
 }
 
+local MAX_BODY_BYTES = 1024 * 1024
+
 local guidCount = 0
 
-local function httpService(options: Options): any
+function DataModel.HttpService(options: Options): any
 	return {
 		GenerateGUID = function(_: any, _braces: boolean?): string
 			guidCount += 1
@@ -48,6 +50,9 @@ local function httpService(options: Options): any
 			return serde.decode("json", text)
 		end,
 		RequestAsync = function(_: any, request: any): any
+			if #(request.Body or "") > MAX_BODY_BYTES then
+				error("Post data too large. Limit: 1024 KB")
+			end
 			return (options.request :: any)(request)
 		end,
 		CreateWebStreamClient = function(_: any, _kind: any, request: any): any
@@ -93,12 +98,28 @@ function DataModel.new(options: Options): (path: string) -> any
 		})
 	end
 
+	-- Frames in the order measured in Studio: PreAnimation, which edit never fires, then Heartbeat.
+	local function signal(offset: number, fires: boolean): any
+		return { Connect = function(_: any, handler: () -> ()): any
+			local connected = fires
+			task.spawn(function()
+				while connected do
+					task.wait(offset)
+					if connected then handler() end
+				end
+			end)
+			return { Disconnect = function() connected = false end }
+		end }
+	end
+
 	local services: { [string]: any } = {
-		HttpService = httpService(options),
+		HttpService = DataModel.HttpService(options),
 		RunService = {
 			IsServer = function() return options.isServer end,
 			IsClient = function() return options.isClient end,
 			IsEdit = function() return options.isServer and options.isClient end,
+			PreAnimation = signal(1 / 120, not (options.isServer and options.isClient)),
+			Heartbeat = signal(1 / 60, true),
 		},
 		UserInputService = {},
 	}
@@ -118,7 +139,7 @@ function DataModel.new(options: Options): (path: string) -> any
 
 	local environment: { [string]: any } = {
 		game = game,
-		task = studioTask,
+		task = DataModel.task,
 		time = function(): number
 			return os.clock() - born
 		end,

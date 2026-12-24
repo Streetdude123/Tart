@@ -17,6 +17,8 @@ return function(home: Instance, plugin: BindableFunction): (...any) -> ...any
 	local Marks: any = require(root.Lib.Marks)
 	local Part = require(root.Timeline.Part)
 	local Query = require(root.Lib.Query)
+	local Runner = require(root.Exec.Runner)
+	local Scope = require(root.Exec.Scope)
 	local Snippet = require(root.Exec.Snippet)
 	local Wire = require(root.Exec.Wire)
 
@@ -42,14 +44,21 @@ return function(home: Instance, plugin: BindableFunction): (...any) -> ...any
 		return Query.Rows(instances, readable)
 	end
 
+	-- The calls being worked on, so the plugin can cancel one.
+	local working: { [string]: Scope.Scope } = {}
+
 	local operations: { [string]: (...any) -> ...any } = {
+		Cancel = function(call: string)
+			local scope: Scope.Scope? = working[call]
+			if scope then Deadline.Cancel(scope.deadline) end
+		end,
 		Learn = Bridge.Learn,
 		Marks = function(method: string, ...: any): ...any
 			return Marks[method](...)
 		end,
 		Seed = Bridge.Seed,
 		Snippet = function(request: any): any
-			request.deadline = Deadline.Receive(request.deadline)
+			request.deadline = Scope.Deadline()
 			return Snippet.Run(request)
 		end,
 		SyncLibs = Libs.Sync,
@@ -57,22 +66,38 @@ return function(home: Instance, plugin: BindableFunction): (...any) -> ...any
 	}
 
 	-- Anything else is a dotted path on `gizmo`, like "Game.Run".
-	local function find(operation: string): any
-		local found: any = operations[operation]
-		if found then return found end
-		found = Env
-		for key in string.gmatch(operation, "[^%.]+") do
+	local function find(path: string): any
+		local found: any = Env
+		for key in string.gmatch(path, "[^%.]+") do
 			found = found[key]
 		end
 		return found
 	end
 
-	local function call(operation: string, ...: any): ...any
-		return find(operation)(...)
+	local function run(operation: string, ...: any): ...any
+		local own = operations[operation]
+		if own then return own(...) end
+		local results: any = nil
+		local ok: boolean, problem: any = Runner.Run(function(...: any): ()
+			results = table.pack(find(operation)(...))
+		end, { deadline = Scope.Deadline(), what = operation }, ...)
+		if not ok then error(problem, 0) end
+		return table.unpack(results, 1, results.n)
+	end
+
+	local function call(header: any, operation: string, ...: any): string
+		if not header.call then return Wire.Pack(run(operation, ...)) end
+		local scope = Scope.Root(Deadline.Receive(header.deadline), header.depth, header.call)
+		Scope.Adopt(scope)
+		working[header.call] = scope
+		local results: any = table.pack(pcall(run, operation, ...))
+		working[header.call] = nil
+		if not results[1] then error(results[2], 0) end
+		return Wire.Pack(table.unpack(results, 2, results.n))
 	end
 
 	return Wire.Answer(function(packed: string): string
-		local reply: string = Wire.Pack(call(Wire.Unpack(packed)))
+		local reply: string = call(Wire.Unpack(packed))
 		-- So whatever the caller does next sees every ctx write this made.
 		Bridge.Flush()
 		return reply

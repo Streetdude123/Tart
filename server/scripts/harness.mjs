@@ -66,11 +66,17 @@ export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {} } 
 				notifications.push(message);
 				continue;
 			}
-			const { resolve, reject } = waiting.get(message.id);
+			// Its answer can cross a cancel.
+			const waiter = waiting.get(message.id);
 			waiting.delete(message.id);
-			if (message.error) reject(new Error(message.error.message));
-			else resolve(message.result);
+			if (message.error) waiter?.reject(new Error(message.error.message));
+			else waiter?.resolve(message.result);
 		}
+	});
+
+	child.once("exit", () => {
+		for (const { reject } of waiting.values()) reject(new Error("the server exited before it answered"));
+		waiting.clear();
 	});
 
 	const write = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
@@ -78,10 +84,15 @@ export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {} } 
 	const request = (method, params = {}) => {
 		const id = nextId++;
 		const reply = new Promise((resolve, reject) => {
+			if (child.exitCode !== null || child.signalCode !== null) throw new Error("the server has exited");
 			waiting.set(id, { resolve, reject });
 			write({ id, method, params });
 		});
-		return Object.assign(reply, { cancel: () => write({ method: "notifications/cancelled", params: { requestId: id } }) });
+		const cancel = () => {
+			waiting.delete(id);
+			write({ method: "notifications/cancelled", params: { requestId: id } });
+		};
+		return Object.assign(reply, { cancel });
 	};
 
 	return {
@@ -194,12 +205,13 @@ export async function connectPlugin(box, { placeName, placeId, tools = pluginToo
 		welcome: await connect(),
 		close,
 		/** The server's reply to a request of the plugin's own. */
-		request: (method, params) =>
-			new Promise((resolve) => {
-				const id = `ask-${randomUUID()}`;
-				asked.set(id, resolve);
-				socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
-			}),
+		request: (method, params) => {
+			const id = `ask-${randomUUID()}`;
+			const own = socket;
+			const reply = new Promise((resolve) => asked.set(id, resolve));
+			own.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+			return Object.assign(reply, { cancel: () => own.send(JSON.stringify({ jsonrpc: "2.0", method: "tool/cancel", params: { id } })) });
+		},
 		/** Comes back after the bridge itself went away. The plugin tries a second later, and then after two more. */
 		back: (ms = RETRY_MS) => new Promise((resolve) => setTimeout(resolve, ms)).then(connect),
 		/** Loses the connection and comes back the way the plugin does: the same session, a second later. */

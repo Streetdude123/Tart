@@ -13,12 +13,7 @@ local luau = require("@lune/luau")
 
 local DataModel = require("./DataModel")
 local PluginLinks = require("./PluginLinks")
-local RealSerialize = require("../../src/plugin/Exec/Serialize")
-
-local Serialize: any = table.clone(RealSerialize :: any)
-Serialize.Render = function(value: any): string
-	return serde.encode("json", value)
-end
+local Snippets = require("./Snippets")
 
 type Config = {
 	root: string,
@@ -153,7 +148,7 @@ local function boot(window: any, role: string, pid: number, test: any?, extraToo
 			return if role == "client" then error("unreliable on a client") else (test :: any).args
 		end,
 		EndTest = function()
-			task.delay(0.05, (test :: any).finish)
+			(test :: any).endTest()
 		end,
 	}
 	local load: (path: string) -> any
@@ -174,8 +169,12 @@ local function boot(window: any, role: string, pid: number, test: any?, extraToo
 		overrides = {
 			["Exec/Inject"] = compiler,
 			["Env"] = {},
-			["Exec/Libs"] = { Sync = function() end, Preload = function() end },
-			["Exec/Serialize"] = Serialize,
+			["Exec/Libs"] = {
+				Preload = function() end,
+				Answer = function(_: any, run: () -> any): any
+					return run()
+				end,
+			},
 			["Log/Buffer"] = { written = 0, Since = function() return {} end },
 			["Exec/Host"] = { Explain = function(problem: string): string return problem end },
 			-- The game's VM is this one, so a timeline's context needs no second copy.
@@ -192,6 +191,7 @@ local function boot(window: any, role: string, pid: number, test: any?, extraToo
 		end,
 	})
 
+	local snippets: { any } = Snippets.Tools(window, role, life)
 	local Registry = load("Bridge/Registry")
 	Registry.Collect = function()
 		table.clear(Registry.definitions)
@@ -200,9 +200,11 @@ local function boot(window: any, role: string, pid: number, test: any?, extraToo
 			Registry.byName[tool.Definition.name] = tool
 			table.insert(Registry.definitions, tool.Definition)
 		end
-		for _, tool in extraTools do
-			Registry.byName[tool.Definition.name] = tool
-			table.insert(Registry.definitions, tool.Definition)
+		for _, extra in { extraTools, snippets } do
+			for _, tool in extra do
+				Registry.byName[tool.Definition.name] = tool
+				table.insert(Registry.definitions, tool.Definition)
+			end
 		end
 	end
 	local Bridge = load("Bridge")
@@ -214,6 +216,7 @@ local function runTest(window: any, players: number, args: any, ownProcesses: bo
 	local attributes: { [string]: any } = {}
 	local changed = DataModel.Event()
 	local members: { any } = {}
+	window.members, window.clients = members, 0
 	local done = false
 	local thread = coroutine.running()
 	local joined = 0
@@ -259,7 +262,10 @@ local function runTest(window: any, players: number, args: any, ownProcesses: bo
 		window.linked = {}
 		task.spawn(thread)
 	end
-	window.finish = test.finish
+	function test.endTest()
+		task.defer(test.finish)
+	end
+	window.finish, window.endTest = test.finish, test.endTest
 
 	if window.links then
 		local kind = if ownProcesses then "multiplayer" else "solo"

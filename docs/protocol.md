@@ -323,7 +323,8 @@ A call can't be kept alive for ever: past `remainingMs` from its start it ends, 
 ```
 
 A notification, sent when the caller cancels or the call times out, before the caller hears of it. Don't start
-the call if it hasn't begun, stop it if you can, and undo what it leaves open. Reply once
+the call if it hasn't begun: answer it without running it. Gizmo's plugin stops the code a tool runs with every thread it
+started, and still runs what that code registered with `gizmo.OnEnd`; a loop that never yields can't hear it. Reply once
 it has ended, even so. If it isn't running, send `tool/ended` with the same `params` instead. Until either comes, the
 server counts it as running, and repeats the cancel after a reconnect in case it was lost.
 
@@ -455,16 +456,19 @@ thing they all reach.
   "jsonrpc": "2.0",
   "id": 9,
   "method": "tool/invoke",
-  "params": { "name": "get_tree", "arguments": { "root": "Workspace.Arena", "context": "plugin" }, "depth": 0 }
+  "params": { "name": "get_tree", "arguments": { "root": "Workspace.Arena", "context": "plugin" }, "depth": 0, "remainingMs": 8200 }
 }
 ```
+
+`remainingMs` is what's left of the calling tool's own time. A server whose hello reply says `cancelInvoke: true` also
+takes `tool/cancel { "id": 9 }` from the plugin, a notification naming the request, when that tool was cancelled or ran
+out of time: it then cancels the tool it called. A plugin doesn't send it to a server that hasn't said so.
 
 The server resolves the name against the **edit** session's tools (peers resolve through their
 `linkId`), routes on `arguments.context` exactly as an MCP call would, and replies with
 `{ "ok": true, "result": <tool result> }`. `depth` counts how deep the chain is; past 4 it's
-refused as a loop. The call has the `remainingMs` of the calls open in the DataModel that asked, and is cancelled when
-the last of them is; after one was cancelled or timed out, code it left running is refused. Internal tools — anything tagged `internal` — are reachable here and never
-advertised to the MCP client.
+refused as a loop. A call whose caller's connection drops is cancelled too. Internal tools — anything tagged
+`internal` — are reachable here and never advertised to the MCP client.
 
 **`ctx/*`** is the timeline's shared context, held per edit session:
 
@@ -575,10 +579,8 @@ nothing is pending, or the request didn't come from the edit session. See
 
 ## 9d. `bridge/ping` — an empty round trip
 
-`bridge/ping {}` is answered with `{ "ok": true }` and does nothing else. `LogService.MessageOut` fires
-only after the printing thread yields, up to two `task.wait()`s later, and two round trips are usually
-shorter, so the plugin uses it to wait for a snippet's last output. An older server answers with `-32601`,
-and a DataModel on a link or on HTTP doesn't ask; both wait two frames instead.
+`bridge/ping {}` is answered with `{ "ok": true }` and does nothing else. Plugins that waited for a snippet's last
+output by round trips ask for it; the current one doesn't (`src/plugin/Log/Settle.luau`).
 
 ## 10. `postProcess` — asking the server to finish a result
 

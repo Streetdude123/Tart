@@ -22,7 +22,7 @@ const STOP_TIMEOUT_MS = 30_000;
  * One playtest, from start to end. A Studio window runs at most one, and everything that asks about it
  * (status, waiting, stopping, routing, a timeline deciding whether to reuse it) asks this.
  *
- * It is over when Studio has unlinked the last of its DataModels, however it was ended. One that Gizmo
+ * It is over when Studio has unlinked the last of its DataModels, however it was ended. One that Tart
  * started also waits for Studio's own call to return, because until then Studio won't start another.
  */
 export class Playtest {
@@ -50,7 +50,7 @@ export class Playtest {
 	private readonly watchers = new Set<() => void>();
 
 	constructor(
-		readonly byGizmo: boolean,
+		readonly byTart: boolean,
 		readonly id: string = randomUUID(),
 	) {}
 
@@ -98,7 +98,7 @@ export class Playtest {
 	private settle(): void {
 		if (this.live && this.links.size === 0 && !this.linking) {
 			if (this.reported !== undefined) return this.end(this.reported);
-			if (!this.byGizmo && !this.server && this.clients.length === 0) return this.end("every DataModel in it closed");
+			if (!this.byTart && !this.server && this.clients.length === 0) return this.end("every DataModel in it closed");
 		}
 		this.changed();
 	}
@@ -192,7 +192,7 @@ export class Playtest {
 			clients,
 			silent > 0 ? `${silent} DataModel(s) not answering yet` : "",
 			this.closing ? "closing" : "",
-			this.byGizmo ? "" : "started outside Gizmo",
+			this.byTart ? "" : "started outside Tart",
 		].filter(Boolean).join(", ");
 	}
 
@@ -227,7 +227,7 @@ export class Playtest {
 		const booted = await this.ready(0);
 		const { server } = this;
 		if (!this.live) return undefined;
-		if (!server) return `Gizmo can't reach this playtest (${booted.reason}), so press Stop in Studio`;
+		if (!server) return `Tart can't reach this playtest (${booted.reason}), so press Stop in Studio`;
 
 		const refused = new Promise<string>((resolve) => {
 			// A call that fails is what ending the test looks like from here; only an answer can refuse.

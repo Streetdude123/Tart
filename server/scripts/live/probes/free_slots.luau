@@ -1,5 +1,5 @@
-for _, client in gizmo.state.liveStreams or {} do
+for _, client in tart.state.liveStreams or {} do
 	pcall(client.Close, client)
 end
-gizmo.state.liveStreams = nil
+tart.state.liveStreams = nil
 return true

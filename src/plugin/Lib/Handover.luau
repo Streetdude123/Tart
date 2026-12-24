@@ -6,7 +6,7 @@
 local HttpService = game:GetService("HttpService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local PREFIX = "GizmoHandover "
+local PREFIX = "TartHandover "
 local MAX_OFFERS = 500
 local ARRIVAL_SECONDS = 5
 
@@ -19,7 +19,7 @@ local offers: { [number]: Packed } = {}
 local offered = 0
 local counter: RemoteFunction? = nil
 
--- The remote is Gizmo's own, so sweeps over the game's remotes leave it out.
+-- The remote is Tart's own, so sweeps over the game's remotes leave it out.
 function Handover.IsOurs(instance: Instance): boolean
 	return string.sub(instance.Name, 1, #PREFIX) == PREFIX
 end

@@ -82,7 +82,7 @@ local DEFAULT_LIMITS: { [string]: number } = {
 	centeredBody = 0.3;
 }
 
-local DEFAULT_ROOT = "StarterGui.GizmoStory.Target"
+local DEFAULT_ROOT = "StarterGui.TartStory.Target"
 local MIN_SURFACE_PIXELS = 4
 local LIGHT_RIM_MARGIN = 0.08 -- luminance a stroke has to clear its fill by to read as a highlight rim
 local OFFENDERS_SHOWN = 5

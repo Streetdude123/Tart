@@ -188,7 +188,7 @@ function Tool.Run(arguments: { root: string?, minSeverity: string?, maxResults: 
 		table.insert(out, `-- {excluded} script(s) tagged {EXCLUDE_TAG} left out`)
 	end
 	if unreadable > 0 then
-		table.insert(out, `-- {unreadable} script(s) couldn't be read (allow script injection for Gizmo)`)
+		table.insert(out, `-- {unreadable} script(s) couldn't be read (allow script injection for Tart)`)
 	end
 	return Reply.Text(table.concat(out, "\n"))
 end

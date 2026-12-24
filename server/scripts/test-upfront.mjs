@@ -30,14 +30,14 @@ test("the up-front text stays under budget and names every tool", async (t) => {
 });
 
 test("hybrid mode's up-front text stays under its own budget", async (t) => {
-	const { client, welcome } = await withServer(t, { env: { GIZMO_MODE: "hybrid" } });
+	const { client, welcome } = await withServer(t, { env: { TART_MODE: "hybrid" } });
 	const size = (await listBytes(client)).length + welcome.instructions.length;
 	assert.ok(size <= HYBRID_BUDGET, `up-front text is ${size} characters, over the ${HYBRID_BUDGET} budget`);
 });
 
 for (const mode of ["code", "hybrid"]) {
 	test(`the tool list keeps its bytes whatever connects (${mode})`, async (t) => {
-		const { box, client } = await withServer(t, { env: { GIZMO_MODE: mode } });
+		const { box, client } = await withServer(t, { env: { TART_MODE: mode } });
 		const first = await listBytes(client);
 		const same = async (when) => assert.equal(await listBytes(client), first, when);
 
@@ -80,13 +80,13 @@ test("a query comes back as data, reads a running playtest, and skips the wait f
 		role: "server",
 		onCall: () => ({ structuredContent: { ok: true, value: { total: 3, counts: { Part: 3 } }, logs: [] } }),
 	});
-	const result = await client.execute({ code: 'return (await gizmo.query({ class: "Part", count: true, context: "server" })).data.counts;' });
+	const result = await client.execute({ code: 'return (await tart.query({ class: "Part", count: true, context: "server" })).data.counts;' });
 	assert.equal(textOf(result), '{"Part":3}');
 	assert.equal(peer.calls[0].arguments._quiet, true);
 	assert.equal(edit.calls.length, 0);
 });
 
 test("the plugin is told how large a message this server takes", async (t) => {
-	const { box } = await withServer(t, { env: { GIZMO_MAX_MESSAGE_MB: "20" } });
+	const { box } = await withServer(t, { env: { TART_MAX_MESSAGE_MB: "20" } });
 	assert.equal((await connectPlugin(box)).welcome.maxMessageBytes, 20 * 1024 * 1024);
 });

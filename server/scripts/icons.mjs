@@ -1,12 +1,12 @@
-// Turns a JSON list of icons into 4096px PNGs under ~/.gizmo/images, ready for upload_image.
+// Turns a JSON list of icons into 4096px PNGs under ~/.tart/images, ready for upload_image.
 // Each icon is a local SVG file (original art, see make-icons.py), drawn white on transparent
 // inside a frame so ImageColor3 tints it and ScaleType.Fit never clips.
 //
 //   node scripts/icons.mjs spec.json
 //
 // spec.json: { "set": "hud", "icons": { "heart": "./heart.svg", "logo": "./logo.svg" } }
-// A file keeps its viewBox aspect (a 256x160 plate exports 4096x2560), with a 3% clear edge. Writes ~/.gizmo/design/<set>.fig (open it in OpenPencil to
-// edit) and ~/.gizmo/images/<set>-<icon>.png.
+// A file keeps its viewBox aspect (a 256x160 plate exports 4096x2560), with a 3% clear edge. Writes ~/.tart/design/<set>.fig (open it in OpenPencil to
+// edit) and ~/.tart/images/<set>-<icon>.png.
 //
 // Runs OpenPencil's core in-process, the same way openpencil-headless/index.mjs does.
 
@@ -33,7 +33,7 @@ if (!specPath) {
 }
 const spec = JSON.parse(readFileSync(specPath, "utf8"));
 const set = spec.set ?? "icons";
-const home = process.env.GIZMO_HOME ?? join(homedir(), ".gizmo");
+const home = process.env.TART_HOME ?? join(homedir(), ".tart");
 const designDir = join(home, "design");
 const imagesDir = join(home, "images");
 mkdirSync(designDir, { recursive: true });

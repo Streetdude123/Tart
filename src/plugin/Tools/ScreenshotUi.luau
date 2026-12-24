@@ -1,12 +1,12 @@
 --!strict
 
--- Draws a GUI tree as a picture. Studio has no screenshot a plugin can take, so the Gizmo server draws it: from the
+-- Draws a GUI tree as a picture. Studio has no screenshot a plugin can take, so the Tart server draws it: from the
 -- instances themselves where it has a renderer for them (rur-native), and otherwise from a flat list this makes by
 -- walking the GuiObjects in render order and reading every visual property through GetStyled.
 --
 -- The second is a layout check, not a render: boxes, strokes, gradients, corner radii and rotation are exact; text is a
 -- bitmap font; EditableImage pixels are real, asset images are real when this server uploaded them
--- (~/.gizmo/images/assets.json) and a placeholder otherwise, and a ViewportFrame is a box naming what's inside it.
+-- (~/.tart/images/assets.json) and a placeholder otherwise, and a ViewportFrame is a box naming what's inside it.
 
 local Bridge = require(script.Parent.Parent.Bridge)
 local Canvas = require(script.Parent.Parent.Lib.Canvas)

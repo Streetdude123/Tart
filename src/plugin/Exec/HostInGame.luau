@@ -38,10 +38,10 @@ function Host.Explain(problem: string): string
 		return problem
 	end
 	if string.find(problem, "write 'Source'", 1, true) then
-		return `{problem}. Make the script with gizmo.Make("ModuleScript", \{ Source = ... \}, parent) instead`
+		return `{problem}. Make the script with tart.Make("ModuleScript", \{ Source = ... \}, parent) instead`
 	end
 	if string.find(problem, "'Source'", 1, true) then
-		return `{problem}. Read it with gizmo.Grep(script, luaPattern) instead`
+		return `{problem}. Read it with tart.Grep(script, luaPattern) instead`
 	end
 	return `{problem}. Only Studio may do that: run_luau with vm = "plugin" can`
 end

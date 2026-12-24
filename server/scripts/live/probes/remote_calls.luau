@@ -1,8 +1,8 @@
 local remotes = game:GetService("ReplicatedStorage"):WaitForChild("Remotes")
-local _, note = gizmo.Remotes.WatchAll(remotes)
+local _, note = tart.Remotes.WatchAll(remotes)
 local seen: { [string]: string } = {}
 local function look()
-	for _, call in gizmo.Remotes.Calls() do
+	for _, call in tart.Remotes.Calls() do
 		seen[string.match(call.remote, "[^%.]+$") :: string] = `{call.args} -> {call.results or "?"}`
 	end
 end

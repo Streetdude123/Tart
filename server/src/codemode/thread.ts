@@ -14,7 +14,7 @@ export interface ToolCall {
 	id: number;
 	name: string;
 	argsJson: string;
-	/** What `gizmo.place()` was given. */
+	/** What `tart.place()` was given. */
 	place: string;
 	/** Made in a `finally`, which outlives the end of the script's time. */
 	cleaning: boolean;

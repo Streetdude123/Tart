@@ -1,6 +1,6 @@
 --!strict
 
--- What the Bridge needs of a way to reach the Gizmo server. Each module in here is one.
+-- What the Bridge needs of a way to reach the Tart server. Each module in here is one.
 
 export type Connection = {
 	-- Sends frames in order, or says why it can't.

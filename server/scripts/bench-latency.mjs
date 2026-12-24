@@ -1,4 +1,4 @@
-// What Gizmo itself adds to a call: no Studio, no network, a plugin that answers at once.
+// What Tart itself adds to a call: no Studio, no network, a plugin that answers at once.
 //
 //   node scripts/bench-latency.mjs [dist folder] [--json]
 
@@ -11,15 +11,15 @@ const THINK_MS = 5; // an agent never sends its next call the instant a reply la
 const COLD_STARTS = 8;
 
 const CASES = {
-	"1 call": 'return (await gizmo.run_luau({ code: "return 1" })).data.value;',
+	"1 call": 'return (await tart.run_luau({ code: "return 1" })).data.value;',
 	"5 sequential": `
 		let total = 0;
-		for (let i = 0; i < 5; i++) total += (await gizmo.run_luau({ code: "return 1" })).data.value;
+		for (let i = 0; i < 5; i++) total += (await tart.run_luau({ code: "return 1" })).data.value;
 		return total;`,
 	"5 parallel": `
-		const replies = await Promise.all([1, 2, 3, 4, 5].map(() => gizmo.run_luau({ code: "return 1" })));
+		const replies = await Promise.all([1, 2, 3, 4, 5].map(() => tart.run_luau({ code: "return 1" })));
 		return replies.length;`,
-	"1 query": 'await gizmo.query({ class: "Part", count: true }); return 1;',
+	"1 query": 'await tart.query({ class: "Part", count: true }); return 1;',
 };
 
 const args = process.argv.slice(2);

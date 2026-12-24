@@ -1,27 +1,26 @@
 <p align="center">
-  <img src="assets/logo.png" alt="Gizmo" width="260" />
+  <img src="assets/logo.png" alt="Tart" width="260" />
 </p>
 
-<h1 align="center">Gizmo</h1>
+<h1 align="center">Tart</h1>
 
 <p align="center">
   A fast, low-token Roblox Studio MCP bridge for AI coding agents.
-  Named after one of my cats.
 </p>
 
 ---
 
-Gizmo hooks Claude Code (and any other stdio MCP client) straight into Roblox Studio so your agent can run Luau, inspect and screenshot UI, run live playtests, profile frame times, and debug both Edit mode and running server/client sessions.
+Tart hooks Claude Code (and any other stdio MCP client) straight into Roblox Studio so your agent can run Luau, inspect and screenshot UI, run live playtests, profile frame times, and debug both Edit mode and running server/client sessions.
 
-Most Studio bridges either dump 20+ massive tool schemas into every prompt or force the model into slow one-call-at-a-time loops. Gizmo is built around saving tokens, cutting round-trips, and staying out of your way.
+Most Studio bridges either dump 20+ massive tool schemas into every prompt or force the model into slow one-call-at-a-time loops. Tart is built around saving tokens, cutting round-trips, and staying out of your way.
 
-## Why Gizmo is fast and cheap on tokens
+## Why Tart is fast and cheap on tokens
 
 **One tool in context instead of twenty.**
-In Code Mode (the default), Gizmo only exposes a single `execute` tool backed by a QuickJS WASM sandbox on a thread of its own. You don't burn thousands of input tokens on tool schemas the model isn't using, and the tool list is a fixed text built from a snapshot of the plugin's tools (`server/plugin-tools.json`), so opening or closing a Studio window never busts your prompt cache. Whenever the agent needs parameter docs for a specific tool, it calls `gizmo.help("playtest")` inside the sandbox.
+In Code Mode (the default), Tart only exposes a single `execute` tool backed by a QuickJS WASM sandbox on a thread of its own. You don't burn thousands of input tokens on tool schemas the model isn't using, and the tool list is a fixed text built from a snapshot of the plugin's tools (`server/plugin-tools.json`), so opening or closing a Studio window never busts your prompt cache. Whenever the agent needs parameter docs for a specific tool, it calls `tart.help("playtest")` inside the sandbox.
 
 **One round-trip instead of five.**
-Instead of ping-ponging between the LLM and Studio for every tiny step, the agent writes a short async JS/TS snippet using `gizmo.*` bindings — chaining setup, `Promise.all` reads, `playtest({ action: "run" })`, assertions, and cleanup in a single call. Intermediate payloads stay inside the sandbox; only the final `return` value enters the conversation.
+Instead of ping-ponging between the LLM and Studio for every tiny step, the agent writes a short async JS/TS snippet using `tart.*` bindings — chaining setup, `Promise.all` reads, `playtest({ action: "run" })`, assertions, and cleanup in a single call. Intermediate payloads stay inside the sandbox; only the final `return` value enters the conversation.
 
 **Compact replies by default.**
 Every noisy Studio output is trimmed before it hits context:
@@ -33,9 +32,11 @@ Every noisy Studio output is trimmed before it hits context:
 - Large Edit reads include a revision token (`ifRevision`) so follow-up checks return a short "unchanged" reply instead of resending the same text.
 
 **Studio stays connected across restarts.**
-Gizmo automatically spawns a tiny detached bridge daemon on `127.0.0.1:8791`. Restarting Claude Code, opening a second terminal, or switching sessions won't drop your Studio connection — new clients just proxy through the existing bridge immediately.
+Tart automatically spawns a tiny detached bridge daemon on `127.0.0.1:8792`. Restarting Claude Code, opening a second terminal, or switching sessions won't drop your Studio connection — new clients just proxy through the existing bridge immediately.
 
 ## Benchmarks
+
+These were measured on [Gizmo](https://github.com/V4IN-GLORY/Gizmo), before Tart was split off from it. Tart hasn't been put through the same suite yet.
 
 Gizmo was benchmarked head-to-head against Roblox Studio's official MCP and Chrrxs `@chrrxs/robloxstudio-mcp@3.7.0` on the same live Studio place using raw `claude-sonnet-5-5` (no skills, no slash commands, no local file access — every answer had to come from live Studio tool calls).
 
@@ -171,16 +172,16 @@ On the **pure code-generation slice alone** (excluding reference inspection and 
 
 </details>
 
-## Where Gizmo shines — and where it doesn't
+## Where Tart shines — and where it doesn't
 
-### Where Gizmo shines most
+### Where Tart shines most
 - **Multi-step Studio inspection, auditing, and refactoring:** Cutting 5–10 tool turns down to 1 Code Mode `execute` call saves **80–93% of input tokens** and halves wall-clock time (`h01–h10`, `L01–L02`, `t01–t10`).
 - **Live playtest & server/client verification:** `playtest({ action: "run" })` and `run_timeline` run server + client Luau, capture logs, assert replication/physics, and stop in a single round-trip.
-- **Multi-angle 3D visual review & scene linting:** `capture_view` stitches up to 6 custom exterior/interior camera angles into one high-res JPEG contact sheet (2 calls instead of 20 `screen_capture` calls on the Cathedral benchmark), and `gizmo.Scene.Lint(root)` audits bounds, part counts, collisions, floating parts, buried parts, and z-fighting (flickering surfaces) in one shot, lists repeated mistakes once with a count, and says what it skipped.
-- **Iterative modular Luau sessions:** `define({ name, source })` / `define({ libs })` persists reusable Luau libraries per place as `gizmo.lib.<Name>`, avoiding helper re-emission across turns, while automatic 8k output caps + `gizmo.out(id)` spill storage keep context lean.
+- **Multi-angle 3D visual review & scene linting:** `capture_view` stitches up to 6 custom exterior/interior camera angles into one high-res JPEG contact sheet (2 calls instead of 20 `screen_capture` calls on the Cathedral benchmark), and `tart.Scene.Lint(root)` audits bounds, part counts, collisions, floating parts, buried parts, and z-fighting (flickering surfaces) in one shot, lists repeated mistakes once with a count, and says what it skipped.
+- **Iterative modular Luau sessions:** `define({ name, source })` / `define({ libs })` persists reusable Luau libraries per place as `tart.lib.<Name>`, avoiding helper re-emission across turns, while automatic 8k output caps + `tart.out(id)` spill storage keep context lean.
 
 ### Where the edge narrows (agentic trade-offs)
-- **One-shot procedural generation from scratch:** When an agent spends most of its budget emitting 15k+ tokens of new Luau (output tokens at `$40/M` = ~75% of cost) and only calls Studio once, the MCP transport barely moves the needle — Gizmo's build-only edge narrows to ~5–6% (`$0.85` vs `$0.90` on the Cathedral code-gen slice).
+- **One-shot procedural generation from scratch:** When an agent spends most of its budget emitting 15k+ tokens of new Luau (output tokens at `$40/M` = ~75% of cost) and only calls Studio once, the MCP transport barely moves the needle — Tart's build-only edge narrows to ~5–6% (`$0.85` vs `$0.90` on the Cathedral code-gen slice).
 - **Clients with their own local JS sandbox (e.g. Codex):** When the host client already buffers multi-turn code in local memory before sending one payload to Studio, Code Mode's local-batching advantage is partially duplicated by the client until the agent starts querying, linting, or visually reviewing Studio state.
 - **Trivial single-call tasks:** On a 1-step lookup or tiny edit where there's no multi-turn loop to collapse, Code Mode's JS wrapper can add a few extra output tokens compared to a direct single tool call (passing `{ luau }` directly without `code` avoids this).
 
@@ -191,20 +192,20 @@ You need **Node 20+**, **git**, and **Rojo 7.7** on `PATH` (if you use Rokit, ru
 **1. Clone and build**
 
 ```bash
-git clone https://github.com/V4IN-GLORY/Gizmo
-cd Gizmo
+git clone https://github.com/osabased/tart
+cd Tart
 npm ci
 ```
 
-`npm ci` compiles `server/dist`, builds `Gizmo.rbxmx`, and installs the optional OpenPencil icon renderer in one shot.
+`npm ci` compiles `server/dist`, builds `Tart.rbxmx`, and installs the optional OpenPencil icon renderer in one shot.
 
 **2. Add it to Claude Code (or any stdio MCP client)**
 
 ```bash
-claude mcp add gizmo -- node "<path-to-repo>/server/dist/index.js"
+claude mcp add tart -- node "<path-to-repo>/server/dist/index.js"
 ```
 
-Start a session once so Gizmo generates a local auth token, then print it:
+Start a session once so Tart generates a local auth token, then print it:
 
 ```bash
 npm --prefix server run token
@@ -212,39 +213,39 @@ npm --prefix server run token
 
 **3. Drop the plugin into Studio**
 
-Copy `Gizmo.rbxmx` from the repo root into your Roblox Studio plugins folder and restart Studio:
+Copy `Tart.rbxmx` from the repo root into your Roblox Studio plugins folder and restart Studio:
 
 - **Windows:** `%LOCALAPPDATA%\Roblox\Plugins\`
 - **macOS:** `~/Documents/Roblox/Plugins/`
 
 **4. Connect**
 
-Click **Gizmo → Panel** in Studio's Plugins toolbar, paste the token, and hit **Connect** (port defaults to `8791`). Ask your agent to run `gizmo.status()` and you're live.
+Click **Tart → Panel** in Studio's Plugins toolbar, paste the token, and hit **Connect** (port defaults to `8792`). Ask your agent to run `tart.status()` and you're live.
 
-> Want to update later? Use the **Updates** section right inside the Studio panel to pull server updates and hot-reload `Gizmo.rbxmx` without touching the plugins folder again.
+> Want to update later? Use the **Updates** section right inside the Studio panel to pull server updates and hot-reload `Tart.rbxmx` without touching the plugins folder again.
 
 **5. Optional: use the skills in your own game**
 
-Agents only see `.claude/skills/` while working inside this repo. To use the guides in your own project, copy the `gizmo-*` folders into that project's `.claude/skills/`, or into `~/.claude/skills/` to have them everywhere. Gizmo works without them. `gizmo-icons` still runs its script from your Gizmo clone.
+Agents only see `.claude/skills/` while working inside this repo. To use the guides in your own project, copy the `tart-*` folders into that project's `.claude/skills/`, or into `~/.claude/skills/` to have them everywhere. Tart works without them. `tart-icons` still runs its script from your Tart clone.
 
 **6. Optional: meshes for fine detail**
 
-Gizmo builds with parts by default. Small details and natural shapes usually look better as meshes, so before a scene build, agents list what will be parts and what will be meshes, and ask if that's fine. They are made as EditableMeshes in Studio and uploaded through AssetService, only after you say yes. Nothing extra to install.
+Tart builds with parts by default. Small details and natural shapes usually look better as meshes, so before a scene build, agents list what will be parts and what will be meshes, and ask if that's fine. They are made as EditableMeshes in Studio and uploaded through AssetService, only after you say yes. Nothing extra to install.
 
 ## How it's laid out
 
 - `server/` — MCP server, QuickJS Code Mode sandbox, detached bridge daemon, auth, UI rasterizer, and updaters.
 - `src/plugin/` — Responsive dockable Studio panel, WebSocket bridge, playtest & timeline runner, and Luau tools.
 - `openpencil-headless/` — Optional standalone MCP server for SVG/icon work.
-- `.claude/skills/` — Workflow guides (`gizmo-*`) for building, UI, styling, timelines, debugging, optimization, and headless testing.
+- `.claude/skills/` — Workflow guides (`tart-*`) for building, UI, styling, timelines, debugging, optimization, and headless testing.
 
 ## Modes & CLI flags
 
-Code Mode is on by default, and you can switch anytime with `GIZMO_MODE`:
+Code Mode is on by default, and you can switch anytime with `TART_MODE`:
 
-| `GIZMO_MODE` | What you get |
+| `TART_MODE` | What you get |
 |---|---|
-| `code` *(default)* | One `execute` tool running JS/TS in QuickJS with `gizmo.*`, `gizmo.status()`, and `gizmo.help()`. Lowest token usage and fastest multi-step workflows. |
+| `code` *(default)* | One `execute` tool running JS/TS in QuickJS with `tart.*`, `tart.status()`, and `tart.help()`. Lowest token usage and fastest multi-step workflows. |
 | `hybrid` | `execute` alongside `run_luau`, `query` and `playtest` as direct tools. |
 | `classic` | Every individual tool exposed directly to the MCP client. |
 
@@ -252,82 +253,82 @@ Handy CLI flags:
 - `node server/dist/index.js --bridge` — run only the persistent bridge daemon.
 - `node server/dist/index.js --stop-bridge` — stop a running bridge daemon cleanly.
 
-In `classic` mode, you can also set `GIZMO_QUERY_MODE` per client (`query` default, `baseline`, `helpers`, or `defer`).
+In `classic` mode, you can also set `TART_QUERY_MODE` per client (`query` default, `baseline`, `helpers`, or `defer`).
 
 ## What tools are inside
 
-Every tool is callable as `await gizmo.<name>(args)` in Code Mode (or directly in Classic Mode):
+Every tool is callable as `await tart.<name>(args)` in Code Mode (or directly in Classic Mode):
 
 | Tool | What it does |
 |---|---|
-| `status` / `gizmo_status` | Connected Studio places, bridge owner PID, and token path. |
+| `status` / `tart_status` | Connected Studio places, bridge owner PID, and token path. |
 | `query` | Single-call structured query across roots (`class`, `fields`, `exclude`, `scope`, `count`), in Edit mode or a running playtest (`context`). |
-| `run_luau` | Runs Luau in Edit mode or a live playtest server/client, returning structured JSON values and capped prints (`gizmo.Make`, `gizmo.Scene.Lint`, `gizmo.lib`, `gizmo.state`). In a playtest it runs in the game's own VM, so `require` returns the live module; `vm: "plugin"` is for what only Studio may do. |
-| `define` / `libs` | Persist reusable Luau module(s) per place as `gizmo.lib.<Name>` across turns (`{ name, source }` or batch `{ libs }`). |
+| `run_luau` | Runs Luau in Edit mode or a live playtest server/client, returning structured JSON values and capped prints (`tart.Make`, `tart.Scene.Lint`, `tart.lib`, `tart.state`). In a playtest it runs in the game's own VM, so `require` returns the live module; `vm: "plugin"` is for what only Studio may do. |
+| `define` / `libs` | Persist reusable Luau module(s) per place as `tart.lib.<Name>` across turns (`{ name, source }` or batch `{ libs }`). |
 | `capture_view` | Captures 1–6 preset or custom 3D camera angles into a single high-res labeled JPEG contact sheet, from Edit mode or a running client. With `context: "client"` and no camera, it is exactly what the player sees, HUD included; cameras hide the HUD. |
 | `get_tree` | Indented instance tree under one or more roots, collapsing repeated siblings. |
 | `search_scripts` | Luau pattern search across scripts, plus optional `drift: true` Studio-vs-disk diff. |
 | `count_lines` | Script line counts (largest first) with a hot-loop indicator. |
 | `get_logs` | Buffered Studio Output since plugin load. |
-| `export_rbxm` | Saves instances to `~/.gizmo/files/<name>.rbxm` for use outside Studio, like headless runs. |
-| **UI** · `gizmo-ui`, `gizmo-styling`, `gizmo-visual-loop`, `gizmo-polish`, `gizmo-icons` | |
-| `mount_story` | Mounts a UI Labs `*.story` into `StarterGui.GizmoStory`, with optional audit and screenshot. |
+| `export_rbxm` | Saves instances to `~/.tart/files/<name>.rbxm` for use outside Studio, like headless runs. |
+| **UI** · `tart-ui`, `tart-styling`, `tart-visual-loop`, `tart-polish`, `tart-icons` | |
+| `mount_story` | Mounts a UI Labs `*.story` into `StarterGui.TartStory`, with optional audit and screenshot. |
 | `screenshot_ui` | Renders a `ScreenGui` or `GuiObject` to PNG (with `rur-native` when installed, else the built-in rasterizer). |
 | `audit_ui` | Checks a mounted UI tree against spacing, stroke, corner, typography, and alignment rules. |
 | `inspect_style` | Explains which `StyleSheet` rules matched (or missed) an instance. |
 | `upload_image` | Uploads a PNG to Roblox via Open Cloud and returns its `rbxassetid://`. |
-| **Playtesting & Debugging** · `gizmo-timeline`, `gizmo-debugging` | |
+| **Playtesting & Debugging** · `tart-timeline`, `tart-debugging` | |
 | `playtest` | Start, stop, inspect, or run a one-shot `action: "run"` playtest with server/client Luau and logs in one call. A playtest belongs to the Studio window that started it, one started by hand included, and `stop` succeeds only once the test has closed. |
 | `run_timeline` | Batched multi-peer test across Studio, server, and clients on a shared clock with `ctx:Await(...)` and assertions. |
-| **Performance** · `gizmo-optimization` | |
+| **Performance** · `tart-optimization` | |
 | `profile_scripts` | Where frame time goes, by function, under real load and/or while hammering specific functions. Frames, engine scopes and heap also need LibMP in the place. |
 | `lint_hotpaths` | Static check for frame-time hazards (tree walks, Heartbeat allocations, polling loops). |
 | `try_scripts` | Playtest with swapped script source before writing anything to disk. |
 | `apply_fix` | Writes a fix to the Rojo source file, re-runs your playtest check, and reverts if it fails. |
 | `optimization_ledger` | Per-place log of what has been profiled, tried, and shipped. |
 
-Running multiple Studio windows at once? In Code Mode use `gizmo.place("My_Game_3f2a")` with a handle from `await gizmo.places()`, or the place's name if only one window shows it. A handle stays the same while other windows open and close. Hybrid mode's direct tools take the same thing as `place` (in Classic Mode tools are prefixed like `testing_zone__run_luau`).
+Running multiple Studio windows at once? In Code Mode use `tart.place("My_Game_3f2a")` with a handle from `await tart.places()`, or the place's name if only one window shows it. A handle stays the same while other windows open and close. Hybrid mode's direct tools take the same thing as `place` (in Classic Mode tools are prefixed like `testing_zone__run_luau`).
 
 ## Configuration
 
-Gizmo keeps its token, cache, images, and ledgers in `~/.gizmo/` (`%USERPROFILE%\.gizmo\` on Windows). Pass env vars when adding the MCP server, e.g.:
+Tart keeps its token, cache, images, and ledgers in `~/.tart/` (`%USERPROFILE%\.tart\` on Windows). Pass env vars when adding the MCP server, e.g.:
 
 ```bash
-claude mcp add gizmo -e GIZMO_PROJECT="D:/MyGame/default.project.json" -- node "<path-to-repo>/server/dist/index.js"
+claude mcp add tart -e TART_PROJECT="D:/MyGame/default.project.json" -- node "<path-to-repo>/server/dist/index.js"
 ```
 
 | Env var | Default | What it does |
 |---|---|---|
-| `GIZMO_MODE` | `code` | `code`, `hybrid`, or `classic`. |
-| `GIZMO_PORT` | `8791` | Bridge port (match in the Studio panel). |
-| `GIZMO_NO_DAEMON` | off | `1` disables auto-spawning the detached `--bridge` daemon. |
-| `GIZMO_TIMEOUT_MS` | `30000` | Per-tool timeout (ms). |
-| `GIZMO_CODE_TIMEOUT_MS` | `120000` | An `execute` script's own running time, not counting the tools it calls (ms). |
-| `GIZMO_MAX_CALL_MS` | `900000` | The longest any one call may take, whatever progress it reports (ms). |
-| `GIZMO_MAX_MESSAGE_MB` | `64` | Largest message the plugin may send. |
-| `GIZMO_DISABLED_TOOLS` | — | Comma-separated tool names to hide. |
-| `GIZMO_QUERY_MODE` | `query` | Classic-mode query setting (`query`, `baseline`, `helpers`, `defer`). |
-| `GIZMO_LIST_OFFLINE` | off | `1` keeps listing tools for closed places. |
-| `GIZMO_HOME` | `~/.gizmo` | State directory for token, cache, images, and ledgers. |
-| `GIZMO_PROJECT` | nearest `default.project.json` | Rojo project path for drift checks and `apply_fix`. |
-| `GIZMO_PLUGINS_DIR` | Studio plugins folder | Where plugin updates write `Gizmo.rbxmx`. |
-| `GIZMO_GIT` | `git` / standard Windows paths | Explicit `git.exe` path if your MCP host has a bare `PATH`. |
-| `RUR_NATIVE_BIN` | `rur-native` in `~/.gizmo/bin` or `~/.rokit/bin` | Optional native UI rasterizer. |
-| `ROBLOX_API_KEY` | `~/.gizmo/roblox-api-key` | Open Cloud key (assets read/write) for `upload_image`. |
+| `TART_MODE` | `code` | `code`, `hybrid`, or `classic`. |
+| `TART_PORT` | `8792` | Bridge port (match in the Studio panel). |
+| `TART_NO_DAEMON` | off | `1` disables auto-spawning the detached `--bridge` daemon. |
+| `TART_TIMEOUT_MS` | `30000` | Per-tool timeout (ms). |
+| `TART_CODE_TIMEOUT_MS` | `120000` | An `execute` script's own running time, not counting the tools it calls (ms). |
+| `TART_MAX_CALL_MS` | `900000` | The longest any one call may take, whatever progress it reports (ms). |
+| `TART_MAX_MESSAGE_MB` | `64` | Largest message the plugin may send. |
+| `TART_DISABLED_TOOLS` | — | Comma-separated tool names to hide. |
+| `TART_QUERY_MODE` | `query` | Classic-mode query setting (`query`, `baseline`, `helpers`, `defer`). |
+| `TART_LIST_OFFLINE` | off | `1` keeps listing tools for closed places. |
+| `TART_HOME` | `~/.tart` | State directory for token, cache, images, and ledgers. |
+| `TART_PROJECT` | nearest `default.project.json` | Rojo project path for drift checks and `apply_fix`. |
+| `TART_PLUGINS_DIR` | Studio plugins folder | Where plugin updates write `Tart.rbxmx`. |
+| `TART_GIT` | `git` / standard Windows paths | Explicit `git.exe` path if your MCP host has a bare `PATH`. |
+| `RUR_NATIVE_BIN` | `rur-native` in `~/.tart/bin` or `~/.rokit/bin` | Optional native UI rasterizer. |
+| `ROBLOX_API_KEY` | `~/.tart/roblox-api-key` | Open Cloud key (assets read/write) for `upload_image`. |
 | `ROBLOX_GROUP_ID` | — | Upload image assets under a group instead of your user. |
 
 ## Icons & headless testing
 
-- **Icons:** `.mcp.json` registers `openpencil-headless/` (`~/.gizmo/design` by default, or `OPENPENCIL_MCP_ROOT`). Batch-rasterize SVGs at 4096px with `node server/scripts/icons.mjs spec.json`, then upload with `upload_image`.
-- **Headless testing:** [r-engine](https://github.com/Anime-Vanguards/r-engine) (by the Anime Vanguards team) runs playtests and specs without opening Studio. It's a separate, optional install (GPL-2.0). Put it on your `PATH` and see `.claude/skills/gizmo-headless/SKILL.md`.
+- **Icons:** `.mcp.json` registers `openpencil-headless/` (`~/.tart/design` by default, or `OPENPENCIL_MCP_ROOT`). Batch-rasterize SVGs at 4096px with `node server/scripts/icons.mjs spec.json`, then upload with `upload_image`.
+- **Headless testing:** [r-engine](https://github.com/Anime-Vanguards/r-engine) (by the Anime Vanguards team) runs playtests and specs without opening Studio. It's a separate, optional install (GPL-2.0). Put it on your `PATH` and see `.claude/skills/tart-headless/SKILL.md`.
 
 ## Troubleshooting
 
-Run `gizmo.status()` first — it shows who owns the bridge port, which places are connected, and where the token file lives.
+Run `tart.status()` first — it shows who owns the bridge port, which places are connected, and where the token file lives.
 
 - **No sessions connected:** Check the Studio panel. `refused` means a mismatched token or old plugin build; `reconnecting` over and over means nothing is listening on that port; `not connected` means Connect hasn't been clicked.
 - **Stale bridge:** Run `node server/dist/index.js --stop-bridge` and let the next MCP call spawn a fresh one.
-- **Updates say `not a git clone` or `git not on PATH`:** Install from a git clone rather than `npx`, and set `GIZMO_GIT` if your MCP client strips `PATH`.
+- **Updates say `not a git clone` or `git not on PATH`:** Install from a git clone rather than `npx`, and set `TART_GIT` if your MCP client strips `PATH`.
 
 ## Adding a tool & developing
 
@@ -341,10 +342,12 @@ npm run inspect      # official MCP Inspector
 npm run fake-plugin  # Node stand-in plugin for testing bridge traffic
 ```
 
-For fast plugin iteration, run `rojo serve`, right-click **ServerStorage → Gizmo** in Studio, and pick *Save as Local Plugin*. See [AGENTS.md](AGENTS.md) for agent usage habits.
+For fast plugin iteration, run `rojo serve`, right-click **ServerStorage → Tart** in Studio, and pick *Save as Local Plugin*. See [AGENTS.md](AGENTS.md) for agent usage habits.
 
 ## License & credits
 
-[MIT](LICENSE). Bundled third-party code keeps its own license: [LibMP](https://github.com/Roblox/libmp) and its examples (MIT, with the Apache 2.0, BSD and MPL 2.0 parts listed at the top of `LibMP.luau`).
+Tart started as a copy of [Gizmo](https://github.com/V4IN-GLORY/Gizmo) by V4IN-GLORY, and much of it is still their work.
 
-Headless Roblox testing support (`gizmo-headless`) integrates with [r-engine](https://github.com/Anime-Vanguards/r-engine), built and maintained by the **Anime Vanguards** team (GPL-2.0, installed separately by the user).
+[MIT](LICENSE). The logo is cut out of a [public-domain photo](https://commons.wikimedia.org/wiki/File:Pop-Tarts_Frosted_Strawberry.jpg) by Scott Ehardt. Bundled third-party code keeps its own license: [LibMP](https://github.com/Roblox/libmp) and its examples (MIT, with the Apache 2.0, BSD and MPL 2.0 parts listed at the top of `LibMP.luau`).
+
+Headless Roblox testing support (`tart-headless`) integrates with [r-engine](https://github.com/Anime-Vanguards/r-engine), built and maintained by the **Anime Vanguards** team (GPL-2.0, installed separately by the user).

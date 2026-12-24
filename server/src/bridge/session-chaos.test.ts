@@ -12,8 +12,8 @@ import { Playtest } from "./playtest.js";
 import { routeFor } from "./routing.js";
 import { Session } from "./session.js";
 
-/** GIZMO_CHAOS_FROM moves on to seeds no run has tried. */
-const FIRST_SEED = Number(process.env.GIZMO_CHAOS_FROM ?? 1);
+/** TART_CHAOS_FROM moves on to seeds no run has tried. */
+const FIRST_SEED = Number(process.env.TART_CHAOS_FROM ?? 1);
 const SEEDS = 2_000;
 const TOOL_TIMEOUT_MS = 2_000;
 const STEP_MS = 20;

@@ -1,0 +1,112 @@
+---
+name: tart-timeline
+description: Write run_timeline payloads for Tart, which run Luau across Studio, a live server and live clients on one clock, shared ctx state, tool calls mid-run, real input and assertions. Use for anything needing a running game, timing, or more than one context.
+---
+
+# Timelines
+
+`run_timeline` plays one JSON payload across Studio, a live server and live clients. One call starts a playtest, runs code everywhere, collects into a shared table and judges the result. Prefer one timeline with ten events over ten `run_luau` calls.
+
+## Shape
+
+```json
+{
+  "players": 1,
+  "duration": 1,
+  "events": [
+    { "at": 0,   "context": "plugin", "blocking": true, "code": "..." },
+    { "at": 0.2, "context": "server", "code": "..." },
+    { "at": 0.5, "context": "client", "player": 1, "code": "..." }
+  ],
+  "assertion": "return ctx.stunned == false"
+}
+```
+
+- `at` is seconds from start. `duration` is extra time held **after** the last event, not a total.
+- Each `code` is a function body with `ctx`, `input` and `tart` in scope. What it returns is dropped, so put results in `ctx`.
+
+| context | runs in | for |
+|---|---|---|
+| `plugin` | Studio's edit DataModel | script source, the edit session |
+| `server` | live playtest server | player state, server modules, remote handlers |
+| `client` | a live test client | input, UI, local effects, sending remotes like a player |
+
+Plugin-only payloads start no playtest. Any server or client event starts one if none is open, and stops it after unless `"keepOpen": true` or one was already running.
+
+## ctx
+
+A table every context shares. A read gives the latest value this context has heard of, at once. Something another context may still be writing needs `ctx:Await(key, timeout)`, 5 seconds by default.
+
+```lua
+-- wrong: races the other context's write
+if ctx.ready then ... end
+
+-- right: a miss returns nil and is noted in the report
+if ctx:Await("ready", 2) == nil then return end
+```
+
+With several clients, every client gets every write, and the last one to reach the Tart server wins. Give each client its own key: `ctx["hits" .. player.UserId]`. Values travel as plain data. Send an instance as `tart.Serialize.Render(value)`.
+
+`ctx:Note("text")` adds a report line, `ctx:Snapshot()` copies the table. Don't name keys `Await`, `Note` or `Snapshot`.
+
+## Assertion
+
+Runs in Studio **after** every context finishes, with `ctx` and `tart`. Return `true` to pass. With none, the run passes unless a context failed.
+
+## tart library
+
+- Server and client events run in the game's own VM, so `require` gives the live module the game's scripts use.
+- `tart.Tool(name, arguments)` calls another Tart tool, returns `ok, text, data`. Plugin events may call any; server and client events only tools that read, and `run_luau` in the game, since the game's own scripts share their VM. E.g. a client event asking the server: `tart.Tool("run_luau", { context = "server", code = "..." })`.
+- `tart.Render(canvas, name)` writes a Canvas to PNG (only the server has a filesystem).
+- `tart.OnEnd(x)` undoes something when the timeline (or a `run_luau` snippet) ends, times out or is cancelled: a function is called, a connection disconnected, an instance destroyed. Threads started with `task` stop too, unless it ended by itself.
+- `tart.lib.<Name>` is any library saved with `define`.
+- `tart.Remotes`, `tart.Exploit` and `tart.Bench` are in tart-debugging, `tart.Profile` in tart-optimization.
+
+## input (client only)
+
+Drives the real input path, so keybinds, ContextActionService and UI see it like a person. Calling a handler directly skips where the bug usually is.
+
+```lua
+input:Tap("W", 0.4)              -- always released
+input:Hold("LeftShift")          -- released at teardown
+input:Click(640, 400)            -- "left" | "right" | "middle"
+input:Drag(100, 100, 300, 200)
+input:Touch({640, 400})          -- tap; a second argument holds: ({640, 400}, 1)
+input:Touch({100, 500, 300, 500}, 0.3)                        -- swipe through any number of points
+input:Touch({{300, 400, 200, 400}, {500, 400, 600, 400}}, 0.5) -- pinch: one list per finger
+input:Type("hello")
+input:Scroll(640, 400, -3)
+```
+
+Any can throw (topbar click, core-bound `Escape`, button already down). Failures go to notes and the run continues.
+
+## blocking
+
+Events normally fire and move on. `"blocking": true` makes the schedule wait. Use it for setup at `at: 0` only; a long blocking event pushes everything after it.
+
+## Example: permanent stun
+
+```json
+{
+  "players": 1,
+  "duration": 4,
+  "events": [
+    { "at": 0, "context": "server", "blocking": true, "code":
+      "local p = game.Players:GetPlayers()[1]\nrepeat task.wait() until p.Character\nctx.ready = true" },
+    { "at": 0.3, "context": "client", "code":
+      "ctx:Await('ready', 5)\ninput:Tap('Q')" },
+    { "at": 0.5, "context": "server", "code":
+      "ctx.rightAfter = require(game.ServerScriptService.Combat.StateModule).Stunned" },
+    { "at": 3.5, "context": "server", "code":
+      "ctx.later = require(game.ServerScriptService.Combat.StateModule).Stunned\nctx.walkSpeed = game.Players:GetPlayers()[1].Character.Humanoid.WalkSpeed" }
+  ],
+  "assertion": "return ctx.rightAfter and not ctx.later and ctx.walkSpeed > 0"
+}
+```
+
+## Limits
+
+- 200 events, 8 players, and 60 seconds of `duration`. Make it cover the slowest event, because the report is taken when it ends.
+- All events compile before the clock starts, so a syntax error stops the run up front.
+- The report cuts a string in `ctx` at 400 characters, so store the few numbers you need.
+- Network delay, or frame-exact repeats: use a [tart-headless](../tart-headless/SKILL.md) playtest if r-engine is installed.

@@ -28,7 +28,7 @@ export type Call = {
 	ended: boolean?,
 }
 
-local HUB = "__GIZMO_Invokes"
+local HUB = "__TART_Invokes"
 local MAX_KEPT = 500
 
 local Invokes = {}
@@ -46,7 +46,7 @@ function Invokes.Connect(hear: (call: Call) -> ())
 	local shared = hub()
 	if not shared or shared == connected then return end
 	connected = shared
-	-- An earlier copy of Gizmo in this VM took the calls so far.
+	-- An earlier copy of Tart in this VM took the calls so far.
 	local isTakenOver = shared.sink ~= nil
 	local kept: { Call } = shared.calls
 	shared.calls = {}

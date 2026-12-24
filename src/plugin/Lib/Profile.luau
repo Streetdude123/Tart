@@ -10,7 +10,7 @@
 -- capture in the context whose scripts you're loading and the load shows up.
 --
 -- The last capture stays in `Profile.LastBuffer` so a run_luau snippet in the same context can
--- open it again with `gizmo.Profile.Session()` and dig deeper than the summary went.
+-- open it again with `tart.Profile.Session()` and dig deeper than the summary went.
 
 local CollectionService = game:GetService("CollectionService")
 local EncodingService = game:GetService("EncodingService")
@@ -77,7 +77,7 @@ export type Target = {
 
 export type HammerOptions = {
 	vm: string?,
-	-- What a plugin-VM setup sees as `gizmo`. Ignored for the game VM.
+	-- What a plugin-VM setup sees as `tart`. Ignored for the game VM.
 	env: any?,
 	frameLimit: number?,
 	top: number?,
@@ -736,7 +736,7 @@ end
 
 -- Runs every target under its own capture, one after another, and hands back the report text for
 -- all of them. This is what profile_scripts does in the playtest; a timeline `server` event calls
--- it directly as gizmo.Profile.Hammer so old-vs-new plus the output check fit in one run.
+-- it directly as tart.Profile.Hammer so old-vs-new plus the output check fit in one run.
 function Profile.Hammer(targets: { Target }, options: HammerOptions?): (string, boolean, { [string]: Outcome })
 	local settings: HammerOptions = options or {}
 	local outcomes: { [string]: Outcome } = {}

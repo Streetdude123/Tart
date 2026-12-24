@@ -37,7 +37,7 @@ test("a wrong token, a session's own bridge and another program are left running
 		const window = await connectPlugin(box);
 		assert.match(await stop(box), /didn't stop: the bridge runs inside an agent's session/);
 		writeFileSync(join(elsewhere.home, "token"), "0".repeat(64));
-		assert.match(await stop({ env: { ...elsewhere.env, GIZMO_PORT: String(box.port) } }), /didn't stop: invalid token/);
+		assert.match(await stop({ env: { ...elsewhere.env, TART_PORT: String(box.port) } }), /didn't stop: invalid token/);
 		await window.close();
 
 		await new Promise((resolve) => other.listen(elsewhere.port, "127.0.0.1", resolve));

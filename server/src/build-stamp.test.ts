@@ -6,7 +6,7 @@ import { it } from "node:test";
 import { Build } from "./build-stamp.js";
 
 it("an identical rebuild is the same build, and a real change is a new one once it settles", () => {
-	const dist = mkdtempSync(join(tmpdir(), "gizmo-build-"));
+	const dist = mkdtempSync(join(tmpdir(), "tart-build-"));
 	let builds = 0;
 	const write = (name: string, source: string) => {
 		const path = join(dist, name);

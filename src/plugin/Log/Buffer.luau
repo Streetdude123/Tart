@@ -30,8 +30,8 @@ local SEVERITY: { [Enum.MessageType]: string } = {
 local Buffer = {
 	-- Total entries ever written, so it doubles as a cursor that never repeats.
 	written = 0,
-	-- What Gizmo's own logpoints print. Lines holding it are left out, so nobody pays to read them.
-	OWN = "[Gizmo is watching this line]",
+	-- What Tart's own logpoints print. Lines holding it are left out, so nobody pays to read them.
+	OWN = "[Tart is watching this line]",
 }
 
 local entries: { Entry } = table.create(CAPACITY)

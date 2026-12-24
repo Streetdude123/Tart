@@ -1,13 +1,13 @@
 {
-  "name": "@v4in-glory/gizmo",
+  "name": "tart",
   "version": "0.1.0",
   "license": "MIT",
   "type": "module",
   "bin": {
-    "gizmo": "server/dist/index.js"
+    "tart": "server/dist/index.js"
   },
   "scripts": {
-    "prepare": "tsc -p server && rojo build plugin.project.json -o Gizmo.rbxmx && npm --prefix openpencil-headless install --no-audit --no-fund"
+    "prepare": "tsc -p server && rojo build plugin.project.json -o Tart.rbxmx && npm --prefix openpencil-headless install --no-audit --no-fund"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",

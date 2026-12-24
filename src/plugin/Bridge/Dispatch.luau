@@ -165,7 +165,7 @@ function Dispatch.Handle(send: Send, message: { [string]: any })
 	end
 
 	if message.error then
-		warn(`[Gizmo] server refused request {message.id}: {message.error.message}`)
+		warn(`[Tart] server refused request {message.id}: {message.error.message}`)
 	end
 end
 

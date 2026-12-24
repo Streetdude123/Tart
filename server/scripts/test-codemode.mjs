@@ -1,4 +1,4 @@
-// Automated 1:1 parity & security test suite for Gizmo Code Mode (QuickJS WASM).
+// Automated 1:1 parity & security test suite for Tart Code Mode (QuickJS WASM).
 // Run: node server/scripts/test-codemode.mjs
 
 import assert from "node:assert/strict";
@@ -36,7 +36,7 @@ async function runTests() {
 	};
 
 	const baseTools = [
-		{ name: "gizmo_status", description: "Reports Gizmo server status.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
+		{ name: "tart_status", description: "Reports Tart server status.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
 		{
 			name: "get_tree",
 			description: "List instances in the place. Supports depth and class filters.",
@@ -53,7 +53,7 @@ async function runTests() {
 		},
 		{
 			name: "run_luau",
-			description: "Run Luau in Studio. Supports gizmo.Rows, gizmo.Find.",
+			description: "Run Luau in Studio. Supports tart.Rows, tart.Find.",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -83,7 +83,7 @@ async function runTests() {
 	let callLog = [];
 	const mock = makeMockService(baseTools, async (name, args, onProgress) => {
 		callLog.push({ name, args });
-		if (name === "gizmo_status") {
+		if (name === "tart_status") {
 			return { content: [{ type: "text", text: "connected: Place1" }] };
 		}
 		if (name === "get_tree") {
@@ -120,7 +120,7 @@ async function runTests() {
 
 	const svc = codeModeService(inWindows(mock), { disabledTools: new Set(["apply_fix"]), timeoutMs: 1500 });
 
-	await test("exposes 1 meta-tool (execute) with folded gizmo.help and hides disabled tools", async () => {
+	await test("exposes 1 meta-tool (execute) with folded tart.help and hides disabled tools", async () => {
 		const tools = await svc.list();
 		assert.deepEqual(
 			tools.map((t) => t.name),
@@ -133,16 +133,16 @@ async function runTests() {
 		assert.equal(tools[0]._meta?.["anthropic/alwaysLoad"], true);
 	});
 
-	await test("gizmo.help() inside execute returns full parameter docs and blocks disabled tools", async () => {
+	await test("tart.help() inside execute returns full parameter docs and blocks disabled tools", async () => {
 		const res = await svc.call("execute", {
 			code: `
-				const docs = await gizmo.help("run_luau");
-				const blocked = await gizmo.help("apply_fix");
+				const docs = await tart.help("run_luau");
+				const blocked = await tart.help("apply_fix");
 				return { docs: docs.text, blocked: blocked.text };
 			`,
 		});
 		assert.equal(res.isError, undefined, res.content?.[0]?.text);
-		assert.ok(res.content[0].text.includes("gizmo.run_luau({code"));
+		assert.ok(res.content[0].text.includes("tart.run_luau({code"));
 		assert.ok(res.content[0].text.includes('context?:\\"plugin\\"|\\"server\\"'));
 		assert.ok(res.content[0].text.includes('No tool matches \\"apply_fix\\"'));
 	});
@@ -150,7 +150,7 @@ async function runTests() {
 	await test("payload deduplication omits duplicate text/structuredContent when JSON data is parsed", async () => {
 		const res = await svc.call("execute", {
 			code: `
-				const tree = await gizmo.get_tree({ path: "Workspace" });
+				const tree = await tart.get_tree({ path: "Workspace" });
 				return { keys: Object.keys(tree).sort(), count: tree.data.count };
 			`,
 		});
@@ -176,11 +176,11 @@ async function runTests() {
 		const res = await svc.call("execute", {
 			code: `
 				const [tree, a, b]: [any, any, any] = await Promise.all([
-					gizmo.get_tree({ path: "Workspace", depth: 2 }),
-					gizmo.run_luau({ code: "step1" }),
-					gizmo.run_luau({ code: "step2", context: "server" }),
+					tart.get_tree({ path: "Workspace", depth: 2 }),
+					tart.run_luau({ code: "step1" }),
+					tart.run_luau({ code: "step2", context: "server" }),
 				]);
-				const status = await gizmo.status();
+				const status = await tart.status();
 				console.log("count is", tree.data.count);
 				return { count: tree.data.count, a: a.data.ran, b: b.data.context, status: status.text };
 			`,
@@ -197,7 +197,7 @@ async function runTests() {
 	await test("ImageContent side-channel bubbles PNG natively without exposing base64 to JS", async () => {
 		const res = await svc.call("execute", {
 			code: `
-				const shot = await gizmo.screenshot_ui({ path: "StarterGui.HUD" });
+				const shot = await tart.screenshot_ui({ path: "StarterGui.HUD" });
 				return { image: shot.images[0], imageCount: shot.images.length, hasBase64: JSON.stringify(shot).includes("${FAKE_PNG_B64.slice(0, 12)}") };
 			`,
 		});
@@ -212,7 +212,7 @@ async function runTests() {
 	});
 
 	await test("disabled tools cannot be invoked inside execute", async () => {
-		const res = await svc.call("execute", { code: `return await gizmo.apply_fix({ path: "foo" });` });
+		const res = await svc.call("execute", { code: `return await tart.apply_fix({ path: "foo" });` });
 		assert.equal(res.isError, true);
 		assert.ok(res.content[0].text.includes('Tool "apply_fix" is disabled'));
 	});
@@ -221,7 +221,7 @@ async function runTests() {
 		const res = await svc.call("execute", {
 			code: `
 				try {
-					await gizmo.run_luau({ code: "boom" });
+					await tart.run_luau({ code: "boom" });
 					return { caught: false };
 				} catch (err) {
 					return { caught: true, msg: err.message };
@@ -237,7 +237,7 @@ async function runTests() {
 		const updates = [];
 		const res = await svc.call(
 			"execute",
-			{ code: `return (await gizmo.run_luau({ code: "progress" })).data;` },
+			{ code: `return (await tart.run_luau({ code: "progress" })).data;` },
 			(u) => updates.push(u),
 		);
 		assert.equal(res.isError, undefined);
@@ -260,9 +260,9 @@ async function runTests() {
 		assert.ok(loop.content[0].text.includes("timed out"));
 	});
 
-	await test("multi-place sessions stay O(1) in tools/list and route via gizmo.place()", async () => {
+	await test("multi-place sessions stay O(1) in tools/list and route via tart.place()", async () => {
 		const multiTools = [
-			{ name: "gizmo_status", description: "Status", inputSchema: { type: "object", properties: {} } },
+			{ name: "tart_status", description: "Status", inputSchema: { type: "object", properties: {} } },
 			{ name: "PlaceA__get_tree", description: "Tree", inputSchema: { type: "object", properties: { path: { type: "string" } } } },
 			{ name: "PlaceB__get_tree", description: "Tree", inputSchema: { type: "object", properties: { path: { type: "string" } } } },
 		];
@@ -274,9 +274,9 @@ async function runTests() {
 
 		const res = await multiSvc.call("execute", {
 			code: `
-				const places = await gizmo.places();
-				const a = await gizmo.place("PlaceA").get_tree({ path: "Workspace" });
-				const b = await gizmo.place("PlaceB").get_tree({ path: "Lighting" });
+				const places = await tart.places();
+				const a = await tart.place("PlaceA").get_tree({ path: "Workspace" });
+				const b = await tart.place("PlaceB").get_tree({ path: "Lighting" });
 				return { places, a: a.data, b: b.data };
 			`,
 		});

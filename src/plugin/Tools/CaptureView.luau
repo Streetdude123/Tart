@@ -1,6 +1,6 @@
 --!strict
 
--- Takes 1-6 pictures of the 3D view, in edit or in a running test client, and has the Gizmo server
+-- Takes 1-6 pictures of the 3D view, in edit or in a running test client, and has the Tart server
 -- stitch them into one contact sheet: far fewer vision tokens than separate screenshots.
 --
 -- StudioCaptureService hands over the pixels of whichever view is being drawn, so edit and every test
@@ -45,7 +45,7 @@ local DEFAULT_MAX_SIDE_THREE_COLUMNS = 2048
 local AS_SEEN = "player"
 local VIEW_FROZEN = "Studio's 3D view isn't drawing frames, so there is nothing to capture. Retrying won't help. "
 	.. "Ask the user to click inside the 3D view, or to save and restart Studio if it stays frozen. run_luau checks still work."
-local ALLOW_FIRST = "Studio needs the user's OK before Gizmo may take screenshots. Ask them to allow it in Studio, then call again."
+local ALLOW_FIRST = "Studio needs the user's OK before Tart may take screenshots. Ask them to allow it in Studio, then call again."
 local PLAYTEST_HAS_VIEW = "A playtest is running, so Studio isn't drawing the edit view; use context client."
 
 local Tool = {}
@@ -96,7 +96,7 @@ Tool.Definition = {
 			player = { type = "integer", description = "Which test client, 1-based.", minimum = 1, maximum = 8 },
 		},
 	},
-	example = 'gizmo.capture_view({cameras: [{name: "front", pos: [0,120,300], lookAt: [0,80,0]}], maxSide: 2048})',
+	example = 'tart.capture_view({cameras: [{name: "front", pos: [0,120,300], lookAt: [0,80,0]}], maxSide: 2048})',
 	tags = { title = "Capture 3D Contact Sheet", readOnly = true },
 	timeoutMs = 60000,
 }
@@ -130,7 +130,7 @@ end
 
 local function createCornerMarkers(): ScreenGui
 	local gui = Instance.new("ScreenGui")
-	gui.Name = "__GIZMO_ViewMarkers"
+	gui.Name = "__TART_ViewMarkers"
 	gui.IgnoreGuiInset = true
 	gui.DisplayOrder = 999999
 	gui.Archivable = false

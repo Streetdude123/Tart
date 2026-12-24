@@ -24,7 +24,7 @@ const SPAWNS_SERVERS = /from "\.\/harness\.mjs"/;
 const SIM_TEST = "scripts/test-studio-sim.mjs";
 const IN_SIM = /^src\/plugin\/(Bridge|Playtest|Timeline)\/|Tools\/(Peer|Playtest|RunTimeline|TimelinePart)\.luau$/;
 // A broken one of these could leave a server running, or reach the person's own.
-const LEAVE_ALONE = /spawn|daemon|process\.kill|GIZMO_|homedir|rmSync/i;
+const LEAVE_ALONE = /spawn|daemon|process\.kill|TART_|homedir|rmSync/i;
 const NEVER_RUN = new Set(["scripts/test-live-runner.mjs"]);
 
 const { values: options, positionals } = parseArgs({
@@ -77,10 +77,10 @@ function environment(dir) {
 	const home = join(dir, "home");
 	mkdirSync(join(home, "Temp"), { recursive: true });
 	const env = { ...process.env, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, APPDATA: home, TEMP: join(home, "Temp"), TMP: join(home, "Temp") };
-	for (const key of Object.keys(env)) if (key.startsWith("GIZMO_") || key.toUpperCase() === "NODE_V8_COVERAGE") delete env[key];
+	for (const key of Object.keys(env)) if (key.startsWith("TART_") || key.toUpperCase() === "NODE_V8_COVERAGE") delete env[key];
 	const path = Object.keys(env).find((key) => key.toUpperCase() === "PATH");
 	if (lune) env[path] = `${lune}${delimiter}${env[path]}`;
-	return { ...env, GIZMO_NO_DAEMON: "1", GIZMO_PLUGINS_DIR: home, GIT_CEILING_DIRECTORIES: ROOT };
+	return { ...env, TART_NO_DAEMON: "1", TART_PLUGINS_DIR: home, GIT_CEILING_DIRECTORIES: ROOT };
 }
 
 function killTree(child) {
@@ -135,7 +135,7 @@ const IS_CODE = /\.(ts|js|mjs|luau)$/;
 
 /** A broken setting falls back to its default port, which must be neither the person's own bridge's nor another copy's. */
 function withPort(source, worker) {
-	return source.replace(/\b(?:1?8791|18790)\b/g, String(FIRST_PORT + worker));
+	return source.replace(/\b(?:1?8792|18790)\b/g, String(FIRST_PORT + worker));
 }
 
 function makeCopies() {

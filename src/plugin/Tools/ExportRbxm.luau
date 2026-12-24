@@ -57,7 +57,7 @@ local Tool = {}
 
 Tool.Definition = {
 	name = "export_rbxm",
-	description = "Saves part of the open place as a .rbxm at ~/.gizmo/files/<name>.rbxm. Pass "
+	description = "Saves part of the open place as a .rbxm at ~/.tart/files/<name>.rbxm. Pass "
 		.. "`service` to export every child of a service (Workspace, Lighting, ...). Duplicate names "
 		.. "are fine, and Terrain, Camera and non-Archivable children are skipped. Or pass `paths` "
 		.. "for exact instances. Use it to take Studio-only content, like a map, out to "

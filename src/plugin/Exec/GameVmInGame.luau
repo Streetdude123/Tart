@@ -18,7 +18,7 @@ function GameVm.Require(path: string, field: string?): (boolean, string, any)
 	local module: any, why: string? = Path.ResolveRunning(path)
 	if not module then return false, why :: string, nil end
 	if module:GetActor() then
-		return false, `{path} runs in an Actor, whose VM Gizmo can't reach; requiring it here would start a second copy`, nil
+		return false, `{path} runs in an Actor, whose VM Tart can't reach; requiring it here would start a second copy`, nil
 	end
 	local ok: boolean, value: any = pcall(function(): any
 		local current: any = (require :: any)(module)

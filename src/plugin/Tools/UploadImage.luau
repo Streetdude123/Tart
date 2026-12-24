@@ -2,7 +2,7 @@
 
 -- Publishes a picture as a Roblox Image asset, so a script can use rbxassetid://id at runtime
 -- instead of an EditableImage that only exists in this session. The upload itself happens on
--- the Gizmo server over Open Cloud, because Studio's own CreateAssetAsync isn't enabled
+-- the Tart server over Open Cloud, because Studio's own CreateAssetAsync isn't enabled
 -- everywhere yet; the plugin's job is to say what to upload and who should own it.
 
 local Path = require(script.Parent.Parent.Path)
@@ -17,21 +17,21 @@ Tool.Definition = {
 	name = "upload_image",
 	description = "Uploads an image as a Roblox Image asset and returns its rbxassetid, so the "
 		.. "picture can be used at runtime without EditableImage. Give it either `file`, the "
-		.. "name of a PNG gizmo.Render already wrote under ~/.gizmo/images, or `root`, a dotted "
+		.. "name of a PNG tart.Render already wrote under ~/.tart/images, or `root`, a dotted "
 		.. "path to an ImageLabel/ImageButton showing an EditableImage (or the EditableImage "
 		.. "itself). `owner` is the Studio user by default; pass a group id to upload there. "
 		.. "First-time setup: pass `apiKey` once (an Open Cloud key with the assets read/write "
-		.. "scope for that user or group) and it's remembered in ~/.gizmo/roblox-api-key. "
+		.. "scope for that user or group) and it's remembered in ~/.tart/roblox-api-key. "
 		.. "Moderation runs after upload, so the id is usable at once and the picture appears a "
 		.. "little later. Images must be 4096px on the long side (Roblox downsamples; small "
 		.. "uploads look blurry) unless allowSmall is set. Every id is remembered in "
-		.. "~/.gizmo/images/assets.json so screenshot_ui can draw the real picture.",
+		.. "~/.tart/images/assets.json so screenshot_ui can draw the real picture.",
 	inputSchema = {
 		type = "object",
 		properties = {
 			file = {
 				type = "string",
-				description = "Name of a PNG under ~/.gizmo/images, without the extension -- what you gave gizmo.Render.",
+				description = "Name of a PNG under ~/.tart/images, without the extension -- what you gave tart.Render.",
 			},
 			root = {
 				type = "string",
@@ -98,7 +98,7 @@ function Tool.Run(arguments: {
 	if type(arguments.file) == "string" and arguments.file ~= "" then
 		local file: string = string.gsub(arguments.file, "%.png$", "")
 		if #file > 64 or string.find(file, "[^%w_%-]") then
-			return Reply.Fail(`file is a name under ~/.gizmo/images (letters, digits, _ and -), not "{arguments.file}"`)
+			return Reply.Fail(`file is a name under ~/.tart/images (letters, digits, _ and -), not "{arguments.file}"`)
 		end
 		job.file = file
 		job.name = arguments.name or file
@@ -126,7 +126,7 @@ function Tool.Run(arguments: {
 		local pixels = Canvas.Base64Pixels(image)
 		if not pixels then
 			return Reply.Fail(
-				`{found:GetFullName()} is too big to send ({image.Size.X}x{image.Size.Y}); render it with gizmo.Render first and upload the file`
+				`{found:GetFullName()} is too big to send ({image.Size.X}x{image.Size.Y}); render it with tart.Render first and upload the file`
 			)
 		end
 		job.width = image.Size.X
@@ -134,7 +134,7 @@ function Tool.Run(arguments: {
 		job.pixels = pixels
 		job.name = arguments.name or found.Name
 	else
-		return Reply.Fail("give `file` (a PNG gizmo.Render wrote) or `root` (an image in the place)")
+		return Reply.Fail("give `file` (a PNG tart.Render wrote) or `root` (an image in the place)")
 	end
 
 	local who = if job.groupId then `group {job.groupId}` else `user {job.userId}`

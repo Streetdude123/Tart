@@ -1,6 +1,6 @@
 --!strict
 
--- Runs one snippet with the full `gizmo` vocabulary and says what it gave back. The same file runs
+-- Runs one snippet with the full `tart` vocabulary and says what it gave back. The same file runs
 -- in the plugin's VM and in the game's; whichever one requires it is where the snippet runs.
 
 local Deadline = require(script.Parent.Deadline)
@@ -18,7 +18,7 @@ export type Request = {
 	waitUntil: string?,
 	-- Covers loading libraries, waitUntil and the code.
 	deadline: Deadline.Deadline,
-	-- What the code sees as `gizmo`, when not the usual.
+	-- What the code sees as `tart`, when not the usual.
 	env: any?,
 	-- text or json skips building the other; nil builds both.
 	format: string?,

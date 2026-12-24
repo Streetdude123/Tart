@@ -1,6 +1,6 @@
 --!strict
 
--- The memory of an optimization pass, kept on the Gizmo server per place: what's been profiled,
+-- The memory of an optimization pass, kept on the Tart server per place: what's been profiled,
 -- what was found, what was proposed, what the user said. Read it at the start of a pass so a
 -- second session doesn't redo the first one's work, and write it as each script is closed out.
 
@@ -15,8 +15,8 @@ local Tool = {}
 
 Tool.Definition = {
 	name = "optimization_ledger",
-	description = "Per-place record of the optimization pass, stored by the Gizmo server under "
-		.. "~/.gizmo/optimization/<place>.json. read lists every script touched so far with its status "
+	description = "Per-place record of the optimization pass, stored by the Tart server under "
+		.. "~/.tart/optimization/<place>.json. read lists every script touched so far with its status "
 		.. "and numbers; write merges fields into one script's entry (status: profiled | proposed | "
 		.. "tried | applied | rejected | skipped, plus whatever else is worth keeping -- worst frame "
 		.. "before/after, the fix in one line, why it was rejected); clear removes an entry. Read it "

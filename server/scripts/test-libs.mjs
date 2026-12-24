@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { once } from "node:events";
 import WebSocket from "ws";
 
-process.env.GIZMO_HOME = mkdtempSync(join(tmpdir(), "gizmo-libs-"));
-process.env.GIZMO_NO_DAEMON = "1";
+process.env.TART_HOME = mkdtempSync(join(tmpdir(), "tart-libs-"));
+process.env.TART_NO_DAEMON = "1";
 
 const { config } = await import("../dist/config.js");
 const { loadOrCreateToken } = await import("../dist/auth.js");
@@ -18,7 +18,7 @@ const { defaultLibStore } = await import("../dist/libs.js");
 const { localService } = await import("../dist/mcp.js");
 const { openAsPeer } = await import("./harness.mjs");
 
-// An environment port of 0 reads as unset, which would reach for a real Gizmo's port.
+// An environment port of 0 reads as unset, which would reach for a real Tart's port.
 config.port = 0;
 
 const tools = ["run_luau", "run_timeline", "timeline_part"].map(name => ({ name, description: name, inputSchema: { type: "object" } }));
@@ -99,7 +99,7 @@ test("run_timeline sends libraries ahead for an assertion once, however the asse
 
 	await service.call("run_timeline", { events: [] });
 	assert.deepEqual(names(), [["run_timeline", []]]);
-	await service.call("run_timeline", { events: [], assertion: "local kits = gizmo['l' .. 'ib'] return kits.Kit.ok(ctx)" });
+	await service.call("run_timeline", { events: [], assertion: "local kits = tart['l' .. 'ib'] return kits.Kit.ok(ctx)" });
 	assert.deepEqual(names(), [["run_luau", ["Kit"]], ["run_timeline", []]]);
 	await service.call("run_timeline", { events: [], assertion: "return true" });
 	assert.deepEqual(names(), [["run_timeline", []]]);

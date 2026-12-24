@@ -17,8 +17,8 @@ local Inject = {}
 
 local counter = 0
 
-local INJECTION_DENIED = "Studio won't let Gizmo create scripts, so run_luau can't work. Open the "
-	.. "Plugins ribbon, click Plugin Management, and allow script injection for Gizmo."
+local INJECTION_DENIED = "Studio won't let Tart create scripts, so run_luau can't work. Open the "
+	.. "Plugins ribbon, click Plugin Management, and allow script injection for Tart."
 
 -- Compiles without running past the top level, and hands back the callable. Separating this from
 -- running is what lets a timeline check its whole payload before the playtest starts, and compile
@@ -33,7 +33,7 @@ function Inject.Compile(source: string, parameters: string?): (((...any) -> ...a
 	local made: boolean, created: any = pcall(
 		Host.NewScript,
 		"ModuleScript",
-		`return function(task, coroutine, {parameters or "gizmo"}) {source}\nend`
+		`return function(task, coroutine, {parameters or "tart"}) {source}\nend`
 	)
 	if not made then
 		-- Only when Studio refuses even an empty script is the permission what's missing.

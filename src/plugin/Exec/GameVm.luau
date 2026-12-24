@@ -5,7 +5,7 @@
 -- `require` caches per VM, so from the plugin it builds a *fresh* copy of a game module, without
 -- the state the running game accumulated in it. Code about the running game has to run over there.
 --
--- The way in is a Script in the game, which loads a copy of Gizmo's own modules in the game's VM and
+-- The way in is a Script in the game, which loads a copy of Tart's own modules in the game's VM and
 -- answers one BindableFunction. A second one goes the other way, for the few things only a plugin
 -- may do (HostInGame.luau). GameMain.luau is what runs over there.
 --
@@ -33,7 +33,7 @@ local Sampler = require(script.Parent.Parent.Lib.Sampler)
 local Snippet = require(script.Parent.Snippet)
 local Wire = require(script.Parent.Wire)
 
-local BRIDGE_NAME = "__GIZMO_GameBridge"
+local BRIDGE_NAME = "__TART_GameBridge"
 -- How often a call that is still waiting looks whether the game removed the bridge.
 local BRIDGE_CHECK_SECONDS = 0.25
 
@@ -45,7 +45,7 @@ local ok, problem = pcall(function()
 end)
 if not ok then script:SetAttribute("Problem", tostring(problem)) end
 ]]
-local IN_THE_WAY = "another script in this game got in the way of Gizmo's bridge script. Look for one that changes whatever is "
+local IN_THE_WAY = "another script in this game got in the way of Tart's bridge script. Look for one that changes whatever is "
 	.. "added to ServerScriptService or PlayerScripts, or use the plugin's VM (vm = plugin)"
 
 -- All the running game can ask of the plugin.
@@ -197,7 +197,7 @@ local function ensure(deadline: Deadline.Deadline): Installed
 	installed = nil
 	local problem = failure()
 	error(if problem
-		then `Gizmo couldn't load in the game's VM: {problem}`
+		then `Tart couldn't load in the game's VM: {problem}`
 		else "the game bridge script never started -- is the playtest actually running?", 0)
 end
 
@@ -231,7 +231,7 @@ local function invoke(current: Installed, deadline: Deadline.Deadline, operation
 	while not answered.Wait(Deadline.In(BRIDGE_CHECK_SECONDS)) do
 		if not current.script.Parent then
 			over()
-			error("the game removed Gizmo's bridge script during this call, so it may not have finished", 0)
+			error("the game removed Tart's bridge script during this call, so it may not have finished", 0)
 		end
 	end
 	if not ok then error(reply, 0) end
@@ -262,7 +262,7 @@ local function syncLibs(current: Installed, deadline: Deadline.Deadline)
 	invoke(current, deadline, "SyncLibs", incoming, deleted)
 end
 
--- Calls one of GameMain.luau's operations, or anything on the game's `gizmo` by its dotted path.
+-- Calls one of GameMain.luau's operations, or anything on the game's `tart` by its dotted path.
 -- `deadline` covers all of it, in the game too.
 -- Arguments and results cross as JSON. Raises when the game can't be reached, or what it raised.
 function GameVm.Call(deadline: Deadline.Deadline, operation: string, ...: any): ...any

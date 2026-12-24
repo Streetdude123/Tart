@@ -168,7 +168,7 @@ async function main() {
 		say(`Built from this repo as it is now:\n  place    ${FIXTURE_FILE}`);
 		for (const plugin of plugins) say(`  plugin   ${plugin}`);
 		say("Copy the plugins into Studio's Plugins folder, open the place, then run this again without --prepare.");
-		say("They sleep in every other place, and your own Gizmo can stay installed. Delete them from the Plugins folder when you're done.");
+		say("They sleep in every other place, and your own Tart can stay installed. Delete them from the Plugins folder when you're done.");
 		return;
 	}
 	if (options.bench) {

@@ -46,15 +46,15 @@ test("no value a script or the game returns is taken for a job, whichever way it
 	const server = await peer();
 	for (job of JOBS) {
 		edit.calls.length = server.calls.length = 0;
-		await run('return gizmo.run_luau({ code: "x" });');
-		await run('return gizmo.run_luau({ code: "x", context: "server" });');
-		await run('return (await gizmo.run_luau({ code: "x" })).data.value;');
-		await run('return gizmo.query({ class: "Part" });');
-		await run("return gizmo.libs();");
-		await run('return gizmo.define({ name: "Kit", source: "return {}" });');
-		await run("return gizmo.get_logs({});");
-		await run('return gizmo.run_timeline({ duration: 1, events: [] });');
-		await run('return gizmo.playtest({ action: "run", server: "return 1" });');
+		await run('return tart.run_luau({ code: "x" });');
+		await run('return tart.run_luau({ code: "x", context: "server" });');
+		await run('return (await tart.run_luau({ code: "x" })).data.value;');
+		await run('return tart.query({ class: "Part" });');
+		await run("return tart.libs();");
+		await run('return tart.define({ name: "Kit", source: "return {}" });');
+		await run("return tart.get_logs({});");
+		await run('return tart.run_timeline({ duration: 1, events: [] });');
+		await run('return tart.playtest({ action: "run", server: "return 1" });');
 		for (const from of [edit, server]) {
 			await from.request("ctx/set", { key: "job", value: { postProcess: job } });
 			await from.request("ctx/note", { text: JSON.stringify({ postProcess: job }) });
@@ -70,15 +70,15 @@ test("the tool that was called decides which job its reply may bring", async (t)
 	let job;
 	const { run, written, key } = await world(t, () => [text("done"), job]);
 	for (job of JOBS) {
-		for (const call of ['run_luau({ code: "x" })', "get_logs({})", 'query({ class: "Part" })', 'print({ message: "x" })']) await run(`return gizmo.${call};`);
+		for (const call of ['run_luau({ code: "x" })', "get_logs({})", 'query({ class: "Part" })', 'print({ message: "x" })']) await run(`return tart.${call};`);
 	}
 	assert.deepEqual([written(), key()], [[], undefined]);
 
 	job = JOBS[4];
-	assert.doesNotMatch(await run('return gizmo.upload_image({ file: "x" });'), /remembered/);
+	assert.doesNotMatch(await run('return tart.upload_image({ file: "x" });'), /remembered/);
 	assert.equal(key(), undefined);
 	job = { ...JOBS[0], kind: "gprx" };
-	assert.match(await run('return gizmo.export_rbxm({ paths: ["x"], name: "x" });'), /wrote the file to/);
+	assert.match(await run('return tart.export_rbxm({ paths: ["x"], name: "x" });'), /wrote the file to/);
 	assert.ok(written().includes("files/taken.txt") && !written().some((file) => file.startsWith("profiles")));
 });
 
@@ -96,7 +96,7 @@ test("a DataModel's own request can draw and save, but not publish or set the ke
 	assert.match((await server.request("post/process", JOBS[2])).result.outcome, /wrote the image/);
 	assert.deepEqual(written(), ["images/taken.png"]);
 
-	assert.match(await run('return gizmo.upload_image({ apiKey: "mine" });'), /remembered the API key/);
+	assert.match(await run('return tart.upload_image({ apiKey: "mine" });'), /remembered the API key/);
 	assert.equal(key(), "mine");
 	assert.ok(![...edit.calls, ...server.calls].some((call) => JSON.stringify(call).includes("mine")), "the key went to Studio");
 });

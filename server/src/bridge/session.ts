@@ -1,14 +1,14 @@
 import type { WebSocket } from "ws";
 import { config, log } from "../config.js";
 import { withinOwnTime, type CallLimits } from "../limits.js";
-import { GizmoError, OpenCall, OpenCalls, nextCallId, settleCall, type AskedCall } from "./calls.js";
+import { TartError, OpenCall, OpenCalls, nextCallId, settleCall, type AskedCall } from "./calls.js";
 import { SharedContext } from "./context.js";
 import type { LinkedPeers } from "./links.js";
 import { framesOf } from "./parts.js";
 import type { Playtest } from "./playtest.js";
 import {
-	GizmoCloseCode,
-	GizmoErrorCode,
+	TartCloseCode,
+	TartErrorCode,
 	coerceToolResult,
 	type JsonRpcResponse,
 	type ProgressParams,
@@ -80,7 +80,7 @@ export class Session {
 	/** `asked` is the name the call already has, from wherever it was made. */
 	call(name: string, args: unknown, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits, asked?: AskedCall): Promise<ToolResult> {
 		if (this.closed) {
-			return Promise.reject(new GizmoError(GizmoErrorCode.SessionClosed, `the Studio connection closed before ${name} was sent, so it didn't run`));
+			return Promise.reject(new TartError(TartErrorCode.SessionClosed, `the Studio connection closed before ${name} was sent, so it didn't run`));
 		}
 		if (limits?.signal.aborted) {
 			if (asked?.again) this.cancel(asked.id);
@@ -157,7 +157,7 @@ export class Session {
 
 	/** Rejects in-flight calls immediately rather than letting them ride out their timeouts. */
 	dispose(reason: string): void {
-		for (const call of [...this.release().values()]) call.fail(GizmoErrorCode.SessionClosed, reason);
+		for (const call of [...this.release().values()]) call.fail(TartErrorCode.SessionClosed, reason);
 	}
 
 	/** Closes it and hands over the calls it hasn't answered, for whoever knows what becomes of them. */
@@ -171,7 +171,7 @@ export class Session {
 		return calls;
 	}
 
-	closeSocket(code: number = GizmoCloseCode.Superseded, reason = "superseded"): void {
+	closeSocket(code: number = TartCloseCode.Superseded, reason = "superseded"): void {
 		try {
 			this.socket.close(code, reason);
 		} catch {

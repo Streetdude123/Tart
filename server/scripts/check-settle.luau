@@ -1,7 +1,7 @@
 -- Does run_luau still catch everything a snippet prints, and what does waiting for it cost? Studio decides
 -- when MessageOut fires, so run this after a Studio update. Start a playtest, then pass this file to execute as
 -- `luau`, with `code`
---   return (await gizmo.run_luau({ code: luau, context: "plugin", format: "json", timeoutSeconds: 60 })).data.value
+--   return (await tart.run_luau({ code: luau, context: "plugin", format: "json", timeoutSeconds: 60 })).data.value
 -- For the edit session, set CONTEXTS to { "plugin" }.
 -- Pass: lost = 0 in each context, and callMs is about two frames: one until the code starts, one for its lines.
 
@@ -16,11 +16,11 @@ local LANES = 3
 local LINES = { "direct", "warn", "error", "deferred", "nested", "signal", "game" }
 local CODE = [[
 local function say(text) print("TAG" .. text .. ";") end
-gizmo.state.gameCode = gizmo.state.gameCode
-	or require(gizmo.Make("ModuleScript", { Source = "return function(text) print(text) end" }))
+tart.state.gameCode = tart.state.gameCode
+	or require(tart.Make("ModuleScript", { Source = "return function(text) print(text) end" }))
 say("direct")
 warn("TAGwarn;")
-gizmo.state.gameCode("TAGgame;")
+tart.state.gameCode("TAGgame;")
 task.spawn(function() error("TAGerror;") end)
 task.defer(function() say("deferred") task.defer(say, "nested") end)
 local event = Instance.new("BindableEvent")
@@ -30,7 +30,7 @@ event:Fire("signal")
 
 local function call(context, code, quiet)
 	local startedAt = os.clock()
-	local ok, text, data = gizmo.Tool("run_luau", { code = code, context = context, format = "json", _quiet = quiet })
+	local ok, text, data = tart.Tool("run_luau", { code = code, context = context, format = "json", _quiet = quiet })
 	assert(ok and data, text)
 	return (os.clock() - startedAt) * 1000, table.concat(data.logs or {}, "\n")
 end
@@ -47,7 +47,7 @@ local function check(context)
 	local report = { rounds = 0, lines = 0, lost = 0, missing = {} }
 	local waits = {
 		"task.wait() ",
-		`gizmo.Tool("run_luau", \{ code = "return 1", context = "{context}", _quiet = true }) `,
+		`tart.Tool("run_luau", \{ code = "return 1", context = "{context}", _quiet = true }) `,
 	}
 	local loud, quiet = {}, {}
 	for _ = 1, QUIET_ROUNDS do

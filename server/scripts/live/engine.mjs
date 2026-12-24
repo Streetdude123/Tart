@@ -85,10 +85,10 @@ export const toolsEngine = [
 	{
 		name: "remotes-both-ways",
 		seconds: 8,
-		proves: "gizmo.Remotes.Playtest records RemoteFunction calls and their results in both directions, without touching a script's text",
+		proves: "tart.Remotes.Playtest records RemoteFunction calls and their results in both directions, without touching a script's text",
 		async run({ studio }) {
 			studio.mayBeRunning = true;
-			const { result, wrong, kept } = await keepingSources(studio, () => studio.luau("return gizmo.Remotes.Playtest()", { timeoutSeconds: 60 }));
+			const { result, wrong, kept } = await keepingSources(studio, () => studio.luau("return tart.Remotes.Playtest()", { timeoutSeconds: 60 }));
 			const values = [];
 			for (const [side, { where, wanted, direction }] of Object.entries(WATCHED)) {
 				const seen = await studio.probe("invoke_calls", { args: { wanted }, ...where });
@@ -116,7 +116,7 @@ export const toolsEngine = [
 			studio.mayBeRunning = true;
 			// Only a watched test shows that the hub is there to be missed.
 			if (!(await isWatched(studio, hub).catch(() => [false])).every(Boolean)) {
-				await studio.luau("return gizmo.Remotes.Playtest()", { timeoutSeconds: 60 });
+				await studio.luau("return tart.Remotes.Playtest()", { timeoutSeconds: 60 });
 			}
 			const watched = await isWatched(studio, hub);
 			await studio.stop();

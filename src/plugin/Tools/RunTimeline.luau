@@ -26,9 +26,9 @@ Tool.Definition = {
 		.. "fired on a shared clock across Studio itself, a real server and real clients, ending in "
 		.. "an assertion. Contexts share ctx -- write ctx.thing = 1 anywhere and read ctx.thing "
 		.. 'anywhere else, or ctx:Await("thing", 2) to wait for it rather than hope. Every event '
-		.. "also gets gizmo: gizmo.Tool calls other Gizmo tools (from the game, only to read or run_luau in the game), gizmo.Game.Require "
-		.. "reads a live module's real state, gizmo.Remotes watches remote traffic, gizmo.Exploit "
-		.. "replays the game's own remote traffic with its arguments broken and abuses remotes you flag, gizmo.Bench times a "
+		.. "also gets tart: tart.Tool calls other Tart tools (from the game, only to read or run_luau in the game), tart.Game.Require "
+		.. "reads a live module's real state, tart.Remotes watches remote traffic, tart.Exploit "
+		.. "replays the game's own remote traffic with its arguments broken and abuses remotes you flag, tart.Bench times a "
 		.. "function under load. Client events also "
 		.. "get input, for real keys and clicks. Starts its own playtest if one isn't already open.",
 	inputSchema = {
@@ -54,7 +54,7 @@ Tool.Definition = {
 						},
 						code = {
 							type = "string",
-							description = "Luau. Runs as a function body with ctx, input and gizmo in scope.",
+							description = "Luau. Runs as a function body with ctx, input and tart in scope.",
 						},
 						blocking = {
 							type = "boolean",
@@ -151,7 +151,7 @@ end
 -- Run in the edit session, after everything else has stopped, against the context as it finally
 -- stands. Keeping it out of the timeline is the point: it judges the run, it isn't part of it.
 local function runAssertion(source: string, values: { [string]: any }): (boolean, string)
-	local run, problem = Inject.Compile(source, "ctx, input, gizmo")
+	local run, problem = Inject.Compile(source, "ctx, input, tart")
 	if not run then
 		return false, `the assertion didn't compile: {problem}`
 	end

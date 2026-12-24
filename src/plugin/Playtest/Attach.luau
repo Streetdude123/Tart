@@ -1,6 +1,6 @@
 --!strict
 
--- How a playtest DataModel finds its way to the Gizmo server: Studio links it to the window that spawned it, and that
+-- How a playtest DataModel finds its way to the Tart server: Studio links it to the window that spawned it, and that
 -- window vouches for it.
 
 local CoreGui = game:GetService("CoreGui")
@@ -11,7 +11,7 @@ local Bridge = require(script.Parent.Parent.Bridge)
 local Links = require(script.Parent.Parent.Bridge.Links)
 local Link = require(script.Parent.Parent.Bridge.Transport.Link)
 
-local NUMBER = "GizmoPlayer"
+local NUMBER = "TartPlayer"
 
 local Attach = {}
 
@@ -28,11 +28,11 @@ end
 
 function Attach.Start()
 	if not Links.supported then
-		warn(`[Gizmo] this playtest isn't attached: {Links.OLD_STUDIO}.`)
+		warn(`[Tart] this playtest isn't attached: {Links.OLD_STUDIO}.`)
 		return
 	end
 	if not Links.CanReach("Edit") then
-		warn("[Gizmo] no Studio window on this machine started this session, so Gizmo can't reach it.")
+		warn("[Tart] no Studio window on this machine started this session, so Tart can't reach it.")
 		return
 	end
 	local isServer = RunService:IsServer()

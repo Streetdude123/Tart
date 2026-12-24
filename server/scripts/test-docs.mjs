@@ -1,4 +1,4 @@
-// Every gizmo.* name and tool option the docs use must exist, so a rename can't leave them behind.
+// Every tart.* name and tool option the docs use must exist, so a rename can't leave them behind.
 
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -36,7 +36,7 @@ function luauSource(path) {
 		.join("\n");
 }
 
-/** What a snippet can reach: each name on Luau's `gizmo`, with the source behind it when it's a module. */
+/** What a snippet can reach: each name on Luau's `tart`, with the source behind it when it's a module. */
 const luau = new Map();
 const env = readFileSync(join(PLUGIN, "Env.luau"), "utf8");
 for (const [, name, path] of env.matchAll(/^\t(\w+) = require\(script\.Parent\.([\w.]+)\)/gm)) {
@@ -80,11 +80,11 @@ const optionProblem = (name, keys) => {
 };
 
 function* callsIn(text) {
-	for (const match of text.matchAll(/gizmo\.Tool\(\\?["'](\w+)\\?["'](,\s*\{)?/g)) {
+	for (const match of text.matchAll(/tart\.Tool\(\\?["'](\w+)\\?["'](,\s*\{)?/g)) {
 		if (match[2]) yield [match[1], keysOf(balanced(text, match.index + match[0].length - 1).body)];
 		else yield [match[1], []];
 	}
-	for (const match of text.matchAll(/(?<![\w./-])(?:gizmo\.)?(\w+)(?:\(\{| ?\{)/g)) {
+	for (const match of text.matchAll(/(?<![\w./-])(?:tart\.)?(\w+)(?:\(\{| ?\{)/g)) {
 		if (tools.has(match[1])) yield [match[1], keysOf(balanced(text, match.index + match[0].length - 1).body)];
 	}
 	for (const match of text.matchAll(/(?<![\w./-])(\w+)((?: \w+=(?:"[^"]*"|[^\s`]+))+)/g)) {
@@ -95,12 +95,12 @@ function* callsIn(text) {
 const payloadTool = (value) =>
 	value.events ? "run_timeline" : value.scripts ? "try_scripts" : value.check ? "apply_fix" : value.observe || value.targets ? "profile_scripts" : undefined;
 
-test("every gizmo name and tool option in the docs exists", () => {
+test("every tart name and tool option in the docs exists", () => {
 	const problems = [];
 	const seen = { names: 0, calls: 0, payloads: 0 };
 	for (const { name: doc, text } of docs) {
 		const report = (problem) => problems.push(`${doc}: ${problem}`);
-		for (const [whole, name, member] of text.matchAll(/(?<![\w/.-])gizmo\.([A-Za-z]\w*)(?:\.([A-Za-z]\w*))?/g)) {
+		for (const [whole, name, member] of text.matchAll(/(?<![\w/.-])tart\.([A-Za-z]\w*)(?:\.([A-Za-z]\w*))?/g)) {
 			seen.names++;
 			if (!luau.has(name) && !tools.has(name) && !CODE_MODE_ONLY.includes(name)) report(`${whole} doesn't exist`);
 			const source = luau.get(name);
@@ -111,12 +111,12 @@ test("every gizmo name and tool option in the docs exists", () => {
 			if (!tools.has(name)) report(`there is no ${name} tool`);
 			else optionProblem(name, keys).forEach(report);
 		}
-		for (const match of text.matchAll(/gizmo\.(\w+)\.(\w+)\(/g)) {
+		for (const match of text.matchAll(/tart\.(\w+)\.(\w+)\(/g)) {
 			const source = luau.get(match[1]);
 			const { last } = balanced(text, match.index + match[0].length - 1);
 			if (!source || !last.startsWith("{") || TAKES_ANY_KEY.includes(`${match[1]}.${match[2]}`)) continue;
 			for (const key of keysOf(last.slice(1, -1))) {
-				if (!new RegExp(`\\b${key}\\b`).test(source)) report(`gizmo.${match[1]}.${match[2]} has no "${key}"`);
+				if (!new RegExp(`\\b${key}\\b`).test(source)) report(`tart.${match[1]}.${match[2]} has no "${key}"`);
 			}
 		}
 		for (const [, json] of doc.startsWith("docs/") ? [] : text.matchAll(/^```json\n(.*?)^```/gms)) {
@@ -140,7 +140,7 @@ test("every gizmo name and tool option in the docs exists", () => {
 
 test("the JavaScript examples in the docs run", async (t) => {
 	const examples = docs.flatMap(({ name, text }) =>
-		[...text.matchAll(/`(?:await )?(gizmo\.([a-z]\w*)\([^`]*\)(?:\.\w+\([^`]*\))?)`/g)]
+		[...text.matchAll(/`(?:await )?(tart\.([a-z]\w*)\([^`]*\)(?:\.\w+\([^`]*\))?)`/g)]
 			.filter(([, , fn]) => !["lib", "state"].includes(fn))
 			.map(([, code]) => ({ name, code })),
 	);

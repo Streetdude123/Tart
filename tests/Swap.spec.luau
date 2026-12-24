@@ -17,7 +17,7 @@ Spec["an original comes back exactly, whatever it holds"] = function()
 		"",
 		"--[[ a ]] --[=[ b ]=] return '\r\n'",
 		"local t = a[b[1]]\nreturn t]",
-		"\n--[[GIZMO_ORIGINAL\nnot it]]\nreturn 2\n",
+		"\n--[[TART_ORIGINAL\nnot it]]\nreturn 2\n",
 	}
 	for _, source in awkward do
 		local carried = Original.Attach("return 'new'", source)
@@ -343,13 +343,13 @@ Spec["apply_fix gives the previous version to the test, never to the edit place"
 	local made: any = nil
 	luau.load(calls[1].code, {
 		environment = {
-			gizmo = { Make = function(_: any, props: any)
+			tart = { Make = function(_: any, props: any)
 				made = props
 			end },
 			game = { GetService = function() end },
 		},
 	} :: any)()
-	assert(made.Name == "__GIZMO_Previous_Shop" and made.Source == "return 1\n-- \"old\"")
+	assert(made.Name == "__TART_Previous_Shop" and made.Source == "return 1\n-- \"old\"")
 end
 
 Spec["apply_fix puts the file back, stops the test and says why, whichever step fails"] = function()

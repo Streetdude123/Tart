@@ -19,7 +19,7 @@ export type Samples = {
 	functions: { Function },
 	windowMs: number,
 	luauMs: number,
-	-- Plugins, Gizmo's own included, are left out of everything above.
+	-- Plugins, Tart's own included, are left out of everything above.
 	pluginMs: number,
 	everyMs: number,
 	problem: string?,
@@ -56,7 +56,7 @@ end
 -- `profile` is the decoded JSON; `frequency` is what the profiler was started with.
 function Samples.Read(profile: any, frequency: number): Samples
 	if type(profile) ~= "table" or type(profile.Nodes) ~= "table" or type(profile.Functions) ~= "table" then
-		return Samples.Failed("the script profiler's data isn't in a layout Gizmo knows")
+		return Samples.Failed("the script profiler's data isn't in a layout Tart knows")
 	end
 	local nodes: { any } = profile.Nodes
 	local functions: { Function } = {}

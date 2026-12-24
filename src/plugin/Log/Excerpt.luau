@@ -37,7 +37,7 @@ return function(logged: { Buffer.Entry }, gone: number): ({ string }, boolean)
 	end
 	local head: number, tail: number = fit(1, 1, HEAD_SHARE), fit(total, -1, 1 - HEAD_SHARE)
 	local whole: boolean = total <= MAX_LINES and #table.concat(lines, "\n") <= MAX_CHARS
-	local kept: { string } = if gone > 0 then { `  …({gone} earlier lines are lost; Gizmo holds the newest {total})` } else {}
+	local kept: { string } = if gone > 0 then { `  …({gone} earlier lines are lost; Tart holds the newest {total})` } else {}
 	if whole or head + tail >= total then return table.move(lines, 1, total, #kept + 1, kept), clipped end
 
 	table.move(lines, 1, head, #kept + 1, kept)

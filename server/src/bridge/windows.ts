@@ -24,7 +24,7 @@ export interface Windows {
 
 const MAX_NAME = 24;
 const TAG = 4;
-const WINDOWS_KEY = "gizmo/windows";
+const WINDOWS_KEY = "tart/windows";
 
 export function sanitizeName(placeName: string): string {
 	const cleaned = placeName.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_/, "").slice(0, MAX_NAME).replace(/_$/, "");

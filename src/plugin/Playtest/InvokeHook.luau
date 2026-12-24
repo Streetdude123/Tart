@@ -1,8 +1,8 @@
 --!strict
 
--- The code a logpoint runs inside the game to see RemoteFunction calls. Nothing of Gizmo's is loaded that
+-- The code a logpoint runs inside the game to see RemoteFunction calls. Nothing of Tart's is loaded that
 -- early, so every message carries the whole hub, and whichever runs first installs it in the VM's _G.
--- Lib/Invokes.luau reads the hub once Gizmo is up.
+-- Lib/Invokes.luau reads the hub once Tart is up.
 --
 -- A message can't stop the line it's on from running, sees the line's variables but not its function, and
 -- must not raise: the line it leaves in the log is always `Buffer.OWN`, which Log/Buffer drops.
@@ -11,9 +11,9 @@ local Buffer = require(script.Parent.Parent.Log.Buffer)
 
 local InvokeHook = {}
 
-InvokeHook.HUB = "__GIZMO_Invokes"
+InvokeHook.HUB = "__TART_Invokes"
 -- What a message calls it, which no script's own variable is called.
-InvokeHook.LOCAL = "__gizmo"
+InvokeHook.LOCAL = "__tart"
 
 -- What the hub uses. A script that declares one of these where a logpoint sits would hand it its own.
 InvokeHook.GLOBALS = {

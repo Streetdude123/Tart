@@ -2,7 +2,7 @@
 local StarterGui = game:GetService("StarterGui")
 local gui = Instance.new("ScreenGui")
 gui.Name = "LiveStyles"
-gizmo.OnEnd(gui)
+tart.OnEnd(gui)
 local sheet = Instance.new("StyleSheet")
 sheet.Parent = gui
 

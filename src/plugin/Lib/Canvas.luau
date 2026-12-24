@@ -171,7 +171,7 @@ function Methods.Upload(self: any, name: string, description: string?): (number?
 	local ok, result, id = pcall(function()
 		return AssetService:CreateAssetAsync(self.image, Enum.AssetType.Image, {
 			Name = name,
-			Description = description or "Generated with Gizmo Canvas",
+			Description = description or "Generated with Tart Canvas",
 		})
 	end)
 	if not ok then
@@ -184,7 +184,7 @@ function Methods.Upload(self: any, name: string, description: string?): (number?
 	return id, nil
 end
 
--- What gizmo.Render sends to the Gizmo server, which writes it as a PNG. Carries the real
+-- What tart.Render sends to the Tart server, which writes it as a PNG. Carries the real
 -- pixels when they fit, and the op list either way.
 function Methods.Recording(self: any): { [string]: any }
 	return {

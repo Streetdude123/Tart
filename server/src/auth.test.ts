@@ -11,7 +11,7 @@ function processOn(home: string, goAt: number): Promise<string> {
 		while (Date.now() < ${goAt});
 		console.log(loadOrCreateToken());`;
 	return new Promise((resolve) => {
-		const child = spawn(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, GIZMO_HOME: home } });
+		const child = spawn(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, TART_HOME: home } });
 		let printed = "";
 		child.stdout.on("data", (chunk) => (printed += chunk));
 		child.on("close", () => resolve(printed.trim()));
@@ -19,7 +19,7 @@ function processOn(home: string, goAt: number): Promise<string> {
 }
 
 test("processes that start together share one token, and a broken file is replaced", async () => {
-	const home = mkdtempSync(join(tmpdir(), "gizmo-token-"));
+	const home = mkdtempSync(join(tmpdir(), "tart-token-"));
 	try {
 		for (const broken of [false, true]) {
 			if (broken) writeFileSync(join(home, "token"), "short");

@@ -181,7 +181,7 @@ function Remotes.Watch(remote: Instance): string?
 		return `{remote:GetFullName()} is a {remote.ClassName}, not a remote`
 	end
 	if Handover.IsOurs(remote) then
-		return `{remote:GetFullName()} is Gizmo's own`
+		return `{remote:GetFullName()} is Tart's own`
 	end
 	if not watches[remote] then
 		stoppedNotes = nil
@@ -198,7 +198,7 @@ function Remotes.Watch(remote: Instance): string?
 		end
 	end
 	return if isFunction and not intercepted[remote] and not Invokes.Covers(remote)
-		then `{remote:GetFullName()} is a RemoteFunction, whose calls are only seen in a playtest started with gizmo.Remotes.Playtest() from edit`
+		then `{remote:GetFullName()} is a RemoteFunction, whose calls are only seen in a playtest started with tart.Remotes.Playtest() from edit`
 		else nil
 end
 
@@ -223,7 +223,7 @@ local function notes(root: Instance?): string?
 	end
 	local lines: { string } = {}
 	if #functions > 0 then
-		table.insert(lines, `not watched, since a RemoteFunction needs gizmo.Remotes.Playtest() from edit: {named(functions)}`)
+		table.insert(lines, `not watched, since a RemoteFunction needs tart.Remotes.Playtest() from edit: {named(functions)}`)
 	end
 	if #taken > 0 then
 		table.insert(lines, `came in as the watch started, so the game missed them if it hadn't connected yet: {named(taken)}`)

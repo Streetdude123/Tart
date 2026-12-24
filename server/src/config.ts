@@ -1,13 +1,13 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-const DEFAULT_PORT = 8791;
+const DEFAULT_PORT = 8792;
 const DEFAULT_CALL_TIMEOUT_MS = 30_000;
 const DEFAULT_CODE_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_CALL_MS = 15 * 60_000;
 const DEFAULT_MAX_MESSAGE_MB = 64;
 
-const stateDir = process.env.GIZMO_HOME ?? join(homedir(), ".gizmo");
+const stateDir = process.env.TART_HOME ?? join(homedir(), ".tart");
 
 function parseDisabledTools(raw: string | undefined): ReadonlySet<string> {
 	if (!raw) return new Set();
@@ -19,39 +19,39 @@ function parseDisabledTools(raw: string | undefined): ReadonlySet<string> {
 	);
 }
 
-export type GizmoMode = "code" | "hybrid" | "classic";
+export type TartMode = "code" | "hybrid" | "classic";
 
-function parseMode(raw: string | undefined): GizmoMode {
+function parseMode(raw: string | undefined): TartMode {
 	if (raw === "classic" || raw === "hybrid") return raw;
 	return "code";
 }
 
 export const config = {
 	host: "127.0.0.1",
-	port: Number(process.env.GIZMO_PORT) || DEFAULT_PORT,
+	port: Number(process.env.TART_PORT) || DEFAULT_PORT,
 	stateDir,
 	tokenPath: join(stateDir, "token"),
 	manifestPath: join(stateDir, "tools.json"),
-	autoDaemon: process.env.GIZMO_NO_DAEMON !== "1",
-	callTimeoutMs: Number(process.env.GIZMO_TIMEOUT_MS) || DEFAULT_CALL_TIMEOUT_MS,
-	codeTimeoutMs: Number(process.env.GIZMO_CODE_TIMEOUT_MS) || DEFAULT_CODE_TIMEOUT_MS,
+	autoDaemon: process.env.TART_NO_DAEMON !== "1",
+	callTimeoutMs: Number(process.env.TART_TIMEOUT_MS) || DEFAULT_CALL_TIMEOUT_MS,
+	codeTimeoutMs: Number(process.env.TART_CODE_TIMEOUT_MS) || DEFAULT_CODE_TIMEOUT_MS,
 	/** No call outlives this, however often it reports progress. */
-	maxCallMs: Number(process.env.GIZMO_MAX_CALL_MS) || DEFAULT_MAX_CALL_MS,
+	maxCallMs: Number(process.env.TART_MAX_CALL_MS) || DEFAULT_MAX_CALL_MS,
 	/** "code": 1-tool QuickJS sandbox; "hybrid": execute + direct core tools; "classic": all individual tools. */
-	mode: parseMode(process.env.GIZMO_MODE),
-	disabledTools: parseDisabledTools(process.env.GIZMO_DISABLED_TOOLS),
+	mode: parseMode(process.env.TART_MODE),
+	disabledTools: parseDisabledTools(process.env.TART_DISABLED_TOOLS),
 	/** One runaway GetDescendants dump shouldn't be able to wedge the server. */
-	maxMessageBytes: (Number(process.env.GIZMO_MAX_MESSAGE_MB) || DEFAULT_MAX_MESSAGE_MB) * 1024 * 1024,
+	maxMessageBytes: (Number(process.env.TART_MAX_MESSAGE_MB) || DEFAULT_MAX_MESSAGE_MB) * 1024 * 1024,
 	/** A frame can arrive before its sender has shown a token. Larger messages come in parts. */
 	maxFrameBytes: 8 * 1024 * 1024,
 	/**
 	 * Off by default: a remembered place counts toward the namespacing rule, so listing
 	 * closed places renames every tool as soon as the server has seen a second one.
 	 */
-	listOfflineTools: process.env.GIZMO_LIST_OFFLINE === "1",
+	listOfflineTools: process.env.TART_LIST_OFFLINE === "1",
 };
 
 /** stdout belongs to the MCP stdio transport, so every log line goes to stderr. */
 export function log(...parts: unknown[]): void {
-	console.error("[gizmo]", ...parts);
+	console.error("[tart]", ...parts);
 }

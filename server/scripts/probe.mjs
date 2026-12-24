@@ -18,7 +18,7 @@ import { createInterface } from "node:readline";
 const serverDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const argv = process.argv.slice(2);
 
-const client = new Client({ name: "gizmo-probe", version: "0.1.0" }, { capabilities: {} });
+const client = new Client({ name: "tart-probe", version: "0.1.0" }, { capabilities: {} });
 const transport = new StdioClientTransport({
 	command: process.execPath,
 	args: [join(serverDir, "dist", "index.js")],
@@ -83,14 +83,14 @@ if (argv.length === 0) {
 
 async function repl() {
 	console.log(`
-Gizmo probe. The server is up on ${process.env.GIZMO_PORT ?? 8791} — connect your plugin now.
+Tart probe. The server is up on ${process.env.TART_PORT ?? 8792} — connect your plugin now.
 
   list                       what's registered
   call <tool> [json]         run one, e.g. call echo {"text":"hi"}
   quit
 `);
 
-	const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: "gizmo> " });
+	const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: "tart> " });
 	rl.prompt();
 
 	rl.on("line", async (line) => {

@@ -31,7 +31,7 @@ async function listening(port) {
 }
 
 /** Runs the runner with `args` against one simulated window. `onLine` sees each line it prints. */
-async function live(t, args, { name = "GizmoLiveFixture.rbxl", onLine, broken } = {}) {
+async function live(t, args, { name = "TartLiveFixture.rbxl", onLine, broken } = {}) {
 	const box = await sandbox();
 	const token = randomBytes(32).toString("hex");
 	writeFileSync(join(box.home, "token"), token);
@@ -99,7 +99,7 @@ test("two clients are told apart, and a test started by hand is found and stoppe
 			pressed = (async () => {
 				const person = startClient(box);
 				await person.initialize();
-				await person.execute({ code: 'return await gizmo.hands({ press: "play" });' });
+				await person.execute({ code: 'return await tart.hands({ press: "play" });' });
 				await person.stop();
 			})();
 		},
@@ -118,7 +118,7 @@ test("two clients are told apart, and a test started by hand is found and stoppe
 		"hand-started": "pass",
 		"clean after the run": "pass",
 	}, output);
-	assert.match(results["hand-started"].value, /started outside Gizmo/);
+	assert.match(results["hand-started"].value, /started outside Tart/);
 	assert.equal(code, 0);
 });
 
@@ -159,7 +159,7 @@ test("a Studio that can't take a large frame still gets large code", { skip }, a
 
 test("any other place is refused before anything runs in it", { skip }, async (t) => {
 	const { code, output, results } = await live(t, ["--only", "edit"], { name: "Burritos.rbxl" });
-	assert.match(output, /^refused: the connected place is Burritos_\w+, not GizmoLiveFixture/m);
+	assert.match(output, /^refused: the connected place is Burritos_\w+, not TartLiveFixture/m);
 	assert.deepEqual(results, {});
 	assert.equal(code, 2);
 });
@@ -218,13 +218,13 @@ test("--bench marks what got slower or longer, and leaves alone what only wobble
 	assert.match(text, /4 of 6 got worse: median; tail; wordy; broken/);
 });
 
-test("the test plugin shares no name with another Gizmo in the same Studio", () => {
-	const plugin = mkdtempSync(join(tmpdir(), "gizmo-names-"));
+test("the test plugin shares no name with another Tart in the same Studio", () => {
+	const plugin = mkdtempSync(join(tmpdir(), "tart-names-"));
 	cpSync(join(root, "src/plugin"), plugin, { recursive: true });
 	renameShared(plugin, "this");
 	const text = readdirSync(plugin, { recursive: true }).filter((name) => name.endsWith(".luau")).map((name) => readFileSync(join(plugin, name), "utf8")).join("\n");
-	assert.match(text, /__GIZMOLIVE_this_/);
-	assert.doesNotMatch(text, /__GIZMO_|"Gizmo(_Panel|Player|ViewLend|ViewTake)"/);
+	assert.match(text, /__TARTLIVE_this_/);
+	assert.doesNotMatch(text, /__TART_|"Tart(_Panel|Player|ViewLend|ViewTake)"/);
 });
 
 test("the test plugin only wakes in the fixture, and keeps its own server and settings", () => {
@@ -243,7 +243,7 @@ const SIM_STANDS_FOR = [
 ];
 
 test("the simulated Studio answers as the real one did", { skip }, async (t) => {
-	const saved = join(mkdtempSync(join(tmpdir(), "gizmo-facts-")), "facts.json");
+	const saved = join(mkdtempSync(join(tmpdir(), "tart-facts-")), "facts.json");
 	const { output } = await live(t, ["--only", "facts-edit,facts-solo,facts-two", "--record", saved]);
 	const [real, simulated] = [readFacts(), readFacts(saved)];
 	const unknown = SIM_STANDS_FOR.filter((name) => real[name] === NOT_RECORDED);

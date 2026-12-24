@@ -27,7 +27,7 @@ function Part.Run(request: Request): (boolean, string)
 	local prepare = Deadline.Receive(request.prepare, Scope.Deadline())
 	local compiled: { Runtime.Event } = {}
 	for index, spec in request.events do
-		local run, problem = Inject.Compile(spec.code, "ctx, input, gizmo")
+		local run, problem = Inject.Compile(spec.code, "ctx, input, tart")
 		if not run then
 			return false, `{spec.label or `events[{index}]`} didn't compile: {problem}`
 		end

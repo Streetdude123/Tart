@@ -25,7 +25,7 @@ function Wire.Frames(message: string, server: Server): ({ string }?, string?)
 	-- Before its hello is answered only that hello goes, which any server takes.
 	local limit: number = server.maxMessageBytes or FRAME_BYTES
 	if #message > limit then
-		return nil, `it is {megabytes(#message)} and this server takes {megabytes(limit)}; ask for less or raise GIZMO_MAX_MESSAGE_MB`
+		return nil, `it is {megabytes(#message)} and this server takes {megabytes(limit)}; ask for less or raise TART_MAX_MESSAGE_MB`
 	end
 	if #message <= FRAME_BYTES then return { message }, nil end
 

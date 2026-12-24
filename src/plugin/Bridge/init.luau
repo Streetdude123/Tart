@@ -1,7 +1,7 @@
 --!strict
 --!optimize 2
 
--- The conversation with the Gizmo server. Opens one connection, handshakes, keeps it alive, and hands
+-- The conversation with the Tart server. Opens one connection, handshakes, keeps it alive, and hands
 -- tool/call messages to Dispatch.
 --
 -- Bridge.Init(toolFolder, settings)   settings: { GetPlaceGuid: () -> string }
@@ -137,7 +137,7 @@ local function lose()
 	state.handshakeOk = false
 	Relay.Down()
 	for _, waiting in table.clone(pending) do
-		waiting(false, "the connection to the Gizmo server dropped")
+		waiting(false, "the connection to the Tart server dropped")
 	end
 end
 
@@ -168,7 +168,7 @@ function handleRawMessage(raw: string)
 	if not whole then return end
 	local decoded, message = pcall(HttpService.JSONDecode, HttpService, whole)
 	if not decoded then
-		warn(`[Gizmo] server sent something that wasn't JSON: {message}`)
+		warn(`[Tart] server sent something that wasn't JSON: {message}`)
 		return
 	end
 
@@ -186,7 +186,7 @@ function handleRawMessage(raw: string)
 		if message.error then
 			report("Fault", "refused", message.error.message)
 			if state.as then
-				warn(`[Gizmo] this playtest isn't attached: {message.error.message}.`)
+				warn(`[Tart] this playtest isn't attached: {message.error.message}.`)
 			end
 			-- Wrong token or wrong protocol version. Retrying can't fix either.
 			state.wantConnected = false
@@ -312,7 +312,7 @@ local function openConnection()
 	})
 	if not connection then
 		-- usually studio's stream client cap, which frees up as other sockets close, so keep trying
-		warn(`[Gizmo] {problem}`)
+		warn(`[Tart] {problem}`)
 		report("Fault", "failed", problem :: string)
 		scheduleRetry()
 		return
@@ -340,7 +340,7 @@ end
 -- Calls `answered` once, with the reply or with why there won't be one.
 local function ask(method: string, params: { [string]: any }, deadline: Deadline.Deadline, answered: (ok: boolean, payload: any) -> ())
 	if not state.handshakeOk then
-		answered(false, "not connected to the Gizmo server")
+		answered(false, "not connected to the Tart server")
 		return
 	end
 
@@ -524,7 +524,7 @@ function Bridge.Invoke(name: string, arguments: { [string]: any }?, timeout: num
 	return true, payload.result
 end
 
--- Asks the Gizmo server to finish something this side can't, like writing a Canvas recording out as a PNG.
+-- Asks the Tart server to finish something this side can't, like writing a Canvas recording out as a PNG.
 function Bridge.Post(directive: { [string]: any }): (boolean, string)
 	local ok, payload = Bridge.Request("post/process", directive, 30)
 	if not ok then

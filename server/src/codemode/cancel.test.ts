@@ -41,12 +41,12 @@ async function runCancelled(code: string, cancelDuring: string | undefined, time
 	return { started, finished, ms, text: (result.content[0] as { text: string }).text, isError: result.isError };
 }
 
-const luau = (name: string) => `gizmo.run_luau({ code: "${name}", format: "text" })`;
-const STOP = 'gizmo.playtest({ action: "stop" })';
+const luau = (name: string) => `tart.run_luau({ code: "${name}", format: "text" })`;
+const STOP = 'tart.playtest({ action: "stop" })';
 
 describe("a cancelled execute", () => {
 	it("starts none of the calls that were still to come", async () => {
-		const { started, finished, text, isError, ms } = await runCancelled(`for (let i = 1; i <= 6; i++) await gizmo.run_luau({ code: "c" + i });`, "c2");
+		const { started, finished, text, isError, ms } = await runCancelled(`for (let i = 1; i <= 6; i++) await tart.run_luau({ code: "c" + i });`, "c2");
 		assert.deepEqual([started, finished], [["c1", "c2"], ["c1"]]);
 		assert.match(text, /The call was cancelled/);
 		assert.ok(isError && ms < 1_000);

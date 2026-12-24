@@ -67,7 +67,7 @@ local function dial(whoIs: () -> string, handlers: Transport.Handlers): (Transpo
 		end
 		local open: Links.Link? = link
 		if not carrying or not open then
-			return false, "the Studio window this playtest belongs to isn't connected to Gizmo"
+			return false, "the Studio window this playtest belongs to isn't connected to Tart"
 		end
 		for _, frame in frames do
 			local sent: boolean, problem: any = pcall(open.SendMessage, open, frame)

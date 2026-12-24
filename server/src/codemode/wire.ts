@@ -5,7 +5,7 @@
 
 import type { Reply } from "./thread.js";
 
-/** A reply the server built. `reply` is what a gizmo.* call resolves to; `snippet` is what run_luau says about its Luau. */
+/** A reply the server built. `reply` is what a tart.* call resolves to; `snippet` is what run_luau says about its Luau. */
 export class Envelope {
 	constructor(
 		readonly kind: "reply" | "snippet",
@@ -63,7 +63,7 @@ function pack(value, waiting, parents = []) {
 	}
 	if (value === null) return null;
 	if (Array.isArray(value) && !parents.includes(value)) return packItems(value, waiting, parents);
-	if (handles.has(value)) return label("gizmo");
+	if (handles.has(value)) return label("tart");
 	if (parents.includes(value)) return label("circular");
 	if (value instanceof Promise) {
 		if (settled.has(value)) return pack(settled.get(value), waiting, parents);

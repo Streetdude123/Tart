@@ -10,7 +10,7 @@ export interface ErrorHintContext {
 	signature?: string;
 }
 
-const BUILTIN_GIZMO_METHODS = ["status", "help", "out", "places", "place"] as const;
+const BUILTIN_TART_METHODS = ["status", "help", "out", "places", "place"] as const;
 
 // Luau patterns are anchored to the "error:" line because unrelated Studio output shares the same text.
 const ERROR_HINTS: readonly ErrorHint[] = [
@@ -36,7 +36,7 @@ const ERROR_HINTS: readonly ErrorHint[] = [
 	},
 	{
 		pattern: /^ReferenceError: '?(game|workspace|task|script|Instance|Enum|Vector3|Vector2|CFrame|UDim2|UDim|Color3|BrickColor|TweenInfo|RaycastParams|Players|ReplicatedStorage|ServerScriptService|ServerStorage|StarterGui|StarterPlayer|Lighting|RunService|TweenService|print|warn|pcall|ipairs|pairs|typeof)'? is not defined/,
-		hint: "That is Luau, and `code` is JS. Put Luau in the `luau` param (omit `code` to run it directly, or call `return await gizmo.run_luau({ code: luau })`).",
+		hint: "That is Luau, and `code` is JS. Put Luau in the `luau` param (omit `code` to run it directly, or call `return await tart.run_luau({ code: luau })`).",
 	},
 	{
 		pattern: /^ReferenceError: '?luau'? is not defined/,
@@ -48,23 +48,23 @@ const ERROR_HINTS: readonly ErrorHint[] = [
 	},
 	{
 		pattern: /^ReferenceError: '?(require|process|Buffer|fetch|fs|module|exports|__dirname|__filename)'? is not defined/,
-		hint: "The sandbox has no Node, file or network APIs, only plain JS, console, setTimeout and gizmo.*.",
+		hint: "The sandbox has no Node, file or network APIs, only plain JS, console, setTimeout and tart.*.",
 	},
 	{
 		pattern: /press Stop in Studio/,
-		hint: 'Ask the user to press Stop in Studio, then call gizmo.playtest({action:"start"}).',
+		hint: 'Ask the user to press Stop in Studio, then call tart.playtest({action:"start"}).',
 	},
 	{
 		pattern: /hasn't connected/,
-		hint: 'Call gizmo.playtest({action:"status"}). If it still isn\'t ready, call gizmo.playtest({action:"stop"}) and start again.',
+		hint: 'Call tart.playtest({action:"status"}). If it still isn\'t ready, call tart.playtest({action:"stop"}) and start again.',
 	},
 	{
 		pattern: /did not (?:respond within \d+ms|finish before its deadline)|^Code execution stopped: /,
-		hint: "It may still have run, so check with gizmo.get_logs({}) before repeating it. If that gets no answer either, ask the user to close any dialog open in Studio.",
+		hint: "It may still have run, so check with tart.get_logs({}) before repeating it. If that gets no answer either, ask the user to close any dialog open in Studio.",
 	},
 	{
 		pattern: /^the Studio connection (?:closed|errored)/,
-		hint: "The call may have run, so check its effect before repeating it. The next gizmo call waits for the window if it is reconnecting.",
+		hint: "The call may have run, so check its effect before repeating it. The next tart call waits for the window if it is reconnecting.",
 	},
 	{
 		pattern: /^InternalError: out of memory/,
@@ -78,7 +78,7 @@ const ERROR_HINTS: readonly ErrorHint[] = [
 
 const LUAU_SYNTAX_RE = /\b(?:local\s+\w+|elseif\b|then\b|end\b)|--\[\[|\bfor\s+\w+(?:\s*,\s*\w+)?\s+in\b/;
 const MODULE_SYNTAX_RE = /(?:^|\n)\s*(?:import|export)\s+/;
-const UNAWAITED_GIZMO_RE = /(?<!await\s)(?<!return\s)\bgizmo\.(?!place\b)\w+\s*\(/;
+const UNAWAITED_TART_RE = /(?<!await\s)(?<!return\s)\btart\.(?!place\b)\w+\s*\(/;
 const PARAM_ERROR_RE = /missing required|invalid param|must be a|unknown action|expected .* got/i;
 
 /** Normalizes a tool name by stripping underscores and lowercasing so `runLuau` matches `run_luau`. */
@@ -92,35 +92,35 @@ function dynamicHint(message: string, ctx?: ErrorHintContext): string | undefine
 	const refMatch = message.match(/^ReferenceError: '?(\w+)'? is not defined/);
 	if (refMatch) {
 		const ident = refMatch[1]!;
-		const candidates = [...BUILTIN_GIZMO_METHODS, ...(ctx?.tools ?? [])];
+		const candidates = [...BUILTIN_TART_METHODS, ...(ctx?.tools ?? [])];
 		const matched = findClosestToolName(ident, candidates);
 		if (matched) {
-			return `Tools live on \`gizmo\`: call \`await gizmo.${matched}(...)\` instead of \`${ident}(...)\`.`;
+			return `Tools live on \`tart\`: call \`await tart.${matched}(...)\` instead of \`${ident}(...)\`.`;
 		}
 	}
 
 	if (message.startsWith("SyntaxError:")) {
 		const code = ctx?.code ?? "";
 		if (MODULE_SYNTAX_RE.test(code) || /'(import|export)'/.test(message)) {
-			return "`code` runs inside an async function body, not an ES module. Don't use `import` or `export`; call `await gizmo.<tool>(...)` directly and `return` your result.";
+			return "`code` runs inside an async function body, not an ES module. Don't use `import` or `export`; call `await tart.<tool>(...)` directly and `return` your result.";
 		}
 		if (LUAU_SYNTAX_RE.test(code)) {
-			return "That looks like Luau, but `code` is JavaScript. Put Luau in the `luau` parameter (omit `code` to run it directly, or call `return await gizmo.run_luau({ code: luau })`).";
+			return "That looks like Luau, but `code` is JavaScript. Put Luau in the `luau` parameter (omit `code` to run it directly, or call `return await tart.run_luau({ code: luau })`).";
 		}
 		if (code.includes("JSON.parse(") && /unexpected (token|character)/i.test(message)) {
-			return "Every `gizmo.*` call already parses JSON into `res.data` (and plain text into `res.text`). Don't call `JSON.parse` on the result object.";
+			return "Every `tart.*` call already parses JSON into `res.data` (and plain text into `res.text`). Don't call `JSON.parse` on the result object.";
 		}
 	}
 
 	if (message.startsWith("TypeError: cannot read property") && ctx?.code) {
-		if (!ctx.code.includes("Promise.all") && UNAWAITED_GIZMO_RE.test(ctx.code)) {
-			return "Every `gizmo.*` call is async and returns a Promise (`{ data, text, images }`). Make sure to `await` it, e.g. `const res = await gizmo.run_luau({ code: luau }); return res.data;`.";
+		if (!ctx.code.includes("Promise.all") && UNAWAITED_TART_RE.test(ctx.code)) {
+			return "Every `tart.*` call is async and returns a Promise (`{ data, text, images }`). Make sure to `await` it, e.g. `const res = await tart.run_luau({ code: luau }); return res.data;`.";
 		}
 	}
 
 	if (ctx?.toolName && PARAM_ERROR_RE.test(message)) {
-		if (ctx.signature) return `The call is gizmo.${ctx.signature}`;
-		return `Call \`await gizmo.help("${ctx.toolName}")\` to check its exact parameter names and types.`;
+		if (ctx.signature) return `The call is tart.${ctx.signature}`;
+		return `Call \`await tart.help("${ctx.toolName}")\` to check its exact parameter names and types.`;
 	}
 
 	return undefined;

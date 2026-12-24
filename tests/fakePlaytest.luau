@@ -318,7 +318,7 @@ return function(options: Options?): any
 		return instance
 	end
 
-	local root = mount("src/plugin", "Gizmo")
+	local root = mount("src/plugin", "Tart")
 	local contextStore: any = nil
 	local bridge: any = {
 		Connection = function(): any

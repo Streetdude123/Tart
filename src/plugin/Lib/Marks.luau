@@ -18,9 +18,9 @@ export type Tally = {
 
 type Mark = { tally: Tally, startedAt: number?, startedIn: number, inFrame: number, frame: number }
 
-local HOOK = "__GIZMO_Mark"
+local HOOK = "__TART_Mark"
 -- Playtest/InvokeHook.luau's.
-local WATCH = "__GIZMO_Invokes"
+local WATCH = "__TART_Invokes"
 local COUNT, START, STOP = 0, 1, 2
 local KINDS = 3
 

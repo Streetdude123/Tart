@@ -32,11 +32,11 @@ import type { ProgressUpdate, Session } from "./bridge/session.js";
 
 const EAGER_TOOLS = new Set(["run_luau", "playtest"]);
 
-const queryMode = process.env.GIZMO_QUERY_MODE ?? "query";
+const queryMode = process.env.TART_QUERY_MODE ?? "query";
 const listsQuery = queryMode === "query" || queryMode === "defer";
-const helperHint = "Prefer gizmo.Find, gizmo.Rows, gizmo.Count and gizmo.Grep over loops in run_luau. Return plain tables. ";
+const helperHint = "Prefer tart.Find, tart.Rows, tart.Count and tart.Grep over loops in run_luau. Return plain tables. ";
 
-/** How classic mode shows the tools. GIZMO_QUERY_MODE only changes this: the other modes describe their tools themselves. */
+/** How classic mode shows the tools. TART_QUERY_MODE only changes this: the other modes describe their tools themselves. */
 export function classicTools(tools: readonly Tool[]): Tool[] {
 	return withServerTools(withoutWindows(tools))
 		.filter((tool) => listsQuery || !/(^|__)query$/.test(tool.name))
@@ -87,19 +87,19 @@ export interface ToolService {
  * the first thing to call when tools are listed but every call says the place isn't connected.
  */
 const STATUS_TOOL: Tool = {
-	name: "gizmo_status",
+	name: "tart_status",
 	description:
-		"Reports what this Gizmo server can see: the port it owns, every Studio session connected to it " +
+		"Reports what this Tart server can see: the port it owns, every Studio session connected to it " +
 		"(place name and id), places it remembers from earlier, and where the auth token lives. Call it " +
 		"first when tools are listed but a call says the place isn't connected.",
 	inputSchema: { type: "object", properties: {} },
-	annotations: { title: "Gizmo status", readOnlyHint: true },
+	annotations: { title: "Tart status", readOnlyHint: true },
 };
 
 const DEFINE_TOOL: Tool = {
 	name: "define",
 	description:
-		"Define or update one or more reusable Luau libraries stored per place on the Gizmo server and exposed as `gizmo.lib.<Name>` in Edit, server, client, and game-VM snippets. Pass `{name, source}` or `{libs: {Name: source, ...}}`. Compiles immediately and returns `{name, hash, exports}` (or `{libs: [...]}`). Pass `source: \"\"` to delete.",
+		"Define or update one or more reusable Luau libraries stored per place on the Tart server and exposed as `tart.lib.<Name>` in Edit, server, client, and game-VM snippets. Pass `{name, source}` or `{libs: {Name: source, ...}}`. Compiles immediately and returns `{name, hash, exports}` (or `{libs: [...]}`). Pass `source: \"\"` to delete.",
 	inputSchema: {
 		type: "object",
 		properties: {
@@ -131,7 +131,7 @@ const LIBS_TOOL: Tool = {
 function resolveEditSession(registry: SessionRegistry, place?: string): { session?: Session; error?: string } {
 	const { open } = registry.windows();
 	if (open.length === 0) {
-		return { error: "No Roblox Studio place is connected. Open a place with the Gizmo plugin enabled." };
+		return { error: "No Roblox Studio place is connected. Open a place with the Tart plugin enabled." };
 	}
 	const found = place ? findWindows(open, place) : open;
 	if (found.length === 1) return { session: registry.windowNamed(found[0]!.handle) };
@@ -214,11 +214,11 @@ function handleLibs(registry: SessionRegistry, args: Record<string, unknown>): C
 }
 
 function statusReport(registry: SessionRegistry): CallToolResult {
-	const lines = [`gizmo pid ${process.pid} on port ${config.port}`, ...registry.describe()];
+	const lines = [`tart pid ${process.pid} on port ${config.port}`, ...registry.describe()];
 	if (!registry.hasSessions()) {
 		lines.push(
-			`token: ${config.tokenPath} (the Gizmo panel's Token field must hold this file's contents)`,
-			"Open the Gizmo panel in Studio (Plugins tab) and read its status word: 'refused' is a wrong token or an old plugin, " +
+			`token: ${config.tokenPath} (the Tart panel's Token field must hold this file's contents)`,
+			"Open the Tart panel in Studio (Plugins tab) and read its status word: 'refused' is a wrong token or an old plugin, " +
 				"'not connected' means Connect wasn't pressed, 'connecting' that never ends means nothing listens on that port.",
 		);
 	}
@@ -241,10 +241,10 @@ export function localService(registry: SessionRegistry): ToolService {
 }
 
 const CODE_MODE_INSTRUCTIONS =
-	"Gizmo reads, edits, playtests and captures the open Roblox Studio place, all through its one `execute` tool.";
+	"Tart reads, edits, playtests and captures the open Roblox Studio place, all through its one `execute` tool.";
 
 const HYBRID_MODE_INSTRUCTIONS =
-	"Gizmo reads, edits, playtests and captures the open Roblox Studio place. Use `query`, `run_luau` or `playtest` for a single step, and `execute` for anything longer.";
+	"Tart reads, edits, playtests and captures the open Roblox Studio place. Use `query`, `run_luau` or `playtest` for a single step, and `execute` for anything longer.";
 
 /** Adds the tools this server builds out of the plugin's own. */
 export function enhancedService(service: ToolService): ToolService {
@@ -286,7 +286,7 @@ export async function startMcp(service: ToolService): Promise<Server> {
 				: SERVER_INSTRUCTIONS;
 
 	const server = new Server(
-		{ name: "gizmo", version: "0.1.0" },
+		{ name: "tart", version: "0.1.0" },
 		{ capabilities: { tools: { listChanged: true } }, instructions },
 	);
 
@@ -330,7 +330,7 @@ export async function startMcp(service: ToolService): Promise<Server> {
 
 	const messages = new StdinMessages(config.maxMessageBytes, (id, bytes) => {
 		const [size, limit] = [bytes, config.maxMessageBytes].map((count) => Math.round(count / 1024 / 1024));
-		const message = `that request is ${size} MB and Gizmo takes ${limit} MB, so nothing ran`;
+		const message = `that request is ${size} MB and Tart takes ${limit} MB, so nothing ran`;
 		log(message);
 		if (id !== undefined) process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, error: { code: ErrorCode.InvalidRequest, message } })}\n`);
 	});
@@ -370,14 +370,14 @@ async function callLocal(
 	asked?: AskedCall,
 ): Promise<CallToolResult> {
 	const { exposed, target, problem } = await findTarget(registry, name, args, limits, asked);
-	if (!target && asked?.again) return errorResult(unsure(name, "Gizmo's bridge was lost, and Studio hasn't come back to the next one,"));
+	if (!target && asked?.again) return errorResult(unsure(name, "Tart's bridge was lost, and Studio hasn't come back to the next one,"));
 	if (!exposed) return errorResult(`No connected Studio window has a tool named "${name}", so nothing ran.`);
 
 	const { session } = exposed;
 	if (!session?.isOpen) {
 		return errorResult(
 			`"${exposed.placeName}" is not connected, so ${exposed.tool.name} can't run. ` +
-				"Open that place in Roblox Studio with the Gizmo plugin enabled.",
+				"Open that place in Roblox Studio with the Tart plugin enabled.",
 		);
 	}
 	if (!target) return errorResult(problem ?? "nowhere to run that");
@@ -434,7 +434,7 @@ function supportsRevisions(tool: ToolDefinition): boolean {
 	return Boolean(tool.tags?.readOnly && tool.tags.idempotent && REVISION_READS.has(tool.name));
 }
 
-// Studio can change outside Gizmo. Validate the caller's cached text against a fresh read.
+// Studio can change outside Tart. Validate the caller's cached text against a fresh read.
 function validateRead(
 	exposed: ExposedTool,
 	args: Record<string, unknown>,

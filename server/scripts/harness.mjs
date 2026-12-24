@@ -41,14 +41,14 @@ export async function freePort() {
 	}
 }
 
-/** A state folder and port nothing else uses, so a run never meets the person's own Gizmo. */
+/** A state folder and port nothing else uses, so a run never meets the person's own Tart. */
 export async function sandbox() {
-	const home = mkdtempSync(join(tmpdir(), "gizmo-harness-"));
+	const home = mkdtempSync(join(tmpdir(), "tart-harness-"));
 	const port = await freePort();
 	return {
 		home,
 		port,
-		env: { ...process.env, GIZMO_HOME: home, GIZMO_PORT: String(port), GIZMO_NO_DAEMON: "1", GIZMO_MODE: "" },
+		env: { ...process.env, TART_HOME: home, TART_PORT: String(port), TART_NO_DAEMON: "1", TART_MODE: "" },
 		remove: () => rmSync(home, { recursive: true, force: true, maxRetries: 5 }),
 	};
 }

@@ -30,8 +30,8 @@ for side, isServer in { server = true, client = false } do
 		assert(run(world, `{LOAD_SHOP} return Shop.night`, { vm = "plugin" }).value == 1, "vm = plugin has its own copy")
 
 		assert(#world.container.children == 2, "only the module and the bridge should be there")
-		local bridge = world.container:FindFirstChild("__GIZMO_GameBridge")
-		assert(bridge and #bridge.children == 0, "Gizmo's modules or a snippet stayed in the game")
+		local bridge = world.container:FindFirstChild("__TART_GameBridge")
+		assert(bridge and #bridge.children == 0, "Tart's modules or a snippet stayed in the game")
 	end
 end
 
@@ -50,7 +50,7 @@ end
 
 Spec["a game snippet has every helper the plugin has"] = function()
 	local world = fakePlaytest()
-	local names = "local names = {} for name in getmetatable(gizmo).__index do table.insert(names, name) end table.sort(names) return names"
+	local names = "local names = {} for name in getmetatable(tart).__index do table.insert(names, name) end table.sort(names) return names"
 	local inGame, inPlugin = run(world, names).value, run(world, names, { vm = "plugin" }).value
 	assert(#inGame > 15 and table.concat(inGame, " ") == table.concat(inPlugin, " "), table.concat(inGame, " "))
 end
@@ -58,25 +58,25 @@ end
 Spec["what only the plugin may do is forwarded"] = function()
 	local world = fakePlaytest()
 	world.module("Shop", SHOP)
-	assert(run(world, "return select(2, gizmo.Tool('get_logs', { context = 'server' }))").value == "ran get_logs")
+	assert(run(world, "return select(2, tart.Tool('get_logs', { context = 'server' }))").value == "ran get_logs")
 	assert(world.bridgeCalls[1].arguments.context == "server")
-	expectContains(run(world, "return gizmo.Tool('broken')").value, "the socket is gone")
+	expectContains(run(world, "return tart.Tool('broken')").value, "the socket is gone")
 
 	local shop = "game:FindFirstChild('PlayerScripts').Shop"
-	assert(run(world, `return gizmo.Grep({shop}, 'unsaved')`).value[1] == "2: -- unsaved edit")
-	local row = run(world, `return gizmo.Rows(\{ {shop} \}, \{ 'Name', 'lines' \})`).value[1]
+	assert(run(world, `return tart.Grep({shop}, 'unsaved')`).value[1] == "2: -- unsaved edit")
+	local row = run(world, `return tart.Rows(\{ {shop} \}, \{ 'Name', 'lines' \})`).value[1]
 	assert(row.Name == "Shop" and row.lines == 2)
 
-	local made = run(world, "return require(gizmo.Make('ModuleScript', { Name = 'New', Source = 'return 3' }, game:FindFirstChild('PlayerScripts')))")
+	local made = run(world, "return require(tart.Make('ModuleScript', { Name = 'New', Source = 'return 3' }, game:FindFirstChild('PlayerScripts')))")
 	assert(made.value == 3, tostring(made.value))
 
-	run(world, "gizmo.Render({ Upload = function() end, Recording = function() return { kind = 'png' } end }, 'icon', { upload = true })")
+	run(world, "tart.Render({ Upload = function() end, Recording = function() return { kind = 'png' } end }, 'icon', { upload = true })")
 	assert(world.bridgeCalls[2].name == "icon" and world.bridgeCalls[2].userId == 77)
 end
 
 Spec["an error only a plugin could avoid names the one thing to change"] = function()
 	local world = fakePlaytest()
-	expectContains(run(world, "Instance.new('ModuleScript').Source = 'x'").value, 'gizmo.Make("ModuleScript"')
+	expectContains(run(world, "Instance.new('ModuleScript').Source = 'x'").value, 'tart.Make("ModuleScript"')
 	expectContains(run(world, "game:GetService('StudioService')").value, 'vm = "plugin"')
 end
 
@@ -97,8 +97,8 @@ Spec["a hung snippet gives the call back, and waitUntil says when code never ran
 	local world = fakePlaytest()
 	expectContains(run(world, "while true do task.wait() end", { timeoutSeconds = 1 }).value, "still running")
 	expectContains(run(world, "return 1", { timeoutSeconds = 1, waitUntil = "return false" }).value, "Code did not run")
-	assert(run(world, "return gizmo.state.n", {
-		waitUntil = "gizmo.state.n = (gizmo.state.n or 0) + 1 return gizmo.state.n >= 3",
+	assert(run(world, "return tart.state.n", {
+		waitUntil = "tart.state.n = (tart.state.n or 0) + 1 return tart.state.n >= 3",
 	}).value == 3)
 end
 
@@ -107,35 +107,35 @@ Spec["libraries reach the game once, update by hash, keep their state, and fail 
 	local function ship(hash: string, source: string): any
 		return { Kit = { hash = hash, source = source }, Bad = { hash = "1", source = "error('boom')" } }
 	end
-	assert(run(world, "gizmo.lib.Kit.n += 1 return gizmo.lib.Kit.n", { _libs = ship("1", "return { n = 1 }") }).value == 2)
-	assert(run(world, "return gizmo.lib.Kit.n").value == 2)
-	assert(run(world, "return gizmo.lib.Kit.n", { _libs = ship("2", "return { n = 10 }") }).value == 10)
-	expectContains(run(world, "return gizmo.lib.Bad").value, "boom")
-	assert(run(world, "return gizmo.lib.Kit", { _libsDeleted = { "Kit" } }).value == nil)
+	assert(run(world, "tart.lib.Kit.n += 1 return tart.lib.Kit.n", { _libs = ship("1", "return { n = 1 }") }).value == 2)
+	assert(run(world, "return tart.lib.Kit.n").value == 2)
+	assert(run(world, "return tart.lib.Kit.n", { _libs = ship("2", "return { n = 10 }") }).value == 10)
+	expectContains(run(world, "return tart.lib.Bad").value, "boom")
+	assert(run(world, "return tart.lib.Kit", { _libsDeleted = { "Kit" } }).value == nil)
 end
 
-Spec["gizmo.Game reads the live module from either VM"] = function()
+Spec["tart.Game reads the live module from either VM"] = function()
 	local world = fakePlaytest()
 	world.module("Shop", SHOP)
 	for _, vm in { "plugin", "game" } do
-		assert(run(world, "return select(3, gizmo.Game.Require('PlayerScripts.Shop', 'queue.1.total'))", { vm = vm }).value == 9)
-		assert(run(world, "return select(3, gizmo.Game.Run('return 4'))", { vm = vm }).value == 4)
-		expectContains(run(world, "return select(2, gizmo.Game.Require('PlayerScripts.Gone'))", { vm = vm }).value, '"Gone" isn\'t under')
+		assert(run(world, "return select(3, tart.Game.Require('PlayerScripts.Shop', 'queue.1.total'))", { vm = vm }).value == 9)
+		assert(run(world, "return select(3, tart.Game.Run('return 4'))", { vm = vm }).value == 4)
+		expectContains(run(world, "return select(2, tart.Game.Require('PlayerScripts.Gone'))", { vm = vm }).value, '"Gone" isn\'t under')
 	end
 end
 
-Spec["on a client, gizmo.Game reads the player's own copy of a starter module"] = function()
+Spec["on a client, tart.Game reads the player's own copy of a starter module"] = function()
 	local world = fakePlaytest({ isServer = false })
 	world.module("Shop", SHOP)
 	local path = "StarterPlayer.StarterPlayerScripts"
-	assert(run(world, `return select(3, gizmo.Game.Require('{path}.Shop', 'night'))`).value == 1)
-	expectContains(run(world, `return select(2, gizmo.Game.Require('{path}.Gone'))`).value, "the original doesn't run")
+	assert(run(world, `return select(3, tart.Game.Require('{path}.Shop', 'night'))`).value == 1)
+	expectContains(run(world, `return select(2, tart.Game.Require('{path}.Gone'))`).value, "the original doesn't run")
 end
 
 Spec["a module in an Actor isn't required, since that would start a second copy"] = function()
 	local world = fakePlaytest()
 	world.module("Shop", SHOP).fields.actor = true
-	expectContains(run(world, "return select(2, gizmo.Game.Require('PlayerScripts.Shop'))").value, "runs in an Actor")
+	expectContains(run(world, "return select(2, tart.Game.Require('PlayerScripts.Shop'))").value, "runs in an Actor")
 end
 
 Spec["output the log let go of is counted, by run_luau and a timeline"] = function()
@@ -164,7 +164,7 @@ Spec["timeline events share the game's modules, and ctx goes both ways"] = funct
 	world.tool("TimelinePart", { events = {} })
 	world.hear("price", 12)
 	local reply = timeline(world, {
-		{ at = 0, blocking = true, code = `{LOAD_SHOP} Shop.night = ctx.price ctx.seen = \{ ctx.price, gizmo.Count ~= nil \} ctx.n = 1 ctx.n = ctx.n + 1` },
+		{ at = 0, blocking = true, code = `{LOAD_SHOP} Shop.night = ctx.price ctx.seen = \{ ctx.price, tart.Count ~= nil \} ctx.n = 1 ctx.n = ctx.n + 1` },
 		{ at = 0, blocking = true, code = "ctx:Note(`n is {ctx:Await('n')}`)" },
 	})
 	assert(not reply.isError, reply.content[1].text)
@@ -213,7 +213,7 @@ Spec["a snippet reported as not run stays that way when its library finishes loa
 		local shop = world.module("Shop", SHOP)
 		local gameVm = world.plugin("Exec/GameVm")
 		world.plugin("Exec/Libs").Sync({ Slow = { hash = "1", source = "task.wait(0.2) return {}" } })
-		local code = `local _ = gizmo.lib.Slow game:FindFirstChild('PlayerScripts').Shop:SetAttribute('ran', true)`
+		local code = `local _ = tart.lib.Slow game:FindFirstChild('PlayerScripts').Shop:SetAttribute('ran', true)`
 		local text: string
 		if vm == "game" then
 			text = select(2, gameVm.Run(code, { timeoutSeconds = 0.1 }))
@@ -231,10 +231,10 @@ end
 Spec["a game that removes the bridge mid-call gives the call back"] = function()
 	local world = fakePlaytest()
 	task.delay(0.1, function()
-		world.container:FindFirstChild("__GIZMO_GameBridge"):Destroy()
+		world.container:FindFirstChild("__TART_GameBridge"):Destroy()
 	end)
 	local reply = run(world, "task.wait(3) return 1")
-	expectContains(reply.value, "the game removed Gizmo's bridge")
+	expectContains(reply.value, "the game removed Tart's bridge")
 	assert(run(world, "return 2").value == 2, "the next call should install a new one")
 end
 
@@ -253,27 +253,27 @@ end
 Spec["defining a library loads what it needs and answers with its exports"] = function()
 	local world = fakePlaytest({ isEdit = true })
 	run(world, "return 1", { _libs = { Dep = { hash = "1", source = "task.wait() return { v = 1 }" } } })
-	local reply = world.tool("RunLuau", { _defineLib = { name = "Top", hash = "1", source = "return { v = gizmo.lib.Dep.v, a = 1 }" } })
+	local reply = world.tool("RunLuau", { _defineLib = { name = "Top", hash = "1", source = "return { v = tart.lib.Dep.v, a = 1 }" } })
 	assert(reply.structuredContent, reply.content[1].text)
 	assert(table.concat(reply.structuredContent.value.exports, " ") == "a v")
-	assert(run(world, "return gizmo.lib.Top.v").value == 1)
+	assert(run(world, "return tart.lib.Top.v").value == 1)
 	local bad = world.tool("RunLuau", { _defineLib = { name = "Top", hash = "2", source = "error('typo')" } })
-	assert(bad.isError and run(world, "return gizmo.lib.Top.v").value == 1)
+	assert(bad.isError and run(world, "return tart.lib.Top.v").value == 1)
 end
 
 Spec["reset forgets state and what libraries built up, in the VM it was called in"] = function()
 	local world = fakePlaytest()
-	run(world, "gizmo.lib.Kit.n = 5 gizmo.state.n = 5", { _libs = { Kit = { hash = "1", source = "task.wait() return { n = 1 }" } } })
-	run(world, "gizmo.reset()")
-	local value = run(world, "return { gizmo.lib.Kit.n, gizmo.state.n == nil }").value
+	run(world, "tart.lib.Kit.n = 5 tart.state.n = 5", { _libs = { Kit = { hash = "1", source = "task.wait() return { n = 1 }" } } })
+	run(world, "tart.reset()")
+	local value = run(world, "return { tart.lib.Kit.n, tart.state.n == nil }").value
 	assert(value[1] == 1 and value[2] == true)
 end
 
 Spec["a library's source isn't sent to the game again"] = function()
 	local world = fakePlaytest()
-	run(world, "return gizmo.lib.Kit.n", { _libs = { Kit = { hash = "1", source = "return { n = 'only once' }" } } })
+	run(world, "return tart.lib.Kit.n", { _libs = { Kit = { hash = "1", source = "return { n = 'only once' }" } } })
 	table.clear(world.sent)
-	run(world, "return gizmo.lib.Kit.n")
+	run(world, "return tart.lib.Kit.n")
 	for _, message in world.sent do
 		assert(not string.find(message, "only once", 1, true), message)
 	end
@@ -293,7 +293,7 @@ Spec["a timeline whose library never loads fires nothing"] = function()
 	local ok, problem = world.plugin("Timeline/Part").Run({
 		origin = "server",
 		prepare = { limit = 0.05, left = prepare.endsAt - os.clock() },
-		events = { { at = 0, code = "ctx.ran = true" }, { at = 0, code = "gizmo.lib.Hang()" } },
+		events = { { at = 0, code = "ctx.ran = true" }, { at = 0, code = "tart.lib.Hang()" } },
 	})
 	assert(not ok and world.ctx.ran == nil)
 	expectContains(problem, "lib Hang was still loading after 0.05s. No event ran.")
@@ -315,7 +315,7 @@ Spec["a cancelled snippet is stopped with every thread it started, and its clean
 		local shop = world.module("Shop", SHOP)
 		local reply = world.tool("RunLuau", {
 			code = COUNT .. [[
-				gizmo.OnEnd(function() task.wait() shop:SetAttribute('cleaned', true) end)
+				tart.OnEnd(function() task.wait() shop:SetAttribute('cleaned', true) end)
 				task.spawn(function() task.defer(count) count() end)
 				coroutine.wrap(count)()
 				task.delay(0.3, function() shop:SetAttribute('late', true) end)
@@ -335,10 +335,10 @@ Spec["a snippet run by a snippet ends with it, and cleans up as soon as it retur
 	for _, vm in { "game", "plugin" } do
 		local world = fakePlaytest()
 		local shop = world.module("Shop", SHOP)
-		local cleaned = "gizmo.OnEnd(function() game:FindFirstChild('PlayerScripts').Shop:SetAttribute('cleaned', true) end)"
-		assert(run(world, `gizmo.Game.Run("{cleaned}") return game:FindFirstChild('PlayerScripts').Shop:GetAttribute('cleaned')`, { vm = vm }).value == true)
+		local cleaned = "tart.OnEnd(function() game:FindFirstChild('PlayerScripts').Shop:SetAttribute('cleaned', true) end)"
+		assert(run(world, `tart.Game.Run("{cleaned}") return game:FindFirstChild('PlayerScripts').Shop:GetAttribute('cleaned')`, { vm = vm }).value == true)
 		shop:SetAttribute("cleaned", false)
-		world.tool("RunLuau", { code = `gizmo.Game.Run("{COUNT} {cleaned} count()")`, vm = vm }, cancelled(world, 0.1))
+		world.tool("RunLuau", { code = `tart.Game.Run("{COUNT} {cleaned} count()")`, vm = vm }, cancelled(world, 0.1))
 		-- The plugin's side only has to have told the game by now.
 		task.wait(0.05)
 		local count = shop:GetAttribute("n")
@@ -356,7 +356,7 @@ Spec["a cancel ends waitUntil and a library's load, and the library loads again 
 
 		local source = `{COUNT} if not shop:GetAttribute('ready') then task.spawn(count) count() end return 5`
 		local loading = world.tool("RunLuau", {
-			code = "return gizmo.lib.Slow",
+			code = "return tart.lib.Slow",
 			vm = vm,
 			_libs = { Slow = { hash = "1", source = source } },
 		}, cancelled(world, 0.1))
@@ -366,7 +366,7 @@ Spec["a cancel ends waitUntil and a library's load, and the library loads again 
 		task.wait(0.05)
 		assert(shop:GetAttribute("n") == count, "it went on loading")
 		shop:SetAttribute("ready", true)
-		assert(run(world, "return gizmo.lib.Slow", { vm = vm }).value == 5)
+		assert(run(world, "return tart.lib.Slow", { vm = vm }).value == 5)
 	end
 end
 
@@ -379,7 +379,7 @@ Spec["a snippet gets the time its caller has left, and so do the tools it calls"
 		expectContains(reply.content[1].text, "after 0.2s")
 		assert(os.clock() - startedAt < 2)
 
-		run(world, "gizmo.Tool('get_logs')", { vm = vm, timeoutSeconds = 7 })
+		run(world, "tart.Tool('get_logs')", { vm = vm, timeoutSeconds = 7 })
 		local call = world.bridgeCalls[1]
 		assert(call.depth == 1 and call.deadline.limit == 7, `{call.depth} {call.deadline.limit}`)
 	end
@@ -390,7 +390,7 @@ Spec["a thread left behind by a snippet that returned goes on, on no one's time"
 		local world = fakePlaytest()
 		local Deadline = world.plugin("Exec/Deadline")
 		local deadline = Deadline.In(nil)
-		world.tool("RunLuau", { code = "task.spawn(function() task.wait(0.1) gizmo.Tool('late') end)", vm = vm }, deadline)
+		world.tool("RunLuau", { code = "task.spawn(function() task.wait(0.1) tart.Tool('late') end)", vm = vm }, deadline)
 		Deadline.Cancel(deadline)
 		task.wait(0.3)
 		assert(#world.bridgeCalls == 1 and not Deadline.Passed(world.bridgeCalls[1].deadline))
@@ -401,7 +401,7 @@ Spec["a read of a live module that never loads gives up with its call"] = functi
 	local world = fakePlaytest()
 	world.module("Hang", "while true do task.wait() end")
 	local reply = world.tool("RunLuau", {
-		code = "return gizmo.Game.Require('PlayerScripts.Hang')",
+		code = "return tart.Game.Require('PlayerScripts.Hang')",
 		vm = "plugin",
 	}, cancelled(world, 0.1))
 	assert(reply.isError)
@@ -414,7 +414,7 @@ Spec["a cancelled timeline stops its events, cleans up and lets go of the keys"]
 	local world = fakePlaytest({ isServer = false })
 	local shop = world.module("Shop", SHOP)
 	local reply = timeline(world, {
-		{ at = 0, code = "input:Hold('W') gizmo.OnEnd(function() ctx.cleaned = true end)" },
+		{ at = 0, code = "input:Hold('W') tart.OnEnd(function() ctx.cleaned = true end)" },
 		{ at = 0, code = `{COUNT} count()` },
 		{ at = 0.4, code = "ctx.late = true" },
 	}, { duration = 5 }, cancelled(world, 0.15))
@@ -429,7 +429,7 @@ end
 Spec["a timeline cancelled while its library loads fires nothing"] = function()
 	local world = fakePlaytest()
 	local startedAt = os.clock()
-	local reply = timeline(world, { { at = 0, code = "ctx.ran = true gizmo.lib.Hang()" } }, {
+	local reply = timeline(world, { { at = 0, code = "ctx.ran = true tart.lib.Hang()" } }, {
 		_libs = { Hang = { hash = "1", source = "while true do task.wait() end" } },
 	}, cancelled(world, 0.1))
 	expectContains(reply.content[1].text, "still loading when the call was cancelled. No event ran.")
@@ -481,7 +481,7 @@ Spec["Hammer returns the load's own numbers and leaves nothing in the game"] = f
 	local world = fakePlaytest()
 	world.module("LibMP", LIBMP, world.replicated)
 	local code = [[
-		local _, _, outcomes = gizmo.Profile.Hammer({
+		local _, _, outcomes = tart.Profile.Hammer({
 			{ label = "good", setup = "return function(i) if i == 2 then error({ code = 'ODD' }) end end", calls = 3, seconds = 1 },
 			{ label = "bad", setup = "return 5" },
 			{ label = "table", setup = "error({ code = 'NO_RIG' })" },
@@ -507,7 +507,7 @@ Spec["a snippet stopped while it profiles leaves neither profiler on"] = functio
 	world.module("LibMP", (string.gsub(LIBMP, "IsBackendReady", "EnableCapture = function(_, value) game:GetService('ServerScriptService'):SetAttribute('capture', value) end, IsBackendReady")), world.replicated)
 	for _, vm in { "game", "plugin" } do
 		on.sampler = nil
-		world.tool("RunLuau", { code = "gizmo.Profile.Observe(30)", vm = vm }, cancelled(world, 0.2))
+		world.tool("RunLuau", { code = "tart.Profile.Observe(30)", vm = vm }, cancelled(world, 0.2))
 		assert(on.sampler == false and world.container:GetAttribute("capture") == false, `{vm}: {on.sampler}`)
 	end
 end
@@ -598,16 +598,16 @@ end)
 return nil
 ]]
 
-Spec["a game script that grabs whatever Gizmo puts in the game gets no way to call the plugin"] = function()
+Spec["a game script that grabs whatever Tart puts in the game gets no way to call the plugin"] = function()
 	for _, options in { { isServer = true }, { isServer = false }, { immediate = true } } :: { any } do
 		local world = fakePlaytest(options)
 		world.inGame(SNOOP)
-		assert(run(world, "return 1").value == 1, "Gizmo's own call has to work")
+		assert(run(world, "return 1").value == 1, "Tart's own call has to work")
 		assert(world.gameGlobals.got.seen > 0, "it never got to look")
 		for _, call in world.bridgeCalls do
 			error(`the plugin did what the game's script asked: {call.name}`)
 		end
-		assert(world.gameGlobals.got.modules == 0, "Gizmo's modules were in the game")
+		assert(world.gameGlobals.got.modules == 0, "Tart's modules were in the game")
 	end
 end
 
@@ -649,24 +649,24 @@ Spec["a game script that puts its own bindable in the way learns nothing it can 
 	end
 end
 
-Spec["nothing Gizmo leaves in _G leads to its other modules"] = function()
+Spec["nothing Tart leaves in _G leads to its other modules"] = function()
 	local world = fakePlaytest()
 	local GameVm = world.plugin("Exec/GameVm")
 	local Deadline = world.plugin("Exec/Deadline")
 	local Scope = world.plugin("Exec/Scope")
 	Scope.Adopt(Scope.Root(Deadline.In(5), 0))
 	GameVm.Call(Deadline.In(5), "Marks", "Open", 1)
-	assert(world.gameGlobals.__GIZMO_Mark, "the hook isn't there")
+	assert(world.gameGlobals.__TART_Mark, "the hook isn't there")
 	world.inGame([[
-		local from = getfenv(_G.__GIZMO_Mark).script
+		local from = getfenv(_G.__TART_Mark).script
 		_G.name = from.Name
 		_G.above = from.Parent
 		return nil
 	]])
-	assert(world.gameGlobals.name == "Marks" and world.gameGlobals.above == nil, "a function of Gizmo's leads to the rest of it")
+	assert(world.gameGlobals.name == "Marks" and world.gameGlobals.above == nil, "a function of Tart's leads to the rest of it")
 end
 
-Spec["the game's VM can ask the plugin only for what Gizmo's own code there needs"] = function()
+Spec["the game's VM can ask the plugin only for what Tart's own code there needs"] = function()
 	local world = fakePlaytest()
 	run(world, "return 1")
 	local Host: any = nil
@@ -682,8 +682,8 @@ end
 
 Spec["a tool called from the game's VM says so, and one called from the plugin's doesn't"] = function()
 	local world = fakePlaytest()
-	run(world, "gizmo.Tool('get_logs')")
-	run(world, "gizmo.Tool('get_logs')", { vm = "plugin" })
+	run(world, "tart.Tool('get_logs')")
+	run(world, "tart.Tool('get_logs')", { vm = "plugin" })
 	assert(world.bridgeCalls[1].fromGame == true and world.bridgeCalls[2].fromGame == nil, "the server can't tell who asked")
 end
 

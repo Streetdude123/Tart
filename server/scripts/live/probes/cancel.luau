@@ -1,6 +1,6 @@
 -- Starts a tool in this DataModel the way the server does, cancels it once its code is waiting, and says how it
 -- ended. It talks to the plugin's own Dispatch, because a cancelled call's reply goes to nobody.
-local live = gizmo.state.live
+local live = tart.state.live
 if not live then return { missing = true } end
 
 local MARK = "LiveCancel"
@@ -22,13 +22,13 @@ if ARGS.wait ~= "story" then
 		vm = ARGS.vm,
 		timeoutSeconds = 60,
 		code = `local marks = game:GetService("RunService") `
-			.. `gizmo.OnEnd(function() marks:SetAttribute("{MARK}", "cleaned up") end) `
+			.. `tart.OnEnd(function() marks:SetAttribute("{MARK}", "cleaned up") end) `
 			.. `marks:SetAttribute("{MARK}", "waiting") {WAITS[ARGS.wait]} marks:SetAttribute("{MARK}", "went on")`,
 	}
 end
 
 local function isStoryMounted(): boolean
-	return game:GetService("StarterGui"):FindFirstChild("GizmoStory") ~= nil
+	return game:GetService("StarterGui"):FindFirstChild("TartStory") ~= nil
 end
 
 local function isWaiting(): boolean

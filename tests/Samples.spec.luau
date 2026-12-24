@@ -27,7 +27,7 @@ local DOCUMENTED = {
 		{ Source = "ServerScriptService.Shop", Name = "update", Line = 4, TotalDuration = 7000 },
 		{ Source = "ServerScriptService.Shop", Line = 9, TotalDuration = 5000 },
 		{ Source = "[C]", Name = "WorldRoot.Raycast", TotalDuration = 5000 },
-		{ Source = "Gizmo.Bridge", Name = "poll", Line = 1, TotalDuration = 3000, Flags = 2 },
+		{ Source = "Tart.Bridge", Name = "poll", Line = 1, TotalDuration = 3000, Flags = 2 },
 	},
 }
 
@@ -59,7 +59,7 @@ Spec["what doesn't fit in the list is still added up"] = function()
 	assert(string.find(text, "4.0ms  in 2 more", 1, true), text)
 end
 
-Spec["a layout Gizmo doesn't know is a problem, not an empty profile"] = function()
+Spec["a layout Tart doesn't know is a problem, not an empty profile"] = function()
 	local text = Samples.Render(Samples.Read(serde.decode("json", '{"Version":3}'), 1000))
 	assert(string.find(text, "not sampled", 1, true), text)
 end

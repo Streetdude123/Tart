@@ -86,10 +86,10 @@ Promise.prototype.finally = function (callback) {
 function encodeOptions(name, options) {
 	const given = Array.isArray(options) ? "an array" : options === null ? "null" : typeof options === "object" ? "" : "a " + typeof options;
 	if (given) {
-		throw new TypeError("gizmo." + name + "() takes a single options object, not " + given + ". Example: await gizmo.run_luau({ code: luau }) — or call await gizmo.help('" + name + "') for its arguments.");
+		throw new TypeError("tart." + name + "() takes a single options object, not " + given + ". Example: await tart.run_luau({ code: luau }) — or call await tart.help('" + name + "') for its arguments.");
 	}
 	const refuse = (key, why) => {
-		throw new TypeError("gizmo." + name + "() can't send " + (key ? stringify(key) : "its options") + ": " + why);
+		throw new TypeError("tart." + name + "() can't send " + (key ? stringify(key) : "its options") + ": " + why);
 	};
 	const parents = [];
 	return stringify(options, function (key, value) {
@@ -134,10 +134,10 @@ async function invoke(name, options = {}, place = "") {
 
 const optionsOf = (options) => (options && typeof options === "object" ? options : {});
 const builtins = {
-	status: () => invoke("gizmo_status"),
-	help: (asked, options) => invoke("gizmo_help", typeof asked === "object" && asked ? asked : { tool: asked, ...optionsOf(options) }),
-	out: (id, options) => invoke("gizmo_out", typeof id === "object" && id ? id : { id: String(id ?? ""), ...optionsOf(options) }),
-	places: () => invoke("gizmo_places"),
+	status: () => invoke("tart_status"),
+	help: (asked, options) => invoke("tart_help", typeof asked === "object" && asked ? asked : { tool: asked, ...optionsOf(options) }),
+	out: (id, options) => invoke("tart_out", typeof id === "object" && id ? id : { id: String(id ?? ""), ...optionsOf(options) }),
+	places: () => invoke("tart_places"),
 	place: (name) => bind(String(name)),
 };
 builtins.search = builtins.help;
@@ -153,7 +153,7 @@ function bind(place) {
 	handles.add(handle);
 	return handle;
 }
-globalThis.gizmo = bind("");
+globalThis.tart = bind("");
 
 const NOTHING = Symbol("nothing");
 async function produce(main) {
@@ -172,7 +172,7 @@ return [(main) => void produce(main).then((packed) => doneHost(true, packed), (e
 
 /**
  * One isolate in a WebAssembly instance of its own, set up before it is needed and thrown away after one script, so
- * nothing a script breaks or fills outlives it. Setting it up costs more than everything else Gizmo does for a call,
+ * nothing a script breaks or fills outlives it. Setting it up costs more than everything else Tart does for a call,
  * so it happens between calls instead of during one.
  */
 export class Sandbox {
@@ -218,7 +218,7 @@ export class Sandbox {
 				this.result = this.vm.dump(ok) ? { packed: this.vm.getString(value), unopened: new Map(this.unopened) } : { error: formatQuickJsError(this.vm, value) };
 			}),
 		];
-		const bootstrap = this.vm.unwrapResult(this.vm.evalCode(BOOTSTRAP_JS, "gizmo-bootstrap.js"));
+		const bootstrap = this.vm.unwrapResult(this.vm.evalCode(BOOTSTRAP_JS, "tart-bootstrap.js"));
 		const entries = this.vm.unwrapResult(this.vm.callFunction(bootstrap, this.vm.undefined, ...hosts));
 		this.start = this.vm.getProp(entries, 0);
 		this.resume = this.vm.getProp(entries, 1);
@@ -305,7 +305,7 @@ export class Sandbox {
 
 	/** `source` as a function, or what the parser has against it. It is a lone function expression, so evaluating it runs nothing. */
 	private parse(source: string): QuickJSHandle | string {
-		const evaluated = this.vm.evalCode(source, "gizmo-script.js");
+		const evaluated = this.vm.evalCode(source, "tart-script.js");
 		return evaluated.error ? formatQuickJsError(this.vm, evaluated.error) : evaluated.value;
 	}
 
@@ -340,7 +340,7 @@ export class Sandbox {
 			this.interrupted = true;
 			return this.vm.newNumber(id);
 		}
-		if (this.calls.size >= MAX_WAITING_CALLS) throw new Error(`${MAX_WAITING_CALLS} gizmo calls are still waiting for their answers. Await them as you go`);
+		if (this.calls.size >= MAX_WAITING_CALLS) throw new Error(`${MAX_WAITING_CALLS} tart calls are still waiting for their answers. Await them as you go`);
 		this.calls.add(id);
 		this.send({ call: { id, name, argsJson, place, cleaning } });
 		return this.vm.newNumber(id);

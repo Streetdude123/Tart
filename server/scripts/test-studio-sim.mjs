@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 
-process.env.GIZMO_HOME = mkdtempSync(join(tmpdir(), "gizmo-sim-"));
+process.env.TART_HOME = mkdtempSync(join(tmpdir(), "tart-sim-"));
 
 const { config } = await import("../dist/config.js");
 const { loadOrCreateToken } = await import("../dist/auth.js");
@@ -302,7 +302,7 @@ describe("either way", together, () => {
 		const back = () => (registry.get(sessionId) === sessions[0] ? undefined : registry.get(sessionId));
 		await until("it to come back", () => back() && attached(back()) === 3);
 		const window = back();
-		assert.match((await window.call("playtest", { action: "status" })).content[0].text, /2 clients, started outside Gizmo/);
+		assert.match((await window.call("playtest", { action: "status" })).content[0].text, /2 clients, started outside Tart/);
 		assert.deepEqual(await Promise.all(answers), ["player 0", "player 1", "player 2", "player 0"]);
 		assert.equal((await window.peers.clients[0].call("reply", {})).content[0].text, "player 1");
 		assert.equal((await window.call("playtest", { action: "stop" })).isError, undefined);

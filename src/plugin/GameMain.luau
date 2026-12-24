@@ -1,6 +1,6 @@
 --!strict
 
--- The game's side of Exec/GameVm.luau: Gizmo's own modules, loaded in the game's VM, and the one
+-- The game's side of Exec/GameVm.luau: Tart's own modules, loaded in the game's VM, and the one
 -- function the plugin calls them through. `home` holds them, outside the DataModel.
 
 local root = script.Parent
@@ -66,7 +66,7 @@ return function(home: any)
 		Timeline = Part.Run,
 	}
 
-	-- Anything else is a dotted path on `gizmo`, like "Game.Run".
+	-- Anything else is a dotted path on `tart`, like "Game.Run".
 	local function find(path: string): any
 		local found: any = Env
 		for key in string.gmatch(path, "[^%.]+") do

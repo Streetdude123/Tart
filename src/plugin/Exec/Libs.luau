@@ -1,7 +1,7 @@
 --!strict
 
--- Reusable Luau libraries shipped from the Gizmo server, exposed to every snippet as
--- `gizmo.lib.<Name>`. The source is stored on arrival and compiled once per hash, on first use.
+-- Reusable Luau libraries shipped from the Tart server, exposed to every snippet as
+-- `tart.lib.<Name>`. The source is stored on arrival and compiled once per hash, on first use.
 
 local Deadline = require(script.Parent.Deadline)
 local Failure = require(script.Parent.Failure)
@@ -16,7 +16,7 @@ export type LibPayload = {
 export type Shipped = { _libs: { [string]: LibPayload }?, _libsDeleted: { string }? }
 
 local Libs = {
-	-- What a library gets as `gizmo`. Env sets it, because Env requires this module.
+	-- What a library gets as `tart`. Env sets it, because Env requires this module.
 	Env = nil :: any,
 }
 

@@ -1,9 +1,9 @@
 {
-  "name": "Gizmo",
+  "name": "Tart",
   "tree": {
     "$className": "DataModel",
     "ServerStorage": {
-      "Gizmo": {
+      "Tart": {
         "$path": "src/plugin"
       }
     }

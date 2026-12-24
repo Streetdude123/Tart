@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-process.env.GIZMO_HOME = mkdtempSync(join(tmpdir(), "gizmo-postprocess-"));
+process.env.TART_HOME = mkdtempSync(join(tmpdir(), "tart-postprocess-"));
 const { settle } = await import("./postprocess.js");
 
 const upload = { name: "coin", file: "no-such-image-here", userId: 1 };
@@ -22,7 +22,7 @@ test("a model rur-native can't draw is an error, and the plugin is then asked to
 	assert.equal(drawsModels(), true);
 	const reply = await settle("screenshot_ui", { content: [], job: { rbxm: "AAAA", width: 10, height: 10 } });
 	assert.equal(reply.isError, true);
-	assert.match(JSON.stringify(reply.content), /run this again and Gizmo draws it itself/);
+	assert.match(JSON.stringify(reply.content), /run this again and Tart draws it itself/);
 	assert.equal(drawsModels(), false);
 	const drawn = await settle("screenshot_ui", { content: [], job: { name: "own", nodes: [], width: 10, height: 10 } });
 	assert.equal(drawn.isError, undefined);

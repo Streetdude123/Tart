@@ -1,6 +1,6 @@
 --!strict
 
--- The edit window's half of a playtest's link: it tells the Gizmo server of each test DataModel that comes and goes, and
+-- The edit window's half of a playtest's link: it tells the Tart server of each test DataModel that comes and goes, and
 -- passes on what crosses the link, unread, as `peer <number> <frame>`. Transport/Link.luau is the other half.
 --
 -- A DataModel is told `up <greeting>` when the server can hear it and `down` when it can't. It repeats the

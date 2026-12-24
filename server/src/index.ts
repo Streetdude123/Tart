@@ -10,7 +10,7 @@ import { loadOrCreateToken } from "./auth.js";
 import { Manifest } from "./manifest.js";
 import { SessionRegistry } from "./bridge/registry.js";
 import { startBridge } from "./bridge/server.js";
-import { GizmoCloseCode } from "./protocol.js";
+import { TartCloseCode } from "./protocol.js";
 import { localService, startMcp, type ToolService } from "./mcp.js";
 import { connectProxy, stopBridge } from "./proxy.js";
 import { isApplyingServerUpdate } from "./server-update.js";
@@ -47,7 +47,7 @@ async function runBridgeDaemon(): Promise<void> {
 		log("asked to stop");
 		bridge.close(() => process.exit(0));
 		for (const client of bridge.clients) if (client !== asker) client.terminate();
-		asker.close(GizmoCloseCode.Stopping);
+		asker.close(TartCloseCode.Stopping);
 	});
 	restartOnNewBuild(registry, bridge);
 }
@@ -72,9 +72,9 @@ function restartOnNewBuild(registry: SessionRegistry, bridge: WebSocketServer): 
 // tree, which includes the bridge. A process created through WMI has no parent in that tree.
 const WMI_SPAWN_SCRIPT = `
 $ErrorActionPreference = 'Stop'
-$variables = [string[]](Get-ChildItem env: | Where-Object Name -ne 'GIZMO_BRIDGE_COMMAND' | ForEach-Object { $_.Name + '=' + $_.Value })
+$variables = [string[]](Get-ChildItem env: | Where-Object Name -ne 'TART_BRIDGE_COMMAND' | ForEach-Object { $_.Name + '=' + $_.Value })
 $startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0; EnvironmentVariables = $variables }
-$result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:GIZMO_BRIDGE_COMMAND; ProcessStartupInformation = $startup }
+$result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:TART_BRIDGE_COMMAND; ProcessStartupInformation = $startup }
 if ($result.ReturnValue -ne 0) { throw "Win32_Process.Create returned $($result.ReturnValue)" }
 $result.ProcessId
 `;
@@ -84,12 +84,12 @@ async function spawnBridgeOutsideTree(entry: string): Promise<void> {
 		"powershell.exe",
 		["-NoProfile", "-NonInteractive", "-Command", WMI_SPAWN_SCRIPT],
 		{
-			env: { ...process.env, GIZMO_BRIDGE_COMMAND: `"${process.execPath}" "${entry}" --bridge` },
+			env: { ...process.env, TART_BRIDGE_COMMAND: `"${process.execPath}" "${entry}" --bridge` },
 			timeout: WMI_SPAWN_TIMEOUT_MS,
 			windowsHide: true,
 		},
 	);
-	log(`spawned Gizmo bridge daemon outside the client's process tree (pid ${stdout.trim()})`);
+	log(`spawned Tart bridge daemon outside the client's process tree (pid ${stdout.trim()})`);
 }
 
 async function spawnBridgeDaemon(): Promise<void> {
@@ -109,7 +109,7 @@ async function spawnBridgeDaemon(): Promise<void> {
 		env: process.env,
 	});
 	child.unref();
-	log(`spawned detached Gizmo bridge daemon (pid ${child.pid ?? "?"})`);
+	log(`spawned detached Tart bridge daemon (pid ${child.pid ?? "?"})`);
 }
 
 async function connectWithin(attempts: number, onLost: () => void): Promise<ToolService> {
@@ -124,7 +124,7 @@ async function connectWithin(attempts: number, onLost: () => void): Promise<Tool
 }
 
 /**
- * Every MCP client spawns its own Gizmo process, while one detached --bridge daemon owns the port, so
+ * Every MCP client spawns its own Tart process, while one detached --bridge daemon owns the port, so
  * Studio stays connected when a client restarts. This finds that daemon, or starts it, or stands in for it.
  */
 async function attachToBridge({ again, onLost }: Attempt, serveHere: () => Promise<ToolService>): Promise<ToolService> {

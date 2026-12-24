@@ -17,7 +17,7 @@ export interface ExecutionOptions extends Pick<Script, "luau"> {
 	limit?: number;
 	/** The caller owns it, and moves it while tools run. */
 	deadline: Deadline;
-	/** Invokes an underlying Gizmo tool and returns JSON-serializable data or throws. `place` is what `gizmo.place()` was given. */
+	/** Invokes an underlying Tart tool and returns JSON-serializable data or throws. `place` is what `tart.place()` was given. */
 	invoke: (toolName: string, args: Record<string, unknown>, limits: CallLimits, place?: string) => Promise<InvokeResult>;
 }
 
@@ -101,7 +101,7 @@ class SandboxThread {
 				own.signal.throwIfAborted();
 				const args = JSON.parse(argsJson) as Record<string, unknown>;
 				const label = typeof args.action === "string" ? `${name} ${args.action}` : name;
-				if (!name.startsWith("gizmo_")) made.set(label, (made.get(label) ?? 0) + 1);
+				if (!name.startsWith("tart_")) made.set(label, (made.get(label) ?? 0) + 1);
 				const { kind = "", value } = await invoke(name, args, own, place || undefined);
 				reply = { kind, json: JSON.stringify(value ?? null), names: kind && Object.keys(value as object).join() };
 			} catch (err) {

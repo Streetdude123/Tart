@@ -11,9 +11,9 @@ local LibCache = loadPlugin("Exec/LibCache", { modules = { Deadline = Deadline }
 local Spec = {}
 
 Spec["mentioned libraries come dependencies first, by whole word, cycles included"] = function()
-	local names = LibCache.Mentioned("local kit = gizmo.lib.Kit", {
-		Kit = "return gizmo.lib.Zed",
-		Zed = "return gizmo.lib.Kit",
+	local names = LibCache.Mentioned("local kit = tart.lib.Kit", {
+		Kit = "return tart.lib.Zed",
+		Zed = "return tart.lib.Kit",
 		Ki = "",
 		Other = "",
 	})
@@ -196,7 +196,7 @@ Spec["a library that returns nothing runs once"] = function()
 	assert(cache.Table.Setup == nil and cache.Table.Setup == nil and loads == 1)
 end
 
-Spec["gizmo.lib lists every library, loadable or not, and can't be written to"] = function()
+Spec["tart.lib lists every library, loadable or not, and can't be written to"] = function()
 	local cache = cacheOf({
 		Good = function()
 			return 7

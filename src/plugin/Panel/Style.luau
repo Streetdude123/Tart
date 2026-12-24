@@ -49,7 +49,7 @@ local signalName = "Idle"
 -- is mounted and a single Destroy on the root takes the whole thing with it.
 local function build(container: Instance)
 	local tokens = Instance.new("StyleSheet")
-	tokens.Name = "GizmoTokens"
+	tokens.Name = "TartTokens"
 	for _, values in { PALETTE :: { [string]: any }, SHARED } do
 		for key, value in values do
 			tokens:SetAttribute(key, value)
@@ -58,7 +58,7 @@ local function build(container: Instance)
 	tokens.Parent = container
 
 	local style = Instance.new("StyleSheet")
-	style.Name = "GizmoStyle"
+	style.Name = "TartStyle"
 	style.Parent = container
 	style:SetDerives({ tokens })
 
@@ -71,7 +71,7 @@ local function build(container: Instance)
 		return r
 	end
 
-	rule("#GizmoRoot", BASE, { BackgroundColor3 = "$Ground", BorderSizePixel = 0 })
+	rule("#TartRoot", BASE, { BackgroundColor3 = "$Ground", BorderSizePixel = 0 })
 	rule("#Scroll", BASE, { ScrollBarImageColor3 = "$HairlineStrong" })
 
 	-- The signal: a full-bleed hairline and a lamp, both carrying the one colour that means state.
@@ -200,7 +200,7 @@ function Style.Attach(root: Instance)
 	local live = sheets :: any
 
 	local link = Instance.new("StyleLink")
-	link.Name = "GizmoStyleLink"
+	link.Name = "TartStyleLink"
 	link.StyleSheet = live.style
 	link.Parent = root
 

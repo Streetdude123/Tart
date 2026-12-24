@@ -309,6 +309,18 @@ end
 
 local COUNT = "local shop = game:FindFirstChild('PlayerScripts').Shop local function count() while true do shop:SetAttribute('n', (shop:GetAttribute('n') or 0) + 1) task.wait() end end "
 
+Spec["a call cancelled before it reached the game says so there"] = function()
+	local Deadline = fakePlaytest().plugin("Exec/Deadline")
+	local serde = require("@lune/serde")
+	for _, seconds in { 30, math.huge } do
+		local deadline = Deadline.In(seconds)
+		Deadline.Cancel(deadline)
+		local sent = serde.decode("json", serde.encode("json", Deadline.Send(Deadline.Within(deadline, 60))))
+		local there = Deadline.Receive(sent)
+		assert(Deadline.Passed(there) and Deadline.Spent(there) == "when the call was cancelled", Deadline.Spent(there))
+	end
+end
+
 Spec["a cancelled snippet is stopped with every thread it started, and its cleanup runs"] = function()
 	for _, vm in { "game", "plugin" } do
 		local world = fakePlaytest()

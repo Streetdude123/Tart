@@ -17,7 +17,7 @@ export type Deadline = {
 }
 
 -- What crosses to the other VM.
-export type Sent = { limit: number, left: number }
+export type Sent = { limit: number?, left: number, cancelled: boolean? }
 
 -- Nil seconds never run out.
 function Deadline.In(seconds: number?): Deadline
@@ -131,12 +131,16 @@ function Deadline.Send(deadline: Deadline): Sent?
 	local first: Deadline = soonest(deadline)
 	-- JSON has no infinity.
 	if first.endsAt == math.huge then return nil end
-	return { limit = first.limit, left = first.endsAt - os.clock() }
+	local limit: number? = if first.limit == math.huge then nil else first.limit
+	return { limit = limit, left = first.endsAt - os.clock(), cancelled = Deadline.Cancelled(deadline) or nil }
 end
 
 function Deadline.Receive(sent: Sent?, parent: Deadline?): Deadline
 	local received = Deadline.In(if sent then sent.left else nil)
-	if sent then received.limit = sent.limit end
+	if sent then
+		received.limit = sent.limit or received.limit
+		received.cancelled = sent.cancelled
+	end
 	received.parent = parent
 	return received
 end

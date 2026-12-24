@@ -263,6 +263,10 @@ return function(options: Options?): any
 				if pluginOnly[name] then
 					return if vm.isGame then error(`{name} needs a plugin (lacking capability Plugin)`) else pluginOnly[name]
 				end
+				if name == "RunService" and vm.isGame then
+					-- As measured in Studio 0.751.
+					return setmetatable({ IsEdit = function() error("The current thread cannot call 'IsEdit' (lacking capability PluginOrOpenCloud)") end }, { __index = shared.RunService })
+				end
 				return shared[name]
 			end,
 			FindFirstChild = function(_: any, name: string): any

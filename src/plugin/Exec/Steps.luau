@@ -9,12 +9,14 @@
 -- A step may hold what others changed while the code waited, so a failed run is taken back only when it never waited.
 
 local RunService = game:GetService("RunService")
--- Only the edit session has a history, and a game's own code may not ask for the service at all.
-local History: any = if RunService:IsEdit() then game:GetService("ChangeHistoryService") else nil
+-- Only the edit session has a history, and this module is loaded into the game's own VM too, which may not even ask
+-- whether it's the edit session.
+local hasAnswer: boolean, isEdit: boolean = pcall(RunService.IsEdit, RunService)
+local History: any = if hasAnswer and isEdit then game:GetService("ChangeHistoryService") else nil
 
 local Scope = require(script.Parent.Scope)
 
-local Steps = {}
+local Steps = { CanRecord = History ~= nil }
 
 export type Step = {
 	-- Calls the chunk with the rest, and takes back what it did if it raises without ever having waited.

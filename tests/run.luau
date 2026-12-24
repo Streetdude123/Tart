@@ -7,6 +7,8 @@ local process = require("@lune/process")
 type Spec = { [string]: () -> () }
 
 local SPECS: { [string]: Spec } = {
+	CameraHold = require("./CameraHold.spec"),
+	CaptureView = require("./CaptureView.spec"),
 	GameVm = require("./GameVm.spec"),
 	GameVmInstall = require("./GameVmInstall.spec"),
 	JsonAndScene = require("./JsonAndScene.spec"),
@@ -15,8 +17,8 @@ local SPECS: { [string]: Spec } = {
 	SceneLint = require("./SceneLint.spec"),
 	Serialize = require("./Serialize.spec"),
 	Settle = require("./Settle.spec"),
-	ToolSnapshot = require("./ToolSnapshot.spec"),
 	Tools = require("./Tools.spec"),
+	ToolSnapshot = require("./ToolSnapshot.spec"),
 }
 
 local passedCount: number = 0

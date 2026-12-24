@@ -231,7 +231,8 @@ async function main(): Promise<void> {
 		if (config.autoDaemon) {
 			// If a detached bridge daemon is running an older build than dist/ on disk, restart it automatically.
 			const running = readBridgePidInfo();
-			const expectedStamp = build.runningStamp;
+			// What's on disk, not this process's own build: a session from before a rebuild must not stop the newer bridge.
+			const expectedStamp = build.stamp();
 			if (running.pid && running.stamp !== expectedStamp) {
 				log(`bridge daemon pid ${running.pid} is stale (${running.stamp ?? "unstamped"} != ${expectedStamp}) — restarting`);
 				if (stopBridge()) {

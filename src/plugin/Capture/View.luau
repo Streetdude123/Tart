@@ -1,0 +1,66 @@
+--!strict
+
+-- The camera, borrowed. `View.With` runs one job at a time against the 3D view and puts the camera
+-- and selection back however the job ends, in edit and in a running game alike.
+
+local RunService = game:GetService("RunService")
+local Selection = game:GetService("Selection")
+
+local CameraHold = require(script.Parent.CameraHold)
+
+export type Aim = (position: Vector3, lookAt: Vector3, fov: number?) -> ()
+
+local LEND = "GizmoViewLend"
+local TAKE = "GizmoViewTake"
+
+local View = {}
+
+local busy = false
+
+-- Errors from `job` come back as the second value once everything is restored.
+function View.With(camera: Camera, job: (aim: Aim) -> ()): (boolean, any)
+	while busy do
+		RunService.Heartbeat:Wait()
+	end
+	busy = true
+
+	-- Edit has only Studio's own controls to keep off the camera. In a game CameraType stays as it is:
+	-- changing it makes the default camera script tear itself down.
+	local still = if RunService:IsRunning() then nil else Enum.CameraType.Scriptable
+	local properties = { "CameraType", "FieldOfView", "Focus", "CFrame" }
+	local hold = CameraHold.new(camera, properties)
+	local selection = Selection:Get()
+	local connections: { RBXScriptConnection } = {}
+
+	local ok, problem = pcall(function()
+		Selection:Set({})
+		RunService:BindToRenderStep(LEND, Enum.RenderPriority.First.Value - 1, hold.Lend)
+		RunService:BindToRenderStep(TAKE, Enum.RenderPriority.Last.Value + 1000, hold.Take)
+		-- Nothing documents whether RenderStepped handlers run before or after bound steps.
+		for _, property in properties do
+			table.insert(connections, camera:GetPropertyChangedSignal(property):Connect(function()
+				hold.Changed(property)
+			end))
+		end
+		job(function(position, lookAt, fov)
+			hold.Aim({
+				CameraType = still,
+				FieldOfView = fov,
+				Focus = CFrame.new(lookAt),
+				CFrame = CFrame.lookAt(position, lookAt),
+			})
+		end)
+	end)
+
+	for _, connection in connections do
+		connection:Disconnect()
+	end
+	pcall(RunService.UnbindFromRenderStep, RunService, LEND)
+	pcall(RunService.UnbindFromRenderStep, RunService, TAKE)
+	pcall(hold.Release)
+	pcall(Selection.Set, Selection, selection)
+	busy = false
+	return ok, problem
+end
+
+return View

@@ -8,8 +8,6 @@ const MIN_TABLE_ROWS = 4;
 const MAX_TABLE_COLUMNS = 24;
 const MAX_TABLE_SHARE = 0.85;
 const MIN_PREFIX_CHARS = 8;
-const DOUBLE_DIGITS = 7;
-const LARGE_NUMBER = 1_000;
 
 type Fields = Record<string, unknown>;
 
@@ -25,8 +23,7 @@ function shortNumber(value: number): number {
 			if (Math.fround(candidate) === value) return candidate;
 		}
 	}
-	if (Math.abs(value) >= LARGE_NUMBER) return Math.round(value * 1_000) / 1_000;
-	return Number(value.toPrecision(DOUBLE_DIGITS));
+	return value;
 }
 
 /** The dotted path every cell of a column starts with, worth naming once. */

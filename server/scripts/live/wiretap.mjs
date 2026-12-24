@@ -15,7 +15,6 @@ class Tapped {
 	isOpen = true;
 	role;
 	player;
-	answered = false;
 	/** Calls the server sent over it, those it only passes on to a DataModel's link included. */
 	calls = 0;
 
@@ -34,6 +33,8 @@ class Tapped {
 export class Wiretap {
 	/** Every connection there has been, in order. */
 	#all = [];
+	/** The DataModels each window connection relays for, by the address they were offered. */
+	#offered = new Map();
 	#listener;
 
 	/** Listens where Studio expects the server, which then listens on `serverPort` instead. */
@@ -67,23 +68,34 @@ export class Wiretap {
 		const over = () => tapped.cut();
 		for (const side of [down, up]) side.on("close", over).on("error", over);
 		down.on("message", (data, isBinary) => {
-			if (!tapped.role) this.#meet(tapped, data);
+			if (!tapped.role) this.#meet(tapped, data, url);
+			if (!tapped.own && !isBinary && data.length < HEAD_BYTES) this.#introduce(tapped, data.toString());
 			up.send(data, { binary: isBinary });
 		});
 		up.on("message", (data, isBinary) => {
 			const offer = data.length < HEAD_BYTES && OFFER.exec(data.toString());
 			if (!isBinary && data.includes(CALL)) tapped.calls += 1;
-			// The answer to a client's hello, which comes first, says which one it is.
-			if (tapped.own && !tapped.answered) {
-				tapped.answered = true;
-				tapped.player = JSON.parse(data.toString()).result?.player;
-			}
+			if (offer && !tapped.own) this.#offered.set(offer[3], ((tapped.peers ??= {})[offer[1]] ??= {}));
 			// Studio must come back through here with it.
 			down.send(offer ? `peer ${offer[1]} socket ${offer[2]}:${this.port}${offer[3]}` : data, { binary: isBinary });
 		});
 	}
 
-	#meet(tapped, data) {
+	/** A DataModel says over its window which one it is, before it opens a socket. */
+	#introduce(window, text) {
+		const [, number, body] = /^peer (\d+) (.*)$/s.exec(text) ?? [];
+		if (!number) return;
+		const peer = ((window.peers ??= {})[number] ??= {});
+		const player = /^ready (\d+)$/.exec(body)?.[1];
+		if (player) peer.player = Number(player);
+		peer.role ??= /"method":"session\/hello"/.test(body) ? JSON.parse(body).params.role : undefined;
+	}
+
+	#meet(tapped, data, url) {
+		if (tapped.own) {
+			Object.assign(tapped, this.#offered.get(url));
+			return;
+		}
 		const { params = {} } = JSON.parse(data.toString());
 		tapped.role = params.role ?? "window";
 	}

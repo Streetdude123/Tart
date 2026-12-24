@@ -11,6 +11,12 @@ const GONE = "-";
 /** Its plugin has heard its window, and which client it is, if it is one. */
 const READY = /^ready(?: (\d+))?$/;
 const SOCKETS = "/playtest/";
+/** The last frame a DataModel, and then the server, sends over its link: the rest goes over the socket it opened. */
+const MOVED = "moved";
+/** Its plugin gave up on the socket it was offered. */
+const STAY = "stay";
+/** The first frame over a socket that takes over from a link which has already said hello. */
+export const CARRY = "carry";
 
 /**
  * Where a DataModel may open a socket of its own. Whoever opens one is that DataModel, without a token, so each works
@@ -43,14 +49,19 @@ export interface LinkedHello {
 /**
  * One playtest DataModel's link to the Studio window that spawned it, looking like a socket. It exists from when Studio
  * links the DataModel until that link is lost, which is longer than its session: the plugin in there takes a moment to
- * say hello. It says who the DataModel is and when it ends. Its messages go over a socket of its own, which is quicker,
- * or over this when Studio refused one or it dropped.
+ * say hello. It says who the DataModel is and when it ends. Its messages start out over the link, and go over a socket of
+ * the DataModel's own once that is open, which is quicker. Whoever holds this doesn't notice. If that socket drops, this
+ * emits `dropped`, and `again` when the DataModel is back on its link, where it says hello anew.
  */
 export class LinkedSocket extends EventEmitter {
 	readonly OPEN = 1;
 	readonly CLOSED = 3;
 	private closed = false;
 	private address = "";
+	private own?: WebSocket;
+	/** The DataModel's side of the link is done, though its socket may not have said so yet. */
+	private moved = false;
+	private early: Buffer[] = [];
 	/** Which client of its playtest it is, as its window numbers them. */
 	player?: number;
 	private settle!: () => void;
@@ -73,7 +84,60 @@ export class LinkedSocket extends EventEmitter {
 
 	/** Its window's connection carries it, so it can't be more open than that. */
 	get readyState(): number {
-		return this.closed ? this.CLOSED : this.relay.readyState;
+		if (this.closed) return this.CLOSED;
+		return this.isCarried ? this.own!.readyState : this.relay.readyState;
+	}
+
+	private get isCarried(): boolean {
+		return this.moved && this.own !== undefined;
+	}
+
+	/** Something the DataModel sent over its link. */
+	take(frame: Buffer): void {
+		const word = frame.length <= CARRY.length ? frame.toString("latin1") : "";
+		if (word === STAY) {
+			this.withdrawSocket();
+			return;
+		}
+		if (word === MOVED) {
+			this.moved = true;
+			this.move();
+			return;
+		}
+		if (this.moved) {
+			// It has seen its socket drop, which this side may not have yet.
+			const { own } = this;
+			this.own = undefined;
+			this.moved = false;
+			own?.terminate();
+			this.emit("again");
+		}
+		this.emit("message", frame);
+	}
+
+	/** Its own socket is open. */
+	carry(socket: WebSocket): void {
+		if (this.closed) {
+			socket.close();
+			return;
+		}
+		this.own = socket;
+		socket.on("message", (frame: Buffer) => {
+			if (this.own !== socket) return;
+			if (this.moved) this.emit("message", frame);
+			else this.early.push(frame);
+		});
+		socket.on("close", () => {
+			if (this.own === socket && this.isCarried && !this.closed) this.emit("dropped");
+		});
+		this.move();
+	}
+
+	/** Both halves of the move are in, in whichever order. */
+	private move(): void {
+		if (!this.isCarried) return;
+		this.tell(MOVED);
+		for (const frame of this.early.splice(0)) this.emit("message", frame);
 	}
 
 	ready(player?: number): void {
@@ -84,7 +148,7 @@ export class LinkedSocket extends EventEmitter {
 	offerSocket(port: number): void {
 		this.address = `${SOCKETS}${randomUUID()}`;
 		addresses.set(this.address, this);
-		this.send(`socket ws://127.0.0.1:${port}${this.address}`);
+		this.tell(`socket ws://127.0.0.1:${port}${this.address}`);
 	}
 
 	withdrawSocket(): void {
@@ -92,11 +156,16 @@ export class LinkedSocket extends EventEmitter {
 	}
 
 	send(data: string): void {
-		if (this.readyState === this.OPEN) this.relay.send(`${PREFIX}${this.number} ${data}`);
+		if (this.isCarried) this.own!.send(data);
+		else this.tell(data);
+	}
+
+	private tell(data: string): void {
+		if (!this.closed && this.relay.readyState === this.OPEN) this.relay.send(`${PREFIX}${this.number} ${data}`);
 	}
 
 	close(): void {
-		this.send(GONE);
+		this.tell(GONE);
 		this.drop();
 	}
 
@@ -106,6 +175,7 @@ export class LinkedSocket extends EventEmitter {
 		this.lost = lost;
 		this.withdrawSocket();
 		this.settle();
+		this.own?.close();
 		this.emit("close");
 		this.test.unlink(this);
 	}
@@ -149,7 +219,7 @@ export class LinkedPeers {
 		const ready = READY.exec(word);
 		if (ready) this.sockets.get(number)?.ready(ready[1] === undefined ? undefined : Number(ready[1]));
 		else if (word === GONE) this.sockets.get(number)?.drop(true);
-		else this.sockets.get(number)?.emit("message", body);
+		else this.sockets.get(number)?.take(body);
 		return true;
 	}
 

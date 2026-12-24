@@ -17,7 +17,7 @@ local Samples = require(script.Parent.Samples)
 export type Section = { script: string, fromLine: number, toLine: number, label: string }
 
 type Watched = { path: string, instance: Instance, entries: { { entry: MarkLines.Entry, id: number? } } }
-type Timed = { label: string, id: number?, why: string?, returnsAt: number? }
+type Timed = { label: string, id: number?, why: string?, returnsAt: number?, inlines: string? }
 type Spot = { line: number, last: number, op: number, failed: (why: string) -> () }
 
 local GAME_SECONDS = 10
@@ -106,6 +106,7 @@ local function renderFunctions(script: Watched, tallies: { Marks.Tally }, sample
 	local rows: { { calls: number?, total: number, text: string } } = {}
 	local idle: { string } = {}
 	local uncounted: { string } = {}
+	local hasUnseen = false
 	for _, item in script.entries do
 		local entry = item.entry
 		local calls: number? = if item.id then tallies[item.id].count else nil
@@ -117,11 +118,13 @@ local function renderFunctions(script: Watched, tallies: { Marks.Tally }, sample
 		local total = if row then row.totalMs else 0
 		local each = if calls and calls > 0 and row then string.format("%.3f", total / calls) else "-"
 		-- Time without calls means the breakpoint didn't work, or a call that was already running.
+		local isUnseen = samples ~= nil and not samples.problem and not row and entry.isLocal == true
+		hasUnseen = hasUnseen or isUnseen
 		local counted = if calls then tostring(calls) else `? ({entry.why})`
 		table.insert(rows, {
 			calls = calls,
 			total = total,
-			text = string.format("  %s  %.1f  %.1f  %s  %s:%d", counted, total, if row then row.ownMs else 0, each, entry.name, entry.line),
+			text = string.format("  %s  %.1f  %.1f  %s  %s:%d", counted, total, if row then row.ownMs else 0, each, entry.name, entry.line) .. (if isUnseen then " *" else ""),
 		})
 	end
 	table.sort(rows, function(a, b)
@@ -133,6 +136,7 @@ local function renderFunctions(script: Watched, tallies: { Marks.Tally }, sample
 	for _, row in rows do
 		table.insert(lines, row.text)
 	end
+	if hasUnseen then table.insert(lines, "  * never sampled: too quick, or Luau inlined it, and then its caller's time includes it") end
 	listNames(lines, "never called", idle)
 	listNames(lines, "can't be counted, and no sample caught them", uncounted)
 	return table.concat(lines, "\n")
@@ -155,6 +159,7 @@ local function renderSection(timed: Timed, tallies: { Marks.Tally }): string
 	if tally.unfinished > 0 then
 		local early = if timed.returnsAt then `returned (line {timed.returnsAt} can)` else "yielded"
 		line ..= `; {tally.unfinished} more {early} or errored before the end, untimed`
+		if tally.count == 0 and timed.inlines then line ..= `, or Luau inlined {timed.inlines} into its caller, where that end can't be seen` end
 	end
 	return line
 end
@@ -207,12 +212,16 @@ function Marker.Place(scripts: { string }, sections: { Section }): Profile.Marke
 		count += 1
 		timed.id = count
 		timed.returnsAt = range.returnsAt
+		timed.inlines = range.inlines
 		local function failed(reason: string)
 			timed.id = nil
 			timed.why = reason
 		end
 		add(instance, { line = range.from, last = range.from, op = Marks.Start(count), failed = failed })
 		add(instance, { line = range.stop, last = range.stopLast, op = Marks.Stop(count), failed = failed })
+		for _, line in range.afterCalls do
+			add(instance, { line = line, last = line, op = Marks.Stop(count), failed = function() end })
+		end
 	end
 
 	local tallies: { Marks.Tally } = {}

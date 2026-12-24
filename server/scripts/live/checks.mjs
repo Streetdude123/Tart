@@ -540,27 +540,38 @@ const byTools = [
 	},
 	{
 		name: "profile-counts",
-		proves: "breakpoints that never stop count calls and time lines in a running script, and the script profiler samples its functions",
+		proves: "breakpoints that never stop count calls and time lines in a running script, inlined functions included, and the script profiler samples its functions",
 		async run({ studio }) {
-			const source = fixtureSource("Main.server.luau");
+			const source = fixtureSource("Main.server.luau").split("\n");
+			const loopOf = (label, header) => {
+				const at = source.findIndex((line) => line.includes(header));
+				const last = source.findIndex((line, index) => index > at && line.includes("return sum"));
+				return { script: FIXTURE_MAIN, fromLine: at + 2, toLine: last, label };
+			};
 			studio.mayBeRunning = true;
 			const result = await toolOrSkip(studio, "profile_scripts", {
 				observe: { seconds: PROFILE_SECONDS },
 				autoSections: [FIXTURE_MAIN],
-				sections: [{ script: FIXTURE_MAIN, fromLine: lineOf(source, "local sum = 0"), toLine: lineOf(source, "return sum") - 1, label: "loop" }],
+				sections: [loopOf("inlined loop", "function work("), loopOf("steady loop", "function Jobs.steady(")],
 				dump: false,
 			});
 			if (result.skip) return result;
 			const { text } = result;
-			const calls = Number(text.match(/^ {2}(\d+) .* work:\d+$/m)?.[1] ?? 0);
-			const runs = Number(text.match(/loop: (\d+) runs/)?.[1] ?? 0);
-			const sampled = /^ {2}[\d.]+ms \([\d.]+\) .*work/m.test(text);
+			const counts = {
+				"work calls": /^ {2}(\d+) .* work:\d+/m,
+				"steady calls": /^ {2}(\d+) .* Jobs\.steady:\d+/m,
+				"inlined loop runs": /inlined loop: (\d+) runs/,
+				"steady loop runs": /steady loop: (\d+) runs/,
+			};
+			const found = Object.entries(counts).map(([name, pattern]) => [name, Number(text.match(pattern)?.[1] ?? 0)]);
+			const sampled = /^ {2}[\d.]+ms \([\d.]+\) .*steady/m.test(text);
+			// `work` has no samples of its own once it's inlined, and then the reply has to say so.
+			const explained = /^ {2}[\d.]+ms \([\d.]+\) .*work/m.test(text) || / work:\d+ \*$/m.test(text);
 			// It runs about every 0.1 s.
 			const most = PROFILE_SECONDS * 10 + 2;
-			const inRange = (count) => count >= most / 2 && count <= most;
 			return {
-				ok: inRange(calls) && inRange(runs) && sampled,
-				value: `work counted ${calls} times and its loop timed ${runs} times in ${PROFILE_SECONDS} s (${most / 2} to ${most} expected), ${sampled ? "sampled" : `not sampled: ${text.match(/functions not sampled[^\n]*/)?.[0] ?? "not in the list"}`}`,
+				ok: found.every(([, count]) => count >= most / 2 && count <= most) && sampled && explained,
+				value: `${found.map(([name, count]) => `${count} ${name}`).join(", ")} in ${PROFILE_SECONDS} s (${most / 2} to ${most} expected), steady ${sampled ? "sampled" : `not sampled: ${text.match(/functions not sampled[^\n]*/)?.[0] ?? "not in the list"}`}, work's time ${explained ? "explained" : "missing without a word"}`,
 			};
 		},
 	},

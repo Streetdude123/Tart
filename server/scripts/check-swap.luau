@@ -27,11 +27,12 @@ local ran, problem = pcall(function()
 		scripts = { { script = "ServerScriptService.GizmoSwapProbe", source = NEW } },
 	})
 	assert(ok, text)
-	local _, value = gizmo.Tool("run_luau", {
+	local _, _, data = gizmo.Tool("run_luau", {
+		format = "json",
 		context = "server",
 		code = `return workspace:GetAttribute("GizmoSwapProbe")`,
 	})
-	report.running = value
+	report.running = data and data.value
 end)
 report.problem = if ran then nil else tostring(problem)
 report.source = if probe.Source == OLD then "same" else probe.Source

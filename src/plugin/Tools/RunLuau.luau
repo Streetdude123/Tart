@@ -94,7 +94,7 @@ Tool.Definition = {
 	timeoutMs = 70000,
 }
 
-local function capLoggedLines(logged: { { severity: string, text: string } }): ({ string }, boolean)
+local function capLoggedLines(logged: { Buffer.Entry }): ({ string }, boolean)
 	if #logged == 0 then
 		return {}, false
 	end

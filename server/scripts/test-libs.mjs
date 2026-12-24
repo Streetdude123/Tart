@@ -14,7 +14,7 @@ const { loadOrCreateToken } = await import("../dist/auth.js");
 const { Session } = await import("../dist/bridge/session.js");
 const { SessionRegistry } = await import("../dist/bridge/registry.js");
 const { startBridge } = await import("../dist/bridge/server.js");
-const { defaultLibStore } = await import("../dist/libs.js");
+const { LibStore, defaultLibStore } = await import("../dist/libs.js");
 const { localService } = await import("../dist/mcp.js");
 const { openAsPeer } = await import("./harness.mjs");
 
@@ -97,6 +97,8 @@ test("define names every library it dropped to make room, and those it kept befo
 	assert.deepEqual(JSON.parse(await define({ name: "Extra", source: "return {}" })).dropped, ["Lib0"]);
 	assert.match(await define({ libs: { Good: "return {}", bad: "return {}" } }), /Invalid library name "bad".*Good.* (was|were) defined/s);
 	assert.match(await define({ name: "GOOD", source: "return {}" }), /differs from "Good" only in case/);
+	await define({ name: "GOOD", source: "" });
+	assert.ok(new LibStore().list("full").some(({ name }) => name === "Good"), "its file went with a name that was never there");
 });
 
 test("run_timeline sends libraries ahead for an assertion once, however the assertion names them", async () => {

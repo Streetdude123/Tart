@@ -139,8 +139,10 @@ export class LibStore {
 	delete(placeId: string, name: string): boolean {
 		const map = this.placeMap(placeId);
 		const existed = map.delete(name);
-		this.removeFile(placeId, name);
-		if (existed) this.persistMeta(placeId, map);
+		if (existed) {
+			this.removeFile(placeId, name);
+			this.persistMeta(placeId, map);
+		}
 		return existed;
 	}
 

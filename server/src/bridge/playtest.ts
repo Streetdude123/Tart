@@ -168,12 +168,13 @@ export class Playtest {
 	/** The client whose player has this name. Numbers go by who came first, so only the client itself can say. */
 	async called(name: string, signal?: AbortSignal): Promise<Session | string> {
 		const names = new Map<Session, string>();
+		const unasked = () => this.clients.filter((client) => !names.has(client));
 		for (;;) {
-			await Promise.all(this.clients.filter((client) => !names.has(client)).map(async (client) => names.set(client, await nameOf(client))));
+			await Promise.all(unasked().map(async (client) => names.set(client, await nameOf(client))));
 			const found = this.clients.find((client) => names.get(client) === name);
 			if (found) return found;
-			await this.waitFor(() => signal?.aborted || this.clients.some((client) => !names.has(client)) || !this.mayCome(), signal);
-			if (!signal?.aborted && this.clients.some((client) => !names.has(client))) continue;
+			await this.waitFor(() => signal?.aborted || unasked().length > 0 || !this.mayCome(), signal);
+			if (!signal?.aborted && unasked().length > 0) continue;
 			const open = this.clients.map((client) => `client ${client.player} is ${names.get(client) || "still loading"}`);
 			return `no player here is called ${JSON.stringify(name)}; ${open.join(", ") || "no client is open"}`;
 		}

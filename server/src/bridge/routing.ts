@@ -22,11 +22,11 @@ export async function routeFor(plugin: Session, args: Record<string, unknown>, s
 	if (context !== "server" && context !== "client") return { problem: `context must be plugin, server or client — got "${String(context)}"` };
 	const { test } = plugin;
 	const isNamed = context === "client" && typeof player === "string" && !/^\d+$/.test(player);
-	const number = player === undefined || player === null || isNamed ? undefined : Number(player);
-	if (context === "client" && number !== undefined && !Number.isInteger(number)) {
+	const number = typeof player === "string" ? Number(player) : (player ?? undefined);
+	if (context === "client" && !isNamed && number !== undefined && !Number.isInteger(number)) {
 		return { problem: `player is a test client's number, 1 for the first, or its player's name, not ${JSON.stringify(player)}` };
 	}
-	const found = test?.live ? await (isNamed ? test.called(player, signal) : test.peer(context, number, signal)) : undefined;
+	const found = test?.live ? await (isNamed ? test.called(player, signal) : test.peer(context, number as number | undefined, signal)) : undefined;
 	if (!plugin.isOpen) return {};
 	if (!test?.live || found === undefined) return { problem: NO_PLAYTEST };
 	return typeof found === "string" ? { problem: found } : { target: found };

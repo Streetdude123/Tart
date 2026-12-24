@@ -65,10 +65,10 @@ function snippetText(result: CallToolResult): string {
 	return textOf({ content: result.content.filter((block) => block.type !== "text" || !isErrorLine(block.text)) });
 }
 
-/** What a snippet gave, without what every one that worked has. */
+/** What a snippet gave, without what every one that worked has, and without the game's errors, which the notes have. */
 function snippetData({ structuredContent, content }: CallToolResult): unknown {
 	if (!structuredContent) return snippetText({ content });
-	const { ok: _ok, logs, ...rest } = structuredContent;
+	const { ok: _ok, gameErrors: _errors, logs, ...rest } = structuredContent;
 	return Array.isArray(logs) && logs.length > 0 ? { ...rest, logs } : rest;
 }
 
@@ -115,7 +115,6 @@ export async function runPlaytestOnce(
 
 	const [noVariables] = /No variables: .*/.exec(startText) ?? [];
 	const sections: string[] = noVariables ? [noVariables] : [];
-	const notes: string[] = [...sections];
 	const data: Record<string, unknown> = {};
 	const asked = format === undefined ? { timeoutSeconds } : { timeoutSeconds, format };
 	let finishedSteps = 0;
@@ -165,7 +164,7 @@ export async function runPlaytestOnce(
 			? [textOf(stopResult)]
 			: stopResult.content.flatMap((block) => (block.type === "text" && isErrorLine(block.text) ? [block.text] : []));
 	if (hint && !hintIn(stopResult.content)) ending.push(hint);
-	notes.push(...ending);
+	const notes = noVariables ? [noVariables, ...ending] : ending;
 	return {
 		content: [{ type: "text", text: [...sections, ...ending].join("\n\n") }],
 		...(format === "json" && !hadError ? { structuredContent: notes.length > 0 ? { ...data, notes } : data } : {}),

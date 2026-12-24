@@ -215,6 +215,8 @@ class Studio {
 
 	/** As handleLinkedHello() in server.ts. */
 	private greet(link: LinkedSocket, over: object): void {
+		// Closing the link closed that socket too, and a hello on a closed one is ignored.
+		if (link.readyState === link.CLOSED) return;
 		if (link.peer) this.dropped.hold(link.peer, "its own socket dropped");
 		link.peer = this.open(link.number, over, `peer ${link.number}`);
 		this.dropped.giveBack(link.peer);

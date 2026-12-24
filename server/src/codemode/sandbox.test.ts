@@ -336,7 +336,7 @@ describe("playtest run timeout", () => {
 			call: async (name: string, { context, format }: Record<string, unknown>): Promise<CallToolResult> => {
 				if (name !== "run_luau") return { content: [{ type: "text", text: "ok" }] };
 				const value = { from: context };
-				return { content: [{ type: "text", text: JSON.stringify(value) }], ...(format === "json" ? { structuredContent: { ok: true, value, logs: context === "client" ? ["hi"] : [] } } : {}) };
+				return { content: [{ type: "text", text: JSON.stringify(value) }], ...(format === "json" ? { structuredContent: { ok: true, value, logs: context === "client" ? ["hi"] : [], gameErrors: "1 on the server: the stop says this too" } } : {}) };
 			},
 		};
 		const args = { server: "return 1", client: "return 1" };

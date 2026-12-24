@@ -184,11 +184,11 @@ Spec["bytes that aren't UTF-8 are escaped where a message is encoded, and nothin
 end
 
 -- Dispatch alone, with every message that reached the connection.
-local function dispatcher(run: (arguments: any, call: any) -> any)
+local function dispatcher(run: (arguments: any, call: any) -> any, before: (() -> string?)?)
 	local sent: { any } = {}
 	local open: boolean = true
 	local dispatch = loadPlugin("Bridge/Dispatch", {
-		modules = { Deadline = Deadline, Registry = { byName = { tool = { Run = run } } } },
+		modules = { Deadline = Deadline, Registry = { byName = { tool = { Run = run, Before = before } } } },
 		globals = { task = { spawn = resume } },
 	})
 	local refusal: string? = nil
@@ -312,6 +312,16 @@ Spec["a tool's job travels beside its result, and comes along when the call is a
 		assert(reply.job.name == "own" and reply.result.job.name == "returned")
 	end
 	assert(#plugin.sent == 2)
+end
+
+Spec["a line from Before comes after the answer, and a result with nowhere to put it is still answered"] = function()
+	local result: any = "ran"
+	local plugin = dispatcher(function(): any return result end, function(): string return "stale" end)
+	plugin.call("a-1", {})
+	assert(plugin.sent[1].result.content[1].text == "ran" and plugin.sent[1].result.content[2].text == "stale")
+	result = { value = 1 }
+	plugin.call("a-2", {})
+	assert(plugin.sent[2].result.isError and string.find(plugin.sent[2].result.content[1].text, "tool errored", 1, true))
 end
 
 Spec["a call asked for again runs only if it never got here"] = function()

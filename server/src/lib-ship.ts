@@ -1,4 +1,6 @@
 import type { ProgressUpdate, Session } from "./bridge/session.js";
+import type { AskedCall } from "./bridge/calls.js";
+import type { CallLimits } from "./limits.js";
 import { defaultLibStore } from "./libs.js";
 import type { ToolResult } from "./protocol.js";
 
@@ -15,25 +17,32 @@ export async function callWithLibs(
 	name: string,
 	args: Record<string, unknown>,
 	onProgress?: (update: ProgressUpdate) => void,
+	limits?: CallLimits,
+	asked?: AskedCall,
 ): Promise<ToolResult> {
-	// run_timeline runs its assertion where it was called, and reads no libraries itself.
-	if (name === "run_timeline" && typeof args.assertion === "string" && /\blib\b/.test(args.assertion)) {
-		const { toShip, toDelete } = defaultLibStore.diffForSession(owner.placeId, target.shippedLibs);
-		if (toShip || toDelete) await callWithLibs(owner, target, "run_luau", { code: "return nil", _quiet: true });
-	}
-	if (!TAKES_LIBS.has(name)) return target.call(name, args, onProgress);
+	const checksAssertion = name === "run_timeline" && args.assertion !== undefined;
+	if (!TAKES_LIBS.has(name) && !checksAssertion) return target.call(name, args, onProgress, limits, asked);
 
 	const diff = defaultLibStore.diffForSession(owner.placeId, target.shippedLibs);
-	if (!diff.toShip && !diff.toDelete) return target.call(name, args, onProgress);
+	if (!diff.toShip && !diff.toDelete) return target.call(name, args, onProgress, limits, asked);
+	if (checksAssertion) {
+		// The assertion runs where run_timeline was called, which reads no libraries itself. One extra call per library change.
+		await callWithLibs(owner, target, "run_luau", { code: "return nil", _quiet: true }, undefined, limits);
+		return target.call(name, args, onProgress, limits, asked);
+	}
 
 	const shipped = {
 		...args,
 		...(diff.toShip ? { _libs: diff.toShip } : {}),
 		...(diff.toDelete ? { _libsDeleted: diff.toDelete } : {}),
 	};
-	const reply = await target.call(name, shipped, onProgress);
-	// An older plugin's timeline_part ignores libraries, so that tool has to say it took them.
-	const taken = name === "timeline_part" ? reply.structuredContent?.libsSynced === true : !reply.isError;
-	if (taken) defaultLibStore.markShipped(target.shippedLibs, diff);
+	const { libsSynced, ...reply } = await target.call(name, shipped, onProgress, limits, asked);
+	// An answer from before says nothing of what was sent along just now.
+	if (!asked?.again && (libsSynced || olderPluginTook(name, reply))) defaultLibStore.markShipped(target.shippedLibs, diff);
 	return reply;
+}
+
+/** Plugins from before every reply said so: timeline_part put it in its data, and run_luau only told by succeeding. */
+function olderPluginTook(name: string, reply: ToolResult): boolean {
+	return name === "timeline_part" ? reply.structuredContent?.libsSynced === true : !reply.isError;
 }

@@ -5,6 +5,7 @@ import { connectPlugin, pluginTools, sandbox, startClient } from "./harness.mjs"
 
 /** Characters every agent pays in every session: the tool list plus the server's instructions. */
 const UPFRONT_BUDGET = 2_800;
+const HYBRID_BUDGET = 7_950;
 
 async function withServer(t, options) {
 	const box = await sandbox();
@@ -27,6 +28,12 @@ test("the up-front text stays under budget and names every tool", async (t) => {
 	for (const { name, tags } of pluginTools) {
 		assert.equal(tools[0].description.includes(name), !tags?.internal, name);
 	}
+});
+
+test("hybrid mode's up-front text stays under its own budget", async (t) => {
+	const { client, welcome } = await withServer(t, { env: { GIZMO_MODE: "hybrid" } });
+	const size = (await listBytes(client)).length + welcome.instructions.length;
+	assert.ok(size <= HYBRID_BUDGET, `up-front text is ${size} characters, over the ${HYBRID_BUDGET} budget`);
 });
 
 for (const mode of ["code", "hybrid"]) {
@@ -65,37 +72,6 @@ test("the tool list doesn't wait for the bridge", { timeout: 10_000 }, async (t)
 	});
 	await client.initialize();
 	assert.equal((await client.request("tools/list")).tools[0].name, "execute");
-});
-
-test("places are found through gizmo.places(), by name, and in errors", async (t) => {
-	const { box, client } = await withServer(t);
-	const answer = (place) => () => ({ content: [{ type: "text", text: `from ${place}` }] });
-	const run = async (code) => textOf(await client.execute({ code }));
-
-	await connectPlugin(box, { placeName: "My Game", onCall: answer("My Game") });
-	assert.equal(await run("return await gizmo.places();"), '["My Game"]');
-	assert.equal(await run('return gizmo.place("My Game").get_tree({});'), "from My Game");
-	assert.match(await run('return gizmo.place("Other").get_tree({});'), /No open place "Other"\. Open: My Game\./);
-
-	await connectPlugin(box, { placeName: "Test Arena", onCall: answer("Test Arena") });
-	assert.equal(await run("return await gizmo.places();"), '["My_Game","Test_Arena"]');
-	assert.equal(await run('return gizmo.place("Test Arena").get_tree({});'), "from Test Arena");
-	assert.match(await run("return gizmo.get_tree({});"), /Several places are open: My_Game, Test_Arena\. Use gizmo\.place\("My_Game"\)\.get_tree/);
-	assert.match(await run('return gizmo.place("My Game").libs();'), /"place":"My Game"/);
-});
-
-test("a call waits for a Studio that is reconnecting, then says plainly that none is there", async (t) => {
-	const { box, client } = await withServer(t);
-	const early = client.execute({ code: "return gizmo.get_tree({});" });
-	await new Promise((resolve) => setTimeout(resolve, 300));
-	const studio = await connectPlugin(box, { onCall: () => ({ content: [{ type: "text", text: "tree" }] }) });
-	assert.equal(textOf(await early), "tree");
-
-	await studio.close();
-	const alone = await client.execute({ code: "return gizmo.get_tree({});" });
-	assert.equal(alone.isError, true);
-	assert.match(textOf(alone), /No Roblox Studio place is connected/);
-	assert.match(textOf(await client.execute({ code: 'return gizmo.help("get_tree");' })), /gizmo\.get_tree\(\{/);
 });
 
 test("a tool the connected plugin is too old to have says so", async (t) => {

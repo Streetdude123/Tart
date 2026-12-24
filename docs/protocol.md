@@ -226,8 +226,11 @@ failure still retries for real.
 
 ```json
 { "jsonrpc": "2.0", "id": 42, "method": "tool/call",
-  "params": { "name": "insert_part", "arguments": { "position": [0, 5, 0] } } }
+  "params": { "name": "insert_part", "arguments": { "position": [0, 5, 0] }, "remainingMs": 899000 } }
 ```
+
+`remainingMs` is how long the caller can still wait for it, whatever progress it reports. Don't start a call,
+or a further step of one, once that has passed. An older server doesn't send it.
 
 Reply with the **same `id`**:
 
@@ -270,28 +273,30 @@ server counts from 1 on every connection.) Calls can overlap, so match on the `i
 the order the calls came in. If a call takes longer than its timeout the server gives up on it; a late reply is
 discarded, not misrouted.
 
-`params.remainingMs`, when it's there, is how long the caller will still wait. `tool/cancel { "id": … }` is a
-notification that nobody is waiting any more. A call that hasn't started is answered without running; a running tool is
-told through its `call.deadline`, which it can only heed if it checks. Without `remainingMs` there is no limit.
-
 ### When the connection drops during a call
 
-Only the plugin knows whether a call ran, so it remembers the last 50 by `id`, and `session/hello` lists them:
+Only the plugin knows whether a call ran, so it remembers the last 50 by `id`, says `"remembersCalls": true` in
+`session/hello`, and is asked. The server holds a dropped DataModel's open calls for a few seconds (`bridge/calls.ts`),
+then sends each again with the same `id` and `"again"`:
 
-```json
-"calls": { "9f2c11d0-41": "finished", "9f2c11d0-42": "running", "9f2c11d0-43": "unkept" }
-```
-
-`unkept` finished with an answer over 64 KB, which isn't kept. The server holds a dropped DataModel's open calls for a
-few seconds, and settles them from that list (`bridge/calls.ts`):
-
-| The plugin says | The server |
+| The plugin | answers with |
 |---|---|
-| `running` | keeps waiting; the answer comes over the new connection |
-| `finished` | sends the call again with the same `id` and `"again": true`, which gets the kept answer and never runs anything |
-| nothing, and it's newer than every call listed | sends it under a new `id`, because it never arrived |
-| `unkept` | fails it, saying that it ran |
-| nothing otherwise, or no `calls` at all | fails it, saying it may or may not have run |
+| finished it | the answer it gave; one over 64 KB isn't kept, so then with the fact that it ran |
+| is running it | nothing yet: the answer comes when it's done, over whatever connection is open |
+| never got it | what running it now gives |
+| can't tell | that it may or may not have run |
+
+Ids are `<process>-<number>`, numbered as calls are made. So an id above the newest that arrived from its process never
+got here, and any other unknown one can't be told apart from one that is forgotten. With `"again": true` the server
+isn't sure this is the DataModel the call first went to, so a process it never heard from tells it nothing. With
+`"again": "here"` it is sure.
+
+A plugin that doesn't say `remembersCalls` would run a call twice, so the server fails the call instead, saying it may or
+may not have run. A call the server never sent is simply sent.
+
+The bridge can go away as well. A session that shares it names each call itself (`asked: { id, again }` in `proxy/call`),
+so it can ask through the next bridge, which waits up to 15 seconds for the window. That takes a bridge whose hello reply
+says `keepsNames`.
 
 ## 4. `tool/progress` — say you're still working
 
@@ -309,6 +314,18 @@ set to the **tool/call id** you're working on:
 
 `total` and `message` are optional. Progress for a call that already finished or timed out
 is ignored.
+
+A call can't be kept alive for ever: past `remainingMs` from its start it ends, progress or not.
+
+### `tool/cancel` — the caller has stopped waiting
+
+```json
+{ "jsonrpc": "2.0", "method": "tool/cancel", "params": { "id": "9f2c41aa-7" } }
+```
+
+A notification, sent when the caller cancels or the call times out, before the caller hears of it. Don't start
+the call if it hasn't begun, stop it if you can, and undo what it leaves open. A reply is ignored. A call that ends
+while the connection is down is cancelled as soon as you're back.
 
 ## 5. `place/revision` — flag that the place moved
 
@@ -399,7 +416,7 @@ DataModel speaks this protocol over that link, and the edit session passes it on
 
 `number` is the window's own count, never reused. Each one is a connection of its own to everything above
 (`bridge/links.ts`), and belongs to its window because it came through it. Its hello needs only `sessionId`, `role`,
-`alsoClient?`, `player?`, `uptime?` and `calls?`: the token, place and tools are the window's. Clients are numbered by
+`alsoClient?`, `player?`, `uptime?` and `remembersCalls?`: the token, place and tools are the window's. Clients are numbered by
 `player`, the number Studio gave them, else in the order they were linked.
 
 A server that can do this says `relay: true` in the edit session's hello reply. With one that doesn't, `test/*` fails
@@ -445,7 +462,8 @@ thing they all reach.
 The server resolves the name against the **edit** session's tools (peers resolve through their
 `linkId`), routes on `arguments.context` exactly as an MCP call would, and replies with
 `{ "ok": true, "result": <tool result> }`. `depth` counts how deep the chain is; past 4 it's
-refused as a loop. Internal tools — anything tagged `internal` — are reachable here and never
+refused as a loop. The call has the `remainingMs` of the calls open in the DataModel that asked, and is cancelled when
+the last of them is; after one was cancelled or timed out, code it left running is refused. Internal tools — anything tagged `internal` — are reachable here and never
 advertised to the MCP client.
 
 **`ctx/*`** is the timeline's shared context, held per edit session:
@@ -716,6 +734,16 @@ Only places that are actually connected count, so opening one place at a time ke
 names. (With `GIZMO_LIST_OFFLINE=1`, remembered places count too.)
 
 Your side never deals with any of this. You always send and receive the bare name.
+
+In Code Mode and hybrid mode Claude names a window by its handle instead (`My_Game_a3f1`), which comes
+from the `sessionId`, so it means the same window whatever else is open. For 3.5 seconds after a window's
+socket drops, calls meant for it wait for the same `sessionId` to say hello again.
+
+## Libraries that come with a call
+
+A call to `run_luau` or `timeline_part` can carry `_libs` (`{ Name = { hash, source } }`) and `_libsDeleted`
+(a list of names). Store them before doing anything else, and put `libsSynced = true` at the top level of
+the result, next to `content`, even when the call then fails. Until a reply says so they are sent again.
 
 ## Driving your plugin without Claude
 

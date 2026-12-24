@@ -1,21 +1,48 @@
+import { randomBytes } from "node:crypto";
+
 export const DEFAULT_MAX_RETURN_CHARS = 8_000;
-export const MAX_ALLOWED_RETURN_CHARS = 60_000;
+/** Claude Code moves a result over 50,000 characters into a file. The rest is room for console lines, markers and notices. */
+export const MAX_ALLOWED_RETURN_CHARS = 44_000;
 const DEFAULT_MAX_SPILLS = 20;
 const MAX_HELD_CHARS = 32_000_000;
-const DEFAULT_SLICE_LIMIT = 8_000;
+/** Below the default cap, so a page that is returned isn't clipped again. */
+const DEFAULT_SLICE_LIMIT = 7_800;
 const LONG_LINE = 400;
 const MATCH_MARGIN = 120;
 
-export interface CapResult {
+export interface Clipped {
 	text: string;
-	truncated: boolean;
-	spillId?: string;
+	/** What `text` holds of the whole, in the whole's own units. Absent when nothing was cut. */
+	left?: string;
 }
 
 export interface ReadSpillOptions {
 	offset?: number;
 	limit?: number;
 	grep?: string;
+}
+
+function finite(value: number | undefined): number | undefined {
+	return Number.isFinite(value) ? Math.floor(value!) : undefined;
+}
+
+function countLines(text: string): number {
+	let lines = 1;
+	for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) lines += 1;
+	return lines;
+}
+
+/** Where to end a cut of `text`: after the last whole line, unless that would waste most of the room. */
+function lineEnd(text: string, from: number, to: number): number {
+	const newline = text.lastIndexOf("\n", to);
+	return newline > from + (to - from) / 2 ? newline : to;
+}
+
+export function clipText(text: string, limit: number): Clipped {
+	if (text.length <= limit) return { text };
+	const end = lineEnd(text, 0, Math.floor(limit));
+	const kept = text.slice(0, end);
+	return { text: kept, left: text[end] === "\n" ? `lines 1-${countLines(kept)} of ${countLines(text)}` : `characters 1-${end} of ${text.length}` };
 }
 
 /** The lines (or, in a line too long to repeat, the stretches) of `text` that match, each with where it is. */
@@ -45,67 +72,70 @@ function grepText(text: string, pattern: string): string[] {
 	return found;
 }
 
+type Whole = string | (() => string);
+
 /**
- * Holds the last few oversized replies in memory, so a runaway dump never reaches the model whole.
- * Not on disk: every Gizmo process counts its ids from r1, and a shared folder let them overwrite
- * each other's.
+ * Holds the last few oversized replies in memory, so a runaway dump never reaches the model whole. One
+ * that is still a value is only printed in full if it's asked for. Ids carry a tag of their own store:
+ * every Gizmo process counts from 1, and an old id must miss rather than open somebody else's reply.
  */
 export class SpillStore {
-	private readonly entries = new Map<string, string>();
+	private readonly entries = new Map<string, { whole: Whole; chars: number }>();
+	private readonly tag = randomBytes(2).toString("hex");
 	private heldChars = 0;
 	private counter = 0;
 
 	constructor(private readonly maxEntries: number = DEFAULT_MAX_SPILLS) {}
 
-	write(fullText: string): string {
+	/** `chars` is about how much memory it takes, when it isn't text yet. */
+	hold(whole: Whole, chars = whole.length): string {
 		this.counter += 1;
-		const id = `r${this.counter}`;
-		this.entries.set(id, fullText);
-		this.heldChars += fullText.length;
+		const id = `r${this.counter}-${this.tag}`;
+		this.entries.set(id, { whole, chars });
+		this.heldChars += chars;
 		this.evict();
 		return id;
 	}
 
-	cap(text: string, maxChars: number = DEFAULT_MAX_RETURN_CHARS): CapResult {
-		const limit = Math.max(256, Math.min(maxChars, MAX_ALLOWED_RETURN_CHARS));
-		if (text.length <= limit) return { text, truncated: false };
+	/** What follows a clipped reply. Narrowing comes first because it's what gets an answer; the next page rarely does. */
+	marker({ text, left }: Clipped, whole: Whole, chars?: number): string {
+		const id = this.hold(whole, chars);
+		return `\n…[${left}. Return less, or gizmo.out("${id}",{grep}); next page {offset:${text.length}}]`;
+	}
 
-		const spillId = this.write(text);
-		return {
-			text: `${text.slice(0, limit)}\n…[${limit}/${text.length} chars → gizmo.out("${spillId}",{offset:${limit}}) or {grep}]`,
-			truncated: true,
-			spillId,
-		};
+	cap(text: string, maxChars: number = DEFAULT_MAX_RETURN_CHARS): string {
+		const clipped = clipText(text, Math.max(256, Math.min(maxChars, MAX_ALLOWED_RETURN_CHARS)));
+		return clipped.left === undefined ? text : clipped.text + this.marker(clipped, text);
 	}
 
 	read(id: string, options: ReadSpillOptions = {}): { ok: boolean; text: string } {
-		const full = this.entries.get(id);
-		if (full === undefined) {
-			const kept = [...this.entries.keys()];
-			return { ok: false, text: `No clipped reply "${id}".${kept.length > 0 ? ` Kept: ${kept.join(", ")}` : ""}` };
+		const entry = this.entries.get(id);
+		if (entry === undefined) {
+			return { ok: false, text: `Reply "${id}" has expired: only the last ${this.maxEntries} are kept, and none outlive their Gizmo process. Repeat the call that made it, and return less.` };
 		}
+		if (typeof entry.whole !== "string") entry.whole = entry.whole();
+		const full = entry.whole;
 
-		const limit = Math.max(1, Math.min(options.limit ?? DEFAULT_SLICE_LIMIT, MAX_ALLOWED_RETURN_CHARS));
+		const limit = Math.max(1, Math.min(finite(options.limit) ?? DEFAULT_SLICE_LIMIT, MAX_ALLOWED_RETURN_CHARS));
 		if (options.grep) {
 			const found = grepText(full, options.grep);
 			if (found.length === 0) return { ok: true, text: `(nothing matched "${options.grep}")` };
-			const joined = found.join("\n");
-			if (joined.length <= limit) return { ok: true, text: joined };
-			return { ok: true, text: `${joined.slice(0, limit)}\n…[first ${limit} chars of ${found.length} matches]` };
+			const { text, left } = clipText(found.join("\n"), limit);
+			return { ok: true, text: left === undefined ? text : `${text}\n…[${left} matching. Use a narrower grep]` };
 		}
 
-		const offset = Math.max(0, Math.min(options.offset ?? 0, full.length));
-		const end = Math.min(offset + limit, full.length);
-		const slice = full.slice(offset, end);
-		return { ok: true, text: end < full.length ? `${slice}\n…[${end}/${full.length} chars → {offset:${end}}]` : slice };
+		const offset = Math.max(0, Math.min(finite(options.offset) ?? 0, full.length));
+		if (offset + limit >= full.length) return { ok: true, text: full.slice(offset) };
+		const end = lineEnd(full, offset, offset + limit);
+		return { ok: true, text: `${full.slice(offset, end)}\n…[characters ${offset + 1}-${end} of ${full.length}. Try {grep}; next page {offset:${end}}]` };
 	}
 
 	private evict(): void {
-		for (const [id, text] of this.entries) {
+		for (const [id, { chars }] of this.entries) {
 			const overBudget = this.entries.size > this.maxEntries || (this.heldChars > MAX_HELD_CHARS && this.entries.size > 1);
 			if (!overBudget) return;
 			this.entries.delete(id);
-			this.heldChars -= text.length;
+			this.heldChars -= chars;
 		}
 	}
 }

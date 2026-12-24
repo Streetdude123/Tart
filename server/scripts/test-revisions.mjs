@@ -20,7 +20,7 @@ function fixture() {
 		},
 	};
 	const exposed = { tool, placeId: "place", session, exposedName: tool.name };
-	const registry = Object.assign(new EventEmitter(), { resolve: () => exposed, list: () => [exposed] });
+	const registry = Object.assign(new EventEmitter(), { resolve: () => exposed, list: () => [exposed], windows: () => ({ open: [], returning: [], settlesAt: 0 }) });
 	const service = localService(registry);
 	const read = async args => (await service.call(tool.name, args)).content[0].text;
 	return { state, tool, session, service, read };

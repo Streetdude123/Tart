@@ -9,11 +9,9 @@ const OPENED = "+";
 const GONE = "-";
 
 /** All a DataModel says of itself, because its window has already said the rest. */
-export type LinkedHello = Pick<HelloParams, "sessionId" | "role" | "alsoClient" | "uptime"> & {
+export type LinkedHello = Pick<HelloParams, "sessionId" | "role" | "alsoClient" | "uptime" | "remembersCalls"> & {
 	/** Which of a multiplayer test's players a client is, when Studio numbered them. */
 	player?: number;
-	/** What became of the calls it remembers, by id. See calls.ts. */
-	calls?: unknown;
 };
 
 /**
@@ -24,7 +22,7 @@ export type LinkedHello = Pick<HelloParams, "sessionId" | "role" | "alsoClient" 
 export class LinkedSocket extends EventEmitter {
 	readonly OPEN = 1;
 	readonly CLOSED = 3;
-	readyState = 1;
+	private closed = false;
 	/** Set once it has said hello. */
 	peer?: Session;
 	/** The DataModel itself is gone, not just the way to it. */
@@ -40,6 +38,11 @@ export class LinkedSocket extends EventEmitter {
 		super();
 	}
 
+	/** Its window's connection carries it, so it can't be more open than that. */
+	get readyState(): number {
+		return this.closed ? this.CLOSED : this.relay.readyState;
+	}
+
 	send(data: string): void {
 		if (this.readyState === this.OPEN) this.relay.send(`${PREFIX}${this.number} ${data}`);
 	}
@@ -50,8 +53,8 @@ export class LinkedSocket extends EventEmitter {
 	}
 
 	drop(lost = false): void {
-		if (this.readyState === this.CLOSED) return;
-		this.readyState = this.CLOSED;
+		if (this.closed) return;
+		this.closed = true;
 		this.lost = lost;
 		this.emit("close");
 		this.test.unlink(this);

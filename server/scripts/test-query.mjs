@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { queryCode, queryTool } from "../dist/query.js";
+import { queryCall, queryCode, queryTool } from "../dist/query.js";
 
 test("query plans only read requested fields and count without projecting rows", () => {
 	const rows = queryCode({ roots: ["Workspace", "Lighting"], scope: "self", fields: ["Name"] });
@@ -21,6 +21,12 @@ test("invalid query shapes fail before calling Studio", () => {
 	}
 });
 
+test("what the server reads from any call never reaches the query's own checks", () => {
+	const plain = queryCall({ class: "Part" });
+	assert.deepEqual(queryCall({ class: "Part", retryKey: "k", ifRevision: "r" }), plain);
+	assert.deepEqual(queryCall({ class: "Part", context: "client", player: 2 }), { ...plain, context: "client", player: 2 });
+});
+
 test("paths, fields and class names stay quoted as Luau strings", () => {
 	const value = 'Space " \\ Ω';
 	const plan = queryCode({ root: value, fields: [value], class: value, exclude: [value] });
@@ -32,17 +38,17 @@ for (const mode of [undefined, "baseline", "helpers", "query", "defer"]) {
 		if (mode === undefined) delete process.env.GIZMO_QUERY_MODE;
 		else process.env.GIZMO_QUERY_MODE = mode;
 		const effective = mode ?? "query";
-		const { clientTools } = await import("../dist/mcp.js?mode=" + (mode ?? "default"));
+		const { classicTools } = await import("../dist/mcp.js?mode=" + (mode ?? "default"));
 		const input = ["run_luau", "a__run_luau", "b__run_luau"].map(name => ({
 			name, description: name.startsWith("b__") ? "older plugin" : "gizmo.Rows",
 			inputSchema: { type: "object" }, _meta: { "anthropic/alwaysLoad": true }
 		}));
-		const tools = clientTools(input);
+		const tools = classicTools(input);
 		const queries = effective === "query" || effective === "defer";
 		assert.deepEqual(tools.filter(t => t.name.endsWith("query")).map(t => t.name), queries ? ["query", "a__query"] : []);
 		assert.equal(!!tools.find(t => t.name === "run_luau")._meta["anthropic/alwaysLoad"], effective !== "defer");
 		assert.equal(input[0]._meta["anthropic/alwaysLoad"], true);
 		assert.equal(tools.at(-1), input.at(-1));
-		assert.equal(clientTools([...input, queryTool("query")]).filter(t => t.name === "query").length, 1);
+		assert.equal(classicTools([...input, queryTool("query")]).filter(t => t.name === "query").length, 1);
 	});
 }

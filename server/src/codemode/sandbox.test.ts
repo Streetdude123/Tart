@@ -3,10 +3,11 @@ import { describe, it } from "node:test";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { runPlaytestOnce } from "../playtest-run.js";
 import { withErrorHint } from "./error-hints.js";
+import { Deadline } from "./deadline.js";
 import { QuickJsExecutor } from "./executor.js";
 
 function run(code: string, timeoutMs = 5_000) {
-	return new QuickJsExecutor().execute(code, { timeoutMs, invoke: async () => ({}) });
+	return new QuickJsExecutor().execute(code, { deadline: new Deadline(timeoutMs), invoke: async () => ({ value: {} }) });
 }
 
 describe("sandbox timers", () => {
@@ -41,6 +42,59 @@ describe("sandbox timers", () => {
 
 		const tooLong = await run("await new Promise((resolve) => setTimeout(resolve, 60000));", 100);
 		assert.match(tooLong.error ?? "", /timed out after 100ms/);
+	});
+});
+
+describe("tool arguments", () => {
+	it("are refused by name when they can't be sent, before any tool runs", async () => {
+		const sent: unknown[] = [];
+		const attempt = async (args: string) => {
+			const invoke = async (_name: string, given: Record<string, unknown>) => (sent.push(given), { value: null });
+			return (await new QuickJsExecutor().execute(`return gizmo.query(${args});`, { deadline: new Deadline(5_000), invoke })).error;
+		};
+		assert.match((await attempt("() => 1"))!, /takes a single options object, not a function/);
+		assert.match((await attempt("null"))!, /takes a single options object, not null/);
+		assert.match((await attempt("{ root: () => 1 }"))!, /gizmo\.query\(\) can't send "root": it is a function/);
+		assert.match((await attempt("{ root: Promise.resolve(1) }"))!, /can't send "root": it is a promise, so await it first/);
+		assert.match((await attempt("{ roots: [NaN] }"))!, /can't send "0": it is NaN/);
+		assert.match((await attempt("(() => { const a = { b: {} }; a.b.c = a; return a; })()"))!, /can't send "c": it contains itself/);
+		assert.match((await attempt("{ count: 1n }"))!, /can't send "count": it is a bigint/);
+		assert.equal(sent.length, 0);
+		assert.equal(await attempt("(() => { const shared = {}; return { a: shared, b: [shared], root: undefined }; })()"), undefined);
+		assert.equal(await attempt(""), undefined);
+		assert.deepEqual(sent, [{ a: {}, b: [{}] }, {}]);
+	});
+});
+
+describe("the deadline", () => {
+	const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+	it("counts the script's own time, not the time its tools are allowed", async () => {
+		const deadline = new Deadline(150);
+		const result = await new QuickJsExecutor().execute("await gizmo.slow(); return 'done';", {
+			deadline,
+			invoke: async () => {
+				const running = deadline.startTool(1_000);
+				await wait(300);
+				running.end();
+				return { value: null };
+			},
+		});
+		assert.equal(result.value, "done");
+	});
+
+	it("isn't given back by a tool call, so a loop that polls still ends", async () => {
+		const deadline = new Deadline(200);
+		const startedAt = Date.now();
+		const result = await new QuickJsExecutor().execute("for (;;) { await gizmo.status(); await new Promise((r) => setTimeout(r, 20)); }", {
+			deadline,
+			invoke: async () => {
+				deadline.startTool(1_000).end();
+				return { value: null };
+			},
+		});
+		assert.match(result.error ?? "", /timed out after 200ms/);
+		assert.ok(Date.now() - startedAt < 2_000);
 	});
 });
 

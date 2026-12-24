@@ -4,6 +4,7 @@ import { join } from "node:path";
 const DEFAULT_PORT = 8791;
 const DEFAULT_CALL_TIMEOUT_MS = 30_000;
 const DEFAULT_CODE_TIMEOUT_MS = 120_000;
+const DEFAULT_MAX_CALL_MS = 15 * 60_000;
 const DEFAULT_MAX_MESSAGE_MB = 64;
 const DEFAULT_MAX_FRAME_MB = 8;
 
@@ -36,6 +37,8 @@ export const config = {
 	autoDaemon: process.env.GIZMO_NO_DAEMON !== "1",
 	callTimeoutMs: Number(process.env.GIZMO_TIMEOUT_MS) || DEFAULT_CALL_TIMEOUT_MS,
 	codeTimeoutMs: Number(process.env.GIZMO_CODE_TIMEOUT_MS) || DEFAULT_CODE_TIMEOUT_MS,
+	/** No call outlives this, however often it reports progress. */
+	maxCallMs: Number(process.env.GIZMO_MAX_CALL_MS) || DEFAULT_MAX_CALL_MS,
 	/** "code": 1-tool QuickJS sandbox; "hybrid": execute + direct core tools; "classic": all individual tools. */
 	mode: parseMode(process.env.GIZMO_MODE),
 	disabledTools: parseDisabledTools(process.env.GIZMO_DISABLED_TOOLS),

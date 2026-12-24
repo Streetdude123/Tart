@@ -18,6 +18,7 @@ local SPECS: { [string]: Spec } = {
 	LibCache = require("./LibCache.spec"),
 	Links = require("./Links.spec"),
 	Marks = require("./Marks.spec"),
+	LuauScan = require("./LuauScan.spec"),
 	PlaceIdentity = require("./PlaceIdentity.spec"),
 	Query = require("./Query.spec"),
 	Report = require("./Report.spec"),

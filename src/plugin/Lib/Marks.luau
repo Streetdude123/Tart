@@ -19,6 +19,8 @@ export type Tally = {
 type Mark = { tally: Tally, startedAt: number?, startedIn: number, inFrame: number, frame: number }
 
 local HOOK = "__GIZMO_Mark"
+-- Playtest/InvokeHook.luau's.
+local WATCH = "__GIZMO_Invokes"
 local COUNT, START, STOP = 0, 1, 2
 local KINDS = 3
 
@@ -90,7 +92,8 @@ local function hit(...: number): boolean
 	return false
 end
 
-function Marks.Open(count: number)
+-- Returns whether logpoints are recording RemoteFunction calls in this VM too.
+function Marks.Open(count: number): boolean
 	marks = table.create(count)
 	for id = 1, count do
 		marks[id] = fresh()
@@ -99,6 +102,7 @@ function Marks.Open(count: number)
 		frame += 1
 	end)
 	rawset(_G :: any, HOOK, hit)
+	return rawget(_G :: any, WATCH) ~= nil
 end
 
 -- Every tally so far, and back to zero.

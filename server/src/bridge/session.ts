@@ -1,6 +1,7 @@
 import type { WebSocket } from "ws";
 import { config, log } from "../config.js";
-import { GizmoError, OpenCall } from "./calls.js";
+import { CLEANUP_MS, type CallLimits } from "../limits.js";
+import { GizmoError, OpenCall, OpenCalls, nextCallId, settleCall, type AskedCall } from "./calls.js";
 import { SharedContext } from "./context.js";
 import type { LinkedPeers } from "./links.js";
 import type { Playtest } from "./playtest.js";
@@ -25,8 +26,14 @@ export interface ProgressUpdate {
 
 /** One connected Studio window. */
 export class Session {
-	private pending = new Map<string, OpenCall>();
+	private pending = this.openCalls();
 	private closed = false;
+	/** When a call was last given up on, whose code may still be running here. */
+	private abandonedAt = -Infinity;
+	/** Calls it was told nothing more of, because no connection could take that. */
+	readonly unheard = new Set<string>();
+	/** Whether this DataModel can say what became of a call it was sent before. An older plugin would run it again. */
+	remembersCalls = false;
 
 	/** Bumped by the plugin whenever it changes the place. */
 	revision?: number;
@@ -80,26 +87,76 @@ export class Session {
 		return this.tools.find((tool) => tool.name === name);
 	}
 
-	call(name: string, args: unknown, onProgress?: (update: ProgressUpdate) => void): Promise<ToolResult> {
+	/** `asked` is the name the call already has, from wherever it was made. */
+	call(name: string, args: unknown, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits, asked?: AskedCall): Promise<ToolResult> {
 		if (this.closed) {
-			return Promise.reject(new GizmoError(GizmoErrorCode.SessionClosed, `session for ${this.placeName} is closed`));
+			return Promise.reject(new GizmoError(GizmoErrorCode.SessionClosed, `the Studio connection closed before ${name} was sent, so it didn't run`));
+		}
+		if (limits?.signal.aborted) {
+			if (asked?.again) this.cancel(asked.id);
+			return Promise.reject(limits.signal.reason as Error);
 		}
 
 		const timeoutMs = this.getTool(name)?.timeoutMs ?? config.callTimeoutMs;
+		const within = limits ?? { signal: new AbortController().signal, deadline: Date.now() + config.maxCallMs };
 		return new Promise<ToolResult>((resolve, reject) => {
-			this.sendCall(new OpenCall(name, args, timeoutMs, this.pending, resolve, reject, onProgress));
+			const call = new OpenCall(asked?.id ?? nextCallId(), name, args, timeoutMs, within, this.pending, resolve, reject, onProgress);
+			call.sent = asked?.again === true;
+			if (call.sent) settleCall(this, call, asked?.here === true);
+			else this.sendCall(call);
 		});
 	}
 
-	/** `again` asks only for the answer: a plugin that has forgotten the call by now says so rather than run it. */
-	private sendCall({ id, name, args }: OpenCall, again?: true): void {
-		this.socket.send(JSON.stringify({ jsonrpc: "2.0", id, method: "tool/call", params: { name, arguments: args, again } }));
+	/** `again` when it may have been sent before. See `here` in AskedCall. */
+	private sendCall(call: OpenCall, again?: true | "here"): void {
+		// ws discards what is sent on a closing socket without saying so. The call then waits here for the next connection.
+		if (this.socket.readyState !== this.socket.OPEN) return;
+		call.sent = true;
+		const params = { name: call.name, arguments: call.args, remainingMs: Math.max(0, call.deadline - Date.now()), again };
+		this.socket.send(JSON.stringify({ jsonrpc: "2.0", id: call.id, method: "tool/call", params }));
 	}
 
-	/** Takes over a call from this DataModel's last connection, and asks for it unless its answer is on the way. */
-	resume(call: OpenCall, ask?: "first" | "again"): void {
+	/** Tells the DataModel nobody waits for this call any more. */
+	cancel(id: string): void {
+		this.abandonedAt = Date.now();
+		if (this.socket.readyState === this.socket.OPEN) {
+			this.socket.send(JSON.stringify({ jsonrpc: "2.0", method: "tool/cancel", params: { id } }));
+		} else this.unheard.add(id);
+	}
+
+	/**
+	 * The limits for a call that something running in this DataModel makes. It can't say which call it runs for, so with
+	 * several open it ends with the last of them.
+	 */
+	limitsWithin(): CallLimits | undefined {
+		const parents = [...this.pending.values()];
+		const ending = new AbortController();
+		if (parents.length === 0) {
+			// Code left over from a call that was answered may go on; from one that was given up on, it may not.
+			if (Date.now() - this.abandonedAt > CLEANUP_MS) return undefined;
+			ending.abort(new Error("The call this ran for is over"));
+			return { signal: ending.signal, deadline: Date.now() };
+		}
+		let open = parents.length;
+		let cause: Error | undefined;
+		for (const parent of parents) {
+			parent.onEnd((reason) => {
+				open -= 1;
+				cause ??= reason;
+				if (open === 0 && cause) ending.abort(cause);
+			});
+		}
+		return { signal: ending.signal, deadline: Math.max(...parents.map((parent) => parent.deadline)) };
+	}
+
+	private openCalls(): OpenCalls {
+		return new OpenCalls((id) => this.cancel(id));
+	}
+
+	/** Takes over a call from an earlier connection. */
+	resume(call: OpenCall, again?: true | "here"): void {
 		call.move(this.pending);
-		if (ask) this.sendCall(call, ask === "again" || undefined);
+		this.sendCall(call, again);
 	}
 
 	handleMessage(msg: IncomingMessage): void {
@@ -107,7 +164,7 @@ export class Session {
 		this.settle(msg);
 	}
 
-	/** A tool that reports progress is alive, so its timeout starts over. */
+	/** A tool that reports progress is alive, so its timeout starts over. Its deadline stays. */
 	handleProgress(params: ProgressParams): void {
 		const call = this.pending.get(String(params.id));
 		if (!call) return;
@@ -143,13 +200,13 @@ export class Session {
 	}
 
 	/** Closes it and hands over the calls it hasn't answered, for whoever knows what becomes of them. */
-	release(): Map<string, OpenCall> {
+	release(): OpenCalls {
 		if (!this.closed) {
 			this.closed = true;
 			this.links?.closeAll();
 		}
 		const calls = this.pending;
-		this.pending = new Map();
+		this.pending = this.openCalls();
 		return calls;
 	}
 

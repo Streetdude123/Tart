@@ -286,7 +286,7 @@ Every tool is callable as `await gizmo.<name>(args)` in Code Mode (or directly i
 | `apply_fix` | Writes a fix to the Rojo source file, re-runs your playtest check, and reverts if it fails. |
 | `optimization_ledger` | Per-place log of what has been profiled, tried, and shipped. |
 
-Running multiple Studio windows at once? In Code Mode use `gizmo.place("place_name")` (in Classic Mode tools are prefixed like `testing_zone__run_luau`).
+Running multiple Studio windows at once? In Code Mode use `gizmo.place("My_Game_3f2a")` with a handle from `gizmo.places()`, or the place's name if only one window shows it. A handle stays the same while other windows open and close. Hybrid mode's direct tools take the same thing as `place` (in Classic Mode tools are prefixed like `testing_zone__run_luau`).
 
 ## Configuration
 
@@ -302,7 +302,8 @@ claude mcp add gizmo -e GIZMO_PROJECT="D:/MyGame/default.project.json" -- node "
 | `GIZMO_PORT` | `8791` | Bridge port (match in the Studio panel). |
 | `GIZMO_NO_DAEMON` | off | `1` disables auto-spawning the detached `--bridge` daemon. |
 | `GIZMO_TIMEOUT_MS` | `30000` | Per-tool timeout (ms). |
-| `GIZMO_CODE_TIMEOUT_MS` | `120000` | Timeout for a Code Mode `execute` run (ms). |
+| `GIZMO_CODE_TIMEOUT_MS` | `120000` | An `execute` script's own running time, not counting the tools it calls (ms). |
+| `GIZMO_MAX_CALL_MS` | `900000` | The longest any one call may take, whatever progress it reports (ms). |
 | `GIZMO_MAX_MESSAGE_MB` | `64` | Largest message the plugin may send. |
 | `GIZMO_DISABLED_TOOLS` | — | Comma-separated tool names to hide. |
 | `GIZMO_QUERY_MODE` | `query` | Classic-mode query setting (`query`, `baseline`, `helpers`, `defer`). |

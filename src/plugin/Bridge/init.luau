@@ -280,7 +280,7 @@ local function buildHello(): { [string]: any }?
 				alsoClient = as.alsoClient,
 				player = if as.player then as.player() else nil,
 				uptime = time(),
-				calls = Dispatch.Known(),
+				remembersCalls = true,
 			},
 		}
 	end
@@ -302,7 +302,7 @@ local function buildHello(): { [string]: any }?
 			testId = if link then link.testId else state.testId,
 			uptime = if as then time() else nil,
 			alsoClient = as ~= nil and as.alsoClient == true,
-			calls = Dispatch.Known(),
+			remembersCalls = true,
 		},
 	}
 end

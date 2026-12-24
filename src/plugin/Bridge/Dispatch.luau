@@ -6,7 +6,7 @@
 -- then sits waiting until the call times out. A crash has to become an isError reply instead.
 --
 -- It also remembers the last calls and what they answered. Only the side that ran a call knows whether it
--- ran, so after a dropped connection the hello lists them, and one asked for again gets its first answer.
+-- ran, so after a dropped connection the server sends it again, and it gets its first answer.
 
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Registry = require(script.Parent.Registry)
@@ -45,12 +45,32 @@ end
 
 local known: { [string]: Known } = {}
 local order: { string } = {}
+-- The newest call number that arrived from each process, which outlives the calls themselves. A process numbers its
+-- calls as it makes them, so one above this never got here.
+local arrived: { [string]: number } = {}
+
+local function numbered(id: any): (string?, number)
+	local process, number = string.match(tostring(id), "^(.-)%-(%d+)$")
+	return process, tonumber(number) or 0
+end
+
+-- `here` when the server knows this is the DataModel it was sent to. One that never heard from that process may not be.
+local function neverArrived(id: any, here: boolean): boolean
+	local process, number = numbered(id)
+	if not process then return false end
+	local newest: number? = arrived[process] or (if here then 0 else nil)
+	return newest ~= nil and number > newest
+end
 
 local function remember(id: any, name: string, deadline: Deadline.Deadline): Known
 	local call: Known = { name = name, state = "running", deadline = deadline }
 	-- An older server counts from 1 on every connection, so its numbers don't name a call.
 	if type(id) ~= "string" then return call end
 	known[id] = call
+	local process, number = numbered(id)
+	if process then
+		arrived[process] = math.max(arrived[process] or 0, number)
+	end
 	table.insert(order, id)
 	if #order > REMEMBERED then
 		for index, old in order do
@@ -61,15 +81,6 @@ local function remember(id: any, name: string, deadline: Deadline.Deadline): Kno
 		end
 	end
 	return call
-end
-
--- For the hello: what became of each call this DataModel remembers.
-function Dispatch.Known(): { [string]: string }
-	local states: { [string]: string } = {}
-	for id, call in known do
-		states[id] = call.state
-	end
-	return states
 end
 
 local function answer(send: Send, id: any, call: Known, name: string, result: any)
@@ -126,11 +137,15 @@ local function start(send: Send, id: any, params: any)
 		-- Asked again after a dropped connection. One still running answers when it's done.
 		if before.state == "finished" then
 			answer(send, id, before, before.name, before.result)
+		elseif before.state == "unkept" then
+			send({ jsonrpc = "2.0", id = id, result = textResult(`{before.name} ran to its end, but its answer was too large to keep while the connection was down. Don't repeat it to find out whether it ran`, true) })
 		end
 		return
 	end
-	if params.again then
-		send({ jsonrpc = "2.0", id = id, result = textResult(`{params.name} ran to its end, but its answer is no longer kept`, true) })
+	if params.again and not neverArrived(id, params.again == "here") then
+		local why = `the connection to Studio dropped before {params.name} answered, and Studio no longer knows that call, `
+			.. "so it may or may not have run. Check before repeating it"
+		send({ jsonrpc = "2.0", id = id, result = textResult(why, true) })
 		return
 	end
 	local remaining = params.remainingMs

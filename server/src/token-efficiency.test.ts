@@ -4,37 +4,95 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
-import type { ToolService } from "./mcp.js";
+import { capDirectResult, type ToolService } from "./mcp.js";
 import { codeModeService } from "./codemode/service.js";
 import { pluginTools } from "./codemode/plugin-tools.js";
 import { renderReturn } from "./codemode/render.js";
+import { Envelope } from "./codemode/wire.js";
 import { searchCatalog } from "./codemode/schema-to-ts.js";
 import { LibStore } from "./libs.js";
-import { SpillStore } from "./spill.js";
+import { SpillStore, defaultSpillStore } from "./spill.js";
 
 function tempDir(prefix: string): string {
 	return mkdtempSync(join(tmpdir(), prefix));
 }
 
+/** Reads a reply the way an agent would: it is all of `text`, or says exactly which part it is and where the rest is. */
+function readBack(store: SpillStore, reply: string, text: string): "whole" | "lines" | "characters" {
+	if (reply === text) return "whole";
+	const marker = /\n…\[(lines|characters) 1-(\d+) of (\d+)\. Return less, or gizmo\.out\("([\w-]+)",\{grep\}\); next page \{offset:(\d+)\}\]$/.exec(reply);
+	assert.ok(marker, reply.slice(-200));
+	const [, unit, shown, total, id, offset] = marker;
+	const kept = reply.slice(0, marker.index);
+	const parts = unit === "lines" ? text.split("\n") : text.split("");
+	assert.equal(kept, parts.slice(0, Number(shown)).join(unit === "lines" ? "\n" : ""));
+	assert.equal(Number(total), parts.length);
+	assert.equal(store.read(id!, { limit: 40_000 }).text.slice(0, 1_000), text.slice(0, 1_000));
+	assert.equal(kept + store.read(id!, { offset: Number(offset), limit: 40_000 }).text.slice(0, 500), text.slice(0, kept.length + 500));
+	return unit as "lines" | "characters";
+}
+
 describe("SpillStore", () => {
-	it("clips oversized text, reads slices, greps lines, and evicts past maxEntries", () => {
+	it("cuts at a line, says which lines are left, and keeps the rest until it is evicted", () => {
 		const store = new SpillStore(20);
 		const big = Array.from({ length: 1000 }, (_, i) => `line-${i + 1}: ${"x".repeat(45)}`).join("\n");
 		const capped = store.cap(big, 8_000);
-		assert.equal(capped.truncated, true);
-		assert.ok(capped.text.includes(`gizmo.out("${capped.spillId}",{offset:8000})`));
-		assert.ok(store.read(capped.spillId!, { offset: 8_000, limit: 200 }).text.startsWith(big.slice(8_000, 8_100)));
-		assert.match(store.read(capped.spillId!, { grep: "line-999" }).text, /^999: line-999:/);
+		const [, shown, id, offset] = /\n…\[lines 1-(\d+) of 1000\. Return less, or gizmo\.out\("(r1-\w+)",\{grep\}\); next page \{offset:(\d+)\}\]$/.exec(capped)!;
+		assert.equal(capped.slice(0, capped.indexOf("\n…[")), big.split("\n").slice(0, Number(shown)).join("\n"));
+		assert.equal(store.read(id!, { offset: Number(offset), limit: 200 }).text.split("\n")[1], big.split("\n")[Number(shown)]);
+		assert.equal(store.read(id!, { offset: Number.NaN, limit: Number.NaN }).text, store.read(id!).text);
+		assert.match(store.read(id!, { grep: "line-999" }).text, /^999: line-999:/);
+		assert.match(store.cap("x".repeat(9_000), 8_000), /\n…\[characters 1-8000 of 9000\./);
 
-		for (let i = 0; i < 20; i++) store.write(`payload-${i}`);
-		assert.equal(store.read("r1").ok, false);
-		assert.equal(store.read("r21").text, "payload-19");
+		for (let i = 0; i < 20; i++) store.hold(`payload-${i}`);
+		const gone = store.read(id!);
+		assert.equal(gone.ok, false);
+		assert.match(gone.text, /has expired.*Repeat the call that made it, and return less/);
+	});
+
+	it("loses nothing it doesn't count, whatever the text", () => {
+		const store = new SpillStore();
+		let seed = 7;
+		const roll = (below: number) => (seed = (seed * 48_271) % 2_147_483_647) % below;
+		const PIECES = ["ready", "", "…[lines 1-2 of 9. Return less", "é😀", "x".repeat(300), "\r", " ", "]"];
+		const units = { whole: 0, lines: 0, characters: 0 };
+		for (let round = 0; round < 1_500; round++) {
+			const separator = ["\n", " ", "\n\n"][roll(3)]!;
+			const text = Array.from({ length: roll(120) }, () => PIECES[roll(PIECES.length)]!).join(separator);
+			const reply = store.cap(text, 256 + roll(3_000));
+			units[readBack(store, reply, text)] += 1;
+		}
+		for (const count of Object.values(units)) assert.ok(count > 100, JSON.stringify(units));
+	});
+
+	it("never opens another process's reply with an old id", () => {
+		const before = new SpillStore();
+		const id = before.hold("mine");
+		assert.equal(before.read(id).text, "mine");
+		const after = new SpillStore();
+		after.hold("somebody else's");
+		assert.equal(after.read(id).ok, false);
+	});
+
+	it("reads back whole, page by page", () => {
+		const store = new SpillStore();
+		const text = Array.from({ length: 3_000 }, (_, i) => `row ${i}`).join("\n");
+		const id = store.hold(() => text, text.length);
+		let read = "";
+		for (let offset: number | undefined = 0; offset !== undefined; ) {
+			const page: string = store.read(id, { offset }).text;
+			assert.ok(page.length <= 8_000, "a returned page fits the default cap");
+			const next: RegExpExecArray | null = /\n…\[characters .*\{offset:(\d+)\}\]$/.exec(page);
+			read += next ? page.slice(0, next.index) : page;
+			offset = next ? Number(next[1]) : undefined;
+		}
+		assert.equal(read, text);
 	});
 
 	it("greps one long line by showing what is around each match, with an offset that reads it back", () => {
 		const store = new SpillStore();
 		const json = JSON.stringify(Array.from({ length: 500 }, (_, i) => `Workspace.Part${i}`));
-		const id = store.write(json);
+		const id = store.hold(json);
 		const found = store.read(id, { grep: "Part321\"" }).text;
 		assert.ok(found.length < 300, found);
 		const offset = Number(/^@(\d+): /.exec(found)![1]);
@@ -43,22 +101,29 @@ describe("SpillStore", () => {
 });
 
 describe("renderReturn", () => {
-	it("drops the envelope of a returned call", () => {
-		assert.equal(renderReturn({ text: "a\n\"b\"" }), "a\n\"b\"");
-		assert.equal(renderReturn({ data: { ok: true, value: 7, logs: [] } }), "7");
-		assert.equal(renderReturn({ data: { ok: true, logs: [] } }), "ok, returned nil");
-		assert.equal(renderReturn({ ok: true, value: "done", logs: ["  [print] hi"] }), "done\n[output]\n  [print] hi");
-		assert.equal(renderReturn({ ok: true, count: 3 }), '{"ok":true,"count":3}');
+	const snippet = (fields: Record<string, unknown>) => new Envelope("reply", { data: new Envelope("snippet", fields) });
+
+	it("prints what is in a reply, and data that looks like one as data", () => {
+		assert.equal(renderReturn(new Envelope("reply", { text: "a\n\"b\"" })), "a\n\"b\"");
+		assert.equal(renderReturn(snippet({ ok: true, value: 7, logs: [] })), "7");
+		assert.equal(renderReturn(snippet({ ok: true, logs: [] })), "nil");
+		assert.equal(renderReturn(snippet({ ok: true, value: "", logs: [] })), '""');
+		assert.equal(renderReturn(snippet({ ok: true, value: { text: "hi" }, logs: [] })), '{"text":"hi"}');
+		assert.equal(renderReturn(snippet({ ok: true, value: "done", logs: ["  [print] hi"], note: "M was a copy" })), "done\n[note] M was a copy\n[output]\n  [print] hi");
+		assert.equal(renderReturn({ ok: true, value: 5, logs: [] }), '{"ok":true,"value":5,"logs":[]}');
+		assert.equal(renderReturn({ before: snippet({ ok: true, value: "7", logs: [] }), after: snippet({ ok: true, logs: [] }) }), '{"before":"7","after":nil}');
 	});
 
-	it("prints lists of similar objects as a table that still holds every value", () => {
-		const rows = Array.from({ length: 6 }, (_, i) => ({ path: `Workspace.Store.Shelf.Can${i}`, size: i, ...(i === 2 ? { extra: true } : {}) }));
+	it("keeps a script's own additions to a reply", () => {
+		assert.equal(renderReturn(new Envelope("reply", { text: "tree", count: 3 })), '{"text":"tree","count":3}');
+	});
+
+	it("prints lists of similar objects as a table", () => {
+		const rows = Array.from({ length: 6 }, (_, i) => ({ path: `Workspace.Store.Shelf.Can${i}`, size: i, ...(i === 2 ? { extra: null } : {}) }));
 		const text = renderReturn({ total: 6, rows });
 		assert.ok(text.length < JSON.stringify({ total: 6, rows }).length * 0.7, text);
-		const { rows: table } = JSON.parse(text);
-		assert.deepEqual(table.cols, ["path", "size", "extra"]);
-		assert.equal(table.prefix.path + table.rows[2][0], rows[2]!.path);
-		assert.deepEqual(table.rows.map((row: unknown[]) => row[2]), [null, null, true, null, null, null]);
+		assert.match(text, /\{cols:\["path","size","extra"\],prefix:\{"path":"Workspace\.Store\.Shelf\."\},rows:\[\n\["Can0",0,\],/);
+		assert.match(text, /\["Can2",2,null\]/);
 		assert.equal(renderReturn([{ a: 1 }, { a: 2 }]), '[{"a":1},{"a":2}]');
 	});
 
@@ -233,8 +298,8 @@ describe("codeModeService token efficiency", () => {
 			offChanged: () => {},
 		};
 		const service = codeModeService(inner);
-		const run = async (code: string) => {
-			const result = await service.call("execute", { code });
+		const run = async (code: string, maxReturnChars?: number) => {
+			const result = await service.call("execute", { code, maxReturnChars });
 			return result.content.map((block) => (block.type === "text" ? block.text : block.type)).join("\n");
 		};
 		return { calls, run };
@@ -251,8 +316,118 @@ describe("codeModeService token efficiency", () => {
 		assert.equal(calls.length, 1);
 	});
 
-	it("answers with the last call when a script forgets to return", async () => {
-		const { run } = serve(pluginTools, ok);
-		assert.equal(await run("await gizmo.get_tree({});"), "(no `return`; the last call, get_tree, gave this)\n\nok");
+	it("answers with every call by name when a script forgets to return, and shows no image nobody asked for", async () => {
+		const { run } = serve(pluginTools, (name) => ({
+			content: [
+				{ type: "text", text: name.startsWith("playtest") ? "stopped" : `the ${name}` },
+				...(name === "capture_view" ? [{ type: "image" as const, data: "AAAA", mimeType: "image/png" }] : []),
+			],
+		}));
+		assert.equal(
+			await run("let r; try { r = await gizmo.get_tree({}); await gizmo.capture_view({}); } finally { await gizmo.playtest({ action: 'stop' }); }"),
+			"(no `return`; what each call gave)\nget_tree: the get_tree\ncapture_view: the capture_view\n(1 image not shown: return the reply to see it)\nplaytest: stopped",
+		);
+		assert.equal(await run("await gizmo.get_tree({}); return undefined;"), "undefined");
+		assert.equal(await run("await gizmo.get_tree({}); console.log('mine');"), "[console]\nmine");
+		const many = await run("for (let i = 0; i < 30; i++) await gizmo.get_tree({});");
+		assert.match(many, /last 10 of 30 calls/);
+	});
+
+	it("a failed call reports its own error, even when the tool list can't be read any more", async () => {
+		let lists = 0;
+		const listeners: (() => void)[] = [];
+		const service = codeModeService({
+			list: async () => {
+				if (++lists > 1) throw new Error("the bridge went away");
+				return [...pluginTools];
+			},
+			call: async () => {
+				for (const listener of listeners) listener();
+				return { content: [{ type: "text", text: "error: nil index" }], isError: true };
+			},
+			onChanged: (listener) => void listeners.push(listener),
+			offChanged: () => {},
+		});
+		const result = await service.call("execute", { code: "return gizmo.get_tree({});" });
+		assert.match(JSON.stringify(result.content), /error: nil index/);
+	});
+
+	it("asks for the list again when the bridge is lost while listing", async () => {
+		let lists = 0;
+		const service = codeModeService({
+			list: async () => {
+				if (++lists === 1) throw new Error("the bridge went away");
+				return [...pluginTools];
+			},
+			call: async () => ok(),
+			onChanged: () => {},
+			offChanged: () => {},
+		});
+		assert.deepEqual((await service.call("execute", { code: "return gizmo.get_tree({});" })).content, [{ type: "text", text: "ok" }]);
+	});
+
+	it("shows every console line or says exactly how many are missing", async () => {
+		const spillStore = new SpillStore();
+		const service = codeModeService({ list: async () => [...pluginTools], call: async () => ({ content: [] }), onChanged() {}, offChanged() {} }, { spillStore });
+		for (const [lines, length] of [[3, 20], [80, 49], [81, 50], [900, 30], [1, 9_000], [2, 60_000]] as const) {
+			const logged = Array.from({ length: lines }, (_, i) => `${i}: ${"x".repeat(length)}`);
+			const result = await service.call("execute", { code: `for (const line of ${JSON.stringify(logged)}) console.log(line);` });
+			const [block] = result.content;
+			assert.ok(block?.type === "text" && block.text.length < 4_200);
+			assert.ok(block.text.startsWith("[console]\n"));
+			readBack(spillStore, block.text.slice("[console]\n".length), logged.join("\n"));
+		}
+		const flood = await service.call("execute", { code: "for (let i = 0; i < 300; i++) console.log('y'.repeat(10_000)); console.log([1, 2]);" });
+		const id = /gizmo\.out\("([\w-]+)"/.exec((flood.content[0] as { text: string }).text)![1]!;
+		assert.match(spillStore.read(id, { grep: "not kept" }).text, /…\[201 more console calls with 2000005 characters were not kept\]/);
+	});
+
+	it("clips an oversized direct result without losing count, as text or as data", () => {
+		const data = { rows: Array.from({ length: 2_000 }, (_, i) => `row ${i}`) };
+		const log = Array.from({ length: 2_000 }, (_, i) => `line ${i}`).join("\n");
+		const { content, structuredContent } = capDirectResult({ content: [{ type: "text", text: log }], structuredContent: data });
+		assert.equal(structuredContent, undefined);
+		const texts = content.map((block) => (block as { text: string }).text);
+		assert.equal(readBack(defaultSpillStore, texts[0]!, JSON.stringify(data)), "characters");
+		assert.equal(readBack(defaultSpillStore, texts[1]!, log), "lines");
+	});
+
+	it("keeps the largest reply under what Claude Code will show", async () => {
+		const { run } = serve(pluginTools, (name) => ({
+			content: [{ type: "text", text: "" }],
+			structuredContent: { ok: true, value: name === "run_luau" ? Array.from({ length: 9_000 }, (_, i) => `item ${i}`) : 0, logs: Array.from({ length: 200 }, () => "x".repeat(200)) },
+		}));
+		const text = await run("console.log('y'.repeat(9000)); return gizmo.run_luau({ code: 'return 1' });", 1e9);
+		assert.ok(text.length > 40_000 && text.length < 50_000, String(text.length));
+	});
+
+	it("counts and clips a result too large for one message", async () => {
+		const value = Array.from({ length: 150_000 }, (_, i) => ({ path: `Workspace.Map.Zone${i % 50}.Part${i}`, size: i, cls: "Part" }));
+		assert.ok(JSON.stringify(value).length > 8 * 1024 * 1024);
+		const { run } = serve(pluginTools, () => ({ content: [{ type: "text", text: "" }], structuredContent: { ok: true, value, logs: [] } }));
+		assert.equal(await run("return (await gizmo.run_luau({ code: 'x' })).data.value.length;"), "150000");
+		const text = await run("return gizmo.run_luau({ code: 'x' });");
+		assert.ok(text.length < 8_200);
+		assert.match(text, /…\[rows 1-\d+ of 150000\./);
+	});
+
+	it("names the next step when Studio isn't in the state a call needs", async () => {
+		const failWith = (text: string) => serve(pluginTools, () => ({ content: [{ type: "text", text }], isError: true })).run("return gizmo.get_tree({});");
+		assert.match(await failWith("no playtest is running, so there's no live game to run this in."), /gizmo\.playtest\(\{action:"start"\}\)/);
+		assert.match(await failWith("Playtest started. But client 1 hasn't connected, so calls may fail."), /gizmo\.playtest\(\{action:"status"\}\)/);
+		assert.match(await failWith("Gizmo can't reach this playtest, so press Stop in Studio"), /Ask the user to press Stop/);
+		assert.match(await failWith("get_tree did not respond within 30000ms"), /gizmo\.get_logs\(\{\}\).*ask the user to/);
+		assert.match(await failWith("the Studio connection closed"), /check its effect before repeating/);
+	});
+
+	it("clips a direct tool's oversized data like its text", () => {
+		const small = { content: [{ type: "text" as const, text: "{}" }], structuredContent: { a: 1 } };
+		assert.equal(capDirectResult(small), small);
+		const structuredContent = { list: Array.from({ length: 5_000 }, (_, i) => i) };
+		const notice = { type: "text" as const, text: "[the place changed]" };
+		const clipped = capDirectResult({ content: [{ type: "text", text: JSON.stringify(structuredContent) }, notice], structuredContent });
+		assert.equal(clipped.structuredContent, undefined);
+		assert.ok(JSON.stringify(clipped).length < 9_000);
+		assert.deepEqual(clipped.content[1], notice);
 	});
 });

@@ -7,6 +7,7 @@ local Players = game:GetService("Players")
 
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local GameVm = require(script.Parent.Parent.Exec.GameVm)
+local InvokePoints = require(script.Parent.Parent.Playtest.InvokePoints)
 local MarkLines = require(script.Parent.MarkLines)
 local Marks = require(script.Parent.Marks)
 local Path = require(script.Parent.Parent.Path)
@@ -66,7 +67,8 @@ local function sampledName(name: string): string
 end
 
 -- One breakpoint fits on a line, so everything on it shares that one. `ops` is filled as they're set.
-local function place(debugger: any, instance: Instance, spots: { Spot }, ops: { [number]: { number } })
+-- `taken` lines have a logpoint that watches RemoteFunction calls, which a breakpoint there would replace.
+local function place(debugger: any, instance: Instance, spots: { Spot }, ops: { [number]: { number } }, taken: { [number]: boolean })
 	local function set(line: number): any
 		return debugger:AddBreakpoint(instance, {
 			Line = line,
@@ -76,6 +78,14 @@ local function place(debugger: any, instance: Instance, spots: { Spot }, ops: { 
 	end
 	for _, spot in spots do
 		local line = spot.line
+		local isTaken = false
+		for candidate = line, spot.last do
+			isTaken = isTaken or taken[candidate] == true
+		end
+		if isTaken then
+			spot.failed("Remotes.Playtest watches a call there, and Remotes.Report has it")
+			continue
+		end
 		ops[line] = ops[line] or {}
 		table.insert(ops[line], spot.op)
 		local result = set(line)
@@ -263,11 +273,18 @@ function Marker.Place(scripts: { string }, sections: { Section }): Profile.Marke
 		return table.concat(parts, "\n\n")
 	end
 
-	inGame("Open", count)
+	local isWatched = inGame("Open", count)
 	local ok, problem = pcall(function()
 		for instance, wanted in spots do
 			placed[instance] = {}
-			place(debugger, instance, wanted, placed[instance])
+			local taken: { [number]: boolean } = {}
+			local source = if isWatched then (instance :: any).Source else ""
+			if InvokePoints.Mentions(source) then
+				for _, point in InvokePoints.Plan(source, "").points do
+					taken[point.line] = true
+				end
+			end
+			place(debugger, instance, wanted, placed[instance], taken)
 		end
 	end)
 	if not ok then

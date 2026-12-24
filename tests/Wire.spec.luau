@@ -202,22 +202,32 @@ Spec["a call asked for twice runs once, and the second gets the first answer"] =
 	end)
 	plugin.call("a-1")
 	plugin.runHeld()
-	assert(plugin.dispatch.Known()["a-1"] == "running")
 	plugin.call("a-1")
 	plugin.runHeld()
 
 	-- It finishes while there's no connection, so the answer waits to be asked for.
 	plugin.open(false)
 	resume(waiting, "first")
-	assert(#plugin.sent == 0 and plugin.dispatch.Known()["a-1"] == "finished")
+	assert(#plugin.sent == 0)
 	plugin.open(true)
 	plugin.call("a-1", { again = true })
 	plugin.runHeld()
 	assert(runs == 1 and #plugin.sent == 1 and plugin.sent[1].result.content[1].text == "first")
 
-	plugin.call("a-0", { again = true })
-	plugin.runHeld()
-	assert(runs == 1 and string.find(plugin.sent[2].result.content[1].text, "no longer kept", 1, true))
+end
+
+Spec["a call asked for again runs only if it never got here"] = function()
+	local plugin = dispatcher(function(): string return "ran" end)
+	local function answerTo(id: string, again: any): string
+		plugin.call(id, { again = again })
+		plugin.runHeld()
+		return plugin.sent[#plugin.sent].result.content[1].text
+	end
+	local unsure = "may or may not have run"
+	assert(string.find(answerTo("a-3", true), unsure, 1, true), "it may have been sent to another DataModel")
+	assert(answerTo("a-3", "here") == "ran")
+	assert(string.find(answerTo("a-2", "here"), unsure, 1, true), "a later one arrived, so it may be forgotten")
+	assert(answerTo("a-4", true) == "ran")
 end
 
 Spec["it remembers a bounded number of calls, only small answers, and no older server's numbers"] = function()
@@ -231,14 +241,16 @@ Spec["it remembers a bounded number of calls, only small answers, and no older s
 	size = 100 * 1024
 	plugin.call("a-61")
 	plugin.runHeld()
-	local known: { [string]: string } = plugin.dispatch.Known()
-	local count: number = 0
-	for id in known do
-		assert(type(id) == "string")
-		count += 1
+	assert(#plugin.sent == 121)
+
+	local function answerTo(id: string): string
+		plugin.call(id, { again = "here" })
+		plugin.runHeld()
+		return plugin.sent[#plugin.sent].result.content[1].text
 	end
-	assert(count == 50 and known["a-11"] == nil and known["a-12"] == "finished", `{count} kept`)
-	assert(known["a-61"] == "unkept" and #plugin.sent == 121)
+	assert(string.find(answerTo("a-61"), "too large to keep", 1, true))
+	assert(answerTo("a-12") == "aaaaaaaaaa")
+	assert(string.find(answerTo("a-11"), "no longer knows", 1, true))
 end
 
 Spec["a call cancelled before it starts never runs, and one that's running is out of time"] = function()

@@ -1,97 +1,285 @@
 /**
- * Prints what a script returned in as few tokens as it can without losing anything: the envelope
- * every call shares is dropped, lists of similar objects name their fields once, and a 32-bit float
- * prints as the number someone typed (0.3) and not as the double it became (0.30000001192092896).
+ * Prints what a script returned in as few tokens as it can while still saying exactly what it was.
+ * No two different values print alike: a string that would read as something else is quoted, or labelled
+ * with its length when quoting would cost more. Lists of similar objects name their fields once, and a
+ * 32-bit float prints as the number someone typed (0.3) and not as the double it became (0.30000001192092896).
  */
+
+import { clipText, type Clipped } from "../spill.js";
+import { Envelope, Unprintable } from "./wire.js";
 
 const MIN_TABLE_ROWS = 4;
 const MAX_TABLE_COLUMNS = 24;
 const MAX_TABLE_SHARE = 0.85;
 const MIN_PREFIX_CHARS = 8;
+/** How much of a list is printed both ways to see whether a table is shorter. */
+const SAMPLE_ROWS = 50;
+const SAMPLE_CHARS = 4_000;
 
 type Fields = Record<string, unknown>;
 
-function isObject(value: unknown): value is Fields {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
+function isFields(value: unknown): value is Fields {
+	if (typeof value !== "object" || value === null) return false;
+	const prototype = Object.getPrototypeOf(value) as unknown;
+	return prototype === Object.prototype || prototype === null;
 }
 
-function shortNumber(value: number): number {
-	if (Number.isInteger(value) || !Number.isFinite(value)) return value;
-	if (Math.fround(value) === value) {
+function renderNumber(value: number): string {
+	if (Object.is(value, -0)) return "-0";
+	if (!Number.isInteger(value) && Math.fround(value) === value) {
 		for (let digits = 1; digits <= 9; digits++) {
 			const candidate = Number(value.toPrecision(digits));
-			if (Math.fround(candidate) === value) return candidate;
+			if (Math.fround(candidate) === value) return String(candidate);
 		}
 	}
-	return value;
+	return String(value);
 }
 
 /** The dotted path every cell of a column starts with, worth naming once. */
-function sharedPath(cells: unknown[]): string {
-	const [first] = cells;
+function sharedPath(rows: readonly Fields[], column: string): string {
+	const first = rows[0]![column];
 	if (typeof first !== "string") return "";
-	let length = first.lastIndexOf(".") + 1;
-	for (const cell of cells) {
+	let prefix = first.slice(0, first.lastIndexOf(".") + 1);
+	for (const row of rows) {
+		const cell = row[column];
 		if (typeof cell !== "string") return "";
-		while (length > 0 && !cell.startsWith(first.slice(0, length))) length = first.lastIndexOf(".", length - 2) + 1;
+		while (prefix && !cell.startsWith(prefix)) prefix = prefix.slice(0, prefix.lastIndexOf(".", prefix.length - 2) + 1);
+		if (prefix.length < MIN_PREFIX_CHARS) return "";
 	}
-	const prefix = first.slice(0, length);
-	return prefix.length >= MIN_PREFIX_CHARS && !/\s{2}|\n/.test(prefix) ? prefix : "";
+	return /\s{2}|\n/.test(prefix) ? "" : prefix;
 }
 
-/** `{"cols":["path","size"],"rows":[["A",1],["B",2]]}`, with a shared path pulled out into `prefix`. */
-function renderTable(rows: Fields[]): string | undefined {
-	const columns = [...new Set(rows.flatMap((row) => Object.keys(row)))];
-	if (columns.length === 0 || columns.length > MAX_TABLE_COLUMNS) return undefined;
+interface Table {
+	columns: string[];
+	prefixes: Record<string, string>;
+}
 
-	const prefixes: Record<string, string> = {};
-	for (const column of columns) {
-		const prefix = sharedPath(rows.map((row) => row[column]));
-		if (prefix) prefixes[column] = prefix;
+function tableOf(rows: readonly Fields[]): Table | undefined {
+	const columns = new Set<string>();
+	for (const row of rows) {
+		for (const key of Object.keys(row)) columns.add(key);
+		if (columns.size > MAX_TABLE_COLUMNS) return undefined;
 	}
-	const lines = rows.map((row) => {
-		const cells = columns.map((column) => {
-			const cell = row[column];
-			const prefix = prefixes[column];
-			return renderJson(prefix ? (cell as string).slice(prefix.length) : (cell ?? null));
+	if (columns.size === 0) return undefined;
+	const prefixes = [...columns].map((column) => [column, sharedPath(rows, column)] as const).filter(([, prefix]) => prefix);
+	return { columns: [...columns], prefixes: Object.fromEntries(prefixes) };
+}
+
+/** A list or object part of the way through being printed. */
+interface Open {
+	unit: "rows" | "items" | "fields";
+	name?: string;
+	total: number;
+	done: number;
+	/** Where its last finished item ends, which is where a clipped print may stop. */
+	end: number;
+}
+
+const FULL = Symbol("full");
+
+/** Writes a value up to a limit and then stops, so a huge one costs only what is shown of it. */
+class Printer {
+	private readonly parts: string[] = [];
+	private readonly open: Open[] = [];
+	private length = 0;
+
+	constructor(private readonly limit = Number.POSITIVE_INFINITY) {}
+
+	print(value: unknown): Clipped {
+		return this.finish(() => this.value(value));
+	}
+
+	/** How many of `rows` fit, and how long they are. */
+	private static measure(rows: readonly Fields[], write: (printer: Printer, row: Fields) => void): { count: number; length: number } {
+		const printer = new Printer(SAMPLE_CHARS);
+		let count = 0;
+		let length = 0;
+		try {
+			for (const row of rows) {
+				write(printer, row);
+				count += 1;
+				length = printer.length;
+			}
+		} catch (err) {
+			if (err !== FULL) throw err;
+		}
+		return { count, length };
+	}
+
+	private finish(write: () => void): Clipped {
+		try {
+			write();
+			return { text: this.parts.join("") };
+		} catch (err) {
+			if (err !== FULL) throw err;
+		}
+		const text = this.parts.join("");
+		// The outermost list that still fills a good part of the limit: its rows are the reply's own units.
+		const cut = this.open.find(({ done, end }) => done > 0 && end >= this.limit / 2);
+		if (!cut) return { text, left: `the first ${text.length} characters` };
+		const after = this.open.slice(0, this.open.indexOf(cut)).reduce((sum, { total, done }) => sum + total - done - 1, 0);
+		const where = cut.name !== undefined ? ` in ${JSON.stringify(cut.name)}` : cut === this.open[0] ? "" : " in the last list shown";
+		return { text: text.slice(0, cut.end), left: `${cut.unit} 1-${cut.done} of ${cut.total}${where}${after > 0 ? `, and ${after} more after it` : ""}` };
+	}
+
+	private put(text: string): void {
+		const room = this.limit - this.length;
+		this.parts.push(text.length > room ? text.slice(0, room) : text);
+		this.length += Math.min(text.length, room);
+		if (text.length > room) throw FULL;
+	}
+
+	private each<T>(unit: Open["unit"], items: readonly T[], separator: string, write: (item: T) => void, name?: string): void {
+		const open: Open = { unit, name, total: items.length, done: 0, end: 0 };
+		this.open.push(open);
+		for (const item of items) {
+			if (open.done > 0) this.put(separator);
+			write(item);
+			open.done += 1;
+			open.end = this.length;
+		}
+		this.open.pop();
+	}
+
+	/** A value inside another, where a string is always quoted. */
+	private value(value: unknown, name?: string): void {
+		if (Array.isArray(value)) this.list(value, name);
+		else if (value instanceof Map || value instanceof Set) {
+			this.put(value instanceof Map ? "Map(" : "Set(");
+			this.list([...value], name);
+			this.put(")");
+		} else if (value instanceof Envelope) {
+			const content = contentOf(value);
+			if (!content || content.sections.length > 0) this.fields(value.fields);
+			else if (content.value === NIL) this.put("nil");
+			else this.value(content.value, name);
+		} else if (isFields(value)) this.fields(value);
+		else this.put(scalar(value));
+	}
+
+	private fields(fields: Fields): void {
+		this.put("{");
+		this.each("fields", Object.keys(fields), ",", (key) => {
+			this.put(`${JSON.stringify(key)}:`);
+			this.value(fields[key], key);
 		});
-		return `[${cells.join(",")}]`;
-	});
-	const prefix = Object.keys(prefixes).length > 0 ? `,"prefix":${JSON.stringify(prefixes)}` : "";
-	return `{"cols":${JSON.stringify(columns)}${prefix},"rows":[\n${lines.join(",\n")}]}`;
-}
-
-export function renderJson(value: unknown): string {
-	if (typeof value === "number") return JSON.stringify(shortNumber(value));
-	if (Array.isArray(value)) {
-		const plain = `[${value.map((item) => renderJson(item ?? null)).join(",")}]`;
-		if (value.length < MIN_TABLE_ROWS || !value.every(isObject)) return plain;
-		const table = renderTable(value);
-		return table && table.length < plain.length * MAX_TABLE_SHARE ? table : plain;
+		this.put("}");
 	}
-	if (isObject(value)) {
-		const fields = Object.entries(value).filter(([, item]) => item !== undefined);
-		return `{${fields.map(([key, item]) => `${JSON.stringify(key)}:${renderJson(item)}`).join(",")}}`;
+
+	private list(items: readonly unknown[], name?: string): void {
+		const rows = items.length >= MIN_TABLE_ROWS && items.every(isFields) ? items : undefined;
+		const table = rows && tableOf(rows);
+		if (!table || !this.isShorter(table, rows)) {
+			this.put("[");
+			this.each("items", items, ",", (item) => this.value(item), name);
+			this.put("]");
+			return;
+		}
+		this.put(`${this.header(table)}\n`);
+		this.each("rows", rows, ",\n", (row) => this.row(table, row), name);
+		this.put("]}");
 	}
-	return JSON.stringify(value) ?? "null";
+
+	/**
+	 * `{cols:["path","size"],rows:[["A",1],["B",2]]}`, with a shared path pulled out into `prefix`. The bare
+	 * keys are what tells it from an object that has those fields, and an empty cell is a field the row lacks.
+	 */
+	private header({ columns, prefixes }: Table): string {
+		const prefix = Object.keys(prefixes).length > 0 ? `,prefix:${JSON.stringify(prefixes)}` : "";
+		return `{cols:${JSON.stringify(columns)}${prefix},rows:[`;
+	}
+
+	private row({ columns, prefixes }: Table, row: Fields): void {
+		this.put("[");
+		for (const [index, column] of columns.entries()) {
+			if (index > 0) this.put(",");
+			if (!Object.hasOwn(row, column)) continue;
+			const cell = row[column];
+			this.value(Object.hasOwn(prefixes, column) ? (cell as string).slice(prefixes[column]!.length) : cell);
+		}
+		this.put("]");
+	}
+
+	private isShorter(table: Table, rows: readonly Fields[]): boolean {
+		const plain = Printer.measure(rows.slice(0, SAMPLE_ROWS), (printer, row) => printer.fields(row));
+		if (plain.count === 0) return false;
+		const tabled = Printer.measure(rows.slice(0, plain.count), (printer, row) => printer.row(table, row));
+		if (tabled.count < plain.count) return false;
+		const scale = rows.length / plain.count;
+		// Between rows: `,` when plain, and `,\n` in a table.
+		return this.header(table).length + tabled.length * scale + 2 * rows.length < (plain.length * scale + rows.length) * MAX_TABLE_SHARE;
+	}
 }
 
-function hasOnly(value: Fields, keys: readonly string[]): boolean {
-	return Object.keys(value).every((key) => keys.includes(key));
+function scalar(value: unknown): string {
+	switch (typeof value) {
+		case "string":
+			return JSON.stringify(value);
+		case "number":
+			return renderNumber(value);
+		case "bigint":
+			return `${value}n`;
+		default:
+			return value instanceof Unprintable ? `<${value.label}>` : String(value);
+	}
 }
 
-/** What `return await gizmo.<tool>(...)` or `.data` prints, without the envelope around it. */
+// How every other kind of value starts, or for a short one, all of it.
+const READS_AS_VALUE =
+	/^\s*(?:$|"|\[\s*(?:[[\]{"<,\d-]|(?:true|false|null|nil|undefined|NaN|Infinity|Map|Set)\b)|\{\s*(?:[}"]|cols:)|(?:Map|Set)\(|string\(\d+\):|<(?:function|symbol|circular|promise|gizmo|\w*Error)\b|(?:true|false|null|nil|undefined|-?(?:NaN|Infinity|\d+(?:\.\d+)?(?:e[+-]?\d+)?)n?)\s*$)/;
+/** What this server puts on a line of its own around a value. */
+const READS_AS_SECTION = /^(?:\[(?:output|note|console|the place changed)\b|…\[)/m;
+
+function renderString(text: string): string {
+	const edgeSpace = !text.includes("\n") && text.trim() !== text;
+	if (!edgeSpace && !READS_AS_VALUE.test(text) && !READS_AS_SECTION.test(text)) return text;
+	const labelled = `string(${text.length}):\n${text}`;
+	// Quoting never makes a string shorter, so a long one needn't be quoted to know.
+	if (text.length > SAMPLE_CHARS) return labelled;
+	const quoted = JSON.stringify(text);
+	return quoted.length <= labelled.length ? quoted : labelled;
+}
+
+const NIL = Symbol("nil");
+
+function hasOnly(fields: Fields, keys: readonly string[]): boolean {
+	return Object.keys(fields).every((key) => keys.includes(key));
+}
+
+/** What the server wrapped, as long as the script hasn't put anything of its own in the wrapper. */
+function contentOf({ kind, fields }: Envelope): { value: unknown; sections: string[] } | undefined {
+	if (kind === "reply") {
+		if (Object.hasOwn(fields, "data") && hasOnly(fields, ["data", "images"])) return { value: fields.data, sections: [] };
+		if (typeof fields.text === "string" && hasOnly(fields, ["text", "images"])) return { value: fields.text, sections: [] };
+		return undefined;
+	}
+	if (fields.ok !== true || !Array.isArray(fields.logs) || !hasOnly(fields, ["ok", "value", "logs", "truncated", "note"])) return undefined;
+	const sections: string[] = [];
+	if (fields.note !== undefined) sections.push(`[note] ${String(fields.note)}`);
+	if (fields.logs.length > 0) sections.push(`[output${fields.truncated === true ? " (clipped)" : ""}]\n${fields.logs.map(String).join("\n")}`);
+	return { value: fields.value ?? NIL, sections };
+}
+
+export interface Printed extends Clipped {
+	/** What came with the value, such as run_luau's output. Empty for most. */
+	sections: string;
+}
+
+/** What `return` prints. A reply prints as what is in it, and only a reply: data that merely looks like one is data. */
+export function printReturn(value: unknown, limit = Number.POSITIVE_INFINITY): Printed {
+	const content = value instanceof Envelope ? contentOf(value) : undefined;
+	if (content) {
+		const sections = content.sections.join("\n");
+		// The value gives way to what came with it, but never by more than half.
+		const inner = printReturn(content.value, Math.max(limit / 2, limit - sections.length));
+		return { ...inner, sections: [inner.sections, sections].filter(Boolean).join("\n") };
+	}
+	if (value === NIL) return { text: "nil", sections: "" };
+	const clipped = typeof value === "string" ? clipText(renderString(value), limit) : new Printer(limit).print(value instanceof Envelope ? { ...value.fields } : value);
+	return { ...clipped, sections: "" };
+}
+
 export function renderReturn(value: unknown): string {
-	if (typeof value === "string") return value;
-	if (!isObject(value)) return renderJson(value);
-	if (hasOnly(value, ["text", "images"]) && typeof value.text === "string") return value.text;
-	if (hasOnly(value, ["data", "images"]) && value.data !== undefined) return renderReturn(value.data);
-
-	const isSnippetResult = value.ok === true && Array.isArray(value.logs) && hasOnly(value, ["ok", "value", "logs", "truncated"]);
-	if (!isSnippetResult) return renderJson(value);
-	const logs = value.logs as unknown[];
-	const returned = value.value === undefined || value.value === null ? "" : renderReturn(value.value);
-	if (logs.length === 0) return returned || "ok, returned nil";
-	const clipped = value.truncated === true ? " (clipped)" : "";
-	return `${returned || "returned nil"}\n[output${clipped}]\n${logs.map(String).join("\n")}`;
+	const { text, sections } = printReturn(value);
+	return sections ? `${text}\n${sections}` : text;
 }

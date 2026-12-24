@@ -33,6 +33,13 @@ Spec["every full name resolves to its instance, dots in names included"] = funct
 	end
 end
 
+Spec["the names of an instance lead back to it, dots in them or not"] = function()
+	local place: any = roblox.Instance.new("DataModel")
+	local story = make("Card.story", make("a.b", place:GetService("ReplicatedStorage")))
+	local names = loadPlugin("Path", { globals = { game = place } }).Names(story)
+	assert(table.concat(names, "/") == "ReplicatedStorage/a.b/Card.story", table.concat(names, "/"))
+end
+
 Spec["a path that names nothing says how far it got"] = function()
 	local Path, storage = resolver()
 	make("Shelf", make("Card", storage))

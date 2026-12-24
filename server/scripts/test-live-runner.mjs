@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bench } from "./live/bench.mjs";
 import { renameShared, rewireEntry } from "./live/build.mjs";
+import { styles } from "./live/styles.mjs";
 import { Facts, NOT_RECORDED, readFacts } from "./live/facts.mjs";
 import { sandbox, startClient } from "./harness.mjs";
 
@@ -73,12 +74,11 @@ test("the live runner checks edit and a solo test, starts it as often as asked, 
 		// The sim has none of what these need.
 		"profile-counts": "FAIL",
 		"captured-arguments": "FAIL",
-		"player-view": "skip",
+		"player-view": "FAIL",
 		"clean after tools": "pass",
 		"clean after the run": "pass",
 	}, output);
 	assert.match(results["stop-is-true"].value, /^3 stops, 0 with links left/);
-	assert.match(results["player-view"].value, /CanCaptureScreenshot\(\) is false/);
 	assert.match(results["clean after the run"].value, /^0 playtest links/);
 	assert.equal(code, 1);
 });
@@ -113,12 +113,14 @@ test("two clients are told apart, and a test started by hand is found and stoppe
 		"two-leaves-nothing": "pass",
 		"two-attach": "pass",
 		"two-reach": "pass",
+		// The sim has nothing to take a picture of.
+		"two-views": "FAIL",
 		"two-stop": "skip",
 		"hand-started": "pass",
 		"clean after the run": "pass",
 	}, output);
 	assert.match(results["hand-started"].value, /started outside Gizmo/);
-	assert.equal(code, 0);
+	assert.equal(code, 1);
 });
 
 const statusOf = async (t, only, broken) => {
@@ -181,6 +183,27 @@ test("--bench times every job and still ends the playtest", { skip }, async (t) 
 	assert.match(output, /capture_view, 2 views +failed/);
 	assert.match(output, /pass {2}clean {2}0 playtest links/);
 	assert.equal(code, 0);
+});
+
+test("the style checks pass on the answers hoped for, and each fails on one that isn't", async () => {
+	const hoped = {
+		unset: { ok: true, value: "nil", set: "7" },
+		nested: { phantom: "0, 11", tag: "12", child: "13", class: "14", left: "15", right: "15", listed: "16", strong: "17" },
+		phantom: {
+			corner: "0, 9", off: "false", named: "4", gradient: "true", shadow: "true", plain: "0",
+			missingCorner: "raised GetStyled: Selector segment 'UICorner' not found (pseudo-instance does not exist)",
+			missingStroke: "raised GetStyled: Selector segment 'UIStroke' not found (pseudo-instance does not exist)",
+		},
+		tokens: { one: "21", two: "21", stored: "$LiveAlias" },
+		soon: { frames: 1, ms: 16, value: "31" },
+	};
+	const spoiled = { unset: { ok: false }, nested: { class: "0" }, phantom: { missingCorner: "0, 8" }, tokens: { two: "0" }, soon: { frames: 9 } };
+	const run = (check, change) => check.run({ studio: { probe: async (_, { args }) => ({ ...hoped[args.ask], ...change?.[args.ask] }) } });
+	for (const check of styles) {
+		const good = await run(check);
+		assert.equal(good.ok, true, good.value);
+		assert.equal((await run(check, spoiled)).ok, false, check.name);
+	}
 });
 
 test("--bench marks what got slower or longer, and leaves alone what only wobbled", () => {

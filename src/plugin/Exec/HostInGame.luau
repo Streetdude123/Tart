@@ -8,11 +8,9 @@ local Wire = require(script.Parent.Wire)
 local Host = {}
 
 local plugin: BindableFunction? = nil
-local home: Instance? = nil
 
-function Host.Connect(bindable: BindableFunction, scratch: Instance)
+function Host.Connect(bindable: BindableFunction)
 	plugin = bindable
-	home = scratch
 end
 
 -- `target` names the plugin module that has `method`.
@@ -21,8 +19,9 @@ function Host.Ask(target: string, method: string, ...: any): ...any
 	return Wire.Ask(plugin :: BindableFunction, if scope and scope.call then scope.call else "", target, method, ...)
 end
 
+-- Nowhere: a chunk in the DataModel is one the game's scripts can require.
 function Host.Scratch(): Instance?
-	return home
+	return nil
 end
 
 function Host.NewScript(className: string, source: string): Instance

@@ -152,10 +152,8 @@ async function draw(directive: Directive, kind: "ui" | "png"): Promise<Outcome> 
 		let png: Buffer;
 		let note = "";
 		if (kind === "ui") {
-			const rur = await renderUiWithRur(directive as unknown as RurUiDirective);
-			if (rur) {
-				png = rur.png;
-				note = rur.note;
+			if (typeof directive.rbxm === "string") {
+				({ png, note } = await renderUiWithRur(directive as unknown as RurUiDirective));
 			} else {
 				const rendered = renderUiScene(directive as unknown as UiScene);
 				png = encodePng(rendered.surface);
@@ -184,7 +182,7 @@ async function draw(directive: Directive, kind: "ui" | "png"): Promise<Outcome> 
 		const coverage = note ? ` [${note}]` : "";
 		return { text: `[wrote the image to ${path}${asset}]${coverage}`, png };
 	} catch (err) {
-		return { text: `[couldn't write the image: ${(err as Error).message}]` };
+		return { text: `[couldn't write the image: ${(err as Error).message}]`, failed: kind === "ui" };
 	}
 }
 

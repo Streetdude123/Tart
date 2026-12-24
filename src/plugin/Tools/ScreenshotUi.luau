@@ -1,15 +1,16 @@
 --!strict
 
--- Draws a GUI tree as a picture. Studio has no screenshot a plugin can take, so this walks the
--- GuiObjects in render order, reads every visual property through GetStyled (the only read that
--- sees StyleRules), and hands the flat list to the Gizmo server, which rasterizes it.
+-- Draws a GUI tree as a picture. Studio has no screenshot a plugin can take, so the Gizmo server draws it: from the
+-- instances themselves where it has a renderer for them (rur-native), and otherwise from a flat list this makes by
+-- walking the GuiObjects in render order and reading every visual property through GetStyled.
 --
--- What comes back is a layout check, not a render: boxes, strokes, gradients, corner radii and
--- rotation are exact; text is a bitmap font; EditableImage pixels are real, asset images are real
--- when this server uploaded them (~/.gizmo/images/assets.json) and a placeholder otherwise, and a
--- ViewportFrame is a box naming what's inside it.
+-- The second is a layout check, not a render: boxes, strokes, gradients, corner radii and rotation are exact; text is a
+-- bitmap font; EditableImage pixels are real, asset images are real when this server uploaded them
+-- (~/.gizmo/images/assets.json) and a placeholder otherwise, and a ViewportFrame is a box naming what's inside it.
 
+local Bridge = require(script.Parent.Parent.Bridge)
 local Canvas = require(script.Parent.Parent.Lib.Canvas)
+local Style = require(script.Parent.Parent.Lib.Style)
 local Path = require(script.Parent.Parent.Path)
 
 local MAX_NODES = 4000
@@ -134,30 +135,23 @@ local function describe(state: Walk, gui: GuiObject, clip: Rect?)
 		z = styled(gui, "ZIndex"),
 	}
 
-	for _, child in gui:GetChildren() do
-		if
-			child:IsA("UIStroke")
-			and styled(child, "Enabled")
-			and styled(child, "ApplyStrokeMode") == Enum.ApplyStrokeMode.Border
-		then
-			node.stroke = {
-				color = rgb(styled(child, "Color")),
-				a = 1 - styled(child, "Transparency"),
-				t = styled(child, "Thickness"),
-			}
-		elseif child:IsA("UICorner") then
-			local radius: UDim = styled(child, "CornerRadius")
-			node.corner = radius.Offset + radius.Scale * math.min(size.X, size.Y)
-		elseif child:IsA("UIGradient") and styled(child, "Enabled") then
-			local colors, alphas = {}, {}
-			for _, key in (styled(child, "Color") :: ColorSequence).Keypoints do
-				table.insert(colors, { key.Time, key.Value.R, key.Value.G, key.Value.B })
-			end
-			for _, key in (styled(child, "Transparency") :: NumberSequence).Keypoints do
-				table.insert(alphas, { key.Time, key.Value })
-			end
-			node.grad = { rot = styled(child, "Rotation"), colors = colors, alphas = alphas }
+	for _, read in Style.Modifiers(gui, "UIStroke") do
+		if read("ApplyStrokeMode") ~= Enum.ApplyStrokeMode.Border then continue end
+		node.stroke = { color = rgb(read("Color")), a = 1 - read("Transparency"), t = read("Thickness") }
+	end
+	for _, read in Style.Modifiers(gui, "UICorner") do
+		local radius: UDim = read("CornerRadius")
+		node.corner = radius.Offset + radius.Scale * math.min(size.X, size.Y)
+	end
+	for _, read in Style.Modifiers(gui, "UIGradient") do
+		local colors, alphas = {}, {}
+		for _, key in (read("Color") :: ColorSequence).Keypoints do
+			table.insert(colors, { key.Time, key.Value.R, key.Value.G, key.Value.B })
 		end
+		for _, key in (read("Transparency") :: NumberSequence).Keypoints do
+			table.insert(alphas, { key.Time, key.Value })
+		end
+		node.grad = { rot = read("Rotation"), colors = colors, alphas = alphas }
 	end
 
 	if gui:IsA("TextLabel") or gui:IsA("TextButton") or gui:IsA("TextBox") then
@@ -276,6 +270,17 @@ local function screenGuisUnder(container: Instance): { ScreenGui }
 	return guis
 end
 
+-- The instances as a file, when that is what the server draws from and Studio can write one here.
+local function modelOf(root: Instance): string?
+	local asked, renderer = Bridge.Request("ui/renderer", {}, 5)
+	if not asked or not renderer.drawsModels then return nil end
+	local ok, encoded = pcall(function(): string
+		local model = (game:GetService("SerializationService") :: any):SerializeInstancesAsync({ root })
+		return buffer.tostring((game:GetService("EncodingService") :: any):Base64Encode(model))
+	end)
+	return if ok then encoded else nil
+end
+
 function Tool.Run(arguments: { root: string?, scale: number?, name: string? }): (Result, { [string]: any }?)
 	local root: Instance
 	if type(arguments.root) == "string" and arguments.root ~= "" then
@@ -335,6 +340,14 @@ function Tool.Run(arguments: { root: string?, scale: number?, name: string? }): 
 		}
 	end
 
+	local scale = arguments.scale or math.min(1, DEFAULT_MAX_SIDE / math.max(size.X, size.Y))
+	local described = `{root:GetFullName()}, {math.round(size.X)}x{math.round(size.Y)} at {string.format("%.2f", scale)}x`
+	local job: { [string]: any } = { name = arguments.name, width = size.X, height = size.Y, scale = scale }
+	job.rbxm = modelOf(root)
+	if job.rbxm then
+		return { content = { { type = "text", text = described } } }, job
+	end
+
 	table.clear(pixelCache)
 	local state: Walk = { nodes = {}, origin = origin, count = 0, skipped = 0, global = false }
 	for _, layer in layers do
@@ -372,44 +385,11 @@ function Tool.Run(arguments: { root: string?, scale: number?, name: string? }): 
 	end
 	table.clear(pixelCache)
 
-	-- Serialize the live GUI root as .rbxm so the Gizmo server can render it with rur-native
-	-- (1:1 Roblox Studio parity: real fonts, strokes, gradients, and assets), falling back to
-	-- the flat node rasterizer only if rur-native is unavailable.
-	local rbxmEncoded: string? = nil
-	local serOk, serializedBuf = pcall(function()
-		local ser = game:GetService("SerializationService")
-		return ser:SerializeInstancesAsync({ root })
-	end)
-	if serOk and serializedBuf then
-		local encOk, b64 = pcall(function()
-			local enc = game:GetService("EncodingService")
-			return buffer.tostring(enc:Base64Encode(serializedBuf))
-		end)
-		if encOk and type(b64) == "string" then
-			rbxmEncoded = b64
-		end
-	end
-
-	local scale = arguments.scale or math.min(1, DEFAULT_MAX_SIDE / math.max(size.X, size.Y))
+	job.nodes = state.nodes
 	local note = if state.skipped > 0 then `, stopped after {MAX_NODES} elements` else ""
 	return {
-		content = {
-			{
-				type = "text",
-				text = `{state.count} element(s) under {root:GetFullName()}, {math.round(size.X)}x{math.round(size.Y)} at {string.format(
-					"%.2f",
-					scale
-				)}x{note}`,
-			},
-		},
-	}, {
-		name = arguments.name,
-		width = size.X,
-		height = size.Y,
-		scale = scale,
-		rbxm = rbxmEncoded,
-		nodes = state.nodes,
-	}
+		content = { { type = "text", text = `{state.count} element(s) under {described}{note}` } },
+	}, job
 end
 
 return Tool

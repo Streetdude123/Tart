@@ -36,7 +36,7 @@
     "timeoutMs": 240000
   },
   {
-    "description": "Scores a mounted UI tree for the tells of generated-looking UI and fails the ones over their limit: strokeAndCorner (share of boxes with both a border stroke and a corner), lightRim (border strokes lighter than their fill; the selected state is the only place for one), radiusTiers (one corner radius on every rounded box), flatShare (boxes with no gradient, shadow or painted plate), heavyText (share of labels at Bold or heavier), heavySmallText (bold on the smaller half of the text), fontFamilies, centeredBody (multi-line text centred). Reads styled values and `::` phantom rules from the linked sheets. Run after mount_story keep=true, or with context client on a playtest. Limits are defaults; pass the ones refs/spec.md sets.",
+    "description": "Scores a mounted UI tree for the tells of generated-looking UI and fails the ones over their limit: strokeAndCorner (share of boxes with both a border stroke and a corner), lightRim (border strokes lighter than their fill; the selected state is the only place for one), radiusTiers (one corner radius on every rounded box), flatShare (boxes with no gradient, shadow or painted plate), heavyText (share of labels at Bold or heavier), heavySmallText (bold on the smaller half of the text), fontFamilies, centeredBody (multi-line text centred). Reads styled values, `::` phantoms included. Run after mount_story keep=true, or with context client on a playtest. Limits are defaults; pass the ones refs/spec.md sets.",
     "inputSchema": {
       "properties": {
         "context": {
@@ -836,7 +836,7 @@
     "timeoutMs": 70000
   },
   {
-    "description": "Runs a batched test: one list of Luau snippets, each with a time and a context, fired on a shared clock across Studio itself, a real server and real clients, ending in an assertion. Contexts share ctx -- write ctx.thing = 1 anywhere and read ctx.thing anywhere else, or ctx:Await(\"thing\", 2) to wait for it rather than hope. Every event also gets gizmo: gizmo.Tool calls any other Gizmo tool in any context, gizmo.Game.Require reads a live module's real state, gizmo.Remotes watches remote traffic, gizmo.Exploit replays the game's own remote traffic with its arguments broken and abuses remotes you flag, gizmo.Bench times a function under load. Client events also get input, for real keys and clicks. Starts its own playtest if one isn't already open.",
+    "description": "Runs a batched test: one list of Luau snippets, each with a time and a context, fired on a shared clock across Studio itself, a real server and real clients, ending in an assertion. Contexts share ctx -- write ctx.thing = 1 anywhere and read ctx.thing anywhere else, or ctx:Await(\"thing\", 2) to wait for it rather than hope. Every event also gets gizmo: gizmo.Tool calls other Gizmo tools (from the game, only to read or run_luau in the game), gizmo.Game.Require reads a live module's real state, gizmo.Remotes watches remote traffic, gizmo.Exploit replays the game's own remote traffic with its arguments broken and abuses remotes you flag, gizmo.Bench times a function under load. Client events also get input, for real keys and clicks. Starts its own playtest if one isn't already open.",
     "inputSchema": {
       "properties": {
         "assertion": {

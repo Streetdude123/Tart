@@ -82,7 +82,7 @@ describe("a cancelled execute", () => {
 		for (const script of scripts) {
 			const { started, ms, text } = await runCancelled(script, "a");
 			assert.deepEqual(started, ["a"], script);
-			assert.match(text, /The call was cancelled/);
+			assert.match(text, /The call was cancelled.*may not have run.*: run_luau$/);
 			assert.ok(ms < 1_500, `${ms}ms: ${script}`);
 		}
 	});
@@ -98,10 +98,10 @@ describe("an execute that runs out of time", () => {
 		}
 	});
 
-	it("starts no call that was still on its way out", async () => {
-		const { started, text } = await runCancelled(`${luau("late")}; for (;;) {}`, undefined, 100);
-		assert.deepEqual(started, []);
-		assert.match(text, /timed out after 100ms/);
+	it("starts a call at once while the script computes on, and none that is made too late", async () => {
+		const { started, text } = await runCancelled(`${luau("early")}; for (const end = Date.now() + 400; Date.now() < end; ); ${luau("late")};`, undefined, 300);
+		assert.deepEqual(started, ["early"]);
+		assert.match(text, /timed out after 300ms/);
 	});
 });
 

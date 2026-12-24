@@ -504,7 +504,8 @@ end
 -- Calls another tool, in whatever context `arguments.context` names, through the server. This is
 -- what lets a timeline event in a test client ask the edit session for a tree dump, or push work
 -- onto the server and read the answer in the same snippet.
-function Bridge.Invoke(name: string, arguments: { [string]: any }?, timeout: number?): (boolean, any)
+-- `fromGame` when code in the running game's VM asked, which the server lets do less.
+function Bridge.Invoke(name: string, arguments: { [string]: any }?, timeout: number?, fromGame: boolean?): (boolean, any)
 	local deadline = Deadline.Within(Scope.Deadline(), timeout or 15)
 	local sent = Deadline.Send(deadline)
 	if not sent or sent.left <= 0 then
@@ -515,6 +516,7 @@ function Bridge.Invoke(name: string, arguments: { [string]: any }?, timeout: num
 		arguments = arguments or {},
 		depth = Scope.Depth(),
 		remainingMs = math.ceil(sent.left * 1000),
+		fromGame = fromGame,
 	}, deadline)
 	if not ok then
 		return false, payload

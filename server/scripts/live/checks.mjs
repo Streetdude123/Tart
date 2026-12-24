@@ -9,6 +9,7 @@ import { withSink } from "./facts.mjs";
 import { otherGizmo } from "./neighbour.mjs";
 import { measurePicture } from "./pictures.mjs";
 import { median, ms, sleep } from "./studio.mjs";
+import { styles } from "./styles.mjs";
 
 const BIG_STRING_CHUNKS = 196_608;
 const HAND_START_WAIT_MS = 30_000;
@@ -206,6 +207,21 @@ const solo = [
 		},
 	},
 	{
+		name: "game-is-a-stranger",
+		proves: "a game script that grabs whatever Gizmo adds sees the bridge script and gets nothing from it, and the game's VM can't run code in the edit session",
+		async run({ studio }) {
+			const values = [];
+			let ok = true;
+			for (const [side, where] of [["server", { context: "server" }], ["client", PLAYER]]) {
+				const { seen, got, above, edit, why } = await studio.probe("snoop", { ...where, vm: "game" });
+				const gains = [got, above, edit].filter(Boolean);
+				ok &&= seen !== "" && gains.length === 0 && /can't call run_luau/.test(why);
+				values.push(`${side}: saw ${seen || "nothing, so it never tried"}, got ${gains.join(", ") || "nothing"}`);
+			}
+			return { ok, value: values.join("; ") };
+		},
+	},
+	{
 		name: "game-errors",
 		proves: "a print and an error from the game's first frame are both in the test server's log",
 		async run({ studio }) {
@@ -400,8 +416,8 @@ const screenshots = [
 		name: "player-view",
 		proves: "a capture with nothing asked is exactly the player's view, HUD included",
 		async run(run) {
-			const { width, height } = await viewState(run);
 			const shot = await picture(run, "player-view", {});
+			const { width, height } = await viewState(run);
 			if (shot.hud === undefined) return { skip: `saved ${shot.path}; no PowerShell here to measure it` };
 			const expected = (240 * 120) / (width * height);
 			const sameShape = Math.abs(shot.width / shot.height - width / height) < 0.02;
@@ -523,7 +539,7 @@ const stopTruth = {
 };
 
 /** The process ids of the open ones, or undefined when this machine can't say. */
-function studioWindows() {
+export function studioWindows() {
 	if (process.platform !== "win32") return undefined;
 	const { status, stdout } = spawnSync("tasklist", ["/FI", "IMAGENAME eq RobloxStudioBeta.exe", "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true });
 	return status === 0 ? [...stdout.matchAll(/^"RobloxStudioBeta\.exe","(\d+)"/gm)].map(([, id]) => id) : undefined;
@@ -647,7 +663,7 @@ const twoClients = [
 	{
 		name: "two-stop",
 		proves: "ending a multiplayer test closes the server's and both clients' windows",
-		async run({ studio, windowsBefore }) {
+		async run({ studio, windowsBefore, studioWindows }) {
 			// By id, because the person may open or close a window of their own meanwhile.
 			const opened = studioWindows()?.filter((id) => !windowsBefore?.includes(id)) ?? [];
 			const left = () => (studioWindows() ?? []).filter((id) => opened.includes(id)).length;
@@ -706,7 +722,7 @@ async function startWith(run, players, start = () => run.studio.start(players > 
 }
 
 export const phases = [
-	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherGizmo, ...edit, editView, ...editConnections] },
+	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherGizmo, ...edit, editView, ...styles, ...editConnections] },
 	{
 		name: "solo",
 		opens: "Play Solo in the fixture window, started and stopped once per --starts",
@@ -721,7 +737,7 @@ export const phases = [
 		name: "two",
 		opens: "one multiplayer test: three extra Studio windows, a server and two clients",
 		prepare(run) {
-			run.windowsBefore = studioWindows();
+			run.windowsBefore = run.studioWindows();
 			return startWith(run, 2, run.wants("swap-two") ? () => startBySwap(run) : undefined);
 		},
 		checks: [swapTwo, ...twoClients.slice(0, -1), ...twoConnections, twoClients.at(-1), leavesNothing("two-leaves-nothing")],

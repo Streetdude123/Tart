@@ -459,7 +459,8 @@ out of time: it then cancels the tool it called.
 
 The server resolves the name against the **edit** session's tools (a peer's calls through its window), routes on `arguments.context` exactly as an MCP call would, and replies with
 `{ "ok": true, "result": <tool result> }`. `depth` counts how deep the chain is; past 4 it's
-refused as a loop. A call whose caller's connection drops is cancelled too. Internal tools — anything tagged
+refused as a loop. `fromGame: true` marks a call that code in the running game's VM made. The game's own scripts run in
+that VM, so such a call may only read (tools tagged `readOnly`) or run code in a game's VM. A call whose caller's connection drops is cancelled too. Internal tools — anything tagged
 `internal` — are reachable here and never advertised to the MCP client.
 
 **`ctx/*`** is the timeline's shared context, held per edit session:
@@ -494,12 +495,16 @@ disagreements.
   "id": 7,
   "method": "source/drift",
   "params": {
+    "root": ["ReplicatedStorage"],
     "scripts": [
-      { "path": "ReplicatedStorage.Shared.Hello", "className": "ModuleScript", "hash": 1709500481 }
+      { "path": ["ReplicatedStorage", "Shared", "Hello"], "className": "ModuleScript", "hash": 1709500481 }
     ]
   }
 }
 ```
+
+`path` and `root` are lists of names, because a name can hold a dot. `root` is what the plugin looked
+under, empty for the whole place, so files that belong elsewhere aren't reported missing.
 
 `hash` is FNV-1a 32-bit over the source with CRLF normalised to LF and trailing whitespace stripped.
 The server hashes the file the same way, so the two only differ when the content really does.
@@ -531,7 +536,7 @@ in the repo. Refused when the server can't see a Rojo project or Rojo has no fil
 
 ```json
 { "jsonrpc": "2.0", "id": 9, "method": "source/write",
-  "params": { "path": "ServerScriptService.Combat", "className": "ModuleScript", "source": "..." } }
+  "params": { "path": ["ServerScriptService", "Combat"], "className": "ModuleScript", "source": "..." } }
 ```
 
 The reply is `{ "file": "<absolute path>", "previous": "<what the file held before>" }`, so the
@@ -591,6 +596,10 @@ A tool in `src/plugin/Tools` hands over work as the second value of its `Run`. I
 What is done with it depends on the tool the server called, not on the message (`TOOL_JOBS` in
 `server/src/postprocess.ts`). A job from any other tool is ignored. The server adds a line saying what happened, and
 the picture if there is one.
+
+`screenshot_ui` and `mount_story` leave a GUI as `rbxm`, which `rur-native` draws, or as `nodes` for the built-in
+rasterizer, never both. The plugin asks `ui/renderer {}` first: `{ drawsModels }` is false without `rur-native`, and once
+it has failed.
 
 ### `post/process`
 

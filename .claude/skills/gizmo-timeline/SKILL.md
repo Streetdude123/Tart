@@ -56,7 +56,7 @@ Runs in Studio **after** every context finishes, with `ctx` and `gizmo`. Return 
 ## gizmo library
 
 - Server and client events run in the game's own VM, so `require` gives the live module the game's scripts use.
-- `gizmo.Tool(name, arguments)` calls any Gizmo tool from any context, returns `ok, text, data`. E.g. a client event asking the server: `gizmo.Tool("run_luau", { context = "server", code = "..." })`.
+- `gizmo.Tool(name, arguments)` calls another Gizmo tool, returns `ok, text, data`. Plugin events may call any; server and client events only tools that read, and `run_luau` in the game, since the game's own scripts share their VM. E.g. a client event asking the server: `gizmo.Tool("run_luau", { context = "server", code = "..." })`.
 - `gizmo.Render(canvas, name)` writes a Canvas to PNG (only the server has a filesystem).
 - `gizmo.OnEnd(x)` undoes something when the timeline (or a `run_luau` snippet) ends, times out or is cancelled: a function is called, a connection disconnected, an instance destroyed. Threads started with `task` stop too, unless it ended by itself.
 - `gizmo.lib.<Name>` is any library saved with `define`.

@@ -239,6 +239,7 @@ local function fixer(syncs: boolean?, onInvoke: (() -> ())?, answers: { [string]
 	local ApplyFix = loadPlugin("Tools/ApplyFix", {
 		modules = {
 			Path = {
+				Names = function(): any return { "Shop" } end,
 				Resolve = function(): any
 					return {
 						Name = "Shop",

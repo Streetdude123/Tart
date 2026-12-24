@@ -363,7 +363,11 @@ Spec["a newer Gizmo in the same game takes over, and counts what it can't show"]
 	end)
 	assert(newer.Lost() == 2 and #heard == 0)
 	handler(PLAYER, 3)
-	task.wait()
+	-- Lune may run a deferred call after one wait has ended.
+	for _ = 1, 100 do
+		if heard[1] then break end
+		task.wait()
+	end
 	assert(heard[1] == 3)
 end
 

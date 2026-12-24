@@ -1,4 +1,4 @@
-import { queryCode, queryTool } from "./query.js";
+import { queryCall, queryTool } from "./query.js";
 import { extendPlaytestTool, runPlaytestOnce } from "./playtest-run.js";
 import { codeModeService } from "./codemode/service.js";
 import { createHash } from "node:crypto";
@@ -226,23 +226,35 @@ function handleLibs(registry: SessionRegistry, args: Record<string, unknown>): C
 	return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data };
 }
 
+/** An open Studio window, and what its tools' names start with when several are open. */
+export interface OpenPlace {
+	name: string;
+	placeId: string;
+	/** Empty while this is the only one. */
+	prefix: string;
+}
+
+function openPlaces(registry: SessionRegistry): OpenPlace[] {
+	const bySession = new Map<string, OpenPlace>();
+	for (const { exposedName, placeId, placeName, session, tool } of registry.list()) {
+		if (!session?.isOpen) continue;
+		const prefix = exposedName.slice(0, -tool.name.length).replace(/__$/, "");
+		bySession.set(session.sessionId, { name: placeName, placeId, prefix });
+	}
+	return [...bySession.values()];
+}
+
+/** The text is for whoever asked; `_meta.places` is the same answer for Code Mode to route with. */
 function statusReport(registry: SessionRegistry): CallToolResult {
-	const lines = [
-		`gizmo pid ${process.pid} owns ws://${config.host}:${config.port} (this is the primary)`,
-		`token: ${config.tokenPath} -- the plugin's Token field must hold this file's contents`,
-		`tool cache: ${config.manifestPath}`,
-		...registry.describe(),
-	];
+	const lines = [`gizmo pid ${process.pid} on port ${config.port}`, ...registry.describe()];
 	if (!registry.hasSessions()) {
 		lines.push(
-			"",
-			"If your place isn't in the connected list: open the Gizmo panel in Studio (Plugins tab), check the",
-			"status word -- 'refused' is a wrong token or old plugin, 'not connected' means Connect wasn't",
-			"pressed, 'connecting' with no progress means nothing is listening on that port. This server",
-			"prints the reason for every connection it refuses to its stderr.",
+			`token: ${config.tokenPath} (the Gizmo panel's Token field must hold this file's contents)`,
+			"Open the Gizmo panel in Studio (Plugins tab) and read its status word: 'refused' is a wrong token or an old plugin, " +
+				"'not connected' means Connect wasn't pressed, 'connecting' that never ends means nothing listens on that port.",
 		);
 	}
-	return { content: [{ type: "text", text: lines.join("\n") }] };
+	return { content: [{ type: "text", text: lines.join("\n") }], _meta: { places: openPlaces(registry) } };
 }
 
 export function localService(registry: SessionRegistry): ToolService {
@@ -261,30 +273,39 @@ export function localService(registry: SessionRegistry): ToolService {
 }
 
 const CODE_MODE_INSTRUCTIONS =
-	"Gizmo Code Mode: fold pre-checks, setup, `gizmo.playtest({action:'run', players?, server?, client?, logs?})` (auto-stops cleanly; no `status` call), verification, and `try/finally` cleanup into ONE `execute` call; return only the final answer. " +
-	"In `run_luau`, prefer `gizmo.Find`, `gizmo.Rows`, `gizmo.Count`, `gizmo.Grep` and return plain tables.";
+	"Gizmo reads, edits, playtests and captures the open Roblox Studio place, all through its one `execute` tool.";
 
 const HYBRID_MODE_INSTRUCTIONS =
-	"Gizmo Hybrid Mode: pick the right interface per task—\n" +
-	"- Use direct MCP tools (`query`, `run_luau`, `playtest`) for a quick single operation.\n" +
-	"- Use `execute` (Code Mode) whenever a task needs 2+ tool calls, loops, Edit setup + `playtest({action:'run'})` + cleanup, or filtering large outputs—chain the whole workflow in ONE `execute` script and return only the final answer.\n" +
-	"In `run_luau`, prefer `gizmo.Find`, `gizmo.Rows`, `gizmo.Count`, `gizmo.Grep` and return plain tables.";
+	"Gizmo reads, edits, playtests and captures the open Roblox Studio place. Use `query`, `run_luau` or `playtest` for a single step, and `execute` for anything longer.";
 
 function enhancedService(service: ToolService): ToolService {
+	let pluginQueries: Promise<ReadonlySet<string>> | undefined;
+	service.onChanged(() => {
+		pluginQueries = undefined;
+	});
+	/** Tools named `query` that a plugin brought itself, which the built-in one never shadows. */
+	const readPluginQueries = () =>
+		(pluginQueries ??= Promise.resolve(service.list()).then(
+			(tools) => new Set(tools.map((tool) => tool.name).filter((name) => /(^|__)query$/.test(name))),
+			(err) => {
+				pluginQueries = undefined;
+				throw err;
+			},
+		));
+
 	return {
 		list: async () => clientTools(await service.list()),
 		call: async (name, args, onProgress) => {
 			if (/(^|__)playtest$/.test(name) && args.action === "run") {
 				return runPlaytestOnce(service, name, args, onProgress);
 			}
-			if (useQuery && /(^|__)query$/.test(name)) {
-				const tools = await service.list();
-				if (!tools.some(tool => tool.name === name) && clientTools(tools).some(tool => tool.name === name)) {
-					try {
-						return await service.call(name.replace(/query$/, "run_luau"), { code: queryCode(args) }, onProgress);
-					} catch (err) {
-						return errorResult((err as Error).message);
-					}
+			if (useQuery && /(^|__)query$/.test(name) && !(await readPluginQueries()).has(name)) {
+				try {
+					const result = await service.call(name.replace(/query$/, "run_luau"), queryCall(args), onProgress);
+					const reply = result.structuredContent as { value?: Record<string, unknown> } | undefined;
+					return result.isError || !reply?.value ? result : { ...result, structuredContent: reply.value };
+				} catch (err) {
+					return errorResult((err as Error).message);
 				}
 			}
 			return service.call(name, args, onProgress);

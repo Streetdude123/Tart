@@ -1,15 +1,19 @@
 import { stripTypeScriptTypes } from "node:module";
-import { getQuickJS, type QuickJSWASMModule, type QuickJSContext, type QuickJSDeferredPromise } from "quickjs-emscripten";
+import {
+	getQuickJS,
+	type QuickJSContext,
+	type QuickJSDeferredPromise,
+	type QuickJSHandle,
+	type QuickJSRuntime,
+	type QuickJSWASMModule,
+} from "quickjs-emscripten";
 
 export interface ExecutionOptions {
 	timeoutMs: number;
-	memoryLimitBytes?: number;
-	maxLogChars?: number;
-	places: string[];
 	/** Optional raw Luau source (string or map of name -> source) exposed as frozen `globalThis.luau`. */
 	luau?: string | Record<string, string>;
-	/** Invokes an underlying Gizmo tool and returns JSON-serializable data or throws. */
-	invoke: (toolName: string, args: Record<string, unknown>) => Promise<unknown>;
+	/** Invokes an underlying Gizmo tool and returns JSON-serializable data or throws. `place` is what `gizmo.place()` was given. */
+	invoke: (toolName: string, args: Record<string, unknown>, place?: string) => Promise<unknown>;
 	/** Called to obtain a function that extends the execution deadline when inner tools report progress. */
 	onResetDeadline?: (reset: () => void) => void;
 }
@@ -24,20 +28,15 @@ export interface CodeExecutor {
 	execute(code: string, options: ExecutionOptions): Promise<ExecutionResult>;
 }
 
-const DEFAULT_MEMORY_LIMIT = 64 * 1024 * 1024; // 64 MiB per isolate
-const DEFAULT_STACK_LIMIT = 1024 * 1024; // 1 MiB call stack
-const DEFAULT_MAX_LOG_CHARS = 4_000;
+const MEMORY_LIMIT = 64 * 1024 * 1024; // 64 MiB per isolate
+const STACK_LIMIT = 1024 * 1024; // 1 MiB call stack
+const MAX_LOG_CHARS = 4_000;
 
 let quickJsPromise: Promise<QuickJSWASMModule> | undefined;
 
 function loadQuickJs(): Promise<QuickJSWASMModule> {
 	if (!quickJsPromise) quickJsPromise = getQuickJS();
 	return quickJsPromise;
-}
-
-/** Pre-warms the QuickJS WASM module at server startup so the first `execute` has zero init lag. */
-export function preloadQuickJs(): void {
-	void loadQuickJs();
 }
 
 function wrapScript(code: string): string {
@@ -76,54 +75,34 @@ globalThis.setTimeout = (callback, delayMs, ...args) => {
 };
 globalThis.clearTimeout = (id) => void __activeTimers.delete(id);
 
-function __makePlaceProxy(prefix) {
-	return new Proxy({}, {
-		get(_target, prop) {
-			if (typeof prop !== "string") return undefined;
-			if (prop === "then") return undefined;
-			if (!prefix && prop === "status") {
-				return () => __gizmoInvoke("gizmo_status", {});
-			}
-			if (!prefix && (prop === "help" || prop === "search")) {
-				return (arg, opts) => {
-					const base = typeof arg === "string" ? { tool: arg } : (arg ?? {});
-					const payload = opts && typeof opts === "object" ? Object.assign({}, base, opts) : base;
-					return __gizmoInvoke("gizmo_help", payload);
-				};
-			}
-			if (!prefix && prop === "out") {
-				return (id, opts) => {
-					const payload = Object.assign({ id: String(id ?? "") }, opts && typeof opts === "object" ? opts : {});
-					return __gizmoInvoke("gizmo_out", payload);
-				};
-			}
-			if (!prefix && prop === "places") {
-				return () => __gizmoPlaces.slice();
-			}
-			if (!prefix && prop === "place") {
-				return (placeName) => __makePlaceProxy(String(placeName) + "__");
-			}
-			const fullName = prefix ? prefix + prop : prop;
-			return (args) => __gizmoInvoke(fullName, args === undefined ? {} : args);
-		},
-	});
-}
-
-async function __gizmoInvoke(name, args) {
-	const raw = await __gizmoCallRaw(String(name), JSON.stringify(args ?? {}));
-	const parsed = JSON.parse(raw);
-	if (parsed && parsed.__gizmoError) {
-		throw new Error(parsed.__gizmoError);
-	}
+async function __gizmoInvoke(name, args, place) {
+	const parsed = JSON.parse(await __gizmoCallRaw(name, JSON.stringify(args ?? {}), place ?? ""));
+	if (parsed && parsed.__gizmoError) throw new Error(parsed.__gizmoError);
 	return parsed;
 }
 
-globalThis.gizmo = __makePlaceProxy("");
-if (typeof __gizmoLuau !== "undefined") {
-	globalThis.luau = typeof __gizmoLuau === "object" && __gizmoLuau !== null
-		? Object.freeze(__gizmoLuau)
-		: __gizmoLuau;
+const __options = (opts) => (opts && typeof opts === "object" ? opts : {});
+const __builtins = {
+	status: () => __gizmoInvoke("gizmo_status"),
+	help: (asked, opts) =>
+		__gizmoInvoke("gizmo_help", typeof asked === "object" && asked ? asked : { tool: asked, ...__options(opts) }),
+	out: (id, opts) =>
+		__gizmoInvoke("gizmo_out", typeof id === "object" && id ? id : { id: String(id ?? ""), ...__options(opts) }),
+	places: () => __gizmoInvoke("gizmo_places"),
+	place: (name) => __bind(String(name)),
+};
+__builtins.search = __builtins.help;
+
+function __bind(place) {
+	return new Proxy({}, {
+		get(_target, prop) {
+			if (typeof prop !== "string" || prop === "then") return undefined;
+			if (Object.hasOwn(__builtins, prop)) return __builtins[prop];
+			return (args) => __gizmoInvoke(prop, args, place);
+		},
+	});
 }
+globalThis.gizmo = __bind("");
 `;
 
 function formatLogArg(arg: unknown): string {
@@ -135,252 +114,217 @@ function formatLogArg(arg: unknown): string {
 	}
 }
 
-export class QuickJsExecutor implements CodeExecutor {
-	async execute(code: string, options: ExecutionOptions): Promise<ExecutionResult> {
-		const QuickJS = await loadQuickJs();
-		const runtime = QuickJS.newRuntime();
-		const logs: string[] = [];
-		let logChars = 0;
-		const maxLogChars = options.maxLogChars ?? DEFAULT_MAX_LOG_CHARS;
+/**
+ * One isolate, set up before it is needed and thrown away after one script. Setting it up costs more
+ * than everything else Gizmo does for a call, so it happens between calls instead of during one.
+ */
+class Sandbox {
+	private readonly runtime: QuickJSRuntime;
+	private readonly vm: QuickJSContext;
+	private readonly deferreds = new Set<QuickJSDeferredPromise>();
+	private readonly sleepTimers = new Set<NodeJS.Timeout>();
+	private readonly logs: string[] = [];
+	private logChars = 0;
+	private options: ExecutionOptions | undefined;
+	private deadline = Number.POSITIVE_INFINITY;
+	private deadlineTimer: NodeJS.Timeout | undefined;
+	private rejectOnTimeout: ((err: Error) => void) | undefined;
+	private timedOut = false;
+	private disposed = false;
 
-		let deadline = Date.now() + options.timeoutMs;
-		let timedOut = false;
-		let disposed = false;
+	constructor(quickJs: QuickJSWASMModule) {
+		this.runtime = quickJs.newRuntime();
+		this.runtime.setMemoryLimit(MEMORY_LIMIT);
+		this.runtime.setMaxStackSize(STACK_LIMIT);
+		this.runtime.setInterruptHandler(() => {
+			if (Date.now() <= this.deadline) return false;
+			this.timedOut = true;
+			return true;
+		});
+		this.vm = this.runtime.newContext();
+		this.defineHost("__gizmoLog", (level, args) => this.log(this.vm.getString(level), this.vm.dump(args) as unknown[]));
+		this.defineHost("__gizmoCallRaw", (name, args, place) =>
+			this.callTool(this.vm.getString(name), this.vm.getString(args), this.vm.getString(place)),
+		);
+		this.defineHost("__gizmoSleep", (delay) => this.sleep(this.vm.getNumber(delay)));
+		this.vm.unwrapResult(this.vm.evalCode(BOOTSTRAP_JS, "gizmo-bootstrap.js")).dispose();
+	}
 
-		let asyncTimer: NodeJS.Timeout | undefined;
-		let rejectOnTimeout: ((err: Error) => void) | undefined;
-
-		const resetDeadline = () => {
-			deadline = Date.now() + options.timeoutMs;
-			if (asyncTimer) clearTimeout(asyncTimer);
-			asyncTimer = setTimeout(() => {
-				timedOut = true;
-				rejectOnTimeout?.(new Error(`Code execution timed out after ${options.timeoutMs}ms`));
-			}, options.timeoutMs);
-		};
-
-		options.onResetDeadline?.(resetDeadline);
-		resetDeadline();
-
-		runtime.setMemoryLimit(options.memoryLimitBytes ?? DEFAULT_MEMORY_LIMIT);
-		runtime.setMaxStackSize(DEFAULT_STACK_LIMIT);
-		runtime.setInterruptHandler(() => {
-			if (Date.now() > deadline) {
-				timedOut = true;
-				return true;
-			}
-			return false;
+	async run(code: string, options: ExecutionOptions): Promise<ExecutionResult> {
+		const { vm, logs } = this;
+		this.options = options;
+		this.resetDeadline();
+		options.onResetDeadline?.(() => this.resetDeadline());
+		const fail = (error: string): ExecutionResult => ({
+			value: undefined,
+			logs,
+			error: this.timedOut ? `Code execution timed out after ${options.timeoutMs}ms` : error,
 		});
 
-		const vm = runtime.newContext();
-		const pendingDeferred = new Set<QuickJSDeferredPromise>();
-		const sleepTimers = new Set<NodeJS.Timeout>();
-
-		const pumpJobs = () => {
-			if (disposed) return;
-			while (runtime.hasPendingJob()) {
-				const job = runtime.executePendingJobs(1);
-				if (job.error) {
-					const err = vm.dump(job.error);
-					job.error.dispose();
-					throw new Error(typeof err === "object" && err && "message" in err ? String((err as { message: unknown }).message) : String(err));
-				}
-			}
-		};
-
 		try {
-			// Inject places array
-			const placesHandle = vm.evalCode(JSON.stringify(options.places));
-			if (placesHandle.error) {
-				const msg = formatQuickJsError(vm, placesHandle.error);
-				placesHandle.error.dispose();
-				return { value: undefined, logs, error: msg };
-			}
-			vm.setProp(vm.global, "__gizmoPlaces", placesHandle.value);
-			placesHandle.value.dispose();
+			if (options.luau !== undefined) this.setGlobal("luau", `Object.freeze(${JSON.stringify(options.luau)})`);
 
-			// Inject optional raw Luau payload (string or map) so snippets avoid JS double-escaping
-			if (options.luau !== undefined) {
-				const luauHandle = vm.evalCode(`(${JSON.stringify(options.luau)})`);
-				if (luauHandle.error) {
-					const msg = formatQuickJsError(vm, luauHandle.error);
-					luauHandle.error.dispose();
-					return { value: undefined, logs, error: msg };
-				}
-				vm.setProp(vm.global, "__gizmoLuau", luauHandle.value);
-				luauHandle.value.dispose();
-			}
-
-			// Inject console log bridge
-			const logFn = vm.newFunction("__gizmoLog", (levelHandle, argsHandle) => {
-				const level = vm.getString(levelHandle);
-				const dumped = vm.dump(argsHandle) as unknown[];
-				const line = (level === "log" || level === "info" ? "" : `[${level}] `) + dumped.map(formatLogArg).join(" ");
-				if (logChars < maxLogChars) {
-					const remaining = maxLogChars - logChars;
-					const clipped = line.length > remaining ? `${line.slice(0, remaining)}…[truncated]` : line;
-					logs.push(clipped);
-					logChars += clipped.length;
-				}
-			});
-			vm.setProp(vm.global, "__gizmoLog", logFn);
-			logFn.dispose();
-
-			// Inject async tool call bridge
-			const callFn = vm.newFunction("__gizmoCallRaw", (nameHandle, argsJsonHandle) => {
-				const toolName = vm.getString(nameHandle);
-				const argsJson = vm.getString(argsJsonHandle);
-				let parsedArgs: Record<string, unknown> = {};
-				let badArgsKind: string | undefined;
-				try {
-					const decoded = JSON.parse(argsJson);
-					if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
-						parsedArgs = decoded as Record<string, unknown>;
-					} else if (decoded !== null && decoded !== undefined) {
-						badArgsKind = Array.isArray(decoded) ? "an array" : `a ${typeof decoded}`;
-					}
-				} catch {
-					// leave empty
-				}
-
-				const deferred = vm.newPromise();
-				pendingDeferred.add(deferred);
-
-				const invocation = badArgsKind
-					? Promise.reject(
-							new Error(
-								`gizmo.${toolName}() takes a single options object, not ${badArgsKind}. Example: await gizmo.run_luau({ code: luau }) — or call await gizmo.help("${toolName}") for its arguments.`,
-							),
-						)
-					: options.invoke(toolName, parsedArgs);
-
-				void invocation.then(
-						(result) => {
-							if (disposed || !pendingDeferred.has(deferred)) return;
-							pendingDeferred.delete(deferred);
-							const payload = JSON.stringify(result ?? null);
-							const strHandle = vm.newString(payload);
-							deferred.resolve(strHandle);
-							strHandle.dispose();
-							try {
-								pumpJobs();
-							} catch {
-								// Top-level promise handler catches rejections
-							}
-						},
-						(err: unknown) => {
-							if (disposed || !pendingDeferred.has(deferred)) return;
-							pendingDeferred.delete(deferred);
-							const message = err instanceof Error ? err.message : String(err);
-							const payload = JSON.stringify({ __gizmoError: message });
-							const strHandle = vm.newString(payload);
-							deferred.resolve(strHandle);
-							strHandle.dispose();
-							try {
-								pumpJobs();
-							} catch {
-								// Top-level promise handler catches rejections
-							}
-						},
-					);
-
-				return deferred.handle;
-			});
-			vm.setProp(vm.global, "__gizmoCallRaw", callFn);
-			callFn.dispose();
-
-			const sleepFn = vm.newFunction("__gizmoSleep", (delayHandle) => {
-				const deferred = vm.newPromise();
-				pendingDeferred.add(deferred);
-				const timer = setTimeout(() => {
-					sleepTimers.delete(timer);
-					pendingDeferred.delete(deferred);
-					deferred.resolve(vm.undefined);
-					try {
-						pumpJobs();
-					} catch {
-						// Top-level promise handler catches rejections
-					}
-				}, vm.getNumber(delayHandle));
-				sleepTimers.add(timer);
-				return deferred.handle;
-			});
-			vm.setProp(vm.global, "__gizmoSleep", sleepFn);
-			sleepFn.dispose();
-
-			// Run bootstrap
-			const boot = vm.evalCode(BOOTSTRAP_JS, "gizmo-bootstrap.js");
-			if (boot.error) {
-				const msg = formatQuickJsError(vm, boot.error);
-				boot.error.dispose();
-				return { value: undefined, logs, error: `Bootstrap error: ${msg}` };
-			}
-			boot.value.dispose();
-
-			// Run user script (wrapped in async function returning a Promise).
-			// Try raw JS first; only invoke Node's TS stripper if QuickJS hits a SyntaxError.
+			// Raw JS first; Node's type stripper only runs when QuickJS rejects the syntax.
 			const wrapped = wrapScript(code);
-			let evalRes = vm.evalCode(wrapped, "gizmo-script.js");
-			if (evalRes.error && !timedOut) {
-				const firstErr = formatQuickJsError(vm, evalRes.error);
-				if (firstErr.startsWith("SyntaxError:")) {
-					const stripped = stripTsFallback(wrapped);
-					if (stripped) {
-						evalRes.error.dispose();
-						evalRes = vm.evalCode(stripped, "gizmo-script.js");
-					}
+			let evaluated = vm.evalCode(wrapped, "gizmo-script.js");
+			if (evaluated.error && !this.timedOut && formatQuickJsError(vm, evaluated.error).startsWith("SyntaxError:")) {
+				const stripped = stripTsFallback(wrapped);
+				if (stripped) {
+					evaluated.error.dispose();
+					evaluated = vm.evalCode(stripped, "gizmo-script.js");
 				}
 			}
-			if (evalRes.error) {
-				const msg = timedOut
-					? `Code execution timed out after ${options.timeoutMs}ms`
-					: formatQuickJsError(vm, evalRes.error);
-				evalRes.error.dispose();
-				return { value: undefined, logs, error: msg };
+			if (evaluated.error) {
+				const message = formatQuickJsError(vm, evaluated.error);
+				evaluated.error.dispose();
+				return fail(message);
 			}
 
-			// Await the QuickJS Promise with timeout race
-			const hostPromise = vm.resolvePromise(evalRes.value);
-			evalRes.value.dispose();
-			pumpJobs();
-
-			const timeoutPromise = new Promise<never>((_resolve, reject) => {
-				rejectOnTimeout = reject;
+			const finished = vm.resolvePromise(evaluated.value);
+			evaluated.value.dispose();
+			const timeout = new Promise<never>((_resolve, reject) => {
+				this.rejectOnTimeout = reject;
 			});
+			this.pump();
 
-			const settled = await Promise.race([hostPromise, timeoutPromise]);
+			const settled = await Promise.race([finished, timeout]);
 			if (settled.error) {
-				const msg = timedOut
-					? `Code execution timed out after ${options.timeoutMs}ms`
-					: formatQuickJsError(vm, settled.error);
+				const message = formatQuickJsError(vm, settled.error);
 				settled.error.dispose();
-				return { value: undefined, logs, error: msg };
+				return fail(message);
 			}
-
 			const value = vm.dump(settled.value);
 			settled.value.dispose();
 			return { value, logs };
 		} catch (err) {
-			const message = timedOut
-				? `Code execution timed out after ${options.timeoutMs}ms`
-				: err instanceof Error
-					? err.message
-					: String(err);
-			return { value: undefined, logs, error: message };
-		} finally {
-			disposed = true;
-			if (asyncTimer) clearTimeout(asyncTimer);
-			for (const timer of sleepTimers) clearTimeout(timer);
-			for (const deferred of pendingDeferred) {
-				try {
-					deferred.dispose();
-				} catch {
-					// already disposed
-				}
+			return fail(err instanceof Error ? err.message : String(err));
+		}
+	}
+
+	dispose(): void {
+		if (this.disposed) return;
+		this.disposed = true;
+		clearTimeout(this.deadlineTimer);
+		for (const timer of this.sleepTimers) clearTimeout(timer);
+		for (const deferred of this.deferreds) {
+			try {
+				deferred.dispose();
+			} catch {
+				// already disposed
 			}
-			pendingDeferred.clear();
-			vm.dispose();
-			runtime.dispose();
+		}
+		this.vm.dispose();
+		this.runtime.dispose();
+	}
+
+	private defineHost(name: string, run: (...args: QuickJSHandle[]) => QuickJSHandle | void): void {
+		this.vm.newFunction(name, run).consume((handle) => this.vm.setProp(this.vm.global, name, handle));
+	}
+
+	private setGlobal(name: string, source: string): void {
+		this.vm.unwrapResult(this.vm.evalCode(source)).consume((handle) => this.vm.setProp(this.vm.global, name, handle));
+	}
+
+	private resetDeadline(): void {
+		if (this.disposed || !this.options) return;
+		const { timeoutMs } = this.options;
+		this.deadline = Date.now() + timeoutMs;
+		clearTimeout(this.deadlineTimer);
+		this.deadlineTimer = setTimeout(() => {
+			this.timedOut = true;
+			this.rejectOnTimeout?.(new Error("timed out"));
+		}, timeoutMs);
+	}
+
+	private log(level: string, args: unknown[]): void {
+		if (this.logChars >= MAX_LOG_CHARS) return;
+		const line = (level === "log" || level === "info" ? "" : `[${level}] `) + args.map(formatLogArg).join(" ");
+		const remaining = MAX_LOG_CHARS - this.logChars;
+		const clipped = line.length > remaining ? `${line.slice(0, remaining)}…[truncated]` : line;
+		this.logs.push(clipped);
+		this.logChars += clipped.length;
+	}
+
+	private callTool(name: string, argsJson: string, place: string): QuickJSHandle {
+		const args = JSON.parse(argsJson) as unknown;
+		if (!args || typeof args !== "object" || Array.isArray(args)) {
+			const given = Array.isArray(args) ? "an array" : `a ${typeof args}`;
+			return this.settleWith(
+				Promise.reject(
+					new Error(
+						`gizmo.${name}() takes a single options object, not ${given}. Example: await gizmo.run_luau({ code: luau }) — or call await gizmo.help("${name}") for its arguments.`,
+					),
+				),
+			);
+		}
+		return this.settleWith(this.options!.invoke(name, args as Record<string, unknown>, place || undefined));
+	}
+
+	/** A promise in the sandbox that resolves with the JSON of `work`, or with its error for `__gizmoInvoke` to throw. */
+	private settleWith(work: Promise<unknown>): QuickJSHandle {
+		const deferred = this.vm.newPromise();
+		this.deferreds.add(deferred);
+		const finish = (reply: unknown) => {
+			if (this.disposed) return;
+			this.vm.newString(JSON.stringify(reply ?? null)).consume((handle) => deferred.resolve(handle));
+			this.release(deferred);
+		};
+		work.then(finish, (err: unknown) => finish({ __gizmoError: err instanceof Error ? err.message : String(err) }));
+		return deferred.handle;
+	}
+
+	private sleep(delayMs: number): QuickJSHandle {
+		const deferred = this.vm.newPromise();
+		this.deferreds.add(deferred);
+		const timer = setTimeout(() => {
+			this.sleepTimers.delete(timer);
+			deferred.resolve(this.vm.undefined);
+			this.release(deferred);
+		}, delayMs);
+		this.sleepTimers.add(timer);
+		return deferred.handle;
+	}
+
+	private release(deferred: QuickJSDeferredPromise): void {
+		this.deferreds.delete(deferred);
+		try {
+			this.pump();
+		} catch {
+			// the script's own promise carries the rejection
+		}
+	}
+
+	private pump(): void {
+		while (!this.disposed && this.runtime.hasPendingJob()) {
+			const job = this.runtime.executePendingJobs(1);
+			if (!job.error) continue;
+			const err = this.vm.dump(job.error) as unknown;
+			job.error.dispose();
+			throw new Error(typeof err === "object" && err && "message" in err ? String(err.message) : String(err));
+		}
+	}
+}
+
+export class QuickJsExecutor implements CodeExecutor {
+	private spare: Sandbox | undefined;
+
+	/** Readies the next isolate once the event loop is free, so it never delays a reply. */
+	prepare(): void {
+		setImmediate(() => {
+			void loadQuickJs().then((quickJs) => {
+				this.spare ??= new Sandbox(quickJs);
+			});
+		});
+	}
+
+	async execute(code: string, options: ExecutionOptions): Promise<ExecutionResult> {
+		const sandbox = this.spare ?? new Sandbox(await loadQuickJs());
+		this.spare = undefined;
+		try {
+			return await sandbox.run(code, options);
+		} finally {
+			setImmediate(() => sandbox.dispose());
+			this.prepare();
 		}
 	}
 }

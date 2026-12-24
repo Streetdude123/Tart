@@ -1,6 +1,7 @@
 --!strict
 
 local Path = require(script.Parent.Parent.Path)
+local Query = require(script.Parent.Parent.Lib.Query)
 
 local DEFAULT_DEPTH = 3
 local DEFAULT_MAX_NODES = 300
@@ -18,14 +19,14 @@ Tool.Definition = {
 	description = "Lists what's under an instance, as an indented tree of name and class. Takes "
 		.. "a root so you can look at one model instead of the whole place, or roots to read "
 		.. "several in one call; the default depth is shallow on purpose. Use the className filter "
-		.. "to answer 'where are the Motor6Ds' without reading everything in between. Without a filter, "
-		.. "10 or more siblings of one class print as one line with a count and the first few names.",
+		.. "to answer 'where are the Motor6Ds' without reading everything in between. A name without a class "
+		.. "is its class, +N counts children below depth, and similar siblings share a line.",
 	inputSchema = {
 		type = "object",
 		properties = {
 			root = {
 				type = "string",
-				description = 'Dotted path to start from, like "Workspace.Rig". Defaults to game.',
+				description = 'Dotted path to start from, like "Workspace.Rig". Defaults to the place\'s own services.',
 			},
 			roots = {
 				type = "array",
@@ -48,6 +49,17 @@ Tool.Definition = {
 				description = "Stop after this many instances. Defaults to 300.",
 				minimum = 1,
 				maximum = HARD_MAX_NODES,
+			},
+			context = {
+				type = "string",
+				description = "Which DataModel: plugin (default) is the edit session, server and client a running playtest.",
+				enum = { "plugin", "server", "client" },
+			},
+			player = {
+				type = "integer",
+				description = "Which test client, 1-based, with context client.",
+				minimum = 1,
+				maximum = 8,
 			},
 		},
 	},
@@ -73,17 +85,24 @@ local function addCollapsedLine(state: Walk, sameClass: { Instance }, depth: num
 	end
 	state.visited += 1
 
-	local shownNames: { string } = {}
-	for index = 1, math.min(COLLAPSE.shownNames, #sameClass) do
-		table.insert(shownNames, sameClass[index].Name)
+	local seen: { [string]: boolean } = {}
+	local names: { string } = {}
+	for _, instance in sameClass do
+		if seen[instance.Name] then continue end
+		seen[instance.Name] = true
+		table.insert(names, instance.Name)
 	end
-	local hiddenCount: number = #sameClass - #shownNames
-	local indent: string = string.rep("  ", depth)
-	local className: string = sameClass[1].ClassName
-	table.insert(
-		state.lines,
-		`{indent}{#sameClass} x {className}: {table.concat(shownNames, ", ")}, +{hiddenCount} more`
-	)
+	local shown: string = table.concat(names, ", ", 1, math.min(COLLAPSE.shownNames, #names))
+	local hidden: string = if #names > COLLAPSE.shownNames then `, +{#names - COLLAPSE.shownNames} more names` else ""
+	table.insert(state.lines, `{string.rep("  ", depth)}{#sameClass} x {sameClass[1].ClassName}: {shown}{hidden}`)
+end
+
+local function labelOf(instance: Instance): string
+	return if instance.Name == instance.ClassName then instance.Name else `{instance.Name} ({instance.ClassName})`
+end
+
+local function childrenOf(instance: Instance): { Instance }
+	return if instance == game then Query.Services() else instance:GetChildren()
 end
 
 -- Returns whether anything at or below `instance` matched, so a filtered walk can drop branches
@@ -97,11 +116,12 @@ local function walk(state: Walk, instance: Instance, depth: number): boolean
 
 	local matched = state.className == nil or instance:IsA(state.className :: string)
 	local mark = #state.lines + 1
-	table.insert(state.lines, `{string.rep("  ", depth)}{instance.Name} ({instance.ClassName})`)
+	table.insert(state.lines, `{string.rep("  ", depth)}{labelOf(instance)}`)
+	local children: { Instance } = childrenOf(instance)
 
 	if depth < state.depth then
-		local children: { Instance } = instance:GetChildren()
 		local childrenByClass: { [string]: { Instance } } = {}
+		local leavesByLabel: { [string]: { count: number, line: number } } = {}
 		if state.className == nil then
 			for _, child in children do
 				local sameClass: { Instance }? = childrenByClass[child.ClassName]
@@ -121,8 +141,22 @@ local function walk(state: Walk, instance: Instance, depth: number): boolean
 				end
 				continue
 			end
+			local isLeaf: boolean = state.className == nil and #child:GetChildren() == 0
+			local label: string = labelOf(child)
+			local twin = if isLeaf then leavesByLabel[label] else nil
+			if twin then
+				twin.count += 1
+				state.lines[twin.line] = `{string.rep("  ", depth + 1)}{label} x{twin.count}`
+				continue
+			end
+			local lineCount: number = #state.lines
 			matched = walk(state, child, depth + 1) or matched
+			if isLeaf and #state.lines > lineCount then
+				leavesByLabel[label] = { count = 1, line = #state.lines }
+			end
 		end
+	elseif #children > 0 and state.className == nil then
+		state.lines[mark] ..= ` +{#children}`
 	end
 
 	if not matched then

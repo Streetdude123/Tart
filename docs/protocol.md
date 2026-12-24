@@ -102,8 +102,10 @@ Must be your **first** message, within 5 seconds of connecting, or the socket cl
 The server replies:
 
 ```json
-{ "jsonrpc": "2.0", "id": 1, "result": { "ok": true, "protocolVersion": 3 } }
+{ "jsonrpc": "2.0", "id": 1, "result": { "ok": true, "protocolVersion": 3, "maxMessageBytes": 8388608 } }
 ```
+
+`maxMessageBytes` is the largest single message this server takes. An older server leaves it out.
 
 **`protocolVersion` is required and must be `3`.** A mismatch is refused at the handshake
 with an error naming both versions (`plugin speaks v2, this server speaks v3`) rather than
@@ -470,6 +472,13 @@ The server re-reads the bundled file and writes it only if its sha still matches
 `{ "destination": "<path>" }`, or an `InvalidParams` error when the bytes changed since the offer,
 nothing is pending, or the request didn't come from the edit session. See
 [`plugin-updates.md`](plugin-updates.md).
+
+## 9d. `bridge/ping` — an empty round trip
+
+`bridge/ping {}` is answered with `{ "ok": true }` and does nothing else. `LogService.MessageOut` fires
+only after the printing thread yields, and one round trip is usually shorter than the frame `task.wait()`
+takes, so the plugin uses it to wait for a snippet's last output. An older server answers with `-32601`,
+and a playtest server's HTTP connection doesn't ask; both wait one frame instead.
 
 ## 10. `postProcess` — asking the server to finish a result
 

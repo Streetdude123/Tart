@@ -141,6 +141,11 @@ function attach(socket: WebSocket, request: HttpRequest, registry: SessionRegist
 			return;
 		}
 
+		if (msg.method === "bridge/ping") {
+			replyOk(socket, msg);
+			return;
+		}
+
 		if (msg.method === "updates/check") {
 			void updatesState().then((state) => replyOk(socket, msg, state));
 			return;
@@ -366,6 +371,8 @@ function handleHello(
 		session.reportedRevision = params.revision;
 	}
 
+	// The plugin can't see this process's settings, so it is told how much one message may hold.
+	const welcome = { protocolVersion: PROTOCOL_VERSION, maxMessageBytes: config.maxMessageBytes };
 	if (params.role === "server" || params.role === "client") {
 		session.alsoClient = params.alsoClient === true;
 		session.role = params.role;
@@ -379,12 +386,12 @@ function handleHello(
 			return undefined;
 		}
 		// The index is how a client learns which player it is; nothing in a DataModel can tell it.
-		replyOk(socket, msg, { protocolVersion: PROTOCOL_VERSION, peerIndex: index });
+		replyOk(socket, msg, { ...welcome, peerIndex: index });
 		return session;
 	}
 
 	registry.add(session);
-	replyOk(socket, msg, { protocolVersion: PROTOCOL_VERSION });
+	replyOk(socket, msg, welcome);
 
 	// Report, never install: the panel shows what's available and the person decides. The same
 	// state answers `updates/check` whenever the panel asks again.

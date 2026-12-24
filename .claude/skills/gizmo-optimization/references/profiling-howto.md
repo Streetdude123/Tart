@@ -172,7 +172,7 @@ Anything earlier is evicted and you'll be reading the tail of your load. So:
 - `calls / (seconds * 60)` is calls per frame; the tool computes it unless you set `perFrame`.
   20 calls per frame at 0.5ms each is 10ms per frame — visible, but not a lockup. If you want
   the "one call a frame, what does it cost" number instead, set `perFrame = 1` and lower `calls`.
-- More frames means a bigger dump. Past ~4.5 MB it won't fit one socket message and the tool
+- More frames means a bigger dump. Past ~6 MB it won't fit one socket message and the tool
   says so; lower `frameLimit` or raise `GIZMO_MAX_MESSAGE_MB` on the server.
 - `warmup` (default 5) runs first so the first-call lazy init isn't in the numbers.
 

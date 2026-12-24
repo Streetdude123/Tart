@@ -65,7 +65,7 @@ Tool.Definition = {
 			printed = { type = "integer", description = "How many lines were printed." },
 		},
 	},
-	tags = { title = "Print", readOnly = true, idempotent = true },
+	tags = { title = "Print", readOnly = true, idempotent = true, internal = true },
 }
 
 function Tool.Run(arguments: { message: string?, times: number? }): Result

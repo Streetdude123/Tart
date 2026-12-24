@@ -6,7 +6,7 @@ import { withErrorHint } from "./error-hints.js";
 import { QuickJsExecutor } from "./executor.js";
 
 function run(code: string, timeoutMs = 5_000) {
-	return new QuickJsExecutor().execute(code, { timeoutMs, places: [], invoke: async () => ({}) });
+	return new QuickJsExecutor().execute(code, { timeoutMs, invoke: async () => ({}) });
 }
 
 describe("sandbox timers", () => {

@@ -43,35 +43,31 @@ local function text(body: string, isError: boolean?): Result
 	return { content = { { type = "text", text = body } }, isError = isError }
 end
 
-local function render(entries: { [string]: any }): string
-	local keys = {}
-	for key in entries do
-		table.insert(keys, key)
+local function renderEntry(script: string, entry: { [string]: any }): string
+	local extras: { string } = {}
+	for field, value in entry do
+		if field ~= "status" and field ~= "summary" and field ~= "updatedAt" then
+			table.insert(extras, `{field}={tostring(value)}`)
+		end
 	end
-	if #keys == 0 then
+	table.sort(extras)
+	local summary: string = if entry.summary then ` -- {entry.summary}` else ""
+	local details: string = if #extras > 0 then ` ({table.concat(extras, ", ")})` else ""
+	return `{entry.status or "?"} {script}{summary}{details}`
+end
+
+local function render(entries: { [string]: any }): string
+	local scripts: { string } = {}
+	for script in entries do
+		table.insert(scripts, script)
+	end
+	if #scripts == 0 then
 		return "the ledger is empty for this place"
 	end
-	table.sort(keys)
-	local lines = { `{#keys} script(s) in the ledger:` }
-	for _, key in keys do
-		local entry = entries[key]
-		local extras = {}
-		for field, value in entry do
-			if field ~= "status" and field ~= "summary" and field ~= "updatedAt" then
-				table.insert(extras, `{field}={tostring(value)}`)
-			end
-		end
-		table.sort(extras)
-		table.insert(
-			lines,
-			string.format(
-				"  %-10s %s -- %s%s",
-				tostring(entry.status or "?"),
-				key,
-				tostring(entry.summary or ""),
-				if #extras > 0 then " (" .. table.concat(extras, ", ") .. ")" else ""
-			)
-		)
+	table.sort(scripts)
+	local lines: { string } = { `{#scripts} script(s) in the ledger:` }
+	for _, script in scripts do
+		table.insert(lines, renderEntry(script, entries[script]))
 	end
 	return table.concat(lines, "\n")
 end
@@ -105,7 +101,8 @@ function Tool.Run(arguments: { action: string?, script: string?, entry: { [strin
 	if not ok then
 		return text(tostring(payload), true)
 	end
-	return text(render(payload.entries or {}))
+	local entry: { [string]: any }? = (payload.entries or {})[arguments.script]
+	return text(if entry then renderEntry(arguments.script :: string, entry) else `cleared {arguments.script}`)
 end
 
 return Tool

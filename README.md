@@ -18,16 +18,17 @@ Most Studio bridges either dump 20+ massive tool schemas into every prompt or fo
 ## Why Gizmo is fast and cheap on tokens
 
 **One tool in context instead of twenty.**
-In Code Mode (the default), Gizmo only exposes a single `execute` tool backed by an in-process QuickJS WASM sandbox. You don't burn thousands of input tokens on tool schemas the model isn't using, and the tool list stays byte-stable across Studio disconnects so your prompt cache never gets busted. Whenever the agent needs parameter docs for a specific tool, it calls `gizmo.help("playtest")` inside the sandbox.
+In Code Mode (the default), Gizmo only exposes a single `execute` tool backed by an in-process QuickJS WASM sandbox. You don't burn thousands of input tokens on tool schemas the model isn't using, and the tool list is a fixed text built from a snapshot of the plugin's tools (`server/plugin-tools.json`), so opening or closing a Studio window never busts your prompt cache. Whenever the agent needs parameter docs for a specific tool, it calls `gizmo.help("playtest")` inside the sandbox.
 
 **One round-trip instead of five.**
 Instead of ping-ponging between the LLM and Studio for every tiny step, the agent writes a short async JS/TS snippet using `gizmo.*` bindings — chaining setup, `Promise.all` reads, `playtest({ action: "run" })`, assertions, and cleanup in a single call. Intermediate payloads stay inside the sandbox; only the final `return` value enters the conversation.
 
 **Compact replies by default.**
 Every noisy Studio output is trimmed before it hits context:
-- `get_tree` collapses long runs of identical siblings into one line.
+- `get_tree` puts similar siblings on one line, skips Studio's own services, and marks what `depth` cut off.
 - `search_scripts` groups matches by script and merges overlapping context.
-- `get_logs` deduplicates repeated log lines while preserving order and timestamps (`raw: true` if you want everything expanded).
+- `get_logs` deduplicates repeated lines, prints each time once and folds an error's stack into one line (`raw: true` for everything).
+- A script's return value drops the reply envelope, prints lists of similar objects as one table, and shortens floats to what was typed.
 - `run_luau` shares column headers and path prefixes across uniform table rows.
 - Large Edit reads include a revision token (`ifRevision`) so follow-up checks return a short "unchanged" reply instead of resending the same text.
 
@@ -269,7 +270,6 @@ Every tool is callable as `await gizmo.<name>(args)` in Code Mode (or directly i
 | `count_lines` | Script line counts (largest first) with a hot-loop indicator. |
 | `get_logs` | Buffered Studio Output since plugin load. |
 | `export_rbxm` | Saves instances to `~/.gizmo/files/<name>.rbxm` for use outside Studio, like headless runs. |
-| `print` | Prints to Studio Output. |
 | **UI** · `gizmo-ui`, `gizmo-styling`, `gizmo-visual-loop`, `gizmo-polish`, `gizmo-icons` | |
 | `mount_story` | Mounts a UI Labs `*.story` into `StarterGui.GizmoStory`, with optional audit and screenshot. |
 | `screenshot_ui` | Renders a `ScreenGui` or `GuiObject` to PNG (`rur-native` when installed, built-in rasterizer fallback). |

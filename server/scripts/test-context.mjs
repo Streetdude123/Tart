@@ -62,7 +62,8 @@ test("the listing keeps its bytes while a remembered place disconnects and retur
 	assert.equal(changes, 0);
 });
 
-test("timeline notifications stay in one place and reach each solo peer once", { timeout: 5000 }, async t => {
+/** A bridge holding the named edit sessions, and a Play Solo peer connected to the one called "edit". */
+async function soloPeer(t, sessions) {
 	const folder = mkdtempSync(join(tmpdir(), "gizmo-context-"));
 	const previous = { ...config };
 	config.tokenPath = join(folder, "token");
@@ -73,9 +74,7 @@ test("timeline notifications stay in one place and reach each solo peer once", {
 	});
 	const token = loadOrCreateToken();
 	const registry = new SessionRegistry({ record() {}, all: () => new Map() });
-	const updates = [], other = [];
-	registry.add(editSession("edit", updates));
-	registry.add(editSession("other", other));
+	for (const [id, messages] of Object.entries(sessions)) registry.add(editSession(id, messages));
 	const server = await startBridge(registry, localService(registry));
 	const socket = new WebSocket("ws://127.0.0.1:" + server.address().port);
 	t.after(() => {
@@ -92,6 +91,21 @@ test("timeline notifications stay in one place and reach each solo peer once", {
 	}, 1);
 	await once(socket, "message");
 	assert.equal(received.shift().result.ok, true);
+	return { received, send, socket };
+}
+
+test("a ping is answered with nothing but ok, and reaches no other session", { timeout: 5000 }, async t => {
+	const edit = [];
+	const { received, send, socket } = await soloPeer(t, { edit });
+	send("bridge/ping", {}, 2);
+	await once(socket, "message");
+	assert.deepEqual(received, [{ jsonrpc: "2.0", id: 2, result: { ok: true } }]);
+	assert.deepEqual(edit, []);
+});
+
+test("timeline notifications stay in one place and reach each solo peer once", { timeout: 5000 }, async t => {
+	const updates = [], other = [];
+	const { received, send, socket } = await soloPeer(t, { edit: updates, other });
 	const value = { speed: 16, enabled: false };
 	send("ctx/set", { key: "r", value });
 	send("ctx/snapshot", {}, 2);

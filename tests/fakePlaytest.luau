@@ -20,6 +20,8 @@ local DataModel = require("./sim/DataModel")
 export type Options = {
 	isServer: boolean?,
 	isEdit: boolean?,
+	-- workspace.SignalBehavior is Immediate, as in older places.
+	immediate: boolean?,
 	bridge: any?,
 	-- More services only the plugin may use, by name.
 	pluginServices: { [string]: any }?,
@@ -36,7 +38,6 @@ return function(options: Options?): any
 	local world: any = { notes = {} :: { string }, ctx = {} :: { [string]: any }, bridgeCalls = {} :: { any }, sent = {} :: { string }, logged = {} :: { any } }
 	local execute: (instance: any, vm: Vm) -> any
 
-	-- Deferred, which is what a new place has.
 	local function signal(): any
 		local heard: { [any]: boolean } = {}
 		return {
@@ -46,7 +47,7 @@ return function(options: Options?): any
 			end,
 			Fire = function(_: any, ...: any)
 				for listen in heard do
-					task.defer(listen, ...)
+					if given.immediate then task.spawn(listen, ...) else task.defer(listen, ...) end
 				end
 			end,
 		}

@@ -602,8 +602,8 @@ return nil
 ]]
 
 Spec["a game script that grabs whatever Gizmo puts in the game gets no way to call the plugin"] = function()
-	for _, isServer in { true, false } do
-		local world = fakePlaytest({ isServer = isServer })
+	for _, options in { { isServer = true }, { isServer = false }, { immediate = true } } :: { any } do
+		local world = fakePlaytest(options)
 		world.inGame(SNOOP)
 		assert(run(world, "return 1").value == 1, "Gizmo's own call has to work")
 		assert(world.gameGlobals.got.seen > 0, "it never got to look")
@@ -616,7 +616,8 @@ end
 
 Spec["a game script that puts its own bindable in the way learns nothing it can use, and the call says why it failed"] = function()
 	for _, keepsReal in { true, false } do
-		local world = fakePlaytest()
+		-- Deferred signals reach it only after the bridge script has started.
+		local world = fakePlaytest({ immediate = true })
 		world.inGame(if keepsReal
 			then [[
 				local container = game:FindFirstChild("PlayerScripts")

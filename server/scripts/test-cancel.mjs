@@ -21,6 +21,10 @@ async function withClients(t, env) {
 		placeName: "Game",
 		onCall: async ({ arguments: args }) => {
 			if (args.code === "slow") await wait(600);
+			if (args.code === "parent") {
+				const { result, error } = await studio.request("tool/invoke", { name: "run_luau", arguments: { code: "slow" } });
+				return { content: [{ type: "text", text: error?.message ?? `child: ${result.result.content[0].text}` }] };
+			}
 			return { content: [{ type: "text", text: "ok" }] };
 		},
 	});
@@ -67,4 +71,24 @@ test("a direct tool call is cancelled too, and so are the calls of a client that
 	await clients[1].stop();
 	await until(() => studio.cancelled.length === 1);
 	clients.pop();
+});
+
+test("a tool called by a running tool has the time that one has, and ends with it", async (t) => {
+	const { clients: [client], studio } = await withClients(t, { GIZMO_MODE: "classic" });
+	const parent = () => client.request("tools/call", { name: "run_luau", arguments: { code: "parent" } });
+	assert.equal((await parent()).content[0].text, "child: ok");
+	const [first, child] = studio.calls;
+	assert.ok(child.remainingMs <= first.remainingMs && child.remainingMs > first.remainingMs - 5_000, `${first.remainingMs}, then ${child.remainingMs}`);
+
+	studio.calls.length = 0;
+	const reply = parent();
+	await until(() => studio.calls.length === 2);
+	reply.cancel();
+	await until(() => studio.cancelled.length === 2);
+	assert.deepEqual(new Set(studio.cancelled), new Set(studio.calls.map(({ id }) => id)));
+
+	// What the cancelled call left running can't start anything else.
+	const { error } = await studio.request("tool/invoke", { name: "run_luau", arguments: { code: "" } });
+	assert.match(error.message, /is over/);
+	assert.equal(studio.calls.length, 2);
 });

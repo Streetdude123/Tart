@@ -72,6 +72,8 @@ export interface HelloParams {
 	testId?: string;
 	/** Seconds a peer's DataModel has been running, so a reconnect doesn't reset the playtest's age. */
 	uptime?: number;
+	/** The plugin knows which calls it was sent before, so one sent `again` doesn't run twice. */
+	remembersCalls?: boolean;
 }
 
 export interface ToolsChangedParams {

@@ -1,7 +1,7 @@
 // An isolated server, a real stdio MCP client and a stand-in for the Studio plugin, for tests and benchmarks.
 
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -19,15 +19,19 @@ let nextPlaceId = 1_000;
 /** The plugin's own tool definitions, as the snapshot test keeps them. */
 export const pluginTools = JSON.parse(readFileSync(join(SERVER_ROOT, "plugin-tools.json"), "utf8"));
 
-function freePort() {
-	return new Promise((resolve, reject) => {
+/** Picked at random: the system hands runs that go side by side the same one, as each lets go of it before its server starts. */
+async function freePort() {
+	for (;;) {
+		const port = 10_000 + randomInt(22_000);
 		const probe = createServer();
-		probe.once("error", reject);
-		probe.listen(0, "127.0.0.1", () => {
-			const { port } = probe.address();
-			probe.close(() => resolve(port));
+		const free = await new Promise((resolve) => {
+			probe.once("error", () => resolve(false));
+			probe.listen(port, "127.0.0.1", () => resolve(true));
 		});
-	});
+		if (!free) continue;
+		await new Promise((resolve) => probe.close(resolve));
+		return port;
+	}
 }
 
 /** A state folder and port nothing else uses, so a run never meets the person's own Gizmo. */
@@ -95,6 +99,7 @@ export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {} } 
 		execute: (args) => request("tools/call", { name: "execute", arguments: args }),
 		stop: () =>
 			new Promise((resolve) => {
+				if (child.exitCode !== null || child.signalCode !== null) return resolve();
 				child.once("exit", resolve);
 				child.kill();
 			}),
@@ -122,15 +127,29 @@ async function openSocket(box) {
 /**
  * Connects as a Studio window (or, with `role` and `linkId`, one of its playtest peers). Without a
  * `placeName` it is an unsaved place. `onCall` answers tool calls, after the libraries that came along
- * are stored, as in RunLuau.luau; `acknowledges: false` is a plugin from before it said so.
+ * are stored, as in RunLuau.luau; `acknowledges: false` is a plugin from before it said so. A call it was sent
+ * before gets its first answer, as in Dispatch.luau, unless it's a plugin from before that.
  */
-export async function connectPlugin(box, { placeName, placeId, tools = pluginTools, onCall, acknowledges = true, ...hello } = {}) {
+export async function connectPlugin(box, { placeName, placeId, tools = pluginTools, onCall, acknowledges = true, remembersCalls = true, ...hello } = {}) {
 	const place = placeName === undefined ? UNSAVED : { placeName, placeId: placeId ?? String(nextPlaceId++) };
 	const sessionId = randomUUID();
 	const calls = [];
 	const cancelled = [];
 	const libs = new Map();
+	const answers = new Map();
+	const asked = new Map();
 	let socket;
+
+	const run = async (id, params) => {
+		const { name, arguments: args } = params;
+		calls.push({ id, ...params });
+		const syncs = name === "run_luau" && (args._libs !== undefined || args._libsDeleted !== undefined);
+		for (const [lib, { source }] of Object.entries(args._libs ?? {})) libs.set(lib, source);
+		for (const lib of args._libsDeleted ?? []) libs.delete(lib);
+		if (args._defineLib) libs.set(args._defineLib.name, args._defineLib.source);
+		const result = (await onCall?.(params)) ?? { content: [{ type: "text", text: "ok" }] };
+		return syncs && acknowledges ? { ...result, libsSynced: true } : result;
+	};
 
 	const connect = async () => {
 		socket = await openSocket(box);
@@ -148,18 +167,17 @@ export async function connectPlugin(box, { placeName, placeId, tools = pluginToo
 					return;
 				}
 				if (message.method === "tool/cancel") cancelled.push(message.params.id);
+				if (asked.has(message.id) && message.method === undefined) {
+					asked.get(message.id)(message);
+					asked.delete(message.id);
+				}
 				if (message.method !== "tool/call") return;
-				const { name, arguments: args } = message.params;
-				calls.push({ id: message.id, ...message.params });
-				const syncs = name === "run_luau" && (args._libs !== undefined || args._libsDeleted !== undefined);
-				for (const [lib, { source }] of Object.entries(args._libs ?? {})) libs.set(lib, source);
-				for (const lib of args._libsDeleted ?? []) libs.delete(lib);
-				if (args._defineLib) libs.set(args._defineLib.name, args._defineLib.source);
-				const result = (await onCall?.(message.params)) ?? { content: [{ type: "text", text: "ok" }] };
-				send({ id: message.id, result: syncs && acknowledges ? { ...result, libsSynced: true } : result });
+				const { id, params } = message;
+				if (!remembersCalls || !answers.has(id)) answers.set(id, run(id, params));
+				send({ id, result: await answers.get(id) });
 			});
 		});
-		send({ id: 0, method: "session/hello", params: { token, protocolVersion: 3, sessionId, ...place, tools, ...hello } });
+		send({ id: 0, method: "session/hello", params: { token, protocolVersion: 3, sessionId, ...place, tools, remembersCalls, ...hello } });
 		return accepted;
 	};
 	const close = () =>
@@ -175,6 +193,15 @@ export async function connectPlugin(box, { placeName, placeId, tools = pluginToo
 		libs,
 		welcome: await connect(),
 		close,
+		/** The server's reply to a request of the plugin's own. */
+		request: (method, params) =>
+			new Promise((resolve) => {
+				const id = `ask-${randomUUID()}`;
+				asked.set(id, resolve);
+				socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+			}),
+		/** Comes back after the bridge itself went away, a second later as the plugin does. */
+		back: () => new Promise((resolve) => setTimeout(resolve, RETRY_MS)).then(connect),
 		/** Loses the connection and comes back the way the plugin does: the same session, a second later. */
 		drop: async () => {
 			await close();

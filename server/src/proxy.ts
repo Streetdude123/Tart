@@ -3,7 +3,8 @@ import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { config, log } from "./config.js";
 import { currentToken } from "./auth.js";
 import { GizmoCloseCode, PROTOCOL_VERSION, type JsonRpcResponse } from "./protocol.js";
-import { NotSentError } from "./bridge-link.js";
+import type { AskedCall } from "./bridge/calls.js";
+import { LostError, NotSentError } from "./bridge-link.js";
 import type { CallLimits } from "./limits.js";
 import type { ToolService } from "./mcp.js";
 import type { ProgressUpdate } from "./bridge/session.js";
@@ -17,6 +18,10 @@ interface Pending {
 	unlisten?: () => void;
 }
 
+function lostMessage(reason: string): string {
+	return `The connection to Gizmo's bridge was lost before this call answered (${reason}), so it may or may not have run. Check before repeating it.`;
+}
+
 /**
  * A ToolService that forwards everything to the primary Gizmo over its bridge socket. Resolves
  * once the primary has accepted the hello; `onClose` fires once, when the primary goes away.
@@ -28,6 +33,8 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 		const listeners = new Set<() => void>();
 		let nextId = 1;
 		let ready = false;
+		/** Whether this bridge sends calls on under the names they come with. */
+		let keepsNames = false;
 		let dropped = false;
 
 		const request = (method: string, params: unknown, onProgress?: (update: ProgressUpdate) => void, signal?: AbortSignal) =>
@@ -41,23 +48,27 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 				const id = nextId++;
 				// The bridge still answers: it knows what the call got done, and lets it clean up first.
 				const cancel = () => socket.send(JSON.stringify({ jsonrpc: "2.0", method: "proxy/cancel", params: { id } }));
-				signal?.addEventListener("abort", cancel, { once: true });
 				const unlisten = () => signal?.removeEventListener("abort", cancel);
 				pending.set(id, { resolve: resolveCall, reject: rejectCall, onProgress, unlisten });
 				socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }), (err) => {
 					if (err) drop(err.message);
 				});
+				if (signal?.aborted) cancel();
+				else signal?.addEventListener("abort", cancel, { once: true });
 			});
 
 		socket.on("open", () => {
 			void request("session/hello", { token: currentToken(), role: "proxy", protocolVersion: PROTOCOL_VERSION }).then(
-				() => {
+				(welcome) => {
 					ready = true;
+					keepsNames = (welcome as { keepsNames?: boolean }).keepsNames === true;
 					log(`port ${config.port} is taken — proxying to the primary Gizmo`);
 					resolve({
 						list: async () => (await request("proxy/list", {}) as { tools: Tool[] }).tools,
-						call: async (name, args, onProgress, limits) => {
-							const params = { name, arguments: args, remainingMs: limits && limits.deadline - Date.now() };
+						call: async (name, args, onProgress, limits, asked?: AskedCall) => {
+							// An older bridge would run it a second time.
+							if (asked?.again && !keepsNames) throw new Error(lostMessage("the next one is an older build"));
+							const params = { name, arguments: args, remainingMs: limits && limits.deadline - Date.now(), asked };
 							return (await request("proxy/call", params, onProgress, limits?.signal) as { result: CallToolResult }).result;
 						},
 						onChanged: (listener) => void listeners.add(listener),
@@ -90,10 +101,10 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 		const drop = (reason: string) => {
 			if (dropped) return;
 			dropped = true;
-			const message = `The connection to Gizmo's bridge was lost before this call answered (${reason}), so it may or may not have run. Check before repeating it.`;
+			const message = lostMessage(reason);
 			for (const waiter of pending.values()) {
 				waiter.unlisten?.();
-				waiter.reject(new Error(message));
+				waiter.reject(keepsNames ? new LostError(message) : new Error(message));
 			}
 			pending.clear();
 			if (ready) onClose();

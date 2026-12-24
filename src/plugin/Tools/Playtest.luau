@@ -49,14 +49,15 @@ function Tool.Run(arguments: { action: string?, players: number? }): Result
 	local action = arguments.action
 
 	if action == "status" then
-		local running = Session.Running()
+		local running, problem = Session.Running()
+		if problem then return text(problem, true) end
 		return text(if running then `Running: {running}.` else "No playtest is attached to this window.")
 	end
 
 	if action == "stop" then
-		if not Session.IsRunning() then
-			return text("No playtest is attached to this window.")
-		end
+		local running, problem = Session.Running()
+		if problem then return text(problem, true) end
+		if not running then return text("No playtest is attached to this window.") end
 		local stopFailure: string? = Session.Stop()
 		if stopFailure then return text(stopFailure, true) end
 		return text("Playtest stopped. Studio is back in Edit mode.")

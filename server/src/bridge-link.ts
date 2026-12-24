@@ -1,4 +1,5 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { nextCallId, type AskedCall } from "./bridge/calls.js";
 import type { ProgressUpdate } from "./bridge/session.js";
 import { log } from "./config.js";
 import type { CallLimits } from "./limits.js";
@@ -9,6 +10,11 @@ const READY_TIMEOUT_MS = 15_000;
 
 /** A call that never left this process, so sending it again can't run it twice. */
 export class NotSentError extends Error {}
+
+class NoBridgeError extends Error {}
+
+/** A call whose bridge went away before it answered. Studio still knows what became of it, so the next bridge can ask. */
+export class LostError extends Error {}
 
 export interface Attempt {
 	/** True when an earlier attachment was lost, so a bridge may be on its way back by itself. */
@@ -44,7 +50,7 @@ export class BridgeLink implements ToolService {
 		let timer: NodeJS.Timeout | undefined;
 		const timeout = new Promise<never>((_resolve, reject) => {
 			const message = `Gizmo's bridge hasn't answered for ${this.readyTimeoutMs / 1000}s. Nothing was sent to Studio.`;
-			timer = setTimeout(() => reject(new Error(message)), this.readyTimeoutMs);
+			timer = setTimeout(() => reject(new NoBridgeError(message)), this.readyTimeoutMs);
 		});
 		try {
 			return await Promise.race([this.current, timeout]);
@@ -57,11 +63,21 @@ export class BridgeLink implements ToolService {
 		return this.whenAttached((backend) => backend.list());
 	}
 
-	call(name: string, args: Record<string, unknown>, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits): Promise<CallToolResult> {
-		return this.whenAttached((backend) => {
-			limits?.signal.throwIfAborted();
-			return backend.call(name, args, onProgress, limits);
-		});
+	async call(name: string, args: Record<string, unknown>, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits): Promise<CallToolResult> {
+		const asked: AskedCall = { id: nextCallId(), again: false };
+		let lost: LostError | undefined;
+		for (;;) {
+			try {
+				return await this.whenAttached((backend) => {
+					// One that was sent already goes on even so, for Studio to hear that it's over.
+					if (!lost) limits?.signal.throwIfAborted();
+					return backend.call(name, args, onProgress, limits, { ...asked, again: lost !== undefined });
+				});
+			} catch (err) {
+				if (err instanceof LostError) lost = err;
+				else throw err instanceof NoBridgeError && lost ? lost : err;
+			}
+		}
 	}
 
 	onChanged(listener: () => void): void {

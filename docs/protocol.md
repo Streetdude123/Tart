@@ -70,8 +70,8 @@ Three things that matter here:
 
 - The type has to be `WebSocket`. `Send()` is a **no-op** on `SSE` and `RawStream`, so the
   other two can't reply to a tool call at all.
-- There's a cap of six live stream clients per session. `Close()` the old one before you
-  reconnect or you'll run out.
+- There's a [cap of four live stream clients](https://create.roblox.com/docs/reference/engine/classes/HttpService#CreateWebStreamClient).
+  `Close()` the old one before you reconnect or you'll run out.
 - Don't add an `Origin` header. The server refuses any connection carrying one, because a
   webpage can reach localhost and a plugin never sends it.
 
@@ -268,9 +268,35 @@ If the tool declared an `outputSchema`, add `structuredContent` alongside the te
 Always send the text block too — some clients ignore structured output entirely. If you send
 only `structuredContent`, the server fills the text in for you with its JSON.
 
-`id` is per-connection and calls can overlap — match on the `id`, don't assume replies go
-out in the order the calls came in. If a call takes longer than its timeout the server gives
-up on it; a late reply is discarded, not misrouted.
+`id` is a string that names one call for good: no connection or server process hands the same one out again. (An older
+server counts from 1 on every connection.) Calls can overlap, so match on the `id`, and don't assume replies go out in
+the order the calls came in. If a call takes longer than its timeout the server gives up on it; a late reply is
+discarded, not misrouted.
+
+### When the connection drops during a call
+
+Only the plugin knows whether a call ran, so it remembers the last 50 by `id`, says `"remembersCalls": true` in
+`session/hello`, and is asked. The server holds a dropped DataModel's open calls for a few seconds (`bridge/calls.ts`),
+then sends each again with the same `id` and `"again"`:
+
+| The plugin | answers with |
+|---|---|
+| finished it | the answer it gave; one over 64 KB isn't kept, so then with the fact that it ran |
+| is running it | nothing yet: the answer comes when it's done, over whatever connection is open |
+| never got it | what running it now gives |
+| can't tell | that it may or may not have run |
+
+Ids are `<process>-<number>`, numbered as calls are made. So an id above the newest that arrived from its process never
+got here, and any other unknown one can't be told apart from one that is forgotten. With `"again": true` the server
+isn't sure this is the DataModel the call first went to, so a process it never heard from tells it nothing. With
+`"again": "here"` it is sure.
+
+A plugin that doesn't say `remembersCalls` would run a call twice, so the server fails the call instead, saying it may or
+may not have run. A call the server never sent is simply sent.
+
+The bridge can go away as well. A session that shares it names each call itself (`asked: { id, again }` in `proxy/call`),
+so it can ask through the next bridge, which waits up to 15 seconds for the window. That takes a bridge whose hello reply
+says `keepsNames`.
 
 ## 4. `tool/progress` — say you're still working
 
@@ -298,8 +324,8 @@ A call can't be kept alive for ever: past `remainingMs` from its start it ends, 
 ```
 
 A notification, sent when the caller cancels or the call times out, before the caller hears of it. Don't start
-the call if it hasn't begun, stop it if you can, and undo what it leaves open. A reply is ignored. A call that
-hasn't begun when its connection closes shouldn't start either, since no cancel can reach you.
+the call if it hasn't begun, stop it if you can, and undo what it leaves open. A reply is ignored. A call that ends
+while the connection is down is cancelled as soon as you're back.
 
 ## 5. `place/revision` — flag that the place moved
 
@@ -367,44 +393,60 @@ edit session drives it:
 | method | params | result |
 |---|---|---|
 | `test/start` | `players` | `id`, or an error describing the one already running |
-| `test/ended` | `id?`, `reason?` | `ok`. Without an `id` it means one a person started |
+| `test/ended` | `id`, `reason?` | `ok`. The call that started the test has returned |
 | `test/status` | — | `running`: its age and clients as text, absent when there isn't one |
 | `test/await` | `clients` | `ready`, and `reason` when it isn't. The playtest knows how long its DataModels may take |
 | `test/stop` | — | once it's over: `problem` when it couldn't be ended |
 
-Only the window can see its own test end, so it calls `test/ended` when the call that started the test
-returns. A test a person started ends when its last peer is gone.
+A playtest is over when the last of its DataModels is gone. One that Gizmo started also waits for `test/ended`, because
+Studio won't start another before then. From the moment its server is gone it is *closing*: nothing joins it, and
+`test/*` first waits for the rest to go. So a `test/stop` that succeeds has left nothing behind, and a new test can start.
 
-### Which window a peer belongs to
+### How a playtest DataModel gets here
 
-A window has to be certain, because attaching to the wrong one runs code in someone else's test.
+Studio links every playtest DataModel to the window that spawned it, over
+[`PluginConnectionService`](https://create.roblox.com/docs/reference/engine/classes/PluginConnectionService). The
+DataModel speaks this protocol over that link, and the edit session passes it on over its own socket, unread:
 
-1. A test started through `test/start` carries `linkId` (the edit session's `sessionId`) and `testId`
-   in its test arguments. Only the test server reads those reliably, so it leaves them in a replicated
-   attribute for its clients. A peer sends both in `session/hello`.
-2. A peer that knows neither is placed by the operating system (`bridge/processes.ts`): the process on
-   the other end of its connection is its window's own, or was launched by that window or by another peer.
-3. Otherwise it's refused with `-32003`. That refusal is the one a peer retries, since its window may
-   still be reconnecting. A peer of a playtest that's over is refused with `-32002` and stops.
+| frame | direction | meaning |
+|---|---|---|
+| `peer <number> +` | to the server | Studio linked a DataModel. Its plugin may not be running yet |
+| `peer <number> <frame>` | both | one frame of that DataModel's own conversation, JSON or a `part …` |
+| `peer <number> -` | both | the DataModel is gone, or the server is done with it |
 
-The hello reply carries `peerIndex` (`0` for the server, 1-based for each client, since nothing inside
-a client DataModel can tell it), and the `linkId` and `testId` to send when reconnecting. A peer also
-sends `uptime`, seconds since its DataModel started, so a reconnect doesn't reset the playtest's age.
-An edit session that reconnects mid-test sends its `testId`.
+`number` is the window's own count, never reused. Each one is a connection of its own to everything above
+(`bridge/links.ts`), and belongs to its window because it came through it. Its hello needs only `sessionId`, `role`,
+`alsoClient?`, `player?`, `uptime?` and `remembersCalls?`: the token, place and tools are the window's. Clients are numbered by
+`player`, the number Studio gave them, else in the order they were linked.
 
-An edit session disconnecting closes its peers with `4000`; they come back if it does.
+A server that can do this says `relay: true` in the edit session's hello reply. With one that doesn't, `test/*` fails
+in the plugin, naming the server as too old.
 
-### Peers over HTTP
+Between the two plugins, the edit session sends `up <greeting>` when it has a server and `down` when it doesn't. The
+test side returns the greeting before its hello, so anything it sent to an earlier connection is told apart and dropped.
 
-A test server uses HTTP instead of a WebSocket, to leave Studio's few stream slots free: `POST
-/peer/send` with messages, and `GET /peer/poll` for messages the other way. `X-GIZMO-Session` names one
-connection, so use a new value for each hello. When the hello reply says `batch: true`, one POST can
-carry several messages, one per line. Replies that are ready come back in the POST's own response.
+When the edit session disconnects its DataModels stay linked, and they all say hello again once it's back.
+An edit session that reconnects mid-test sends the `testId` it was given.
+
+### In a Studio without plugin links
+
+Chosen once, when the DataModel starts, and only if the service is missing. Each DataModel then connects by itself:
+clients over a WebSocket and the test server over HTTP, to leave Studio's few stream slots free.
+
+A test started through `test/start` carries `linkId` (the edit session's `sessionId`) and `testId` in its test
+arguments. Only the test server reads those reliably, so it leaves them in a replicated attribute for its clients, and
+each sends both in `session/hello`. One that knows neither, as in a test a person started, is refused with `-32003`,
+which it retries, since its window may be reconnecting. A DataModel of a playtest that's over is refused with `-32002`
+and stops. The hello reply carries the `linkId` and `testId` to send when reconnecting.
+
+`POST /peer/send` takes messages and `GET /peer/poll` brings the ones going the other way. `X-GIZMO-Session` names one
+connection, so use a new value for each hello. When the hello reply says `batch: true`, one POST can carry several
+messages, one per line. Replies that are ready come back in the POST's own response.
 
 ## 8. `tool/invoke` and `ctx/*` — tools calling tools, and shared state
 
-Both of these exist because a timeline's contexts are separate processes. This socket is the only
-thing they have in common.
+Both of these exist because a timeline's contexts are separate DataModels. This server is the only
+thing they all reach.
 
 **`tool/invoke`** lets a running tool call another one, in any context:
 
@@ -420,7 +462,8 @@ thing they have in common.
 The server resolves the name against the **edit** session's tools (peers resolve through their
 `linkId`), routes on `arguments.context` exactly as an MCP call would, and replies with
 `{ "ok": true, "result": <tool result> }`. `depth` counts how deep the chain is; past 4 it's
-refused as a loop. Internal tools — anything tagged `internal` — are reachable here and never
+refused as a loop. The call has the `remainingMs` of the calls open in the DataModel that asked, and is cancelled when
+the last of them is; after one was cancelled or timed out, code it left running is refused. Internal tools — anything tagged `internal` — are reachable here and never
 advertised to the MCP client.
 
 **`ctx/*`** is the timeline's shared context, held per edit session:
@@ -535,7 +578,7 @@ nothing is pending, or the request didn't come from the edit session. See
 `bridge/ping {}` is answered with `{ "ok": true }` and does nothing else. `LogService.MessageOut` fires
 only after the printing thread yields, up to two `task.wait()`s later, and two round trips are usually
 shorter, so the plugin uses it to wait for a snippet's last output. An older server answers with `-32601`,
-and a playtest server's HTTP connection doesn't ask; both wait two frames instead.
+and a DataModel on a link or on HTTP doesn't ask; both wait two frames instead.
 
 ## 10. `postProcess` — asking the server to finish a result
 

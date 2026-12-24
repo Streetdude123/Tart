@@ -1,6 +1,8 @@
 --!strict
 
 local Bridge = require(script.Parent.Parent.Bridge)
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
+local Dispatch = require(script.Parent.Parent.Bridge.Dispatch)
 local Inject = require(script.Parent.Parent.Exec.Inject)
 local Runtime = require(script.Parent.Parent.Timeline.Runtime)
 local Session = require(script.Parent.Parent.Playtest.Session)
@@ -175,7 +177,7 @@ function Tool.Run(arguments: {
 	players: number?,
 	assertion: string?,
 	keepOpen: boolean?,
-}): Result
+}, call: Dispatch.Call): Result
 	local longest, problem = validate(arguments.events)
 	if problem then
 		return text(problem, true)
@@ -265,6 +267,9 @@ function Tool.Run(arguments: {
 
 	-- Each invoke has its own limit, so this always ends.
 	while running > 0 do
+		if Deadline.Passed(call.deadline) then
+			return finish(text("the timeline was cancelled, or out of time, before every context finished", true))
+		end
 		task.wait()
 	end
 

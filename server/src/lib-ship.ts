@@ -1,4 +1,5 @@
 import type { ProgressUpdate, Session } from "./bridge/session.js";
+import type { AskedCall } from "./bridge/calls.js";
 import type { CallLimits } from "./limits.js";
 import { defaultLibStore } from "./libs.js";
 import type { ToolResult } from "./protocol.js";
@@ -17,16 +18,17 @@ export async function callWithLibs(
 	args: Record<string, unknown>,
 	onProgress?: (update: ProgressUpdate) => void,
 	limits?: CallLimits,
+	asked?: AskedCall,
 ): Promise<ToolResult> {
 	const checksAssertion = name === "run_timeline" && args.assertion !== undefined;
-	if (!TAKES_LIBS.has(name) && !checksAssertion) return target.call(name, args, onProgress, limits);
+	if (!TAKES_LIBS.has(name) && !checksAssertion) return target.call(name, args, onProgress, limits, asked);
 
 	const diff = defaultLibStore.diffForSession(owner.placeId, target.shippedLibs);
-	if (!diff.toShip && !diff.toDelete) return target.call(name, args, onProgress, limits);
+	if (!diff.toShip && !diff.toDelete) return target.call(name, args, onProgress, limits, asked);
 	if (checksAssertion) {
 		// The assertion runs where run_timeline was called, which reads no libraries itself. One extra call per library change.
 		await callWithLibs(owner, target, "run_luau", { code: "return nil", _quiet: true }, undefined, limits);
-		return target.call(name, args, onProgress, limits);
+		return target.call(name, args, onProgress, limits, asked);
 	}
 
 	const shipped = {
@@ -34,8 +36,9 @@ export async function callWithLibs(
 		...(diff.toShip ? { _libs: diff.toShip } : {}),
 		...(diff.toDelete ? { _libsDeleted: diff.toDelete } : {}),
 	};
-	const { libsSynced, ...reply } = await target.call(name, shipped, onProgress, limits);
-	if (libsSynced || olderPluginTook(name, reply)) defaultLibStore.markShipped(target.shippedLibs, diff);
+	const { libsSynced, ...reply } = await target.call(name, shipped, onProgress, limits, asked);
+	// An answer from before says nothing of what was sent along just now.
+	if (!asked?.again && (libsSynced || olderPluginTook(name, reply))) defaultLibStore.markShipped(target.shippedLibs, diff);
 	return reply;
 }
 

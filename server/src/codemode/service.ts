@@ -37,16 +37,6 @@ const MAX_UNRETURNED = 10;
 const MIN_UNRETURNED_CHARS = 256;
 const MAX_CONSOLE_CHARS = 4_000;
 
-/** Session.call's answer when the window was already gone, so the call never left and can be sent again. */
-const NOT_SENT_RE = /^session for .* is closed$/;
-const RESEND_MS = 250;
-class NotSentError extends Error {}
-
-function throwIfNotSent(result: CallToolResult): void {
-	const [block] = result.content ?? [];
-	if (result.isError && block?.type === "text" && NOT_SENT_RE.test(block.text)) throw new NotSentError(block.text);
-}
-
 interface CollectedImage {
 	type: "image";
 	data: string;
@@ -253,18 +243,6 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		return printed.text + marker + sections;
 	};
 
-	/** Calls the window meant, and looks for it again if it turns out to have just gone. */
-	const reach = async <T>(asked: string | undefined, hint: Ask, limits: CallLimits, call: (target: Target) => Promise<T>): Promise<T> => {
-		for (;;) {
-			try {
-				return await call(await findTarget(asked, hint, limits));
-			} catch (err) {
-				if (!(err instanceof NotSentError)) throw err;
-				await changed(RESEND_MS, limits.signal);
-			}
-		}
-	};
-
 	const nameIn = ({ window }: Target, base: string) => (window.handle ? `${window.handle}__${base}` : base);
 
 	const runExecute = async (
@@ -304,17 +282,16 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			if (!isPluginTool(base) && !SERVER_TOOLS.has(base) && findClosestToolName(base, known)) throw unknownTool(base, known);
 
 			const asked = place ?? (SERVER_TOOLS.has(base) && typeof args.place === "string" ? args.place : undefined);
-			return reach(asked, (handle) => `gizmo.place("${handle}").${base}(...)`, limits, async (target) => {
-				if (SERVER_TOOLS.has(base)) return callTool(base, base, { ...args, place: target.window.handle }, limits);
+			const target = await findTarget(asked, (handle) => `gizmo.place("${handle}").${base}(...)`, limits);
+			if (SERVER_TOOLS.has(base)) return callTool(base, base, { ...args, place: target.window.handle }, limits);
 
-				const tool = resolveTool(target, base, await readLive());
-				const problem = findArgumentProblem(tool, withoutServerParams(args));
-				const signature = signatureOf({ ...tool, name: base });
-				if (problem) throw new Error(`gizmo.${base} ${problem}. Use ${signature}`);
-				// JSON by default, so the script can filter and count before it returns.
-				const asData = ANSWERS_AS_DATA.has(base) && args.format === undefined;
-				return callTool(nameIn(target, base), base, asData ? { ...args, format: "json" } : args, limits, signature);
-			});
+			const tool = resolveTool(target, base, await readLive());
+			const problem = findArgumentProblem(tool, withoutServerParams(args));
+			const signature = signatureOf({ ...tool, name: base });
+			if (problem) throw new Error(`gizmo.${base} ${problem}. Use ${signature}`);
+			// JSON by default, so the script can filter and count before it returns.
+			const asData = ANSWERS_AS_DATA.has(base) && args.format === undefined;
+			return callTool(nameIn(target, base), base, asData ? { ...args, format: "json" } : args, limits, signature);
 		};
 
 		const callTool = async (name: string, base: string, args: Record<string, unknown>, limits: CallLimits, signature?: string): Promise<InvokeResult> => {
@@ -331,8 +308,6 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			} finally {
 				running.end();
 			}
-
-			throwIfNotSent(result);
 
 			const textParts: string[] = [];
 			const images: { type: "image"; data: string; mimeType: string }[] = [];
@@ -465,12 +440,9 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			if (hybrid && HYBRID_DIRECT_TOOLS.has(name) && !disabled.has(name)) {
 				try {
 					const { place, ...own } = args;
-					return await reach(typeof place === "string" ? place : undefined, (handle) => `place: "${handle}"`, limits, async (target) => {
-						resolveTool(target, name, await readLive());
-						const result = await inner.call(nameIn(target, name), own, onProgress, limits);
-						throwIfNotSent(result);
-						return result;
-					});
+					const target = await findTarget(typeof place === "string" ? place : undefined, (handle) => `place: "${handle}"`, limits);
+					resolveTool(target, name, await readLive());
+					return await inner.call(nameIn(target, name), own, onProgress, limits);
 				} catch (err) {
 					return errorResult((err as Error).message);
 				}

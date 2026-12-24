@@ -2,6 +2,8 @@ import { EventEmitter } from "node:events";
 import { config, log } from "../config.js";
 import type { Manifest } from "../manifest.js";
 import type { ToolDefinition } from "../protocol.js";
+import type { LinkedSocket } from "./links.js";
+import { RETURN_MS } from "./calls.js";
 import { Playtest } from "./playtest.js";
 import { systemProcesses, type ProcessTable } from "./processes.js";
 import { Session } from "./session.js";
@@ -32,8 +34,6 @@ interface Contributor {
 export type Attached = { owner: Session; test: Playtest; index: number } | { problem: string; retry: boolean };
 
 const REMEMBERED_SHOWN = 3;
-/** A plugin that loses its socket retries after 1s, then 2s. */
-const RETURN_MS = 3_500;
 
 /**
  * Live sessions keyed by sessionId — one per Studio window, so the same place open
@@ -88,6 +88,27 @@ export class SessionRegistry extends EventEmitter {
 		const index = test.join(peer, uptimeSeconds);
 		log(`playtest ${index === 0 ? "server" : `client ${index}`} attached to ${owner.placeName}`);
 		return { owner, test, index };
+	}
+
+	/** Seats a DataModel that came through its own window's link, so there is nothing to work out about where it belongs. */
+	attachLinked(peer: Session, link: LinkedSocket, uptimeSeconds: number): Attached {
+		const owner = link.window;
+		// A window runs one test at a time, so a second server means the first one's test is over.
+		if (peer.role === "server" && link.test.server) {
+			link.test.unlink(link);
+			this.beginTest(owner, false).link(link);
+		}
+		const { test } = link;
+		link.peer = peer;
+		peer.testId = test.id;
+		const index = test.join(peer, uptimeSeconds);
+		log(`playtest ${index === 0 ? "server" : `client ${index}`} attached to ${owner.placeName}`);
+		return { owner, test, index };
+	}
+
+	/** The playtest a DataModel that Studio has just linked to this window is part of. */
+	openTest(owner: Session): Playtest {
+		return owner.test?.live && !owner.test.closing ? owner.test : this.beginTest(owner, false);
 	}
 
 	/** Starts a window's next playtest. It can only run one, so whichever it had is over. */
@@ -209,6 +230,13 @@ export class SessionRegistry extends EventEmitter {
 			if (exposed.session && exposed.tool.name === base && this.handleOf(exposed.session) === handle) return exposed;
 		}
 		return this.exposed.get(name);
+	}
+
+	/** When whichever window `name` means will have come back by. In the past if it isn't on its way. */
+	expectedBy(name: string): number {
+		const [prefix, base] = name.split("__");
+		const back = [...this.returning.values()].filter((window) => (base === undefined ? window.prefix === "" : window.handle === prefix || window.prefix === prefix));
+		return Math.max(this.settlesAt, ...back.map(({ until }) => until));
 	}
 
 	windows(): Windows {

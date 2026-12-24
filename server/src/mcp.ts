@@ -14,6 +14,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { config, log } from "./config.js";
 import { callWithLibs } from "./lib-ship.js";
+import { unsure, type AskedCall } from "./bridge/calls.js";
 import { RequestLimits, type CallLimits } from "./limits.js";
 import { LIB_NAME_RE, defaultLibStore, hashSource } from "./libs.js";
 import { RETRY_KEY, type ToolDefinition, type ToolResult } from "./protocol.js";
@@ -73,7 +74,7 @@ const RETRY_KEY_DESCRIPTION =
  */
 export interface ToolService {
 	list(): Tool[] | Promise<Tool[]>;
-	call(name: string, args: Record<string, unknown>, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits): Promise<CallToolResult>;
+	call(name: string, args: Record<string, unknown>, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits, asked?: AskedCall): Promise<CallToolResult>;
 	/** Fires whenever the tool list may have changed. */
 	onChanged(listener: () => void): void;
 	offChanged(listener: () => void): void;
@@ -234,11 +235,11 @@ export function localService(registry: SessionRegistry): ToolService {
 	const retries = new RetryCache();
 	return {
 		list: () => [withWindows(STATUS_TOOL, registry.windows()), DEFINE_TOOL, LIBS_TOOL, ...registry.list().map(advertise)],
-		call: (name, args, onProgress, limits) => {
+		call: (name, args, onProgress, limits, asked) => {
 			if (name === STATUS_TOOL.name) return Promise.resolve(statusReport(registry));
 			if (name === DEFINE_TOOL.name) return handleDefine(registry, args, limits);
 			if (name === LIBS_TOOL.name) return Promise.resolve(handleLibs(registry, args));
-			return callLocal(registry, retries, name, args, onProgress, limits);
+			return callLocal(registry, retries, name, args, onProgress, limits, asked);
 		},
 		onChanged: (listener) => void registry.on("changed", listener),
 		offChanged: (listener) => void registry.off("changed", listener),
@@ -359,6 +360,24 @@ export async function startMcp(service: ToolService): Promise<Server> {
 	return server;
 }
 
+/** How long a call from a bridge that is gone waits for its window. The plugin's next try is at most as far off as that bridge was away. */
+const RECOVER_MS = 15_000;
+const RECOVER_POLL_MS = 50;
+
+/** Where a call goes. One whose window is on its way back waits for it, so a lost connection never looks like a tool that isn't there. */
+async function findTarget(registry: SessionRegistry, name: string, args: Record<string, unknown>, limits?: CallLimits, asked?: AskedCall) {
+	const recoverBy = Date.now() + RECOVER_MS;
+	for (;;) {
+		const exposed = registry.resolve(name);
+		const { target, problem } = exposed?.session?.isOpen ? routeFor(exposed.session, args) : {};
+		// Its playtest comes back after the window does, and nothing announces that.
+		if (target || (problem && !asked?.again)) return { exposed, target, problem };
+		const until = asked?.again ? recoverBy : registry.expectedBy(name);
+		if (Date.now() >= until || (limits?.signal.aborted && !asked?.again)) return { exposed, target, problem };
+		await new Promise((resolve) => setTimeout(resolve, RECOVER_POLL_MS));
+	}
+}
+
 async function callLocal(
 	registry: SessionRegistry,
 	retries: RetryCache,
@@ -366,19 +385,19 @@ async function callLocal(
 	args: Record<string, unknown>,
 	onProgress?: (update: ProgressUpdate) => void,
 	limits?: CallLimits,
+	asked?: AskedCall,
 ): Promise<CallToolResult> {
-	const exposed = registry.resolve(name);
-	if (!exposed) return errorResult(`No tool named "${name}" is registered.`);
+	const { exposed, target, problem } = await findTarget(registry, name, args, limits, asked);
+	if (!target && asked?.again) return errorResult(unsure(name, "Gizmo's bridge was lost, and Studio hasn't come back to the next one,"));
+	if (!exposed) return errorResult(`No connected Studio window has a tool named "${name}", so nothing ran.`);
 
-	const session = exposed.session;
+	const { session } = exposed;
 	if (!session?.isOpen) {
 		return errorResult(
 			`"${exposed.placeName}" is not connected, so ${exposed.tool.name} can't run. ` +
 				"Open that place in Roblox Studio with the Gizmo plugin enabled.",
 		);
 	}
-
-	const { target, problem } = routeFor(session, args);
 	if (!target) return errorResult(problem ?? "nowhere to run that");
 	const conditional = target === session && supportsRevisions(exposed.tool);
 	const { ifRevision, ...readArgs } = args;
@@ -392,7 +411,7 @@ async function callLocal(
 	}
 
 	try {
-		const reply = await callWithLibs(session, target, exposed.tool.name, conditional ? readArgs : args, onProgress, limits);
+		const reply = await callWithLibs(session, target, exposed.tool.name, conditional ? readArgs : args, onProgress, limits, asked && { ...asked, here: registry.windowNamed(name.split("__")[0]!) === target });
 		const settled = await settle(await awaitPeers(registry, session, reply));
 		const result = withRevisionNotice(
 			conditional ? validateRead(exposed, readArgs, ifRevision, settled) : settled,

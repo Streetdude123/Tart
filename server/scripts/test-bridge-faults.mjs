@@ -84,9 +84,9 @@ test("nothing a connection sends ends the bridge", async (t) => {
 
 test("a call too large for one frame, but not for the bridge, reaches Studio once, through a shared bridge", { timeout: 30_000 }, async (t) => {
 	const { box } = await withBridge(t, { GIZMO_MAX_MESSAGE_MB: "10" });
+	const studio = await connectPlugin(box, { onCall: ({ arguments: { code } }) => ({ content: [{ type: "text", text: `got ${code.length}` }] }) });
 	const session = startClient(box);
 	t.after(() => session.stop());
-	const studio = await connectPlugin(box, { onCall: ({ arguments: { code } }) => ({ content: [{ type: "text", text: `got ${code.length}` }] }) });
 	await session.initialize();
 	const run = (length) => session.execute({ code: `return gizmo.run_luau({ code: "x".repeat(${length}), format: "text" })` });
 	const answer = await run(LARGE);

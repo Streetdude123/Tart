@@ -57,11 +57,8 @@ export type Peer = {
 	role: string,
 	transport: Transport.Transport,
 	alsoClient: boolean?,
-	-- The number a server has given this client.
-	player: (() -> number?)?,
+	-- Told which client of the playtest this is.
 	numbered: ((given: number?) -> ())?,
-	-- Which of the test's players this is, when Studio numbered them.
-	studioPlayer: (() -> number?)?,
 }
 
 local state = {
@@ -215,11 +212,6 @@ function handleRawMessage(raw: string)
 		return
 	end
 
-	if message.method == "test/numbered" then
-		Relay.Numbered(message.params.players)
-		return
-	end
-
 	if message.method == "ctx/clear" then
 		ContextStore.Clear(message.params and message.params.seq)
 		return
@@ -252,8 +244,6 @@ local function buildHello(): { [string]: any }?
 				sessionId = state.sessionId,
 				role = as.role,
 				alsoClient = as.alsoClient,
-				player = if as.player then as.player() else nil,
-				studioPlayer = if as.studioPlayer then as.studioPlayer() else nil,
 				uptime = time(),
 			},
 		}

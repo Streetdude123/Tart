@@ -14,9 +14,9 @@ local WebSocket = require(script.Parent.WebSocket)
 -- Studio opens one in about 16 ms, or says at once that it won't.
 local OPEN_SECONDS = 3
 
-local Link = { returns = true }
+local Link = {}
 
-function Link.Dial(_: string, handlers: Transport.Handlers): (Transport.Connection?, string?)
+local function dial(whoIs: () -> string, handlers: Transport.Handlers): (Transport.Connection?, string?)
 	local link: Links.Link? = nil
 	local binding: { Disconnect: (self: any) -> () }? = nil
 	local socket: Transport.Connection? = nil
@@ -90,7 +90,7 @@ function Link.Dial(_: string, handlers: Transport.Handlers): (Transport.Connecti
 				openSocket(url)
 			elseif string.sub(text, 1, 3) == "up " then
 				leave()
-				found:SendMessage(text)
+				found:SendMessage(text .. whoIs())
 			elseif text == "down" then
 				leave()
 			elseif carrying == "link" then
@@ -100,6 +100,17 @@ function Link.Dial(_: string, handlers: Transport.Handlers): (Transport.Connecti
 		return leave
 	end)
 	return connection, nil
+end
+
+-- `whoIs` says what the window needs to number this DataModel: nothing for one that is no client, or the number it has
+-- and the one Studio gave its player, each 0 when there is none.
+function Link.For(whoIs: () -> string): Transport.Transport
+	return {
+		returns = true,
+		Dial = function(_: string, handlers: Transport.Handlers): (Transport.Connection?, string?)
+			return dial(whoIs, handlers)
+		end,
+	}
 end
 
 return Link

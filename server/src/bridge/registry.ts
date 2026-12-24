@@ -63,11 +63,8 @@ export class SessionRegistry extends EventEmitter {
 			this.beginTest(owner, false).link(link);
 		}
 		const { test } = link;
-		if (link.peer) test.succeed(link.peer, peer);
 		link.peer = peer;
 		test.join(peer, uptimeSeconds);
-		// The window outlives this process and this connection, so it keeps what the next one needs to give no number twice.
-		owner.notify(JSON.stringify({ jsonrpc: "2.0", method: "test/numbered", params: { players: test.players } }));
 		log(`playtest ${peer.role === "server" ? "server" : `client ${peer.player}`} attached to ${owner.placeName}`);
 		return test;
 	}

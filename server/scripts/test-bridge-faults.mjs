@@ -155,6 +155,7 @@ async function linkedWindow(t, box) {
 	window.socket.send(JSON.stringify({ id: 1, method: "session/hello", params: { token, protocolVersion: PROTOCOL_VERSION, sessionId: "w", placeId: "1", placeName: "W", tools } }));
 	await window.next("welcome", /"ok":true/);
 	window.socket.send("peer 1 +");
+	window.socket.send("peer 1 ready");
 	const [, address] = await window.next("address", /^peer 1 socket (\S+)$/);
 	const hello = JSON.stringify({ id: 1, method: "session/hello", params: { sessionId: "p", role: "server" } });
 	return { window, address, hello, open };

@@ -407,19 +407,20 @@ says who the DataModel is and when it's gone. Over its own socket, the edit sess
 | frame | direction | meaning |
 |---|---|---|
 | `peer <number> +` | to the server | Studio linked a DataModel. Its plugin may not be running yet |
+| `peer <number> ready [<client>]` | to the server | its plugin is running, and which client of the playtest it is, if it is one |
 | `peer <number> socket <url>` | to the plugin | where the DataModel may open a socket of its own. It works once, until the DataModel says hello here instead |
 | `peer <number> <frame>` | both | one frame of that DataModel's own conversation, JSON or a `part …` |
 | `peer <number> -` | both | the DataModel is gone, or the server is done with it |
 
 `number` is the window's own count, never reused. Each one is a connection of its own to everything above
 (`bridge/links.ts`), and belongs to its window because it came through it. Its hello needs only `sessionId`, `role`,
-`alsoClient?`, `player?`, `studioPlayer?` and `uptime?`: the token, place and tools are the window's.
+`alsoClient?` and `uptime?`: the token, place and tools are the window's.
 
-A client's number is its own for the whole test. The hello reply gives it as `player`, and the client says it back in every
-later hello. The first time that is the number Studio gave its player (`studioPlayer`), or, when another client has had
-that one, one above the highest ever used. After each hello the server sends the window every number used
-(`test/numbered`, `players`), and the window says them in its own hello, so the next connection or bridge gives none of them
-to anyone new, whoever returns first. A call for a number reaches that client or nobody: it waits while the client may still
+A client's number is its own for the whole test. The window gives it, because the window outlives every connection and
+the server: the number Studio gave its player, or, when another client has had that one, one above the highest ever used.
+It goes with `ready`, before the address that the DataModel says hello at, and the hello reply passes it on as `player`.
+The window's own hello lists every number given (`players`), so a server that is new can still tell a client that left
+from one that never was. A call for a number reaches that client or nobody: it waits while the client may still
 come, then says that it left and which ones are open. A call that names none reaches the lowest open number.
 
 The conversation runs over the DataModel's own socket, which saves the edit window's frame: 6–10 ms there and back

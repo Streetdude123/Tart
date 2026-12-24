@@ -47,10 +47,8 @@ export class Session {
 	test?: Playtest;
 	/** Set on an edit session that relays for its playtest's DataModels. */
 	links?: LinkedPeers;
-	/** Set on a test client: its number, for as long as the playtest lasts. Before it joins, the one it says it has. */
+	/** Set on a test client: its number, for as long as the playtest lasts. */
 	player?: number;
-	/** The number Studio gave its player, which is its first choice. */
-	studioPlayer?: number;
 	/** Only the edit session's copy is ever used — peers reach it through their linkId. */
 	context = new SharedContext();
 	/** Libraries already shipped to this DataModel (name -> sha256 prefix), so unchanged libs aren't resent. */

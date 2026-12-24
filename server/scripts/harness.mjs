@@ -150,11 +150,12 @@ export async function connectPlugin(box, { placeName, placeId, tools = pluginToo
 		addresses.get(number)?.(url);
 		return frame.startsWith("peer ");
 	});
-	const playtest = async ({ onCall: answer, ...hello }) => {
+	const playtest = async ({ onCall: answer, player = 1, ...hello }) => {
 		const number = String(++links);
 		const url = await new Promise((resolve) => {
 			addresses.set(number, resolve);
 			window.send(`peer ${number} +`);
+			window.send(`peer ${number} ready${hello.role === "client" || hello.alsoClient ? ` ${player}` : ""}`);
 		});
 		const open = () => new Promise((resolve, reject) => {
 			const socket = new WebSocket(url);
@@ -255,6 +256,7 @@ export async function openAsPeer(registry, id, port) {
 	const relay = { OPEN: 1, readyState: 1, send: (frame) => (url = frame.split(" ")[3]) };
 	const link = new LinkedSocket(1, window, relay, registry.openTest(window));
 	link.test.link(link);
+	link.player = 1;
 	link.offerSocket(port);
 	const socket = new WebSocket(url);
 	await once(socket, "open");

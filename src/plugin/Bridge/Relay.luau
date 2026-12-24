@@ -5,11 +5,15 @@
 --
 -- A DataModel is told `up <greeting>` when the server can hear it and `down` when it can't. It repeats the
 -- greeting before anything else, so whatever it sent to an earlier server connection is recognised and left out.
+--
+-- This also numbers a playtest's clients. The window outlives the server and every connection, so nobody else has to
+-- remember which numbers were given.
 
 local Links = require(script.Parent.Links)
 
 local OPENED = "+"
 local GONE = "-"
+local READY = "ready"
 
 type Peer = {
 	number: number,
@@ -18,6 +22,8 @@ type Peer = {
 	-- What it must repeat before its frames count.
 	greeting: string,
 	greeted: boolean,
+	-- Which client it is, once it has said that it is one.
+	player: number?,
 }
 
 local Relay = {}
@@ -28,7 +34,7 @@ local toServer: ((frame: string) -> ())? = nil
 local name: string = ""
 local linked: number = 0
 local greetings: number = 0
--- Every number the server has given a client of the playtest these are part of.
+-- Every number a client of the playtest these are part of has had.
 local players: { number } = {}
 
 local function tell(peer: Peer, text: string)
@@ -44,9 +50,31 @@ local function open(peer: Peer, send: (frame: string) -> ())
 	tell(peer, peer.greeting)
 end
 
+-- `own` is the number it says it has, which matters when this plugin was reloaded, and `studio` the one Studio gave its player.
+local function numberFor(peer: Peer, own: number, studio: number): number
+	if peer.player then return peer.player end
+	local function isTaken(): boolean
+		for _, other in peers do
+			if other.player == own then return true end
+		end
+		return false
+	end
+	local given: number = if own > 0 and not isTaken()
+		then own
+		elseif studio > 0 and not table.find(players, studio) then studio
+		else math.max(0, table.unpack(players)) + 1
+	peer.player = given
+	if not table.find(players, given) then table.insert(players, given) end
+	return given
+end
+
 local function heard(peer: Peer, text: any)
-	if text == peer.greeting then
+	local greeting: string?, own: string?, studio: string? = string.match(text, "^(up %S+) ?(%d*) ?(%d*)$")
+	if greeting then
+		if greeting ~= peer.greeting or not toServer then return end
 		peer.greeted = true
+		local player: string = if own ~= "" then ` {numberFor(peer, tonumber(own) :: number, tonumber(studio) :: number)}` else ""
+		toServer(`peer {peer.number} {READY}{player}`)
 	elseif peer.greeted and toServer then
 		toServer(`peer {peer.number} {text}`)
 	end
@@ -55,7 +83,7 @@ end
 local function adopt(link: Links.Link): () -> ()
 	linked += 1
 	if #peers == 0 then players = {} end
-	local peer: Peer = { number = linked, link = link, binding = nil, greeting = "", greeted = false }
+	local peer: Peer = { number = linked, link = link, binding = nil, greeting = "", greeted = false, player = nil }
 	table.insert(peers, peer)
 	if toServer then open(peer, toServer) end
 	peer.binding = link:BindToMessage(function(text: any)
@@ -71,10 +99,6 @@ end
 function Relay.Start(window: string)
 	name = window
 	Links.Each("Test", adopt)
-end
-
-function Relay.Numbered(given: { number })
-	players = given
 end
 
 -- Nothing when no playtest is linked.

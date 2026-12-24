@@ -455,15 +455,20 @@ function handleLinkedHello(
 		reject(socket, "malformed session/hello");
 		return;
 	}
+	const isClient = params.role === "client" || params.alsoClient === true;
+	if (isClient && link.player === undefined) {
+		replyError(socket, msg, GizmoErrorCode.InvalidRequest, "this playtest client's window hasn't said its number");
+		reject(socket, "a client without a number");
+		return;
+	}
 	link.withdrawSocket();
 	const session = new Session(socket, params.sessionId, window.placeId, window.placeName, window.tools);
 	session.role = params.role;
 	session.alsoClient = params.alsoClient === true;
 	session.linkId = window.sessionId;
+	if (isClient) session.player = link.player;
 	// It had a socket and lost it, so what that one was asked is this one's to settle.
 	if (link.peer) dropped.hold(link.peer, "its own socket dropped");
-	if (typeof params.player === "number") session.player = params.player;
-	if (typeof params.studioPlayer === "number") session.studioPlayer = params.studioPlayer;
 	const test = registry.attachLinked(session, link, typeof params.uptime === "number" ? params.uptime : 0);
 	if (socket.readyState !== socket.OPEN) {
 		test.leave(session);

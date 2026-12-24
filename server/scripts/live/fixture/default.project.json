@@ -6,27 +6,27 @@
       "$properties": { "Attributes": { "TartLiveFixture": { "Bool": true } } },
       "Baseplate": {
         "$className": "Part",
-        "$properties": { "Size": [400, 4, 400], "Position": [0, -2, 0], "Anchored": true, "Color": [0.35, 0.36, 0.38] }
+        "$properties": { "Size": [400, 4, 400], "CFrame": { "CFrame": { "position": [0, -2, 0], "orientation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]] } }, "Anchored": true, "Color": [0.35, 0.36, 0.38] }
       },
       "Spawn": {
         "$className": "SpawnLocation",
-        "$properties": { "Size": [8, 1, 8], "Position": [0, 0.5, 0], "Anchored": true, "Neutral": true }
+        "$properties": { "Size": [8, 1, 8], "CFrame": { "CFrame": { "position": [0, 0.5, 0], "orientation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]] } }, "Anchored": true, "Neutral": true }
       },
       "Red": {
         "$className": "Part",
-        "$properties": { "Size": [40, 40, 2], "Position": [-60, 20, -60], "Anchored": true, "Color": [1, 0, 0], "Material": "Neon" }
+        "$properties": { "Size": [40, 40, 2], "CFrame": { "CFrame": { "position": [-60, 20, -60], "orientation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]] } }, "Anchored": true, "Color": [1, 0, 0], "Material": "Neon" }
       },
       "Green": {
         "$className": "Part",
-        "$properties": { "Size": [12, 12, 12], "Position": [0, 6, -40], "Anchored": true, "Color": [0, 0.8, 0.1] }
+        "$properties": { "Size": [12, 12, 12], "CFrame": { "CFrame": { "position": [0, 6, -40], "orientation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]] } }, "Anchored": true, "Color": [0, 0.8, 0.1] }
       },
       "Blue": {
         "$className": "Part",
-        "$properties": { "Size": [12, 12, 12], "Position": [30, 6, -40], "Anchored": true, "Color": [0.1, 0.2, 1] }
+        "$properties": { "Size": [12, 12, 12], "CFrame": { "CFrame": { "position": [30, 6, -40], "orientation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]] } }, "Anchored": true, "Color": [0.1, 0.2, 1] }
       },
       "Board": {
         "$className": "Part",
-        "$properties": { "Size": [32, 18, 1], "Position": [80, 9, 80], "Anchored": true, "Color": [0.08, 0.09, 0.11] }
+        "$properties": { "Size": [32, 18, 1], "CFrame": { "CFrame": { "position": [80, 9, 80], "orientation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]] } }, "Anchored": true, "Color": [0.08, 0.09, 0.11] }
       }
     },
     "ReplicatedFirst": { "$path": "first" },

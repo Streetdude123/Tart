@@ -27,11 +27,12 @@ local ran, problem = pcall(function()
 		scripts = { { script = "ServerScriptService.TartSwapProbe", source = NEW } },
 	})
 	assert(ok, text)
-	local _, value = tart.Tool("run_luau", {
+	local _, _, data = tart.Tool("run_luau", {
+		format = "json",
 		context = "server",
 		code = `return workspace:GetAttribute("TartSwapProbe")`,
 	})
-	report.running = value
+	report.running = data and data.value
 end)
 report.problem = if ran then nil else tostring(problem)
 report.source = if probe.Source == OLD then "same" else probe.Source

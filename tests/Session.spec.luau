@@ -10,7 +10,7 @@ Spec["a playtest Studio won't start is an error at once, and the server hears it
 	local ended: any = nil
 	local test: string? = nil
 	local Session = loadPlugin("Playtest/Session", {
-		modules = { Bridge = {
+		modules = { Breakpoints = { ClearAll = function() end }, Bridge = {
 			Connection = function(): any
 				return { sessionId = "edit" }
 			end,

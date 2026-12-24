@@ -322,6 +322,8 @@ return function(options: Options?): any
 
 	local root = mount("src/plugin", "Tart")
 	local contextStore: any = nil
+	-- The server's count of ctx writes and clears.
+	local placed: number = 0
 	local bridge: any = {
 		Connection = function(): any
 			return { role = "server", maxMessageBytes = 1e6 }
@@ -331,7 +333,9 @@ return function(options: Options?): any
 		end,
 		CtxSet = function(key: string, value: any)
 			world.beforeWrite()
-			contextStore.Write(key, value)()
+			local settle = contextStore.Write(key, value)
+			placed += 1
+			settle(placed)
 		end,
 		CtxRead = function(key: string): any
 			return world.ctx[key]
@@ -379,13 +383,13 @@ return function(options: Options?): any
 	-- Runs as a write from the game reaches the plugin.
 	world.beforeWrite = task.wait
 	-- Another context wrote to the timeline's ctx.
-	local heard: number = 0
 	function world.hear(key: string, value: any)
-		heard += 1
-		contextStore.Set(key, value, heard)
+		placed += 1
+		contextStore.Set(key, value, placed)
 	end
 	function world.hearClear()
-		contextStore.Clear()
+		placed += 1
+		contextStore.Clear(placed)
 	end
 	function world.module(name: string, source: string, parent: any?): any
 		local module = new("ModuleScript", plugin)

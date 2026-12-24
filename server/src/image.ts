@@ -49,6 +49,31 @@ export class Surface {
 		const opacity = was[at + 3] ?? 0;
 		was[at + 3] = opacity + (255 - opacity) * alpha;
 	}
+
+	/** A smaller copy, each pixel the average of those it covers. Clear pixels lend it none of their color. */
+	shrunk(width: number, height: number): Surface {
+		const small = new Surface(width, height);
+		for (let y = 0; y < height; y++) {
+			const top = Math.floor((y * this.height) / height);
+			const bottom = Math.max(top + 1, Math.floor(((y + 1) * this.height) / height));
+			for (let x = 0; x < width; x++) {
+				const left = Math.floor((x * this.width) / width);
+				const right = Math.max(left + 1, Math.floor(((x + 1) * this.width) / width));
+				let [r, g, b, opacity] = [0, 0, 0, 0];
+				for (let fromY = top; fromY < bottom; fromY++) {
+					for (let from = (fromY * this.width + left) * 4, end = from + (right - left) * 4; from < end; from += 4) {
+						const alpha = this.pixels[from + 3]!;
+						r += this.pixels[from]! * alpha;
+						g += this.pixels[from + 1]! * alpha;
+						b += this.pixels[from + 2]! * alpha;
+						opacity += alpha;
+					}
+				}
+				if (opacity > 0) small.pixels.set([r / opacity, g / opacity, b / opacity, opacity / ((bottom - top) * (right - left))], (y * width + x) * 4);
+			}
+		}
+		return small;
+	}
 }
 
 function colorOf(op: DrawOp): [number, number, number] {
@@ -69,14 +94,25 @@ function coverage(distance: number, radius: number): number {
 	return Math.min(Math.max(radius + 0.5 - distance, 0), 1);
 }
 
+/** The whole pixels of the surface in an area. What lies outside it can be any size, and visiting it would take as long. */
+export function pixelsWithin({ width, height }: Surface, left: number, top: number, right: number, bottom: number): { left: number; top: number; right: number; bottom: number } {
+	return {
+		left: Math.max(0, Math.floor(left)),
+		top: Math.max(0, Math.floor(top)),
+		right: Math.min(width, Math.ceil(right)),
+		bottom: Math.min(height, Math.ceil(bottom)),
+	};
+}
+
 function fillRect(surface: Surface, x: number, y: number, w: number, h: number, op: DrawOp): void {
 	const [r, g, b] = colorOf(op);
 	const alpha = alphaOf(op);
 	const right = x + w;
 	const bottom = y + h;
-	for (let row = Math.floor(y); row < Math.ceil(bottom); row++) {
+	const area = pixelsWithin(surface, x, y, right, bottom);
+	for (let row = area.top; row < area.bottom; row++) {
 		const rowCover = Math.min(row + 1, bottom) - Math.max(row, y);
-		for (let column = Math.floor(x); column < Math.ceil(right); column++) {
+		for (let column = area.left; column < area.right; column++) {
 			const columnCover = Math.min(column + 1, right) - Math.max(column, x);
 			surface.blend(column, row, r, g, b, alpha * rowCover * columnCover);
 		}
@@ -86,8 +122,9 @@ function fillRect(surface: Surface, x: number, y: number, w: number, h: number, 
 function fillDisc(surface: Surface, cx: number, cy: number, radius: number, op: DrawOp): void {
 	const [r, g, b] = colorOf(op);
 	const alpha = alphaOf(op);
-	for (let row = Math.floor(cy - radius - 1); row <= Math.ceil(cy + radius + 1); row++) {
-		for (let column = Math.floor(cx - radius - 1); column <= Math.ceil(cx + radius + 1); column++) {
+	const area = pixelsWithin(surface, cx - radius - 1, cy - radius - 1, cx + radius + 1, cy + radius + 1);
+	for (let row = area.top; row < area.bottom; row++) {
+		for (let column = area.left; column < area.right; column++) {
 			const cover = coverage(Math.hypot(column + 0.5 - cx, row + 0.5 - cy), radius);
 			if (cover > 0) surface.blend(column, row, r, g, b, alpha * cover);
 		}
@@ -107,8 +144,10 @@ function strokeLine(surface: Surface, op: DrawOp): void {
 	const dy = y2 - y1;
 	const lengthSquared = dx * dx + dy * dy || 1;
 
-	for (let row = Math.floor(Math.min(y1, y2) - radius - 1); row <= Math.ceil(Math.max(y1, y2) + radius + 1); row++) {
-		for (let column = Math.floor(Math.min(x1, x2) - radius - 1); column <= Math.ceil(Math.max(x1, x2) + radius + 1); column++) {
+	const reach = radius + 1;
+	const area = pixelsWithin(surface, Math.min(x1, x2) - reach, Math.min(y1, y2) - reach, Math.max(x1, x2) + reach, Math.max(y1, y2) + reach);
+	for (let row = area.top; row < area.bottom; row++) {
+		for (let column = area.left; column < area.right; column++) {
 			const px = column + 0.5;
 			const py = row + 0.5;
 			const t = Math.min(Math.max(((px - x1) * dx + (py - y1) * dy) / lengthSquared, 0), 1);

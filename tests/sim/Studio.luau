@@ -41,8 +41,8 @@ local LINKED_AT = {
 -- How long after that the plugin in it runs. Not measured, except that it isn't there yet.
 local LOADS_AFTER = 0.05
 local TOOLS = { "Peer", "Playtest", "RunTimeline", "TimelinePart", "TryScripts" }
--- What "drops on 9 MB" can't take.
-local SMALL_FRAME = 8 * 1024 * 1024
+-- The largest frame Studio takes when it is broken like this.
+local LARGEST_FRAME = if broken("drops on 4 MB") then 3 * 1024 * 1024 elseif broken("drops on 9 MB") then 8 * 1024 * 1024 else math.huge
 
 local socketCount = 0
 
@@ -94,7 +94,7 @@ local function transport(life: Life): (options: any) -> any
 				if message == nil then
 					break
 				end
-				if broken("drops on 9 MB") and #message > SMALL_FRAME then
+				if #message > LARGEST_FRAME then
 					socket:close()
 					break
 				end

@@ -1,6 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { log } from "./config.js";
 
 /** The names from the service down: a name can hold a dot, so a dotted path can't be taken apart again. */
 export type Names = string[];
@@ -35,8 +34,9 @@ interface Mount {
  */
 function fnv1a(text: string): number {
 	let hash = 2166136261;
-	for (let index = 0; index < text.length; index++) {
-		hash ^= text.charCodeAt(index) & 0xff;
+	// Luau's strings are bytes.
+	for (const byte of Buffer.from(text)) {
+		hash ^= byte;
 		hash = Math.imul(hash, 16777619) >>> 0;
 	}
 	return hash;
@@ -50,12 +50,13 @@ function normalize(text: string): string {
 const MODULE_SUFFIXES = [".luau", ".lua"];
 const SUFFIXES: Record<string, string[]> = {
 	ModuleScript: MODULE_SUFFIXES,
-	Script: [".server.luau", ".server.lua", ".luau", ".lua"],
+	// Without emitLegacyScripts, Rojo makes client and plugin files a Script too, and only its RunContext differs.
+	Script: [".server", ".client", ".plugin", ""].flatMap((kind) => MODULE_SUFFIXES.map((suffix) => kind + suffix)),
 	LocalScript: [".client.luau", ".client.lua"],
 };
 
-/** Finds default.project.json by walking up from the working directory. */
-function findProject(): string | undefined {
+/** The Rojo project this process was started in: the one of its chat. Not the shared bridge's, which any chat may have started. */
+export function findProject(): string | undefined {
 	if (process.env.TART_PROJECT) return resolve(process.env.TART_PROJECT);
 
 	let dir = process.cwd();
@@ -161,7 +162,7 @@ function startsWith(segments: string[], prefix: string[]): boolean {
 	return prefix.length < segments.length && prefix.every((part, index) => segments[index] === part);
 }
 
-const SCRIPT_FILE = /^(.*?)(\.server|\.client)?\.luau?$/;
+const SCRIPT_FILE = /^(.*?)(\.server|\.client|\.plugin)?\.luau?$/;
 
 function walk(dir: string, prefix: string[], out: { path: Names; file: string }[]): void {
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -178,24 +179,17 @@ function walk(dir: string, prefix: string[], out: { path: Names; file: string }[
 	}
 }
 
-let cached: RojoMap | undefined | null = null;
-
-/** Parsed once; a project that moves mid-session is not worth handling. */
-export function rojoMap(): RojoMap | undefined {
-	if (cached !== null) return cached;
-
-	const projectPath = findProject();
-	if (!projectPath) {
-		log("no default.project.json found — drift checking is off");
-		cached = undefined;
-		return undefined;
+/** The one project the calls asking for it come from, or why there is none. Read anew, since the bridge outlives many edits of it. */
+export function rojoMap(projects: ReadonlySet<string>): RojoMap | string {
+	const [path, ...others] = projects;
+	if (path === undefined) {
+		return "the chat that asked wasn't started in a Rojo project, so there are no files to go with Studio's scripts. Start it from the project folder, or set TART_PROJECT to the default.project.json";
 	}
+	if (others.length > 0) return `another chat is using this window from another project (${[...projects].join(", ")}); repeat this when its call is over`;
 	try {
-		cached = new RojoMap(projectPath);
-		log(`drift checking against ${projectPath}`);
+		const map = new RojoMap(path);
+		return map.isEmpty ? `${path} syncs no folder` : map;
 	} catch (err) {
-		log(`couldn't read ${projectPath}: ${(err as Error).message}`);
-		cached = undefined;
+		return `couldn't read ${path}: ${(err as Error).message}`;
 	}
-	return cached;
 }

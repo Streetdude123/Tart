@@ -1,3 +1,5 @@
+import type { WebSocket } from "ws";
+
 /**
  * Puts back together a message its transport couldn't carry whole. Each frame is
  * `part <name> <index> <count> <text>`, sent in order; anything else is a message already.
@@ -47,6 +49,12 @@ const MAX_HEADER = 64;
 /** The most a sender puts in one frame, as Wire.luau has it. */
 const FRAME_BYTES = 4 * 1024 * 1024;
 let named = 0;
+
+/** Sends Studio a message, in parts if one frame can't take it. */
+export function sendInFrames(socket: Pick<WebSocket, "send">, message: string): void {
+	if (Buffer.byteLength(message) <= FRAME_BYTES) socket.send(message);
+	else for (const frame of framesOf(Buffer.from(message))) socket.send(frame.toString());
+}
 
 /** A message as the frames a PartJoiner, or Wire.Joiner in Studio, puts back together. */
 export function framesOf(message: Buffer): Buffer[] {

@@ -9,6 +9,7 @@
 -- the way UI Labs' hot reloader does it: every require reached from the story runs fresh, with
 -- `script` set and string paths ("./root", "../Make") resolved, so the mount matches the plugin.
 
+local Failure = require(script.Parent.Parent.Exec.Failure)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 local Runner = require(script.Parent.Parent.Exec.Runner)
 local Scope = require(script.Parent.Parent.Exec.Scope)
@@ -102,10 +103,13 @@ end
 -- components (Vide, Make) is one table.
 local function newLoader(): (ModuleScript) -> any
 	local cache: { [ModuleScript]: any } = {}
+	local loading: { [ModuleScript]: boolean } = {}
 	local function load(module: ModuleScript): any
 		if cache[module] ~= nil then
 			return cache[module]
 		end
+		if loading[module] then error(`{module:GetFullName()} requires itself, through what it requires`, 0) end
+		loading[module] = true
 		local chunk, problem = loadstring(ScriptEditorService:GetEditorSource(module), module:GetFullName())
 		if not chunk then
 			error(problem, 0)
@@ -302,11 +306,13 @@ function Tool.Run(arguments: {
 
 	-- The same fresh Design the story got: its Link puts a StyleLink on the gui.
 	local design = ReplicatedStorage:FindFirstChild("Design")
+	local unstyled: string? = nil
 	if design and design:IsA("ModuleScript") then
-		local okDesign, Design = Runner.Run(load, { deadline = Scope.Deadline(), what = "Design" }, design)
-		if okDesign and type(Design) == "table" and type(Design.Link) == "function" then
-			Design.Link(gui)
-		end
+		local linked, why = Runner.Run(function()
+			local Design = load(design)
+			if type(Design) == "table" and type(Design.Link) == "function" then Design.Link(gui) end
+		end, { deadline = Scope.Deadline(), what = "Design" })
+		if not linked then unstyled = Failure.Text(why) end
 	end
 
 	local okMount, cleanupOrError = Runner.Run(mountStory, { deadline = Scope.Deadline(), what = "the story" }, story, target, values)
@@ -334,6 +340,9 @@ function Tool.Run(arguments: {
 	end
 
 	local summary = { `mounted {found:GetFullName()} at {size[1]}x{size[2]}` }
+	if unstyled then
+		table.insert(summary, `drawn without ReplicatedStorage.Design, which failed: {unstyled}`)
+	end
 	if #stories > 1 then
 		local others: { string } = {}
 		for index = 2, #stories do

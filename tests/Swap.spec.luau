@@ -185,7 +185,7 @@ end
 Spec["only a cancelled call ends the playtest it started"] = function()
 	local asked: { string } = {}
 	local Session = loadPlugin("Playtest/Session", {
-		modules = { Crashes = {}, Bridge = { Test = function(action: string): any
+		modules = { Crashes = {}, Breakpoints = { ClearAll = function() end }, Bridge = { Test = function(action: string): any
 			table.insert(asked, action)
 			return {}
 		end } },

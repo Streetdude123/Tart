@@ -155,6 +155,8 @@ async function defineSingleLib(
 		session.shippedLibs.set(name, ""); // the next call tells Studio to drop it
 		return { ok: true, data: { name, deleted: existed } };
 	}
+	const twin = defaultLibStore.twinOf(session.placeId, name);
+	if (twin) return { ok: false, error: `"${name}" differs from "${twin}" only in case. Use that name, or delete it first with source: ""` };
 	const hash = hashSource(source);
 	try {
 		const reply = await session.call("run_luau", {
@@ -170,7 +172,7 @@ async function defineSingleLib(
 		const exportsList = Array.isArray(rawExports) ? rawExports.map(String) : [];
 		const stored = defaultLibStore.set(session.placeId, name, source, exportsList);
 		session.shippedLibs.set(name, stored.hash);
-		return { ok: true, data: { name: stored.name, hash: stored.hash, exports: stored.exports } };
+		return { ok: true, data: { name: stored.name, hash: stored.hash, exports: stored.exports, ...(stored.dropped.length > 0 ? { dropped: stored.dropped } : {}) } };
 	} catch (err) {
 		return { ok: false, error: (err as Error).message };
 	}
@@ -188,11 +190,13 @@ async function handleDefine(registry: SessionRegistry, args: Record<string, unkn
 		}
 		const results: Record<string, unknown>[] = [];
 		for (const [rawName, rawSource] of entries) {
-			if (typeof rawSource !== "string") {
-				return errorResult(`Library "${rawName}" source must be a string.`);
+			const res = typeof rawSource === "string"
+				? await defineSingleLib(session, rawName.trim(), rawSource, limits)
+				: { ok: false as const, error: `Library "${rawName}" source must be a string.` };
+			if (!res.ok) {
+				const kept = results.map(({ name }) => name).join(", ");
+				return errorResult(res.error + (kept && `\n${kept} ${results.length > 1 ? "were" : "was"} defined; the rest wasn't.`));
 			}
-			const res = await defineSingleLib(session, rawName.trim(), rawSource, limits);
-			if (!res.ok) return errorResult(res.error);
 			results.push(res.data);
 		}
 		return dataResult({ libs: results });
@@ -235,7 +239,7 @@ export function localService(registry: SessionRegistry): ToolService {
 			if (name === STATUS_TOOL.name) return Promise.resolve(statusReport(registry));
 			if (name === DEFINE_TOOL.name) return handleDefine(registry, args, limits);
 			if (name === LIBS_TOOL.name) return Promise.resolve(handleLibs(registry, args));
-			return callLocal(registry, retries, name, args, onProgress, limits, asked);
+			return registry.whileServing(callLocal(registry, retries, name, args, onProgress, limits, asked));
 		},
 		onChanged: (listener) => void registry.on("changed", listener),
 		offChanged: (listener) => void registry.off("changed", listener),
@@ -481,7 +485,9 @@ function retryKeyFor(exposed: ExposedTool, args: Record<string, unknown>): strin
 
 	const key = args[RETRY_KEY];
 	if (typeof key !== "string" || key.length === 0) return undefined;
-	return `${exposed.session?.sessionId}:${exposed.tool.name}:${key}`;
+	// Two chats can choose the same key, and so can one chat for two different calls.
+	const call = Object.entries(args).sort(([a], [b]) => a.localeCompare(b));
+	return `${exposed.session?.sessionId}:${exposed.tool.name}:${JSON.stringify(call)}`;
 }
 
 /** Our tag names drop MCP's "Hint" suffix; this puts it back on the way out. */

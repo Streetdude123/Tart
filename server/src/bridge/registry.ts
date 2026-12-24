@@ -44,6 +44,7 @@ export class SessionRegistry extends EventEmitter {
 	private readonly returning = new Map<string, ReturningWindow>();
 	private readonly settlesAt = Date.now() + RETURN_MS;
 	private announced = "";
+	private serving = 0;
 
 	constructor(private readonly manifest: Manifest) {
 		super();
@@ -128,9 +129,19 @@ export class SessionRegistry extends EventEmitter {
 		return this.sessions.size > 0;
 	}
 
+	/** Studio's answer isn't the end of a call: an upload or a picture may still be made of it. */
+	async whileServing<T>(work: Promise<T>): Promise<T> {
+		this.serving += 1;
+		try {
+			return await work;
+		} finally {
+			this.serving -= 1;
+		}
+	}
+
 	/** True while a call is in flight or a playtest is running, when dropping the sockets would lose work. */
 	isBusy(): boolean {
-		return [...this.sessions.values()].some((session) => {
+		return this.serving > 0 || [...this.sessions.values()].some((session) => {
 			return session.hasPendingCalls || session.test?.live === true;
 		});
 	}

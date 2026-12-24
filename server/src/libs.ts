@@ -102,7 +102,7 @@ export class LibStore {
 		writeFileSync(join(dir, "_meta.json"), JSON.stringify(meta, null, 2), "utf8");
 	}
 
-	set(placeId: string, name: string, source: string, exports: string[] = []): StoredLib {
+	set(placeId: string, name: string, source: string, exports: string[] = []): StoredLib & { dropped: string[] } {
 		if (!LIB_NAME_RE.test(name)) {
 			throw new Error(`Invalid library name "${name}". Must match ${LIB_NAME_RE}.`);
 		}
@@ -126,16 +126,23 @@ export class LibStore {
 		mkdirSync(dir, { recursive: true });
 		writeFileSync(join(dir, `${name}.luau`), source, "utf8");
 
-		this.evictIfNeeded(placeId, map, name);
+		const dropped = this.evictIfNeeded(placeId, map, name);
 		this.persistMeta(placeId, map);
-		return entry;
+		return { ...entry, dropped };
+	}
+
+	/** The library whose file `name` would overwrite on a disk that ignores case. */
+	twinOf(placeId: string, name: string): string | undefined {
+		return [...this.placeMap(placeId).keys()].find((known) => known !== name && known.toLowerCase() === name.toLowerCase());
 	}
 
 	delete(placeId: string, name: string): boolean {
 		const map = this.placeMap(placeId);
 		const existed = map.delete(name);
-		this.removeFile(placeId, name);
-		if (existed) this.persistMeta(placeId, map);
+		if (existed) {
+			this.removeFile(placeId, name);
+			this.persistMeta(placeId, map);
+		}
 		return existed;
 	}
 
@@ -213,7 +220,8 @@ export class LibStore {
 		return total;
 	}
 
-	private evictIfNeeded(placeId: string, map: Map<string, StoredLib>, protectName: string): void {
+	private evictIfNeeded(placeId: string, map: Map<string, StoredLib>, protectName: string): string[] {
+		const dropped: string[] = [];
 		while (map.size > this.maxLibsPerPlace || this.totalBytes(map) > this.maxBytesPerPlace) {
 			let victim: string | undefined;
 			for (const name of map.keys()) {
@@ -225,7 +233,9 @@ export class LibStore {
 			if (!victim) break;
 			map.delete(victim);
 			this.removeFile(placeId, victim);
+			dropped.push(victim);
 		}
+		return dropped;
 	}
 }
 

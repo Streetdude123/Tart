@@ -396,7 +396,7 @@ says who the DataModel is and when it's gone. Over its own socket, the edit sess
 
 A client's number is its own for the whole test. The window gives it, because the window outlives every connection and
 the server: the number Studio gave its player, or, when another client has had that one, one above the highest ever used.
-It goes with `ready`, before the address that the DataModel says hello at, and the hello reply passes it on as `player`.
+It goes with `ready`. The address goes out before that, at `peer <number> +`, so a hello there waits for the number, and its reply passes it on as `player`.
 The window's own hello lists every number given (`players`), so a server that is new can still tell a client that left
 from one that never was. A call for a number reaches that client or nobody: it waits while the client may still
 come, then says that it left and which ones are open. A call that names none reaches the lowest open number.
@@ -502,13 +502,13 @@ The server hashes the file the same way, so the two only differ when the content
 
 `problem` is `differs`, `not on disk` (a script made in Studio that Rojo has nowhere to write), or
 `not in studio` (a file that never synced). Paths Rojo doesn't manage are skipped entirely. Refused
-with `-32600` when the server can't find a `default.project.json` — start it from the project
-folder, or point `TART_PROJECT` at one.
+with `-32600` when the chat whose call this is part of has no `default.project.json` — start it from the project
+folder, or point `TART_PROJECT` at one — or when chats from two projects have calls open in the window.
 
 ## 9. `source/write` and `ledger/*` — the plugin asking the server to keep something
 
 `source/write` writes a script's file on disk — the one Rojo syncs it from — so an applied fix lands
-in the repo. Refused when the server can't see a Rojo project or Rojo has no file for that path
+in the repo. Refused when the chat has no Rojo project, as above, or Rojo has no file for that path
 (a Studio-only script is Studio's business).
 
 ```json
@@ -530,7 +530,7 @@ and a write adds `existed`: whether the key was there before.
 After it accepts an edit session's hello, and whenever the plugin sends `updates/check {}`, the
 server *reports* `updates/state { server, plugin, running, head, git }`: whether its git checkout
 is behind upstream (`server: { from, to, commits }`, applied by `server/update-apply { commit }`,
-which fast-forwards and rebuilds), whether the `Tart.rbxmx` bundled next to it differs from the
+which builds that commit aside and then swaps it in), whether the `Tart.rbxmx` bundled next to it differs from the
 installed one (`plugin`, below), and the commit it's running vs. the one on disk:
 
 ```json
@@ -569,7 +569,8 @@ A tool in `src/plugin/Tools` hands over work as the second value of its `Run`. I
 ```
 
 What is done with it depends on the tool the server called, not on the message (`TOOL_JOBS` in
-`server/src/postprocess.ts`). A job from any other tool is ignored. The server adds a line saying what happened, and
+`server/src/postprocess.ts`). A job from any other tool is ignored. The server adds a line saying what happened (also as `note` in
+structured data), and
 the picture if there is one.
 
 `screenshot_ui` and `mount_story` leave a GUI as `rbxm`, which `rur-native` draws, or as `nodes` for the built-in
@@ -587,6 +588,11 @@ Luau asks for the rest with a request of its own, such as `tart.Render`:
 
 The reply is `{ "outcome": "[wrote the image to ...]" }`. The kinds are `REQUESTS` in the same file. Names can't hold
 a path. Any DataModel may ask, but only the edit session may upload.
+
+### `echo`
+
+`{ "method": "echo" }` has no params and gets an empty reply at once. The plugin asks for one after a snippet has run,
+because Studio takes in a message only once the lines printed before it are delivered.
 
 ### The API key
 

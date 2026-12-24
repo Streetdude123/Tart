@@ -4,7 +4,7 @@ import { withinOwnTime, type CallLimits } from "../limits.js";
 import { TartError, OpenCall, OpenCalls, nextCallId, settleCall, type AskedCall } from "./calls.js";
 import { SharedContext } from "./context.js";
 import type { LinkedPeers } from "./links.js";
-import { framesOf } from "./parts.js";
+import { sendInFrames } from "./parts.js";
 import type { Playtest } from "./playtest.js";
 import {
 	TartCloseCode,
@@ -69,8 +69,13 @@ export class Session {
 		return this.pending.size > 0;
 	}
 
+	/** The projects of the calls it is answering, one of which any request of its own is for. */
+	get projects(): Set<string> {
+		return new Set([...this.pending.values()].flatMap(({ project }) => project ?? []));
+	}
+
 	notify(message: string): void {
-		if (this.isOpen && this.socket.readyState === this.socket.OPEN) this.socket.send(message);
+		if (this.isOpen && this.socket.readyState === this.socket.OPEN) sendInFrames(this.socket, message);
 	}
 
 	getTool(name: string): ToolDefinition | undefined {
@@ -91,7 +96,7 @@ export class Session {
 		const timeoutMs = tool?.timeoutMs ?? config.callTimeoutMs;
 		const within = withinOwnTime(limits ?? { signal: new AbortController().signal, deadline: Date.now() + config.maxCallMs }, tool, args);
 		return new Promise<ToolResult>((resolve, reject) => {
-			const call = new OpenCall(asked?.id ?? nextCallId(), name, args, timeoutMs, within, this.pending, resolve, reject, onProgress);
+			const call = new OpenCall(asked?.id ?? nextCallId(), name, args, timeoutMs, within, this.pending, resolve, reject, onProgress, asked?.project);
 			call.sent = asked?.again === true;
 			if (call.sent) settleCall(this, call, asked?.here === true);
 			else this.sendCall(call);
@@ -105,7 +110,7 @@ export class Session {
 		call.sent = true;
 		const params = { name: call.name, arguments: call.args, remainingMs: Math.max(0, call.deadline - Date.now()), again };
 		const message = JSON.stringify({ jsonrpc: "2.0", id: call.id, method: "tool/call", params });
-		for (const frame of framesOf(Buffer.from(message))) this.socket.send(frame.toString());
+		sendInFrames(this.socket, message);
 	}
 
 	/** Tells the DataModel nobody waits for this call any more. */

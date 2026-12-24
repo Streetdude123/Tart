@@ -252,6 +252,11 @@ describe("withErrorHint", () => {
 		assert.equal(withErrorHint("TypeError: not a function"), "TypeError: not a function");
 	});
 
+	it("doesn't say a call may have run when it never left", () => {
+		const unsent = "the Studio connection closed before run_luau was sent, so it didn't run";
+		assert.equal(withErrorHint(unsent), unsent);
+	});
+
 	it("ignores the same text inside unrelated Studio logs", () => {
 		const noise = "error: nope\n18:42:34 [error] Requested module experienced an error while loading";
 		assert.equal(withErrorHint(noise), noise);

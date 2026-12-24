@@ -80,4 +80,25 @@ Spec["listeners hear what others changed, and each key a clear takes, but not wr
 	assert(table.concat(heard, " ") == "ours=nil theirs=1 theirs=nil", table.concat(heard, " "))
 end
 
+Spec["a write the server refused gives way to what the server holds, and listeners hear it"] = function()
+	local start = fresh()
+	local heard: { string } = {}
+	ContextStore.OnChange(function(key: string, value: any)
+		table.insert(heard, `{key}={value}`)
+	end)
+	ContextStore.Set("coins", 1, start + 1)
+	local settle = ContextStore.Write("coins", 2)
+	assert(ContextStore.values.coins == 2)
+	settle(nil)
+	assert(ContextStore.values.coins == 1, `still {ContextStore.values.coins}`)
+	ContextStore.Write("new", 1)(nil)
+	assert(ContextStore.values.new == nil)
+	assert(table.concat(heard, " ") == "coins=1 coins=1 new=nil", table.concat(heard, " "))
+
+	local first, second = ContextStore.Write("coins", 3), ContextStore.Write("coins", 4)
+	first(start + 2)
+	second(nil)
+	assert(ContextStore.values.coins == 3, "the write before it was placed")
+end
+
 return Spec

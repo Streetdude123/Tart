@@ -590,7 +590,6 @@ function handleContext(
 		key?: string;
 		value?: unknown;
 		from?: string;
-		at?: number;
 		text?: string;
 	};
 	const context = owner.context;
@@ -601,12 +600,9 @@ function handleContext(
 				replyError(socket, msg, GizmoErrorCode.InvalidParams, "ctx/set needs a key");
 				return;
 			}
-			const seq = context.set(params.key, params.value, params.from ?? caller.role, params.at ?? 0);
+			const seq = context.set(params.key, params.value, params.from ?? caller.role);
 			publishContext(owner, "ctx/set", { key: params.key, value: params.value, seq }, caller);
 			replyOk(socket, msg, { seq });
-			return;
-		case "ctx/get":
-			replyOk(socket, msg, { value: typeof params.key === "string" ? context.get(params.key) : undefined });
 			return;
 		case "ctx/note":
 			if (typeof params.text === "string") context.note(params.text);

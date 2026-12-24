@@ -14,7 +14,7 @@ reaches out, so it doesn't care whether Studio is open.
 
 **Your plugin owns the tools.** You write them in Luau with their own names, descriptions
 and schemas, hand the list to the server when you connect, and they show up in Claude. The
-server has no tools of its own and never needs editing to add one.
+server adds a few of its own (`status`, `query`, `define`, `libs`) and never needs editing to add yours.
 
 Every message both ways is one JSON object, [JSON-RPC 2.0](https://www.jsonrpc.org/specification)
 shaped: `{jsonrpc, id, method, params}` going out, `{jsonrpc, id, result}` or
@@ -468,7 +468,6 @@ that VM, so such a call may only read (tools tagged `readOnly`) or run code in a
 | method | params | result |
 |---|---|---|
 | `ctx/set` | `key`, `value`, `from` | `seq` |
-| `ctx/get` | `key` | `value` |
 | `ctx/note` | `text` | `ok` |
 | `ctx/clear` | — | `ok` |
 | `ctx/snapshot` | — | `values`, `writes`, `notes` |
@@ -485,7 +484,7 @@ reads `ctx/snapshot` after every context returns.
 
 ## 9. `source/drift` — the plugin asking the server
 
-The one request that goes plugin to server. Studio can read its own scripts but not the disk; the
+Studio can read its own scripts but not the disk; the
 server can do both halves of the comparison, so the plugin sends what it has and gets back only the
 disagreements.
 
@@ -554,12 +553,10 @@ After it accepts an edit session's hello, and whenever the plugin sends `updates
 server *reports* `updates/state { server, plugin, running, head, git }`: whether its git checkout
 is behind upstream (`server: { from, to, commits }`, applied by `server/update-apply { commit }`,
 which fast-forwards and rebuilds), whether the `Gizmo.rbxmx` bundled next to it differs from the
-installed one (`plugin`, below), and the commit it's running vs. the one on disk. The old shape
-of the plugin part, for reference:
+installed one (`plugin`, below), and the commit it's running vs. the one on disk:
 
 ```json
-{ "jsonrpc": "2.0", "method": "plugin/update-available",
-  "params": { "sha256": "<hex>", "destination": "<path>", "fresh": false, "bytes": 311993 } }
+{ "plugin": { "sha256": "<hex>", "destination": "<path>", "fresh": false, "bytes": 311993 } }
 ```
 
 The plugin shows a button. When a person clicks it, the plugin sends the sha it was shown:

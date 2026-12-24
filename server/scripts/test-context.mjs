@@ -121,8 +121,8 @@ test("a session that connects late hears what it missed, in the order the writes
 	const { registry, connect } = await openBridge(t, { edit: [] });
 	const { context } = registry.get("edit");
 	const cleared = context.clear();
-	const first = context.set("a", 1, "server", 0);
-	const second = context.set("b", 2, "server", 0);
+	const first = context.set("a", 1, "server");
+	const second = context.set("b", 2, "server");
 	const { received, socket } = await connect();
 	while (received.length < 3) await once(socket, "message");
 	assert.deepEqual(received.map(msg => [msg.method, msg.params]), [

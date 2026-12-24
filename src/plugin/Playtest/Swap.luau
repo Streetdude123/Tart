@@ -1,27 +1,22 @@
 --!strict
 
--- Starts a playtest that runs different Source in some scripts than the place has, without the
--- place ever holding it.
+-- Starts a playtest that runs different Source in some scripts, for try_scripts.
 --
--- A playtest copies every script at start, so the trick is timing: write the replacement Source
--- in the edit DataModel, start the test, wait until its server is up, put the original back. The
--- playtest keeps the swapped copies until it stops; Studio's copy was different for a few
--- seconds and is untouched again by the time anyone reads it. Nothing is saved, and nothing lands
--- on disk -- Rojo only syncs toward Studio.
---
--- profile_scripts uses this to get its debug.profilebegin sections in; try_scripts uses it to let
--- the user play the candidate fix before it's applied anywhere.
+-- This writes to the edit place, because nothing else can change what a test runs from its first line: Studio
+-- copies the place as the test starts, and Gizmo's plugin loads in the test after the game's scripts do. So the
+-- write is kept as short as the copy, and undoable by itself: each replacement carries the text it replaced
+-- (Original.luau) and a tag that finds it, and Recover puts back whatever a crash left behind.
 
+local CollectionService = game:GetService("CollectionService")
+
+local Original = require(script.Parent.Original)
 local Session = require(script.Parent.Session)
+
+local TAG = "GizmoReplaced"
 
 local Swap = {}
 
 export type Replacement = { instance: Instance, source: string }
-
-function Swap.WaitFor(context: string, player: number?): string?
-	local problem = Session.Await(if context == "client" then player or 1 else 0)
-	return if problem then `the {context} never came up ({problem})` else nil
-end
 
 -- Reads each script once so the caller gets the text to build a replacement from, and the exact
 -- text to restore.
@@ -38,16 +33,59 @@ function Swap.ReadSource(instance: Instance): (string?, string?)
 	return source, nil
 end
 
--- Swaps, starts, waits for `context` to answer, restores. `restarted` says whether a playtest
--- that was already running had to be stopped first. `temporary` instances ride along the same
--- way: parented for the boot, destroyed once the playtest has its copy.
-function Swap.Start(
-	replacements: { Replacement },
-	players: number,
-	context: string,
-	player: number?,
-	temporary: { Instance }?
-): (string?, boolean)
+-- Puts back every script a replacement was left in. Returns their names, and what couldn't be put back.
+-- Edit session only.
+function Swap.Recover(): ({ string }, string?)
+	local recovered: { string } = {}
+	local stuck: { string } = {}
+	for _, instance: any in CollectionService:GetTagged(TAG) do
+		local source, why = Swap.ReadSource(instance)
+		local original = if source then Original.Read(source) else nil
+		local ok = pcall(function()
+			if original then instance.Source = original end
+		end)
+		if why or not ok then
+			table.insert(stuck, instance:GetFullName())
+			continue
+		end
+		CollectionService:RemoveTag(instance, TAG)
+		if original then table.insert(recovered, instance:GetFullName()) end
+	end
+	local problem = if #stuck > 0
+		then `Studio wouldn't take back the original Source of {table.concat(stuck, ", ")}. It's in the comment at the end of each`
+		else nil
+	return recovered, problem
+end
+
+local function putBack(): string?
+	local _, problem = Swap.Recover()
+	return problem
+end
+
+-- Returns once the test's own copy of the place exists, or once it's clear there won't be one.
+local function untilCopied(): string?
+	local linked, settled = false, false
+	local problem: string? = nil
+	local connection: RBXScriptConnection? = nil
+	-- The first sign of a new test in this window, well before its server reaches Gizmo's.
+	pcall(function()
+		connection = (game:GetService("PluginConnectionService" :: any) :: any).Connected:Connect(function(link: any)
+			if link.Type == (Enum :: any).PluginConnectionTargetType.Test then linked = true end
+		end)
+	end)
+	task.spawn(function()
+		problem = Session.Await(0)
+		settled = true
+	end)
+	while not linked and not settled do
+		task.wait()
+	end
+	if connection then connection:Disconnect() end
+	return problem
+end
+
+-- Returns what went wrong, and whether a playtest that was already running had to be stopped.
+function Swap.Start(replacements: { Replacement }, players: number): (string?, boolean)
 	local restarted = false
 	if Session.IsRunning() then
 		local failure: string? = Session.Stop()
@@ -56,46 +94,34 @@ function Swap.Start(
 		end
 		restarted = true
 	end
-
-	local originals: { Replacement } = {}
-	local function restore()
-		for _, original in originals do
-			pcall(function()
-				(original.instance :: any).Source = original.source
-			end)
-		end
-		if temporary then
-			for _, instance in temporary do
-				instance:Destroy()
-			end
-		end
-	end
+	-- Whatever an earlier crash left is the wrong text to keep as an original.
+	local left = putBack()
+	if left then return left, restarted end
 
 	for _, replacement in replacements do
-		local current, why = Swap.ReadSource(replacement.instance)
-		if not current then
-			restore()
-			return why, restarted
+		local instance: any = replacement.instance
+		local current, why = Swap.ReadSource(instance)
+		local carried = if current then Original.Attach(replacement.source, current) else nil
+		if current and not carried then
+			why = `{instance:GetFullName()} and its replacement don't fit in one script together, so it couldn't be put back safely`
 		end
-		table.insert(originals, { instance = replacement.instance, source = current })
-		local written = pcall(function()
-			(replacement.instance :: any).Source = replacement.source
+		local written = carried ~= nil and pcall(function()
+			CollectionService:AddTag(instance, TAG)
+			instance.Source = carried
 		end)
 		if not written then
-			restore()
-			return `couldn't write {replacement.instance:GetFullName()}`, restarted
+			left = putBack()
+			return left or why or `couldn't write {instance:GetFullName()}`, restarted
 		end
 	end
 
 	local failure = Session.Start(math.clamp(players, 1, 8))
-	if failure then
-		restore()
-		return failure, restarted
-	end
+	if not failure and #replacements > 0 then failure = untilCopied() end
+	left = putBack()
+	if left or failure then return left or failure, restarted end
 
-	local notUp = Swap.WaitFor(context, player)
-	restore()
-	return notUp, restarted
+	local problem = Session.Await(0)
+	return if problem then `the server never came up ({problem})` else nil, restarted
 end
 
 return Swap

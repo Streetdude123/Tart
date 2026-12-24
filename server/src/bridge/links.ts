@@ -102,6 +102,8 @@ export class LinkedPeers {
 	/** Hands on a frame that belongs to a DataModel, and says whether it did. */
 	take(frame: Buffer): boolean {
 		if (frame.toString("latin1", 0, PREFIX.length) !== PREFIX) return false;
+		// A replaced connection can still bring frames, and nothing would close what they open.
+		if (!this.window.isOpen) return true;
 		const space = frame.indexOf(" ", PREFIX.length);
 		if (space < 0) return true;
 		const number = Number(frame.toString("latin1", PREFIX.length, space));

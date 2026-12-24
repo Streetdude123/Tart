@@ -221,7 +221,8 @@ Spec["a call asked for again runs only if it never got here"] = function()
 	local unsure = "may or may not have run"
 	assert(string.find(answerTo("a-3", true), unsure, 1, true), "it may have been sent to another DataModel")
 	assert(answerTo("a-3", "here") == "ran")
-	assert(string.find(answerTo("a-2", "here"), unsure, 1, true), "a later one arrived, so it may be forgotten")
+	assert(string.find(answerTo("a-2", true), unsure, 1, true))
+	assert(answerTo("a-2", "here") == "ran", "a later one overtook it")
 	assert(answerTo("a-4", true) == "ran")
 end
 
@@ -262,8 +263,12 @@ Spec["a call cancelled before it starts never runs, and one that's running is ou
 	plugin.call("a-2", { remainingMs = 5000 })
 	plugin.runHeld()
 	assert(deadlines[1].limit == 5 and not Deadline.Passed(deadlines[1]))
+	local before: number = #plugin.sent
 	plugin.cancel("a-2")
-	assert(Deadline.Passed(deadlines[1]))
+	assert(Deadline.Passed(deadlines[1]) and #plugin.sent == before)
+	plugin.cancel("a-1")
+	plugin.cancel("a-9")
+	assert(#plugin.sent == before + 2 and plugin.sent[before + 2].method == "tool/ended" and plugin.sent[before + 2].params.id == "a-9")
 
 	-- An older server sends no time, which is no limit.
 	plugin.call("a-3")

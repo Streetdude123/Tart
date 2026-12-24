@@ -157,6 +157,11 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 			return;
 		}
 
+		if (msg.method === "tool/ended") {
+			session.cancelled.delete(String((msg.params as { id?: string })?.id));
+			return;
+		}
+
 		if (msg.method === "place/revision") {
 			const revision = (msg.params as RevisionParams)?.revision;
 			if (typeof revision === "number") session.revision = revision;

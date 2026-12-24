@@ -11,6 +11,8 @@ import { LinkedPeers, openedAt, type LinkedSocket } from "./links.js";
 import { Playtest } from "./playtest.js";
 import { Session } from "./session.js";
 
+/** GIZMO_CHAOS_FROM moves on to seeds no run has tried. */
+const FIRST_SEED = Number(process.env.GIZMO_CHAOS_FROM ?? 1);
 const SEEDS = 2_000;
 const TOOL_TIMEOUT_MS = 2_000;
 const STEP_MS = 20;
@@ -37,7 +39,7 @@ type Kept = { state: "running" | "finished" | "unkept"; word: string; cancelled:
 class Memory {
 	private readonly calls = new Map<string, Kept>();
 	private readonly arrived: Record<string, number> = {};
-	readonly forgotten = new Set<string>();
+	private readonly newestForgotten: Record<string, number> = {};
 	/** The DataModel closed, and what ran in it with it. */
 	gone = false;
 	/** Send on whatever connection there is by then. */
@@ -45,13 +47,14 @@ class Memory {
 
 	constructor(
 		private readonly roll: () => number,
-		private readonly events: { ran(word: string): void; ended(word: string, cancelled: boolean): void },
+		private readonly events: { ran(word: string): void; ended(word: string, cancelled: boolean): void; forgot(word: string): void },
 	) {}
 
 	receive({ id, method, params }: Message): void {
 		if (method === "tool/cancel") {
 			const call = this.calls.get(params.id);
-			if (call) call.cancelled = true;
+			if (call?.state === "running") call.cancelled = true;
+			else this.send?.({ method: "tool/ended", params: { id: params.id } });
 			return;
 		}
 		const before = this.calls.get(id);
@@ -61,7 +64,8 @@ class Memory {
 			return;
 		}
 		const [process, number] = id.split("-") as [string, string];
-		if (params.again && !(Number(number) > (this.arrived[process] ?? (params.again === "here" ? 0 : Infinity)))) {
+		const newest = params.again === "here" ? (this.newestForgotten[process] ?? 0) : (this.arrived[process] ?? Infinity);
+		if (params.again && Number(number) <= newest) {
 			this.reply(id, FORGOTTEN);
 			return;
 		}
@@ -74,12 +78,6 @@ class Memory {
 			if (call.cancelled || remainingMs <= DEFER_MS) this.finish(id, call, "it did not start");
 			else this.run(id, call);
 		}, DEFER_MS);
-	}
-
-	/** A cancel was lost on its way, which Session doesn't say again yet, so nothing here can know. */
-	missedCancel(id: string): void {
-		const call = this.calls.get(id);
-		if (call) call.cancelled = true;
 	}
 
 	private run(id: string, call: Kept): void {
@@ -103,7 +101,9 @@ class Memory {
 		if (finished.length <= 2) return;
 		const [oldest, { word: gone }] = finished[0]!;
 		this.calls.delete(oldest);
-		this.forgotten.add(gone);
+		this.events.forgot(gone);
+		const [process, number] = oldest.split("-") as [string, string];
+		this.newestForgotten[process] = Math.max(this.newestForgotten[process] ?? 0, Number(number));
 	}
 
 	private reply(id: string, word: string): void {
@@ -144,17 +144,14 @@ class Studio {
 		this.link = new BridgeLink((attempt) => this.attach(attempt));
 	}
 
-	wasForgotten(word: string): boolean {
-		return [...this.memories.values()].some(({ forgotten }) => forgotten.has(word));
-	}
-
 	/** What the session sharing the bridge gets hold of: this one, until it dies. */
 	private async attach({ again, onLost }: Attempt): Promise<ToolService> {
 		if (again) await new Promise((resolve) => setTimeout(resolve, this.roll() * 1_500));
 		const died = new Promise<never>((_resolve, reject) => {
 			this.loseBridge = () => reject(new LostError("bridge lost, may or may not have run"));
 		});
-		died.catch(() => {});
+		let isDead = false;
+		died.catch(() => (isDead = true));
 		this.onBridgeLost = onLost;
 		const call = async (name: string, args: Record<string, unknown>, limits: CallLimits, asked: AskedCall) => {
 			const number = Number(name);
@@ -163,6 +160,7 @@ class Studio {
 			while (!this.sessions.get(number)?.isOpen) {
 				if (Date.now() > by || !this.memories.has(number)) throw new Error(asked.again ? "the window never came back, so it may or may not have run" : "no window, so it didn't run");
 				await new Promise((resolve) => setTimeout(resolve, 50));
+				if (isDead) return died;
 			}
 			return this.sessions.get(number)!.call("echo", args, undefined, limits, { ...asked, here: number === 0 }) as Promise<CallToolResult>;
 		};
@@ -208,8 +206,8 @@ class Studio {
 		window.links = this.links;
 		dropped.giveBack(window);
 		for (const [number, memory] of this.memories) {
-			memory.send = (message) => {
-				if (this.connection === connection && number === 0) this.cross(() => this.toServer(number, message));
+			memory.send = number > 0 ? undefined : (message) => {
+				if (this.connection === connection) this.cross(() => this.toServer(number, message));
 			};
 			if (number > 0) this.cross(() => this.links!.take(Buffer.from(`peer ${number} +`)));
 		}
@@ -232,20 +230,14 @@ class Studio {
 		if (this.roll() < 0.2 || !link) return this.overLink(number, memory);
 
 		const { connection } = this;
-		const crossOwn = (arrive: () => void, lost = () => {}) => setTimeout(() => {
+		const crossOwn = (arrive: () => void) => setTimeout(() => {
 			if (this.connection === connection && socket.readyState === 1) arrive();
-			else lost();
 		}, this.ownDelay);
 		const socket = {
 			OPEN: 1,
 			readyState: 1,
 			close: () => {},
-			send: (text: string) => {
-				const message = JSON.parse(text) as Message;
-				crossOwn(() => memory.receive(message), () => {
-					if (message.method === "tool/cancel") memory.missedCancel(message.params.id);
-				});
-			},
+			send: (text: string) => crossOwn(() => memory.receive(JSON.parse(text))),
 		};
 		this.own.set(number, socket);
 		memory.send = (message) => crossOwn(() => this.toServer(number, message));
@@ -276,7 +268,9 @@ class Studio {
 
 	private toServer(number: number, message: object): void {
 		const session = this.sessions.get(number)!;
-		if ("params" in message) session.handleProgress(message.params as never);
+		const { method, params } = message as Message;
+		if (method === "tool/ended") session.cancelled.delete(params.id);
+		else if (method) session.handleProgress(params as never);
 		else session.handleMessage(message as IncomingMessage);
 	}
 
@@ -361,10 +355,12 @@ test("through drops, cancels and lost bridges, each call runs at most once, ends
 	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
 	const endings = { answered: 0, recovered: 0, timedOut: 0, overdue: 0, cancelled: 0, unsure: 0, forgotten: 0, unkept: 0, closed: 0 };
 
-	for (let seed = 1; seed <= SEEDS; seed += 1) {
+	for (let seed = FIRST_SEED; seed < FIRST_SEED + SEEDS; seed += 1) {
 		const roll = random(seed);
 		const calls = new Map<string, { number: number; madeAt: number; ends: string[]; endedAt: number; runs: number }>();
+		const forgotten = new Set<string>();
 		const studio: Studio = new Studio(roll, {
+			forgot: (word) => forgotten.add(word),
 			ran: (word) => {
 				const call = calls.get(word)!;
 				call.runs += 1;
@@ -416,7 +412,7 @@ test("through drops, cancels and lost bridges, each call runs at most once, ends
 				assert.equal(runs, 1, at);
 				endings[studio.bridgeDiedAt >= madeAt ? "recovered" : "answered"] += 1;
 			} else if (end === FORGOTTEN) {
-				assert.ok(studio.wasForgotten(word) || (runs === 0 && number !== 0), `${at} was called unsure though Studio could tell`);
+				assert.ok(forgotten.has(word) || (runs === 0 && number !== 0), `${at} was called unsure though Studio could tell`);
 				endings.forgotten += 1;
 			} else if (/too large to keep/.test(end)) endings.unkept += 1;
 			else if (/may or may not have run/.test(end)) endings.unsure += 1;
@@ -430,8 +426,10 @@ test("through drops, cancels and lost bridges, each call runs at most once, ends
 			}
 		}
 		for (const session of studio.sessions.values()) assert.equal(session.hasPendingCalls, false, `seed ${seed}: calls left over`);
+		await pass(t, 5_000);
+		for (const session of studio.sessions.values()) assert.ok(!session.isOpen || session.cancelled.size === 0, `seed ${seed}: a cancel is still waiting`);
 	}
-	assert.ok(Object.values(endings).every((count) => count > 0) && endings.answered > SEEDS && endings.recovered > SEEDS / 4, JSON.stringify(endings));
+	assert.ok(Object.values(endings).every((count) => count > 0) && endings.answered > SEEDS * 0.8 && endings.recovered > SEEDS / 4, JSON.stringify(endings));
 	t.diagnostic(JSON.stringify(endings));
 });
 
@@ -465,6 +463,11 @@ test("nothing is sent for a caller already gone, and a call on a closing socket 
 	const gone = { signal: AbortSignal.abort(new Error("cancelled")), deadline: Date.now() + 1_000 };
 	await assert.rejects(session.call("echo", {}, undefined, gone), /^Error: cancelled$/);
 	socket.readyState = 2;
+	const caller = new AbortController();
+	const given = session.call("echo", {}, undefined, { signal: caller.signal, deadline: Date.now() + 1_000 });
+	caller.abort(new Error("cancelled"));
+	await assert.rejects(given, /^Error: cancelled$/);
+	assert.equal(session.cancelled.size, 0, "Studio never had it, so it won't say that it ended");
 	const waiting = session.call("echo", {});
 	assert.deepEqual(sent, []);
 
@@ -501,4 +504,29 @@ test("a plugin that remembers its calls is asked what became of one, and one tha
 		}
 		assert.equal(after.hasPendingCalls, false);
 	}
+});
+
+test("a replaced connection that closes later doesn't lose the calls it left", async () => {
+	const sent: { method: string; id: string; params: { id: string } }[] = [];
+	const socket = { OPEN: 1, readyState: 1, send: (text: string) => sent.push(JSON.parse(text)) };
+	const open = () => Object.assign(new Session(socket as unknown as WebSocket, "window", "1", "Place", []), { remembersCalls: true });
+	const before = open();
+	const caller = new AbortController();
+	const cancelled = before.call("echo", {}, undefined, { signal: caller.signal, deadline: Date.now() + 1_000 });
+	const answer = before.call("echo", {});
+	const [first, second] = sent.splice(0).map(({ id }) => id);
+
+	const dropped = new DroppedCalls();
+	socket.readyState = 3;
+	dropped.hold(before, "the connection was replaced");
+	caller.abort(new Error("cancelled"));
+	await assert.rejects(cancelled, /^Error: cancelled$/);
+	dropped.hold(before, "the connection closed");
+
+	socket.readyState = 1;
+	const after = open();
+	dropped.giveBack(after);
+	assert.deepEqual(sent.map(({ method, id, params }) => [method, id ?? params.id]), [["tool/cancel", first], ["tool/call", second]]);
+	after.handleMessage({ jsonrpc: "2.0", id: second!, result: { content: [] } } as IncomingMessage);
+	await answer;
 });

@@ -32,7 +32,7 @@ end
 local function hearing(relay: any, into: { string }): (frame: string) -> ()
 	return function(frame: string)
 		table.insert(into, frame)
-		local number: string? = string.match(frame, "^peer (%d+) %+$")
+		local number: string? = string.match(frame, "^peer (%d+) ready")
 		if number then task.defer(relay.Receive, `peer {number} socket ws://own/{number}`) end
 	end
 end
@@ -49,7 +49,7 @@ type Peer = {
 
 -- A test DataModel that says hello whenever it can be heard, as the Bridge does. Studio refuses it a socket unless
 -- `sockets`, and then the spec opens and drops each one it dials.
-local function dial(service: any, sockets: boolean?): Peer
+local function dial(service: any, sockets: boolean?, who: string?): Peer
 	local peer: Peer = { received = {}, opened = 0, closed = 0, connection = nil, say = nil :: any, sockets = {} }
 	local WebSocket = {
 		Dial = function(url: string, handlers: any): (any, string?)
@@ -69,7 +69,7 @@ local function dial(service: any, sockets: boolean?): Peer
 		modules = { Links = linksOver(service), WebSocket = WebSocket, script = {} },
 		globals = { task = { delay = function(seconds: number, fn: () -> ()) task.delay(seconds * HURRY, fn) end } },
 	})
-	peer.connection = Link.Dial("", {
+	peer.connection = Link.For(function(): string return who or "" end).Dial("", {
 		opened = function(connection: any)
 			peer.opened += 1
 			connection.send({ `hello {peer.opened}` })
@@ -105,7 +105,7 @@ Spec["a DataModel talks over a socket of its own, and its link only says when"] 
 	task.wait(A_WHILE * 2)
 	same(peer.sockets[1].sent, { "hello 1", "m1" })
 	same(peer.received, { "m2" })
-	same(frames, { "peer 1 +" })
+	same(frames, { "peer 1 +", "peer 1 ready" })
 
 	relay.Down()
 	task.wait(A_WHILE)
@@ -145,7 +145,7 @@ Spec["a socket that drops or never opens leaves the link, and no other is tried"
 		socket.handlers.opened()
 		task.wait(A_WHILE)
 		local hello: string = if opens then "hello 2" else "hello 1"
-		same(frames, { "peer 1 +", `peer 1 {hello}`, "peer 1 m1" })
+		same(frames, { "peer 1 +", "peer 1 ready", `peer 1 {hello}`, "peer 1 m1" })
 		assert(socket.closed and #peer.sockets == 1 and peer.closed == (if opens then 1 else 0))
 	end
 end
@@ -159,11 +159,9 @@ Spec["a DataModel whose plugin isn't running yet still hears that the server is 
 	local service = PluginLinks.Spawn(edit)
 	task.wait(A_WHILE)
 	same(frames, { "peer 1 +" })
-	local peer = dial(service)
-	assert(relay.Receive("peer 1 early"))
+	dial(service)
 	task.wait(A_WHILE)
-	same(frames, { "peer 1 +", "peer 1 hello 1" })
-	same(peer.received, { "early" })
+	same(frames, { "peer 1 +", "peer 1 ready", "peer 1 hello 1" })
 end
 
 Spec["messages cross both ways in order, and nobody else hears them"] = function()
@@ -202,8 +200,8 @@ Spec["what a DataModel sent to an earlier server connection never reaches the ne
 	relay.Down()
 	relay.Up(hearing(relay, after))
 	task.wait(A_WHILE)
-	same(before, { "peer 1 +", "peer 1 hello 1" })
-	same(after, { "peer 1 +", "peer 1 hello 2" })
+	same(before, { "peer 1 +", "peer 1 ready", "peer 1 hello 1" })
+	same(after, { "peer 1 +", "peer 1 ready", "peer 1 hello 2" })
 	assert(peer.closed == 1 and peer.opened == 2)
 	relay.Down()
 	task.wait(A_WHILE)
@@ -228,6 +226,54 @@ Spec["a lost DataModel is reported once, and the others keep their numbers"] = f
 	assert(relay.Receive("peer 3 too late"), "a frame for a lost DataModel is still a peer's")
 end
 
+Spec["the window numbers clients as Studio does, and no number goes to a second one, whatever connection or plugin it is"] = function()
+	local edit = PluginLinks.Edit()
+	local frames: { string } = {}
+	local relay = relayOver(edit)
+	relay.Start("window")
+	relay.Up(hearing(relay, frames))
+	local function numbered(expected: string)
+		task.wait(A_WHILE)
+		local got: { string } = {}
+		for _, frame in frames do
+			local ready: string? = string.match(frame, "^peer (%d+ ready.*)$")
+			if ready then table.insert(got, ready) end
+		end
+		table.sort(got)
+		same(got, string.split(expected, "|"))
+		table.clear(frames)
+	end
+	local function join(who: string): (any, any)
+		local service, link = PluginLinks.Spawn(edit)
+		dial(service, false, who)
+		task.wait(A_WHILE)
+		return service, link
+	end
+	join("")
+	local _, second = join(" 0 2")
+	join(" 0 1")
+	numbered("1 ready|2 ready 2|3 ready 1")
+	second.lose()
+	join(" 0 2")
+	numbered("4 ready 3")
+	relay.Down()
+	join(" 0 0")
+	relay.Up(hearing(relay, frames))
+	numbered("1 ready|3 ready 1|4 ready 3|5 ready 4")
+	same({ table.concat(relay.Players(), ",") }, { "2,1,3,4" })
+
+	-- The window's plugin is reloaded, and only the DataModels still know.
+	relay.Stop()
+	edit = PluginLinks.Edit()
+	relay = relayOver(edit)
+	relay.Start("reloaded")
+	relay.Up(hearing(relay, frames))
+	join(" 3 2")
+	join(" 0 3")
+	join(" 3 0")
+	numbered("1 ready 3|2 ready 4|3 ready 5")
+end
+
 Spec["a reloaded plugin takes over the links of the one before"] = function()
 	local edit = PluginLinks.Edit()
 	local service = PluginLinks.Spawn(edit)
@@ -241,7 +287,7 @@ Spec["a reloaded plugin takes over the links of the one before"] = function()
 	new.Start("new")
 	new.Up(hearing(new, frames))
 	task.wait(A_WHILE)
-	same(frames, { "peer 1 +", "peer 1 hello 2" })
+	same(frames, { "peer 1 +", "peer 1 ready", "peer 1 hello 2" })
 	assert(peer.closed == 1)
 end
 

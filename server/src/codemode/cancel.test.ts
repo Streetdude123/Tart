@@ -9,6 +9,7 @@ import { markCleanup } from "./cleanup.js";
 import { dice } from "./dice.js";
 import { pluginTools } from "./plugin-tools.js";
 import { codeModeService } from "./service.js";
+import { inWindows } from "./stand-in.js";
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const text = (value: string): CallToolResult => ({ content: [{ type: "text", text: value }] });
@@ -30,7 +31,7 @@ async function runCancelled(code: string, cancelDuring: string | undefined, time
 		finished.push(label);
 		return text(label);
 	};
-	const service = codeModeService({ list: async () => [...pluginTools], call, onChanged() {}, offChanged() {} }, { timeoutMs });
+	const service = codeModeService(inWindows({ list: async () => [...pluginTools], call, onChanged() {}, offChanged() {} }), { timeoutMs });
 	const startedAt = Date.now();
 	const result = await service.call("execute", { code }, undefined, new RequestLimits(caller.signal));
 	const ms = Date.now() - startedAt;

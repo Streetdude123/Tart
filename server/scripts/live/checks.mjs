@@ -510,11 +510,11 @@ const stopTruth = {
 	},
 };
 
-/** Undefined when this machine can't say. */
+/** The process ids of the open ones, or undefined when this machine can't say. */
 function studioWindows() {
 	if (process.platform !== "win32") return undefined;
 	const { status, stdout } = spawnSync("tasklist", ["/FI", "IMAGENAME eq RobloxStudioBeta.exe", "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true });
-	return status === 0 ? stdout.split("\n").filter((line) => line.includes("RobloxStudioBeta")).length : undefined;
+	return status === 0 ? [...stdout.matchAll(/^"RobloxStudioBeta\.exe","(\d+)"/gm)].map(([, id]) => id) : undefined;
 }
 
 const FIXTURE_MAIN = "ServerScriptService.Fixture.Main";
@@ -614,14 +614,15 @@ const twoClients = [
 		name: "two-stop",
 		proves: "ending a multiplayer test closes the server's and both clients' windows",
 		async run({ studio, windowsBefore }) {
-			const during = studioWindows();
+			// By id, because the person may open or close a window of their own meanwhile.
+			const opened = studioWindows()?.filter((id) => !windowsBefore?.includes(id)) ?? [];
+			const left = () => (studioWindows() ?? []).filter((id) => opened.includes(id)).length;
 			const { answered, leftOver, gone } = await studio.stop();
 			const deadline = Date.now() + 10_000;
-			while (during > windowsBefore && studioWindows() > windowsBefore && Date.now() < deadline) await sleep(250);
-			const after = studioWindows();
+			while (left() > 0 && Date.now() < deadline) await sleep(250);
 			const links = `answered in ${ms(answered)} with ${leftOver} links left${gone === undefined ? " that never went" : ""}`;
-			if (leftOver === 0 && !(during > windowsBefore)) return { skip: `${links}; the count of Studio processes didn't rise, so nothing says the windows closed` };
-			return { ok: leftOver === 0 && after === windowsBefore, value: `${links}; Studio processes ${windowsBefore} before, ${during} during, ${after} after` };
+			if (leftOver === 0 && opened.length === 0) return { skip: `${links}; no Studio process was seen starting, so nothing says the windows closed` };
+			return { ok: leftOver === 0 && left() === 0, value: `${links}; of the ${opened.length} Studio processes it opened, ${left()} still run` };
 		},
 	},
 ];

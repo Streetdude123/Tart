@@ -38,11 +38,6 @@ export async function callWithLibs(
 	};
 	const { libsSynced, ...reply } = await target.call(name, shipped, onProgress, limits, asked);
 	// An answer from before says nothing of what was sent along just now.
-	if (!asked?.again && (libsSynced || olderPluginTook(name, reply))) defaultLibStore.markShipped(target.shippedLibs, diff);
+	if (!asked?.again && libsSynced) defaultLibStore.markShipped(target.shippedLibs, diff);
 	return reply;
-}
-
-/** Released plugins don't say. Their run_luau fails when it can't store them, and their timeline_part ignores them. */
-function olderPluginTook(name: string, reply: ToolResult): boolean {
-	return name === "run_luau" && !reply.isError;
 }

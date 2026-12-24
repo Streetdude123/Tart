@@ -19,15 +19,7 @@ export interface Frame {
 	pixels: Buffer;
 }
 
-interface PendingFrame {
-	width: number;
-	height: number;
-	rows: number;
-	strips: Buffer[];
-}
-
 interface Batch {
-	pending: Map<string, PendingFrame>;
 	done: Map<string, Frame>;
 	touchedAt: number;
 }
@@ -38,7 +30,7 @@ function batchOf(id: string): Batch {
 	const now = Date.now();
 	for (const [other, batch] of batches) if (now - batch.touchedAt > STALE_MS) batches.delete(other);
 	let batch = batches.get(id);
-	if (!batch) batches.set(id, (batch = { pending: new Map(), done: new Map(), touchedAt: now }));
+	if (!batch) batches.set(id, (batch = { done: new Map(), touchedAt: now }));
 	batch.touchedAt = now;
 	return batch;
 }
@@ -50,17 +42,11 @@ export function takeFrames(batchId: string): Map<string, Frame> {
 	return frames;
 }
 
-/**
- * Files one RGBA frame. A plugin from before tiles sends it as strips of plain rows (`row`), one
- * message each; every other sends it whole.
- */
+/** Files one RGBA frame. */
 export function receiveFrame(directive: Record<string, unknown>): string {
 	const batch = batchOf(String(directive.batchId));
 	const angle = String(directive.angle);
-	const fail = (why: string) => {
-		batch.pending.delete(angle);
-		return `[capture_frame failed: ${why}]`;
-	};
+	const fail = (why: string) => `[capture_frame failed: ${why}]`;
 
 	const width = Number(directive.width);
 	const height = Number(directive.height);
@@ -70,20 +56,7 @@ export function receiveFrame(directive: Record<string, unknown>): string {
 	const size = width * height * 4;
 	let pixels: Buffer = Buffer.from(typeof directive.pixels === "string" ? directive.pixels : "", "base64");
 
-	if (directive.row !== undefined) {
-		if (directive.row === 0) batch.pending.set(angle, { width, height, rows: 0, strips: [] });
-		const frame = batch.pending.get(angle);
-		const rows = pixels.length / (width * 4);
-		const fits =
-			frame && frame.width === width && frame.height === height && frame.rows === directive.row &&
-			Number.isInteger(rows) && rows > 0 && frame.rows + rows <= height;
-		if (!fits) return fail("strip missing or out of order");
-		frame.strips.push(pixels);
-		frame.rows += rows;
-		if (frame.rows < height) return "more";
-		batch.pending.delete(angle);
-		pixels = Buffer.concat(frame.strips);
-	} else if (directive.zstd === true) {
+	if (directive.zstd === true) {
 		if (!unzstd) return fail("this Node can't read zstd");
 		try {
 			pixels = unzstd(pixels, { maxOutputLength: size });

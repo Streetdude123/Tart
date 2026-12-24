@@ -16,16 +16,12 @@ local NUMBER = "GizmoPlayer"
 local Attach = {}
 
 -- Studio gives a multiplayer test's players the UserIds -1, -2 and so on, and names them to match.
-local function studioPlayer(): number?
+local function studioPlayer(): number
 	local own = Players.LocalPlayer
-	return if own and own.UserId < 0 then -own.UserId else nil
+	return if own and own.UserId < 0 then -own.UserId else 0
 end
 
--- Kept in the DataModel, so it outlasts a reload of the plugin as well as the server that gave it.
-local function player(): number?
-	return CoreGui:GetAttribute(NUMBER)
-end
-
+-- Kept in the DataModel, so a window whose own plugin was reloaded can be told.
 local function numbered(given: number?)
 	CoreGui:SetAttribute(NUMBER, given)
 end
@@ -40,13 +36,16 @@ function Attach.Start()
 		return
 	end
 	local isServer = RunService:IsServer()
+	-- A test with no separate client DataModel answers as client 1 as well.
+	local alsoClient = isServer and RunService:IsClient()
+	local function whoIs(): string
+		if isServer and not alsoClient then return "" end
+		return ` {CoreGui:GetAttribute(NUMBER) or 0} {studioPlayer()}`
+	end
 	Bridge.Join({
 		role = if isServer then "server" else "client",
-		transport = Link,
-		-- A test with no separate client DataModel answers as client 1 as well.
-		alsoClient = isServer and RunService:IsClient(),
-		player = player,
-		studioPlayer = studioPlayer,
+		transport = Link.For(whoIs),
+		alsoClient = alsoClient,
 		numbered = numbered,
 	})
 end

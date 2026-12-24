@@ -134,7 +134,7 @@ const TOOL_JOBS = new Map<string, Finish>([
 
 const REQUESTS = new Map<unknown, Finish>([
 	["capture_frame", async (directive) => ({ text: await captureStudioFrame(directive) })],
-	["capture_method", (directive) => ({ text: captureMethod(directive) })],
+	["capture_method", () => ({ text: captureMethod })],
 	["file", writeFile],
 	["gprx", writeCapture],
 	["png", (directive) => draw(directive, "png")],

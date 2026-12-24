@@ -31,10 +31,6 @@ export class Session {
 	private closed = false;
 	/** Calls that were cancelled and haven't answered yet, so their code may still be running here. */
 	readonly cancelled = new Set<string>();
-	/** Whether this DataModel can say what became of a call it was sent before. An older plugin would run it again. */
-	remembersCalls = false;
-	/** Whether a message too large for one frame may be cut for it. */
-	takesParts = false;
 
 	/** Bumped by the plugin whenever it changes the place. */
 	revision?: number;
@@ -44,7 +40,7 @@ export class Session {
 	role: SessionRole = "plugin";
 	/** Set on a peer: the sessionId of the edit session whose playtest it belongs to. */
 	linkId?: string;
-	/** Set on a peer: the playtest it belongs to. */
+	/** Set on an edit session: the playtest it says it is running. */
 	testId?: string;
 	/** Play Solo is one DataModel wearing both hats, so it answers to server and client alike. */
 	alsoClient = false;
@@ -52,10 +48,8 @@ export class Session {
 	test?: Playtest;
 	/** Set on an edit session that relays for its playtest's DataModels. */
 	links?: LinkedPeers;
-	/** Set on a test client: its number, for as long as the playtest lasts. Before it joins, the one it says it has. */
+	/** Set on a test client: its number, for as long as the playtest lasts. */
 	player?: number;
-	/** The number Studio gave its player, which is its first choice. */
-	studioPlayer?: number;
 	/** Only the edit session's copy is ever used — peers reach it through their linkId. */
 	context = new SharedContext();
 	/** Libraries already shipped to this DataModel (name -> sha256 prefix), so unchanged libs aren't resent. */
@@ -118,7 +112,7 @@ export class Session {
 		call.sent = true;
 		const params = { name: call.name, arguments: call.args, remainingMs: Math.max(0, call.deadline - Date.now()), again };
 		const message = JSON.stringify({ jsonrpc: "2.0", id: call.id, method: "tool/call", params });
-		for (const frame of this.takesParts ? framesOf(Buffer.from(message)) : [message]) this.socket.send(frame.toString());
+		for (const frame of framesOf(Buffer.from(message))) this.socket.send(frame.toString());
 	}
 
 	/** Tells the DataModel nobody waits for this call any more. */

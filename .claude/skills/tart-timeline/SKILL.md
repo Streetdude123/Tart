@@ -24,6 +24,7 @@ description: Write run_timeline payloads for Tart, which run Luau across Studio,
 
 - `at` is seconds from start. `duration` is extra time held **after** the last event, not a total.
 - Each `code` is a function body with `ctx`, `input` and `tart` in scope. What it returns is dropped, so put results in `ctx`. For code already on disk, pass `"@path/to/file.luau"`.
+- A last line `game errors: ...` counts what the game's own scripts threw in that playtest outside the output shown, startup included. It doesn't fail the timeline.
 
 | context | runs in | for |
 |---|---|---|

@@ -9,6 +9,7 @@ import { withSink } from "./facts.mjs";
 import { otherTart } from "./neighbour.mjs";
 import { measurePicture } from "./pictures.mjs";
 import { median, ms, sleep } from "./studio.mjs";
+import { runErrors } from "./run-errors.mjs";
 import { styles } from "./styles.mjs";
 
 const BIG_STRING_CHUNKS = 196_608;
@@ -718,5 +719,6 @@ export const phases = [
 		},
 		checks: [swapTwo, ...twoClients.slice(0, -1), ...twoConnections, twoClients.at(-1), leavesNothing("two-leaves-nothing")],
 	},
+	{ name: "errors", opens: "Play Solo three times, once with a script of the check's own that throws", checks: runErrors },
 	{ name: "by-hand", opens: "whatever you start: it asks you to press Play", onRequest: true, checks: byHand },
 ];

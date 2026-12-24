@@ -221,6 +221,15 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 			end
 		end
 	end
+	table.insert(extraTools, {
+		Definition = { name = "logs", description = "Sim only.", inputSchema = { type = "object" } },
+		Run = function(arguments: any): any
+			for _, entry in arguments.entries do
+				load("Log/Errors").Heard({ text = entry[2], severity = entry[1], time = os.time() - (entry[3] or 0) })
+			end
+			return { content = { { type = "text", text = arguments.says or "logged" } } }
+		end,
+	})
 	if broken("runs a call again") then
 		local Dispatch = load("Bridge/Dispatch")
 		local handle = Dispatch.Handle

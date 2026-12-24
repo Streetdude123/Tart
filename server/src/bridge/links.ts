@@ -10,7 +10,10 @@ const OPENED = "+";
 const GONE = "-";
 const SOCKETS = "/playtest/";
 
-/** Where a DataModel may open a socket of its own. Each works once, and is only ever said over that DataModel's link. */
+/**
+ * Where a DataModel may open a socket of its own. Whoever opens one is that DataModel, without a token, so each works
+ * once, is only ever said over that DataModel's link, and is taken back when the DataModel settles for the link.
+ */
 const addresses = new Map<string, LinkedSocket>();
 
 /** Whether a connection may open here: anywhere, but as a DataModel's own socket only at an address it was given. */
@@ -41,6 +44,7 @@ export class LinkedSocket extends EventEmitter {
 	readonly OPEN = 1;
 	readonly CLOSED = 3;
 	private closed = false;
+	private address = "";
 	/** Set once it has said hello. */
 	peer?: Session;
 	/** The DataModel itself is gone, not just the way to it. */
@@ -62,10 +66,13 @@ export class LinkedSocket extends EventEmitter {
 	}
 
 	offerSocket(port: number): void {
-		const path = `${SOCKETS}${randomUUID()}`;
-		addresses.set(path, this);
-		this.once("close", () => addresses.delete(path));
-		this.send(`socket ws://127.0.0.1:${port}${path}`);
+		this.address = `${SOCKETS}${randomUUID()}`;
+		addresses.set(this.address, this);
+		this.send(`socket ws://127.0.0.1:${port}${this.address}`);
+	}
+
+	withdrawSocket(): void {
+		addresses.delete(this.address);
 	}
 
 	send(data: string): void {
@@ -81,6 +88,7 @@ export class LinkedSocket extends EventEmitter {
 		if (this.closed) return;
 		this.closed = true;
 		this.lost = lost;
+		this.withdrawSocket();
 		this.emit("close");
 		this.test.unlink(this);
 	}

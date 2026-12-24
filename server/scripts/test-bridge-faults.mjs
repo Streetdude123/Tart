@@ -148,3 +148,14 @@ test("what a playtest DataModel asked for is cancelled when its own socket drops
 	own.socket.terminate();
 	await window.next("cancel", new RegExp(`"method":"tool/cancel","params":{"id":"${id}"}`));
 });
+
+test("an address Studio didn't use is worth nothing once its DataModel says hello over the link", async (t) => {
+	const { box } = await withBridge(t);
+	const { window, address, hello } = await linkedWindow(t, box);
+	window.socket.send(`peer 1 ${hello}`);
+	await window.next("welcome", /^peer 1 .*"peerIndex":0/);
+	const late = new WebSocket(address);
+	const [outcome] = await Promise.race([once(late, "error"), once(late, "open")]);
+	late.terminate();
+	assert.match(String(outcome?.message), /Unexpected server response: 401/);
+});

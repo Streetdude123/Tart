@@ -413,7 +413,7 @@ says who the DataModel is and when it's gone. Over its own socket, the edit sess
 | frame | direction | meaning |
 |---|---|---|
 | `peer <number> +` | to the server | Studio linked a DataModel. Its plugin may not be running yet |
-| `peer <number> socket <url>` | to the plugin | where the DataModel may open a socket of its own. It works once |
+| `peer <number> socket <url>` | to the plugin | where the DataModel may open a socket of its own. It works once, until the DataModel says hello here instead |
 | `peer <number> <frame>` | both | one frame of that DataModel's own conversation, JSON or a `part …` |
 | `peer <number> -` | both | the DataModel is gone, or the server is done with it |
 

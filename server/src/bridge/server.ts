@@ -519,6 +519,7 @@ function handleLinkedHello(
 		reject(socket, "malformed session/hello");
 		return;
 	}
+	link.withdrawSocket();
 	const session = new Session(socket, params.sessionId, window.placeId, window.placeName, window.tools);
 	session.remembersCalls = params.remembersCalls === true;
 	session.role = params.role;

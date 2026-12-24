@@ -195,36 +195,45 @@ end
 
 local studioProcess: string? = nil
 
--- Takes a picture with CaptureService and has the server file it. Returns what went wrong, if anything did.
-local function shootToFile(batchId: string, name: string, withUi: boolean): string?
-	local reply = ""
+-- When a picture CaptureService took was asked for and was ready, by which the server knows its file.
+type Taken = { asked: number, ready: number }
+
+local function takeToFile(withUi: boolean): (Taken?, string?)
+	local result: any, ready = nil, 0
+	local asked = DateTime.now().UnixTimestampMillis
+	CaptureService:TakeScreenshotCaptureAsync(function(outcome)
+		result, ready = outcome, DateTime.now().UnixTimestampMillis
+	end, { UICaptureMode = uiMode(withUi) })
+	waitUntil(FRAME_TIMEOUT, function()
+		return result ~= nil
+	end)
+	if not result then
+		error(Drawn.FROZEN, 0)
+	elseif result ~= Enum.ScreenshotCaptureResult.Success then
+		return nil, `Studio couldn't take the picture: {result.Name}`
+	end
+	return { asked = asked, ready = ready }, nil
+end
+
+-- Has the server file a picture. Returns what went wrong, if anything did.
+local function fileAway(batchId: string, name: string, taken: Taken): string?
+	local ok, reply = Bridge.Post({
+		kind = "capture_frame", batchId = batchId, angle = name, asked = taken.asked, ready = taken.ready, process = studioProcess,
+	})
+	local process = if ok then string.match(reply, "^ok:(%d+)$") else nil
+	studioProcess = process or studioProcess
+	return if process then nil else reply
+end
+
+-- Takes the picture that tells which Studio process this is, so it's taken again while that isn't clear.
+local function takeFirstToFile(batchId: string, name: string, withUi: boolean): string?
 	for try = 1, FILE_TRIES do
 		-- Two Studio processes shooting in step would stay in step.
 		if try > 1 then task.wait(math.random() * 0.3) end
-		local result: any, ready = nil, 0
-		local asked = DateTime.now().UnixTimestampMillis
-		CaptureService:TakeScreenshotCaptureAsync(function(outcome)
-			result, ready = outcome, DateTime.now().UnixTimestampMillis
-		end, { UICaptureMode = uiMode(withUi) })
-		waitUntil(FRAME_TIMEOUT, function()
-			return result ~= nil
-		end)
-		if not result then
-			error(Drawn.FROZEN, 0)
-		elseif result ~= Enum.ScreenshotCaptureResult.Success then
-			return `Studio couldn't take the picture: {result.Name}`
-		end
-		local ok
-		ok, reply = Bridge.Post({
-			kind = "capture_frame", batchId = batchId, angle = name, asked = asked, ready = ready, process = studioProcess,
-		})
-		local process = if ok then string.match(reply, "^ok:(%d+)$") else nil
-		if process then
-			studioProcess = process
-			return nil
-		elseif reply ~= "again" then
-			return reply
-		end
+		local taken, why = takeToFile(withUi)
+		if not taken then return why end
+		local wrong = fileAway(batchId, name, taken)
+		if wrong ~= "again" then return wrong end
 	end
 	return "other Studio windows kept taking pictures at the same moment; try again"
 end
@@ -394,28 +403,38 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 	local taken = 0
 	local sending = 0
 
-	local function capture(index: number, shot: ShotPlan)
-		if not handsOver then
-			problems[index] = shootToFile(batchId, shot.name, asSeen)
-			return
-		end
-		local picture = shoot(asSeen)
+	-- Only taking a picture holds up the next view.
+	local function deliver(index: number, job: () -> string?)
 		sending += 1
 		Scope.Task.spawn(function()
-			local ok, outcome = pcall(function(): string?
-				local width, height = tileSize(picture.Resolution, #shots, maxSide)
-				return send(batchId, shot.name, scaled(picture, width, height), zstd)
-			end)
+			local ok, outcome = pcall(job)
 			problems[index] = if ok then outcome else tostring(outcome)
 			sending -= 1
 		end)
+	end
+
+	local function capture(index: number, shot: ShotPlan)
+		if handsOver then
+			local picture = shoot(asSeen)
+			deliver(index, function()
+				local width, height = tileSize(picture.Resolution, #shots, maxSide)
+				return send(batchId, shot.name, scaled(picture, width, height), zstd)
+			end)
+		elseif not studioProcess then
+			problems[index] = takeFirstToFile(batchId, shot.name, asSeen)
+		else
+			local picture, why = takeToFile(asSeen)
+			problems[index] = why
+			if picture then deliver(index, function() return fileAway(batchId, shot.name, picture) end) end
+		end
 	end
 
 	local okRun, runErr = View.With(camera, function(aim)
 		for index, shot: ShotPlan in shots do
 			if shot.pos and shot.lookAt then
 				aim(shot.pos, shot.lookAt, shot.fov)
-				if not Drawn.Frames(2) then
+				-- CaptureService shoots a frame after it's asked, so it needs one fewer here.
+				if not Drawn.Frames(if handsOver then 2 else 1) then
 					error(Drawn.FROZEN, 0)
 				end
 			end

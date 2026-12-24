@@ -51,6 +51,8 @@ type Options = {
 	width: number?,
 	still: boolean?,
 	permission: string?,
+	-- Seconds the server takes to read a picture Studio wrote.
+	filing: number?,
 }
 
 -- A Studio small enough to step by hand: a camera, a render step, a game that moves the camera.
@@ -170,7 +172,12 @@ local function studio(options: Options): World
 				table.insert(posts, directive)
 				task.wait()
 				if directive.kind == "capture_method" then return true, "tiles" end
-				if directive.asked then return true, if #posts <= 2 then "again" else "ok:812" end
+				if directive.asked then
+					local reply = if #posts <= 2 then "again" else "ok:812"
+					task.wait(options.filing or 0)
+					directive.shotsByThen = #seen
+					return true, reply
+				end
 				return true, options.answer or "ok:"
 			end,
 		},
@@ -360,6 +367,10 @@ function Spec.AStudioThatCannotAskYetTakesThePictureItself()
 	expect("from the pose", world.seen[3].CFrame.Y, 50)
 	expect("its process, once known", world.posts[4].process, "812")
 	expect("camera back", world.camera.CFrame.Y, 2)
+
+	local slow = studio({ running = true, permission = "unsupported", filing = 0.3 })
+	expect("three views", #slow.Tool.Run({ context = "client", cameras = { CAMERAS[1], CAMERAS[1], CAMERAS[1] } }).content, 1)
+	expect("the last is taken while the server still reads the one before", slow.posts[4].shotsByThen, 4)
 
 	local seen = studio({ running = true, permission = "unsupported" })
 	seen.Tool.Run({ context = "client" })

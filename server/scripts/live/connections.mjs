@@ -1,12 +1,9 @@
 // Whether playtests stay reachable while their connections fail in the ways a run can cause: cut sockets, full slots, a killed bridge.
 
 import { withSink } from "./facts.mjs";
-import { ms, sleep } from "./studio.mjs";
+import { IN_PLUGIN_VM, SERVER, client, firstLine, ms, sleep } from "./studio.mjs";
 
-const SERVER = { context: "server" };
-const IN_PLUGIN_VM = { vm: "plugin" };
-const client = (player) => ({ context: "client", player });
-const firstLine = (err) => err.message.split("\n")[0].slice(0, 200);
+const problem = (err) => firstLine(err.message).slice(0, 200);
 const MB = 1024 * 1024;
 // Up to 4 is what the server sends; the rest finds where Studio stops.
 const FRAME_SIZES = [4, 5, 8, 9, 16];
@@ -22,7 +19,7 @@ async function runThrough(studio, mark, seconds, harm) {
 			`local marks = game:GetService("RunService") marks:SetAttribute("${mark}", (marks:GetAttribute("${mark}") or 0) + 1) task.wait(${seconds}) return "done"`,
 			{ ...SERVER, timeoutSeconds: seconds + 10 },
 		)
-		.then((value) => answers.push(value), (err) => answers.push(`failed: ${firstLine(err)}`));
+		.then((value) => answers.push(value), (err) => answers.push(`failed: ${problem(err)}`));
 	for (const deadline = Date.now() + 5_000; !(await read()); await sleep(50)) {
 		if (Date.now() > deadline || answers.length > 0) return { runs: 0, said: answers[0] ?? "it never started" };
 	}
@@ -69,9 +66,9 @@ export const editConnections = [
 				const startedAt = performance.now();
 				const said = await studio
 					.run(`return (await studio.run_luau({ code: "--[[" + "x".repeat(${size * MB}) + "]] return 7", timeoutSeconds: 30 })).data.value;`)
-					.then((value) => (value === 7 ? "ran" : `returned ${value}`), firstLine);
+					.then((value) => (value === 7 ? "ran" : `returned ${value}`), problem);
 				const lost = tap.window() !== before;
-				const next = await studio.luau("return 8").catch(firstLine);
+				const next = await studio.luau("return 8").catch(problem);
 				ok &&= !lost && next === 8 && said === "ran";
 				values.push(`${size} MB: ${said} in ${ms(performance.now() - startedAt)}${lost ? ", and the window's connection dropped" : ""}${next === 8 ? "" : `, and the next call said ${next}`}`);
 				if (lost) await tap.until(() => tap.window(), 10_000);
@@ -111,7 +108,7 @@ export const soloConnections = [
 		async run({ studio }) {
 			const said = [];
 			for (const where of [SERVER, client(1)]) {
-				const value = await studio.luau(`--[[${"x".repeat(300_000)}]] return 7`, where).catch(firstLine);
+				const value = await studio.luau(`--[[${"x".repeat(300_000)}]] return 7`, where).catch(problem);
 				said.push(`${where.context}: ${value === 7 ? "ran" : value}`);
 			}
 			return { ok: said.every((each) => each.endsWith(": ran")), value: said.join("; ") };
@@ -169,12 +166,12 @@ export const soloConnections = [
 				let ok = false;
 				try {
 					await (await tap.cutWindow()).back;
-					const answer = await studio.probe("where", client(1)).then(({ client: isClient }) => (isClient ? undefined : "it wasn't the client"), firstLine);
+					const answer = await studio.probe("where", client(1)).then(({ client: isClient }) => (isClient ? undefined : "it wasn't the client"), problem);
 					const kept = tap.own("client").length;
 					ok = !answer && kept === 0;
 					values.push(answer ? `the call failed: ${answer}` : "the call was answered", kept ? "but it had a socket, so the slots weren't full" : "over the link");
 				} finally {
-					await studio.probe("free_slots", where).catch((err) => values.push(`the slots weren't freed: ${firstLine(err)}`));
+					await studio.probe("free_slots", where).catch((err) => values.push(`the slots weren't freed: ${problem(err)}`));
 				}
 				await (await tap.cutWindow()).back;
 				const returned = await tap.until(() => tap.own("client").length === 1, 10_000);
@@ -194,7 +191,7 @@ async function untilMark(studio, wanted) {
 	return performance.now() - startedAt;
 }
 
-const whoIs = (studio, player) => studio.probe("where", client(player)).then(({ player: name }) => name, firstLine);
+const whoIs = (studio, player) => studio.probe("where", client(player)).then(({ player: name }) => name, problem);
 
 export const twoConnections = [
 	{

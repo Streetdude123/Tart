@@ -12,6 +12,11 @@ const MARK = "@@live@@";
 // What the original calls every place that was never published. The place's own name is checked before anything runs in it.
 const UNNAMED = "Unsaved Place";
 
+export const SERVER = { context: "server" };
+export const IN_PLUGIN_VM = { vm: "plugin" };
+export const client = (player) => ({ context: "client", player });
+
+export const firstLine = (text) => text.split("\n")[0];
 export const ms = (value) => `${Math.round(value)} ms`;
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -174,19 +179,19 @@ export class Studio {
 		const problems = [];
 		const attempts = [
 			["stop", () => this.tool("playtest", { action: "stop" })],
-			["EndTest", () => this.probe("end_test", { context: "server", vm: "plugin" })],
+			["EndTest", () => this.probe("end_test", { ...SERVER, ...IN_PLUGIN_VM })],
 		];
 		try {
 			for (const [name, attempt] of attempts) {
 				if ((await this.links()) === 0) break;
-				await attempt().catch((err) => problems.push(`${name}: ${err.message.split("\n")[0]}`));
+				await attempt().catch((err) => problems.push(`${name}: ${firstLine(err.message)}`));
 				await this.#untilGone();
 			}
 			const links = await this.links();
 			this.mayBeRunning = links !== 0;
 			return { clean: links === 0, detail: [`${links} playtest links`, `${Math.round(performance.now() - startedAt)} ms`, ...problems].join(", ") };
 		} catch (err) {
-			return { clean: false, detail: `couldn't count playtest links: ${err.message.split("\n")[0]}` };
+			return { clean: false, detail: `couldn't count playtest links: ${firstLine(err.message)}` };
 		}
 	}
 

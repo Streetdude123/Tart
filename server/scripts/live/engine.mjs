@@ -1,10 +1,9 @@
 // The engine features try_scripts, touch input and RemoteFunction watching stand on.
 
 import { readFileSync } from "node:fs";
-import { ms } from "./studio.mjs";
+import { SERVER, client, firstLine, ms } from "./studio.mjs";
 
-const SERVER = { context: "server" };
-const CLIENT = { context: "client", player: 1 };
+const CLIENT = client(1);
 const HUB = /InvokeHook\.HUB = "(\w+)"/;
 
 /** A check-*.luau with one of its constants set. */
@@ -57,7 +56,7 @@ export const touch = {
 	async run({ studio }) {
 		const { ok, text } = await studio.luau(script("touch"), { timeoutSeconds: 60 });
 		const seen = Object.fromEntries([...text.matchAll(/(tapped|long|dragged|pinched|down|up)=([\w.]+)/g)].map(([, name, value]) => [name, value]));
-		const wrong = ok ? [] : [text.split("\n")[0]];
+		const wrong = ok ? [] : [firstLine(text)];
 		if (seen.tapped !== "1") wrong.push(`the button was pressed ${seen.tapped} times by one tap${seen.tapped === "0" ? ", so buttons need input:Click" : ""}`);
 		if (seen.long !== "true") wrong.push("a hold wasn't a long press");
 		if (!(Math.abs(seen.dragged - 200) <= 10)) wrong.push(`a 200 px drag came out as ${seen.dragged}`);
@@ -104,7 +103,7 @@ export const toolsEngine = [
 					values.push(`${name} ${call.args} -> ${call.results}`);
 				}
 			}
-			return verdict(wrong, `${values.join(", ")}; ${wrong.length ? result.split("\n")[0] : kept}`);
+			return verdict(wrong, `${values.join(", ")}; ${wrong.length ? firstLine(result) : kept}`);
 		},
 	},
 	{

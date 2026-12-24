@@ -1,8 +1,6 @@
 // What pointing at a GuiObject takes for granted about AbsolutePosition, insets, clipping and who gets a click.
 
-import { probe } from "./studio.mjs";
-
-const CLIENT = { context: "client", player: 1 };
+import { client, probe } from "./studio.mjs";
 
 const WANTED = {
 	coreInsets: /^1$/,
@@ -32,7 +30,7 @@ export const clicks = {
 	async run({ studio }) {
 		const event = { at: 0, context: "client", blocking: true, code: probe("clicks") };
 		const { text } = await studio.tool("run_timeline", { players: 1, duration: 0, keepOpen: true, events: [event] }).catch((err) => ({ text: err.message }));
-		const answers = (await studio.luau("return tart.state.clicks", CLIENT)) ?? {};
+		const answers = (await studio.luau("return tart.state.clicks", client(1))) ?? {};
 		const wrong = Object.entries(WANTED)
 			.filter(([name, want]) => !want.test(answers[name] ?? ""))
 			.map(([name, want]) => `${name} should match ${want.source}, was "${answers[name] ?? "never reached"}"`);

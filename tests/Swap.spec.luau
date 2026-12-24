@@ -325,6 +325,7 @@ Spec["apply_fix puts the file back, stops the test and says why, whichever step 
 		["the check didn't pass:\nno room"] = { "run_luau game", { true, refused } },
 		["logged errors after the restart:\nno room"] = { "get_logs ", { true, refused } },
 	}
+	cases["the server's log couldn't be read: gone"] = { "get_logs ", { false, "gone" } }
 	for expected, case in cases do
 		local fix = fixer(nil, nil, { [case[1]] = case[2] })
 		local reply = fix.tool.Run({ script = "Shop", source = "return 2", check = "return true" })
@@ -333,6 +334,12 @@ Spec["apply_fix puts the file back, stops the test and says why, whichever step 
 		assert(string.find(said, expected, 1, true) and string.find(said, "^NOT applied"), said)
 		assert(#fix.written == 2 and fix.source() == "return 1\n-- \"old\"" and fix.stops() == 1, expected)
 	end
+end
+
+Spec["apply_fix doesn't vouch for lines the log let go of"] = function()
+	local fix = fixer(nil, nil, { ["get_logs "] = { true, { content = { { type = "text", text = "no log lines matched; 40 older lines are no longer held" } } } } })
+	local reply = fix.tool.Run({ script = "Shop", source = "return 2" })
+	assert(not reply.isError and string.find(reply.content[1].text, "in the lines still held; 40 earlier ones are lost", 1, true), reply.content[1].text)
 end
 
 Spec["an original is found behind a replacement that holds one of its own"] = function()

@@ -110,10 +110,15 @@ Spec["a DataModel talks over a socket of its own, and its link only says when"] 
 	relay.Up(hearing(relay, frames))
 	task.wait(A_WHILE)
 	assert(#peer.sockets == 2, "it wasn't offered another")
-	peer.sockets[2].handlers.opened()
+	relay.Down()
+	task.wait(A_WHILE * 2)
+	assert(peer.sockets[2].closed and peer.opened == 1, "it said hello to nobody")
+	relay.Up(hearing(relay, frames))
+	task.wait(A_WHILE)
+	peer.sockets[3].handlers.opened()
 	link.lose()
 	task.wait()
-	assert(peer.sockets[2].closed and peer.closed == 2, "it outlived its link")
+	assert(peer.sockets[3].closed and peer.closed == 2, "it outlived its link")
 end
 
 Spec["a socket that drops or never opens leaves the link, and no other is tried"] = function()

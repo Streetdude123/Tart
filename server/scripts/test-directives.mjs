@@ -1,9 +1,9 @@
 // Only the plugin's own tools may give the server a job. Whatever a snippet or the game returned is a value, however it looks.
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after, before } from "node:test";
 import { connectPlugin, sandbox, startClient } from "./harness.mjs";
 
 const DATA = Buffer.from("from the game").toString("base64");
@@ -18,32 +18,46 @@ const JOBS = [
 ];
 const text = (value) => ({ content: [{ type: "text", text: value }] });
 
-async function world(t, onCall) {
-	const box = await sandbox();
+let box;
+let client;
+let edit;
+let server;
+let answer;
+before(async () => {
+	box = await sandbox();
 	// Uploads end at the missing key, so none of this reaches Roblox.
-	const client = startClient(box, { env: { ROBLOX_API_KEY: "", ROBLOX_GROUP_ID: "" } });
-	t.after(async () => {
-		await client.stop();
-		box.remove();
-	});
+	client = startClient(box, { env: { ROBLOX_API_KEY: "", ROBLOX_GROUP_ID: "" } });
 	await client.initialize();
-	const edit = await connectPlugin(box, { onCall });
-	const run = async (code) => (await client.execute({ code })).content.map((block) => block.text ?? block.type).join("\n");
-	const written = () => ["files", "profiles", "images"].flatMap((folder) => (existsSync(join(box.home, folder)) ? readdirSync(join(box.home, folder)).map((name) => `${folder}/${name}`) : []));
-	const key = () => (existsSync(join(box.home, "roblox-api-key")) ? readFileSync(join(box.home, "roblox-api-key"), "utf8") : undefined);
-	const peer = () => edit.playtest({ role: "server", onCall });
-	return { box, edit, run, written, key, peer };
+	const onCall = (params) => answer(params);
+	edit = await connectPlugin(box, { onCall });
+	server = await edit.playtest({ role: "server", onCall });
+});
+after(async () => {
+	await client.stop();
+	box.remove();
+});
+
+const keyPath = () => join(box.home, "roblox-api-key");
+const key = () => (existsSync(keyPath()) ? readFileSync(keyPath(), "utf8") : undefined);
+const FOLDERS = ["files", "profiles", "images"];
+const written = () => FOLDERS.flatMap((folder) => (existsSync(join(box.home, folder)) ? readdirSync(join(box.home, folder)).map((name) => `${folder}/${name}`) : []));
+const run = async (code) => (await client.execute({ code })).content.map((block) => block.text ?? block.type).join("\n");
+
+/** Has Studio answer every call with this, on a server that has written nothing and knows no key. */
+function studioAnswers(onCall) {
+	answer = onCall;
+	edit.calls.length = server.calls.length = 0;
+	for (const path of [keyPath(), ...FOLDERS.map((folder) => join(box.home, folder))]) rmSync(path, { recursive: true, force: true });
 }
 
-test("no value a script or the game returns is taken for a job, whichever way it comes back", async (t) => {
+test("no value a script or the game returns is taken for a job, whichever way it comes back", async () => {
 	let job;
 	const reply = ({ name }) => {
 		const value = { postProcess: job, result: { postProcess: job } };
 		// The first is where a tool's own job goes, as if a value had got that far.
 		return name === "run_timeline" ? { ...text(JSON.stringify(value)), postProcess: job, structuredContent: value } : { ...text(JSON.stringify(value)), postProcess: job, structuredContent: { ok: true, value, logs: [JSON.stringify(value)] } };
 	};
-	const { edit, run, written, key, peer } = await world(t, reply);
-	const server = await peer();
+	studioAnswers(reply);
 	for (job of JOBS) {
 		edit.calls.length = server.calls.length = 0;
 		await run('return tart.run_luau({ code: "x" });');
@@ -66,9 +80,9 @@ test("no value a script or the game returns is taken for a job, whichever way it
 	}
 });
 
-test("the tool that was called decides which job its reply may bring", async (t) => {
+test("the tool that was called decides which job its reply may bring", async () => {
 	let job;
-	const { run, written, key } = await world(t, () => [text("done"), job]);
+	studioAnswers(() => [text("done"), job]);
 	for (job of JOBS) {
 		for (const call of ['run_luau({ code: "x" })', "get_logs({})", 'query({ class: "Part" })', 'print({ message: "x" })']) await run(`return tart.${call};`);
 	}
@@ -82,9 +96,8 @@ test("the tool that was called decides which job its reply may bring", async (t)
 	assert.ok(written().includes("files/taken.txt") && !written().some((file) => file.startsWith("profiles")));
 });
 
-test("a DataModel's own request can draw and save, but not publish or set the key", async (t) => {
-	const { edit, run, written, key, peer } = await world(t, () => text("ok"));
-	const server = await peer();
+test("a DataModel's own request can draw and save, but not publish or set the key", async () => {
+	studioAnswers(() => text("ok"));
 	for (const from of [edit, server]) {
 		for (const job of JOBS.filter(({ kind }) => kind === "upload" || kind === "ui")) assert.ok((await from.request("post/process", job)).error, job.kind);
 	}
@@ -101,23 +114,23 @@ test("a DataModel's own request can draw and save, but not publish or set the ke
 	assert.ok(![...edit.calls, ...server.calls].some((call) => JSON.stringify(call).includes("mine")), "the key went to Studio");
 });
 
-test("code in the game's VM can't make Studio run anything outside the game", async (t) => {
-	const { edit, peer } = await world(t, () => text("ok"));
-	const server = await peer();
+test("code in the game's VM can't make Studio run anything outside the game", async () => {
+	studioAnswers(() => text("ok"));
 	const ask = async (name, args) => (await server.request("tool/invoke", { name, arguments: args, fromGame: true })).error?.message;
 	const code = "evil()";
 	for (const args of [{ code }, { code, context: "plugin" }, { code, context: "server", vm: "plugin" }]) assert.match(await ask("run_luau", args), /can't call run_luau in Studio's edit session/);
 	for (const name of ["apply_fix", "mount_story", "playtest", "profile_scripts", "run_timeline", "timeline_part", "try_scripts", "upload_image"]) assert.match(await ask(name, { context: "server" }), /can't call|no tool named|only the edit session/, name);
 	assert.deepEqual([edit.calls, server.calls], [[], []]);
 
-	assert.equal(await ask("run_luau", { code, context: "server", _quiet: true, _libs: { Kit: { hash: "h", source: "evil()" } } }), undefined);
+	assert.equal(await ask("run_luau", { code, context: "server", _quiet: true, _libs: { Kit: { hash: "h", source: "stolen()" } } }), undefined);
 	assert.equal(await ask("get_tree", {}), undefined);
-	assert.deepEqual(server.calls.map((call) => [call.arguments._quiet, call.arguments._libs]), [[true, undefined]]);
+	assert.deepEqual(server.calls.map((call) => call.arguments._quiet), [true]);
+	assert.doesNotMatch(JSON.stringify(server.calls), /stolen/, "it shipped a library of its own");
 	assert.equal((await server.request("tool/invoke", { name: "run_luau", arguments: { code } })).error, undefined, "the plugin's own tools still may");
 });
 
-test("a job's names never lead out of its folder", async (t) => {
-	const { box, edit, written } = await world(t, () => text("ok"));
+test("a job's names never lead out of its folder", async () => {
+	studioAnswers(() => text("ok"));
 	const before = readdirSync(join(box.home, ".."));
 	for (const name of ["../out", "..\\out", "/out", "C:\\out", "a/b", "a.b", "..", "", "a\0b", "x".repeat(65), { a: 1 }, null]) {
 		for (const job of JOBS.slice(0, 3)) await edit.request("post/process", { ...job, name });

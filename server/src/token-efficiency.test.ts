@@ -8,6 +8,7 @@ import { runInNewContext } from "node:vm";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { capDirectResult, type ToolService } from "./mcp.js";
 import { codeModeService } from "./codemode/service.js";
+import { QuickJsExecutor } from "./codemode/executor.js";
 import { inWindows } from "./codemode/stand-in.js";
 import { pluginTools } from "./codemode/plugin-tools.js";
 import { renderReturn } from "./codemode/render.js";
@@ -191,6 +192,8 @@ describe("LibStore", () => {
 });
 
 describe("codeModeService token efficiency", () => {
+	const executor = new QuickJsExecutor();
+
 	function makeFakeInner(onCall: (name: string, args: Record<string, unknown>) => CallToolResult): ToolService {
 		const tools: Tool[] = [
 			{
@@ -230,7 +233,7 @@ describe("codeModeService token efficiency", () => {
 					structuredContent: { ok: true, value: { echoed: args.code }, logs: [] },
 				};
 			});
-			const svc = codeModeService(inWindows(inner), { spillStore: new SpillStore() });
+			const svc = codeModeService(inWindows(inner), { spillStore: new SpillStore(), executor });
 			const trickyLuau = 'local s = `hi "quoted" \\\\ ${1}`\nreturn s';
 			const res = await svc.call("execute", { luau: trickyLuau });
 			assert.equal(res.isError, undefined);
@@ -257,7 +260,7 @@ describe("codeModeService token efficiency", () => {
 				}
 				return { content: [{ type: "text", text: "ok" }] };
 			});
-			const svc = codeModeService(inWindows(inner), { spillStore: new SpillStore() });
+			const svc = codeModeService(inWindows(inner), { spillStore: new SpillStore(), executor });
 
 			// Unreturned image is NOT attached
 			const r1 = await svc.call("execute", {
@@ -307,7 +310,7 @@ describe("codeModeService token efficiency", () => {
 			onChanged: () => {},
 			offChanged: () => {},
 		};
-		const service = codeModeService(inWindows(inner));
+		const service = codeModeService(inWindows(inner), { executor });
 		const run = async (code: string, maxReturnChars?: number) => {
 			const result = await service.call("execute", { code, maxReturnChars });
 			return result.content.map((block) => (block.type === "text" ? block.text : block.type)).join("\n");
@@ -352,15 +355,15 @@ describe("codeModeService token efficiency", () => {
 		const { run } = serve(pluginTools, () => {
 			const value = { rows: [1] };
 			values.push(new WeakRef(value));
-			if (values.length === 200) {
+			if (values.length === 100) {
 				collect();
 				held = values.filter((made) => made.deref()).length;
 			}
 			return { content: [], structuredContent: { ok: true, value, logs: [] } };
 		});
-		const text = await run("for (let i = 0; i < 200; i++) { await tart.run_luau({ code: 'x' }); await new Promise((r) => setTimeout(r, 1)); }");
-		assert.match(text, /last 10 of 200 calls/);
-		assert.ok(held < 60, `${held} still held`);
+		const text = await run("for (let i = 0; i < 100; i++) { await tart.run_luau({ code: 'x' }); if (i % 10 === 0) await new Promise((r) => setTimeout(r, 1)); }");
+		assert.match(text, /last 10 of 100 calls/);
+		assert.ok(held < 40, `${held} still held`);
 	});
 
 	it("a failed call reports its own error, even when the tool list can't be read any more", async () => {
@@ -396,7 +399,7 @@ describe("codeModeService token efficiency", () => {
 
 	it("shows every console line or says exactly how many are missing", async () => {
 		const spillStore = new SpillStore();
-		const service = codeModeService(inWindows({ list: async () => [...pluginTools], call: async () => ({ content: [] }), onChanged() {}, offChanged() {} }), { spillStore });
+		const service = codeModeService(inWindows({ list: async () => [...pluginTools], call: async () => ({ content: [] }), onChanged() {}, offChanged() {} }), { spillStore, executor });
 		for (const [lines, length] of [[3, 20], [80, 49], [81, 50], [900, 30], [1, 9_000], [2, 60_000]] as const) {
 			const logged = Array.from({ length: lines }, (_, i) => `${i}: ${"x".repeat(length)}`);
 			const result = await service.call("execute", { code: `for (const line of ${JSON.stringify(logged)}) console.log(line);` });

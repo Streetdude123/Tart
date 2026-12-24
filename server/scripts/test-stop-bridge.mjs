@@ -35,13 +35,14 @@ test("a wrong token, a session's own bridge and another program are left running
 	try {
 		await owner.initialize();
 		const window = await connectPlugin(box);
-		assert.match(await stop(box), /didn't stop: the bridge runs inside an agent's session/);
 		writeFileSync(join(elsewhere.home, "token"), "0".repeat(64));
-		assert.match(await stop({ env: { ...elsewhere.env, TART_PORT: String(box.port) } }), /didn't stop: invalid token/);
-		await window.close();
-
 		await new Promise((resolve) => other.listen(elsewhere.port, "127.0.0.1", resolve));
-		assert.match(await stop(elsewhere), /^Couldn't reach the bridge: /);
+		const [owned, stranger, notTart] = await Promise.all([box, { env: { ...elsewhere.env, TART_PORT: String(box.port) } }, elsewhere].map(stop));
+		assert.match(owned, /didn't stop: the bridge runs inside an agent's session/);
+		assert.match(stranger, /didn't stop: invalid token/);
+		assert.match(notTart, /^Couldn't reach the bridge: /);
+		// It only closes if the bridge is still there to answer.
+		await window.close();
 	} finally {
 		other.close();
 		await owner.stop();

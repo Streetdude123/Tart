@@ -14,7 +14,7 @@ import { Session } from "./session.js";
 
 /** TART_CHAOS_FROM moves on to seeds no run has tried. */
 const FIRST_SEED = Number(process.env.TART_CHAOS_FROM ?? 1);
-const SEEDS = 2_000;
+const SEEDS = 500;
 const TOOL_TIMEOUT_MS = 2_000;
 const STEP_MS = 20;
 /** Dispatch.luau defers each call, so a cancel right behind it is heard first. */

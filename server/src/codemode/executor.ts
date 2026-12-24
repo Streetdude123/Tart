@@ -44,10 +44,12 @@ export interface CodeExecutor {
 	execute(code: string, options: ExecutionOptions): Promise<ExecutionResult>;
 }
 
-/** How long a script may compute in one go. Nothing it asked for can reach it in that time, so by then it's a loop that waits in vain. */
-const MAX_STRETCH_MS = 10_000;
-/** How long a script whose time is over may stay in one built-in. Nothing but its thread's end can stop it there. */
-const STUCK_MS = 2_000;
+const PATIENCE = {
+	/** How long a script may compute in one go. Nothing it asked for can reach it in that time, so by then it's a loop that waits in vain. */
+	stretchMs: 10_000,
+	/** How long a script whose time is over may stay in one built-in. Nothing but its thread's end can stop it there. */
+	stuckMs: 2_000,
+};
 const WATCH_MS = 100;
 /** Threads kept ready: a second one only after two scripts ran at once. */
 const MAX_IDLE = 2;
@@ -66,7 +68,7 @@ class SandboxThread {
 	private onDeath: (why: string) => void = () => {};
 	private died: string | undefined;
 
-	constructor() {
+	constructor(private readonly patience: typeof PATIENCE) {
 		this.worker.on("message", (message: FromSandbox) => this.onMessage(message));
 		this.worker.on("error", (err) => this.stop(err.message));
 		this.worker.on("exit", () => this.stop("its thread ended"));
@@ -120,8 +122,8 @@ class SandboxThread {
 			const { pulse } = state;
 			if (pulse === 0 || pulse !== seen) movedAt = Date.now();
 			seen = pulse;
-			if (state.stretchMs > MAX_STRETCH_MS) deadline.stop(new Error(`The script computed for ${MAX_STRETCH_MS / 1000}s without awaiting anything`));
-			if (limits.signal.aborted && Date.now() - movedAt > STUCK_MS) this.stop("stuck");
+			if (state.stretchMs > this.patience.stretchMs) deadline.stop(new Error(`The script computed for ${this.patience.stretchMs / 1000}s without awaiting anything`));
+			if (limits.signal.aborted && Date.now() - movedAt > this.patience.stuckMs) this.stop("stuck");
 		};
 		const giveUp = () => this.stop("cleaned up for too long");
 
@@ -187,16 +189,21 @@ class SandboxThread {
 
 export class QuickJsExecutor implements CodeExecutor {
 	private readonly idle: SandboxThread[] = [];
+	private readonly patience: typeof PATIENCE;
+
+	constructor(patience: Partial<typeof PATIENCE> = {}) {
+		this.patience = { ...PATIENCE, ...patience };
+	}
 
 	/** Readies a thread ahead of the next script, which would otherwise wait for it to start. */
 	prepare(): void {
-		if (!this.idle.some(({ alive }) => alive)) this.idle.push(new SandboxThread());
+		if (!this.idle.some(({ alive }) => alive)) this.idle.push(new SandboxThread(this.patience));
 	}
 
 	async execute(code: string, options: ExecutionOptions): Promise<ExecutionResult> {
 		let thread = this.idle.pop();
 		while (thread && !thread.alive) thread = this.idle.pop();
-		thread ??= new SandboxThread();
+		thread ??= new SandboxThread(this.patience);
 		try {
 			return await thread.run(code, options);
 		} finally {

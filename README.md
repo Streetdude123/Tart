@@ -18,7 +18,7 @@ Most Studio bridges either dump 20+ massive tool schemas into every prompt or fo
 ## Why Gizmo is fast and cheap on tokens
 
 **One tool in context instead of twenty.**
-In Code Mode (the default), Gizmo only exposes a single `execute` tool backed by an in-process QuickJS WASM sandbox. You don't burn thousands of input tokens on tool schemas the model isn't using, and the tool list is a fixed text built from a snapshot of the plugin's tools (`server/plugin-tools.json`), so opening or closing a Studio window never busts your prompt cache. Whenever the agent needs parameter docs for a specific tool, it calls `gizmo.help("playtest")` inside the sandbox.
+In Code Mode (the default), Gizmo only exposes a single `execute` tool backed by a QuickJS WASM sandbox on a thread of its own. You don't burn thousands of input tokens on tool schemas the model isn't using, and the tool list is a fixed text built from a snapshot of the plugin's tools (`server/plugin-tools.json`), so opening or closing a Studio window never busts your prompt cache. Whenever the agent needs parameter docs for a specific tool, it calls `gizmo.help("playtest")` inside the sandbox.
 
 **One round-trip instead of five.**
 Instead of ping-ponging between the LLM and Studio for every tiny step, the agent writes a short async JS/TS snippet using `gizmo.*` bindings — chaining setup, `Promise.all` reads, `playtest({ action: "run" })`, assertions, and cleanup in a single call. Intermediate payloads stay inside the sandbox; only the final `return` value enters the conversation.

@@ -1,0 +1,410 @@
+import { stripTypeScriptTypes } from "node:module";
+import type { QuickJSContext, QuickJSHandle, QuickJSRuntime, QuickJSWASMModule } from "quickjs-emscripten";
+import { markCleanup } from "./cleanup.js";
+import { printReturn, renderLogged } from "./render.js";
+import { RunState, type FromSandbox, type Outcome, type Reply, type Script } from "./thread.js";
+import { PACK_JS, unpack } from "./wire.js";
+
+const MEMORY_LIMIT = 64 * 1024 * 1024; // 64 MiB per isolate
+/** A quarter of what this thread's own stack has room for, so running out is an error the script can catch. */
+const STACK_LIMIT = 256 * 1024;
+/** More at once is a loop that forgot to await. */
+const MAX_WAITING_CALLS = 5_000;
+/** What the console may take of memory. How much of it is shown is for the caller to say. */
+const MAX_LOG_CHARS = 1_000_000;
+const MAX_LOG_ARG_CHARS = 100_000;
+/** What replies the script hasn't looked into may take. Past that they go in with it, where its own memory limit holds. */
+const MAX_UNOPENED_CHARS = 32_000_000;
+/** What a script gets once its time is over to reach its `finally`: this much computing, and this many calls refused. */
+const UNWIND_MS = 250;
+const MAX_REFUSALS = 20;
+
+function wrapScript(code: string): string {
+	return `(async function (__nothing__, __cleanup__) {\n${code}\n;return __nothing__;\n})`;
+}
+
+/** Fallback TS type-stripper used only when QuickJS rejects a snippet with a SyntaxError. */
+function stripTsFallback(wrapped: string): string | undefined {
+	try {
+		const stripped = stripTypeScriptTypes(wrapped, { mode: "strip" });
+		return stripped !== wrapped ? stripped : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function renderLogArg(arg: unknown): string {
+	if (typeof arg === "string") return renderLogged(arg);
+	const { text, left, sections } = printReturn(arg, MAX_LOG_ARG_CHARS);
+	return text + (left ? `\n…[${left}]` : "") + (sections ? `\n${sections}` : "");
+}
+
+/** Gives back what starts a script and what hands it an answer. Everything a script must not reach or imitate stays inside the closure. */
+const BOOTSTRAP_JS = `
+((callHost, readHost, logHost, sleepHost, cleanupHost, doneHost) => {
+"use strict";
+const { parse, stringify } = JSON;
+${PACK_JS}
+const write = (level) => (...args) => logHost(level, stringify(pack(args, [])));
+globalThis.console = { log: write("log"), info: write("info"), warn: write("warn"), error: write("error") };
+
+const waiting = { __proto__: null };
+const answerTo = (id) => new Promise((resolve) => void (waiting[id] = resolve));
+function resume(id, ...answer) {
+	const resolve = waiting[id];
+	delete waiting[id];
+	resolve(answer);
+}
+
+const activeTimers = new Set();
+let nextTimerId = 1;
+globalThis.setTimeout = (callback, delayMs, ...args) => {
+	const id = nextTimerId++;
+	activeTimers.add(id);
+	answerTo(sleepHost(Number(delayMs) || 0))
+		.then(() => {
+			if (activeTimers.delete(id)) return callback(...args);
+		})
+		.catch((err) => console.error("setTimeout callback failed: " + err));
+	return id;
+};
+globalThis.clearTimeout = (id) => void activeTimers.delete(id);
+
+const { finally: finallyOf } = Promise.prototype;
+Promise.prototype.finally = function (callback) {
+	if (typeof callback !== "function") return finallyOf.call(this, callback);
+	return finallyOf.call(this, async () => {
+		cleanupHost(1);
+		try {
+			return await callback();
+		} finally {
+			cleanupHost(-1);
+		}
+	});
+};
+
+function encodeOptions(name, options) {
+	const given = Array.isArray(options) ? "an array" : options === null ? "null" : typeof options === "object" ? "" : "a " + typeof options;
+	if (given) {
+		throw new TypeError("gizmo." + name + "() takes a single options object, not " + given + ". Example: await gizmo.run_luau({ code: luau }) — or call await gizmo.help('" + name + "') for its arguments.");
+	}
+	const refuse = (key, why) => {
+		throw new TypeError("gizmo." + name + "() can't send " + (key ? stringify(key) : "its options") + ": " + why);
+	};
+	const parents = [];
+	return stringify(options, function (key, value) {
+		while (parents.length > 0 && parents[parents.length - 1] !== this) parents.pop();
+		if (value instanceof Promise) refuse(key, "it is a promise, so await it first");
+		if (typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") refuse(key, "it is a " + typeof value);
+		if (typeof value === "number" && !Number.isFinite(value)) refuse(key, "it is " + value);
+		if (typeof value === "object" && value !== null) {
+			if (parents.includes(value)) refuse(key, "it contains itself");
+			parents.push(value);
+		}
+		return value;
+	});
+}
+
+/** A reply reads as the object it is, but its text stays outside until the script looks into it: many only pass it on. */
+function openLater(id, names, isSnippet, text) {
+	const reply = {};
+	const fields = names.split(",");
+	const open = (json) => {
+		const opened = parse(json);
+		if (isSnippet) envelopes.set(opened.data, "snippet");
+		for (const image of opened.images ?? []) image[IMAGE] = image.index;
+		return opened;
+	};
+	let opened = text === undefined ? undefined : open(text);
+	const read = () => (opened ??= open(readHost(id)));
+	for (const field of fields) {
+		Object.defineProperty(reply, field, { enumerable: true, configurable: true, get: () => read()[field], set: (value) => void (read()[field] = value) });
+	}
+	envelopes.set(reply, "reply");
+	unopened.set(reply, () => (opened === undefined && Object.keys(reply).join() === names ? id : undefined));
+	return reply;
+}
+
+async function invoke(name, options = {}, place = "") {
+	const id = callHost(name, encodeOptions(name, options), place);
+	const [kind, names, text] = await answerTo(id);
+	if (kind === "error") throw new Error(text);
+	return kind === "" ? parse(text) : openLater(id, names, kind === "snippet", text);
+}
+
+const optionsOf = (options) => (options && typeof options === "object" ? options : {});
+const builtins = {
+	status: () => invoke("gizmo_status"),
+	help: (asked, options) => invoke("gizmo_help", typeof asked === "object" && asked ? asked : { tool: asked, ...optionsOf(options) }),
+	out: (id, options) => invoke("gizmo_out", typeof id === "object" && id ? id : { id: String(id ?? ""), ...optionsOf(options) }),
+	places: () => invoke("gizmo_places"),
+	place: (name) => bind(String(name)),
+};
+builtins.search = builtins.help;
+
+function bind(place) {
+	const handle = new Proxy({}, {
+		get(_target, prop) {
+			if (typeof prop !== "string" || prop === "then") return undefined;
+			if (Object.hasOwn(builtins, prop)) return builtins[prop];
+			return (options) => invoke(prop, options, place);
+		},
+	});
+	handles.add(handle);
+	return handle;
+}
+globalThis.gizmo = bind("");
+
+const NOTHING = Symbol("nothing");
+async function produce(main) {
+	const result = await main(NOTHING, cleanupHost);
+	if (result === NOTHING) return "";
+	for (;;) {
+		const unawaited = [];
+		const packed = pack(result, unawaited);
+		if (unawaited.length === 0) return stringify(packed);
+		// A call the script forgot to await is still one whose answer it returned.
+		await Promise.all(unawaited.map(async (promise) => settled.set(promise, await promise)));
+	}
+}
+return [(main) => void produce(main).then((packed) => doneHost(true, packed), (error) => doneHost(false, error)), resume];
+})`;
+
+/**
+ * One isolate in a WebAssembly instance of its own, set up before it is needed and thrown away after one script, so
+ * nothing a script breaks or fills outlives it. Setting it up costs more than everything else Gizmo does for a call,
+ * so it happens between calls instead of during one.
+ */
+export class Sandbox {
+	private readonly runtime: QuickJSRuntime;
+	private readonly vm: QuickJSContext;
+	/** What the script waits for. */
+	private readonly calls = new Set<number>();
+	private readonly sleeps = new Map<NodeJS.Timeout, () => void>();
+	/** Replies the script hasn't looked into. */
+	private readonly unopened = new Map<number, Reply>();
+	private unopenedChars = 0;
+	private logChars = 0;
+	private logsFull = false;
+	private state = new RunState();
+	/** What the script ended with: its packed value and the replies still unopened then, or what it threw. */
+	private result: { packed: string; unopened: ReadonlyMap<number, Reply> } | { error: string } | undefined;
+	/** What broke the instance itself. Nothing in it may run after that. */
+	private broken: string | undefined;
+	private interrupted = false;
+	private lastId = 0;
+	private refusals = 0;
+	/** How many `finally` blocks the script is in. */
+	private cleaning = 0;
+	private unwindingMs = 0;
+	private wake: () => void = () => {};
+	private readonly start: QuickJSHandle;
+	private readonly resume: QuickJSHandle;
+	private over = false;
+
+	constructor(quickJs: QuickJSWASMModule, private readonly send: (message: FromSandbox) => void) {
+		this.runtime = quickJs.newRuntime();
+		this.runtime.setMemoryLimit(MEMORY_LIMIT);
+		this.runtime.setMaxStackSize(STACK_LIMIT);
+		this.runtime.setInterruptHandler(() => this.shouldInterrupt());
+		this.vm = this.runtime.newContext();
+		const hosts = [
+			this.vm.newFunction("call", (name, args, place) => this.callTool(this.vm.getString(name), this.vm.getString(args), this.vm.getString(place))),
+			this.vm.newFunction("read", (id) => this.vm.newString(this.open(this.vm.getNumber(id)))),
+			this.vm.newFunction("log", (level, args) => this.log(this.vm.getString(level), unpack(this.vm.getString(args), this.unopened).value as unknown[])),
+			this.vm.newFunction("sleep", (delay) => this.sleep(this.vm.getNumber(delay))),
+			this.vm.newFunction("cleanup", (change) => void (this.cleaning += this.vm.getNumber(change))),
+			this.vm.newFunction("done", (ok, value) => {
+				this.result = this.vm.dump(ok) ? { packed: this.vm.getString(value), unopened: new Map(this.unopened) } : { error: formatQuickJsError(this.vm, value) };
+			}),
+		];
+		const bootstrap = this.vm.unwrapResult(this.vm.evalCode(BOOTSTRAP_JS, "gizmo-bootstrap.js"));
+		const entries = this.vm.unwrapResult(this.vm.callFunction(bootstrap, this.vm.undefined, ...hosts));
+		this.start = this.vm.getProp(entries, 0);
+		this.resume = this.vm.getProp(entries, 1);
+	}
+
+	async run({ code, luau, limit, state }: Script): Promise<Outcome> {
+		const { vm } = this;
+		this.state = new RunState(state);
+		const fail = (error: string): Outcome => ({ error, cut: this.interrupted || this.broken !== undefined || this.result === undefined, images: [] });
+		try {
+			this.state.enter();
+			if (luau !== undefined) this.setGlobal("luau", `Object.freeze(${JSON.stringify(luau)})`);
+
+			const main = this.compile(code);
+			if (typeof main === "string") return fail(main);
+			this.enter(() => vm.unwrapResult(vm.callFunction(this.start, vm.undefined, main)));
+			await this.settled();
+			this.state.enter();
+			if (this.broken !== undefined || this.result === undefined) return fail(this.broken ?? this.state.reason);
+			if ("error" in this.result) return fail(this.result.error);
+			const { packed, unopened } = this.result;
+			if (packed === "") return { cut: false, images: [] };
+			const { value, images, replies } = unpack(packed, unopened);
+			return { cut: false, returned: { packed, replies, printed: printReturn(value, limit) }, images };
+		} catch (err) {
+			return fail(err instanceof Error ? err.message : String(err));
+		} finally {
+			// Nothing in it is freed one by one: the whole instance goes when the last reference to it does.
+			this.over = true;
+			for (const timer of this.sleeps.keys()) clearTimeout(timer);
+			this.state.rest();
+		}
+	}
+
+	answer(id: number, { kind, json, names }: Reply): void {
+		this.calls.delete(id);
+		const passesOn = (kind === "reply" || kind === "snippet") && this.unopenedChars + json.length <= MAX_UNOPENED_CHARS;
+		if (passesOn) {
+			this.unopened.set(id, { kind, json, names });
+			this.unopenedChars += json.length;
+		}
+		this.wakeScript(id, kind, names, passesOn ? undefined : json);
+	}
+
+	/** Its time is over: whatever it does next tells it so. */
+	end(): void {
+		for (const wakeUp of [...this.sleeps.values()]) wakeUp();
+		this.wake();
+	}
+
+	/**
+	 * Waits for the script and every call it made, awaited or not, so nothing of it is left running once its result is
+	 * out. Once time is over it only waits for what the script still does to clean up.
+	 */
+	private async settled(): Promise<void> {
+		for (;;) {
+			const scriptDone = this.broken !== undefined || this.result !== undefined || (this.state.ended && this.calls.size + this.sleeps.size === 0);
+			if (scriptDone && this.calls.size === 0) return;
+			await new Promise<void>((resolve) => {
+				this.wake = resolve;
+			});
+		}
+	}
+
+	/** The script as a function, or what is wrong with it. */
+	private compile(code: string): QuickJSHandle | string {
+		// Raw JS first; Node's type stripper only runs when QuickJS rejects the syntax.
+		let source = wrapScript(code);
+		let main = this.parse(source);
+		if (typeof main === "string") {
+			const problem = main;
+			source = stripTsFallback(source) ?? source;
+			main = this.parse(source);
+			if (typeof main === "string") return problem;
+		}
+		const marked = markCleanup(source, (changed) => {
+			const parsed = this.parse(changed);
+			if (typeof parsed === "string") return parsed;
+			parsed.dispose();
+			return undefined;
+		});
+		return marked === source ? main : this.parse(marked);
+	}
+
+	/** `source` as a function, or what the parser has against it. It is a lone function expression, so evaluating it runs nothing. */
+	private parse(source: string): QuickJSHandle | string {
+		const evaluated = this.vm.evalCode(source, "gizmo-script.js");
+		return evaluated.error ? formatQuickJsError(this.vm, evaluated.error) : evaluated.value;
+	}
+
+	/** Over time, code gets a moment to reach its `finally`. How long it may stay there is for the other thread to say. */
+	private shouldInterrupt(): boolean {
+		this.state.beat();
+		const { overrunMs } = this.state;
+		if (overrunMs <= 0 || this.cleaning > 0) return false;
+		if (this.unwindingMs + Math.min(overrunMs, this.state.stretchMs) <= UNWIND_MS) return false;
+		return (this.interrupted = true);
+	}
+
+	private setGlobal(name: string, source: string): void {
+		this.vm.unwrapResult(this.vm.evalCode(source)).consume((handle) => this.vm.setProp(this.vm.global, name, handle));
+	}
+
+	/** Sent at once, so what a script said before it got stuck is not lost with it. */
+	private log(level: string, args: unknown[]): void {
+		const line = (level === "log" || level === "info" ? "" : `[${level}] `) + args.map(renderLogArg).join(" ");
+		this.logsFull ||= this.logChars + line.length > MAX_LOG_CHARS;
+		if (this.logsFull) return this.state.dropLog(line.length);
+		this.logChars += line.length + 1;
+		this.send({ log: line });
+	}
+
+	/** The id its answer will come under. */
+	private callTool(name: string, argsJson: string, place: string): QuickJSHandle {
+		const id = ++this.lastId;
+		const cleaning = this.cleaning > 0;
+		if (!cleaning && this.state.ended && ++this.refusals > MAX_REFUSALS) {
+			// It keeps asking, so it isn't on its way out. Without an answer it stops here.
+			this.interrupted = true;
+			return this.vm.newNumber(id);
+		}
+		if (this.calls.size >= MAX_WAITING_CALLS) throw new Error(`${MAX_WAITING_CALLS} gizmo calls are still waiting for their answers. Await them as you go`);
+		this.calls.add(id);
+		this.send({ call: { id, name, argsJson, place, cleaning } });
+		return this.vm.newNumber(id);
+	}
+
+	private open(id: number): string {
+		const { json } = this.unopened.get(id)!;
+		this.unopened.delete(id);
+		this.unopenedChars -= json.length;
+		return json;
+	}
+
+	private sleep(delayMs: number): QuickJSHandle {
+		const id = ++this.lastId;
+		const cleaning = this.cleaning > 0;
+		// Thrown where the script went to sleep, so it unwinds from there.
+		if (!cleaning && this.state.ended) throw new Error(this.state.reason);
+		const wakeUp = () => {
+			clearTimeout(timer);
+			this.sleeps.delete(timer);
+			this.wakeScript(id);
+		};
+		const timer = setTimeout(wakeUp, delayMs);
+		// Cleanup sleeps on.
+		this.sleeps.set(timer, cleaning ? () => {} : wakeUp);
+		return this.vm.newNumber(id);
+	}
+
+	/** Hands the script what it waits for. */
+	private wakeScript(id: number, ...answer: (string | undefined)[]): void {
+		const { vm } = this;
+		if (!this.over && this.broken === undefined) {
+			this.enter(() => {
+				const given = answer.map((part) => (part === undefined ? vm.undefined : vm.newString(part)));
+				vm.unwrapResult(vm.callFunction(this.resume, vm.undefined, vm.newNumber(id), ...given)).dispose();
+				for (const handle of given) handle.dispose();
+			});
+		}
+		this.wake();
+	}
+
+	/** Runs code of the script's and all that follows from it, which can leave the instance broken. */
+	private enter(work: () => void): void {
+		this.state.enter();
+		try {
+			work();
+			const jobs = this.runtime.executePendingJobs();
+			if (jobs.error) throw new Error(formatQuickJsError(this.vm, jobs.error));
+		} catch (err) {
+			this.broken ??= `The sandbox broke: ${(err as Error).message}`;
+		} finally {
+			if (this.cleaning === 0) this.unwindingMs += Math.min(this.state.overrunMs, this.state.stretchMs);
+			this.state.rest();
+		}
+	}
+}
+
+function formatQuickJsError(vm: QuickJSContext, errorHandle: Parameters<QuickJSContext["dump"]>[0]): string {
+	const dumped = vm.dump(errorHandle);
+	if (typeof dumped === "object" && dumped !== null) {
+		const record = dumped as { name?: unknown; message?: unknown; stack?: unknown };
+		const name = typeof record.name === "string" ? record.name : "Error";
+		const message = typeof record.message === "string" ? record.message : JSON.stringify(dumped);
+		return `${name}: ${message}`;
+	}
+	return String(dumped);
+}

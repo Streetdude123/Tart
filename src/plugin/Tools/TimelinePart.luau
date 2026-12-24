@@ -7,7 +7,6 @@
 local RunService = game:GetService("RunService")
 
 local Bridge = require(script.Parent.Parent.Bridge)
-local Buffer = require(script.Parent.Parent.Log.Buffer)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local GameVm = require(script.Parent.Parent.Exec.GameVm)
 local Libs = require(script.Parent.Parent.Exec.Libs)
@@ -79,7 +78,6 @@ local function runEvents(arguments: Arguments): Result
 	end
 
 	local prepare = Deadline.Within(Scope.Deadline(), PREPARE_SECONDS)
-	local cursor = Buffer.written
 	local request: Part.Request = {
 		events = events,
 		duration = arguments.duration,
@@ -90,15 +88,16 @@ local function runEvents(arguments: Arguments): Result
 		Bridge.CtxNote(`[{request.origin}] {text}`)
 	end
 
-	local called: boolean, succeeded: any, report: any = pcall(if RunService:IsEdit() then Part.Run else runInGame, request, prepare)
-	if not called then
-		return { content = { { type = "text", text = tostring(succeeded) } }, isError = true }
-	end
+	local outcome, logged = Settle.Run(function(): { succeeded: boolean, report: string }
+		local called: boolean, succeeded: any, report: any =
+			pcall(if RunService:IsEdit() then Part.Run else runInGame, request, prepare)
+		return if called
+			then { succeeded = succeeded, report = report }
+			else { succeeded = false, report = tostring(succeeded) }
+	end)
 
 	-- Output goes back as context notes rather than in this reply, because run_timeline reads the
 	-- context and never sees the individual replies.
-	Settle.Wait()
-	local logged = Buffer.Since(cursor)
 	for index, entry in logged do
 		if index > MAX_LOG_LINES then
 			note(`... and {#logged - MAX_LOG_LINES} more lines of output`)
@@ -107,7 +106,7 @@ local function runEvents(arguments: Arguments): Result
 		note(`[{entry.severity}] {entry.text}`)
 	end
 
-	return { content = { { type = "text", text = report } }, isError = not succeeded }
+	return { content = { { type = "text", text = outcome.report } }, isError = not outcome.succeeded }
 end
 
 function Tool.Run(arguments: Arguments & Libs.Shipped): Result

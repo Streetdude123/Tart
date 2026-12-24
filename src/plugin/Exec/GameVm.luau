@@ -27,6 +27,8 @@ local Snippet = require(script.Parent.Snippet)
 local Wire = require(script.Parent.Wire)
 
 local BRIDGE_NAME = "__GIZMO_GameBridge"
+-- How often a call that is still waiting looks whether the game removed the bridge.
+local BRIDGE_CHECK_SECONDS = 0.25
 
 -- Everything leaves the DataModel once it's loaded, so scans of the game don't find Gizmo's modules
 -- and no path leads a game script to the plugin's bindable.
@@ -163,19 +165,19 @@ local function invoke(current: Installed, deadline: Deadline.Deadline, operation
 		Scope.Clean(scope)
 	end
 
-	local done: boolean, ok: boolean, reply: any = false, false, nil
+	local ok: boolean, reply: any = false, nil
+	local answered = Deadline.Gate()
 	-- Not a thread of the caller's run: a stopped caller must still have the game told.
 	task.spawn(function()
 		ok, reply = pcall(Wire.Ask, current.toGame, packed)
 		over()
-		done = true
+		answered.Open()
 	end)
-	while not done do
+	while not answered.Wait(Deadline.In(BRIDGE_CHECK_SECONDS)) do
 		if not current.script.Parent then
 			over()
 			error("the game removed Gizmo's bridge script during this call, so it may not have finished", 0)
 		end
-		task.wait()
 	end
 	if not ok then error(reply, 0) end
 	return Wire.Unpack(reply)

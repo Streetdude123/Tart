@@ -90,6 +90,23 @@ Spec["long work that never waits lets frames through and hears a cancel"] = func
 	expectError(problem, "stopped when the call was cancelled")
 end
 
+Spec["a gate lets its waiter go at once, or at the deadline, and copes with one that was cancelled"] = function()
+	local gate = Deadline.Gate()
+	local passed: any = nil
+	local waiter = task.spawn(function()
+		passed = gate.Wait(Deadline.In(nil))
+	end)
+	gate.Open()
+	assert(passed == true and coroutine.status(waiter) == "dead" and gate.Wait(Deadline.In(0)) == true)
+
+	local shut = Deadline.Gate()
+	assert(shut.Wait(Deadline.In(0.05)) == false)
+	task.cancel(task.spawn(function()
+		shut.Wait(Deadline.In(nil))
+	end))
+	shut.Open()
+end
+
 Spec["stopping a run stops the runs inside it, and cleaning it cleans them"] = function()
 	local outer = Scope.Root(Deadline.In(nil), 0)
 	local ticks, cleaned = 0, false

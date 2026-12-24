@@ -23,7 +23,7 @@ export type Options = {
 function Runner.Run(chunk: Chunk, options: Options, ...: any): (boolean, any)
 	local deadline: Deadline.Deadline = options.deadline
 	local predicate: Chunk? = options.waitUntil
-	local started: boolean, abandoned: boolean, done: boolean = false, false, false
+	local started: boolean, abandoned: boolean = false, false
 
 	local function late(): string
 		local spent: string = Deadline.Spent(deadline)
@@ -44,17 +44,15 @@ function Runner.Run(chunk: Chunk, options: Options, ...: any): (boolean, any)
 	end
 
 	local ok: boolean, produced: any = false, nil
+	local finished = Deadline.Gate()
 	local scope: Scope.Scope = Scope.Inner(deadline)
 	Scope.Spawn(scope, function(...: any): ()
 		ok, produced = pcall(run, ...)
-		done = true
+		finished.Open()
 	end, ...)
 
 	-- A tight loop with no yield still hangs everything, and nothing in Luau can preempt that.
-	while not done and not Deadline.Passed(deadline) do
-		task.wait()
-	end
-	if done then
+	if finished.Wait(deadline) then
 		Scope.Clean(scope)
 		return ok, produced
 	end

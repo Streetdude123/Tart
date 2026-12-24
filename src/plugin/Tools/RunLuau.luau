@@ -176,8 +176,6 @@ local function run(arguments: Arguments): Result
 		return { content = { { type = "text", text = "waitUntil needs a Luau body" } }, isError = true }
 	end
 
-	local cursor = Buffer.written
-
 	local wantsJson: boolean = arguments.format == "json"
 	-- Code about the running game belongs in its VM, where require returns the modules it's using.
 	local vm: string = arguments.vm or (if RunService:IsEdit() then "plugin" else "game")
@@ -187,16 +185,20 @@ local function run(arguments: Arguments): Result
 		deadline = deadline,
 		format = if wantsJson then "json" else "text",
 	}
-	local outcome: Snippet.Outcome = if vm == "game" then GameVm.Snippet(request) else Snippet.Run(request)
+	local function runCode(): Snippet.Outcome
+		return if vm == "game" then GameVm.Snippet(request) else Snippet.Run(request)
+	end
+	local outcome: Snippet.Outcome, logged: { Buffer.Entry }
+	if arguments._quiet then
+		outcome, logged = runCode(), {}
+	else
+		outcome, logged = Settle.Run(runCode)
+	end
 	local ok: boolean = outcome.ok
 	local rendered: string = outcome.text or ""
 	-- It rides back untouched: work for the Gizmo server, like writing a Canvas out as a PNG.
 	local directive = outcome.directive
 
-	if not arguments._quiet then
-		Settle.Wait()
-	end
-	local logged = Buffer.Since(cursor)
 	local cappedLines, logsTruncated = capLoggedLines(logged)
 
 	-- The server writes the text for a structured result, so a success doesn't send its value twice.

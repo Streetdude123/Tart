@@ -1,31 +1,38 @@
 -- Does run_luau still catch everything a snippet prints, and what does waiting for it cost? Studio decides
--- when MessageOut fires, so run this after a Studio update: pass the file to execute as `luau`, with `code`
---   return (await gizmo.run_luau({ code: luau, format: "json", timeoutSeconds: 60 })).data.value
--- For a running game, set CONTEXT to "server" or "client".
--- Pass: lost = 0. With a websocket, settleMs.median is well under a frame.
+-- when MessageOut fires, so run this after a Studio update. Start a playtest, then pass this file to execute as
+-- `luau`, with `code`
+--   return (await gizmo.run_luau({ code: luau, context: "plugin", format: "json", timeoutSeconds: 60 })).data.value
+-- For the edit session, set CONTEXTS to { "plugin" }.
+-- Pass: lost = 0 in each context. settleMs is what the lines cost, and should be about one frame.
 
-local CONTEXT = "plugin"
-local ROUNDS = 40
+local CONTEXTS = { "server", "client" }
+local ROUNDS = 500
+-- Rounds whose code waits first, half on task.wait and half on an answer from the server.
+local WAITING_ROUNDS = 100
+local QUIET_ROUNDS = 50
+-- Calls in flight at once in each context.
+local LANES = 3
 
-local CASES = {
-	{ name = "direct", lines = 1, code = `print("TAG1;")` },
-	{ name = "burst", lines = 40, code = `for line = 1, 40 do print("TAG" .. line .. ";") end` },
-	{ name = "spawnedError", lines = 1, code = `task.spawn(function() error("TAG1;") end)` },
-	{ name = "deferred", lines = 1, code = `task.defer(function() print("TAG1;") end)` },
-	{
-		name = "nested",
-		lines = 3,
-		code = `task.defer(function() print("TAG1;") task.defer(function() print("TAG2;") `
-			.. `task.defer(function() print("TAG3;") end) end) end)`,
-	},
-}
+local LINES = { "direct", "warn", "error", "deferred", "nested", "signal", "game" }
+local CODE = [[
+local function say(text) print("TAG" .. text .. ";") end
+gizmo.state.gameCode = gizmo.state.gameCode
+	or require(gizmo.Make("ModuleScript", { Source = "return function(text) print(text) end" }))
+say("direct")
+warn("TAGwarn;")
+gizmo.state.gameCode("TAGgame;")
+task.spawn(function() error("TAGerror;") end)
+task.defer(function() say("deferred") task.defer(say, "nested") end)
+local event = Instance.new("BindableEvent")
+event.Event:Connect(say)
+event:Fire("signal")
+]]
 
-local function call(code, quiet)
+local function call(context, code, quiet)
 	local startedAt = os.clock()
-	local ok, text, data = gizmo.Tool("run_luau", { code = code, context = CONTEXT, format = "json", _quiet = quiet })
-	local elapsed = (os.clock() - startedAt) * 1000
+	local ok, text, data = gizmo.Tool("run_luau", { code = code, context = context, format = "json", _quiet = quiet })
 	assert(ok and data, text)
-	return elapsed, table.concat(data.logs or {}, "\n")
+	return (os.clock() - startedAt) * 1000, table.concat(data.logs or {}, "\n")
 end
 
 local function summarize(samples)
@@ -36,31 +43,62 @@ local function summarize(samples)
 	return { median = at(0.5), p95 = at(0.95), max = at(1) }
 end
 
-local report = { context = CONTEXT, rounds = ROUNDS, lines = 0, lost = 0, cases = {} }
-for _, case in CASES do
-	report.cases[case.name] = { lost = 0 }
-end
+local function check(context)
+	local report = { rounds = 0, lines = 0, lost = 0, missing = {} }
+	local waits = {
+		"task.wait() ",
+		`gizmo.Tool("run_luau", \{ code = "return 1", context = "{context}", _quiet = true }) `,
+	}
+	local loud, quiet = {}, {}
+	for _ = 1, QUIET_ROUNDS do
+		table.insert(quiet, (call(context, "return nil", true)))
+	end
 
-local withWait, withoutWait, settle = {}, {}, {}
-for round = 1, ROUNDS do
-	local quietMs = call("return nil", true)
-	table.insert(withoutWait, quietMs)
-	for _, case in CASES do
-		local tag = `settle-{case.name}-{round}-`
-		local elapsed, logs = call((string.gsub(case.code, "TAG", tag)), nil)
-		table.insert(withWait, elapsed)
-		table.insert(settle, elapsed - quietMs)
-		for line = 1, case.lines do
-			report.lines += 1
-			if not string.find(logs, `{tag}{line};`, 1, true) then
+	local nextRound, running = 1, LANES
+	local function lane()
+		while nextRound <= ROUNDS + WAITING_ROUNDS and not report.failure do
+			local round = nextRound
+			nextRound += 1
+			local tag = `settle-{context}-{round}-`
+			local wait = if round > ROUNDS then waits[round % 2 + 1] else ""
+			local elapsed, logs = call(context, wait .. string.gsub(CODE, "TAG", tag), nil)
+			if round <= ROUNDS then table.insert(loud, elapsed) end
+			report.rounds += 1
+			for _, line in LINES do
+				report.lines += 1
+				if string.find(logs, `{tag}{line};`, 1, true) then continue end
 				report.lost += 1
-				report.cases[case.name].lost += 1
+				if #report.missing < 10 then table.insert(report.missing, `{wait}{tag}{line}`) end
 			end
 		end
 	end
+	for _ = 1, LANES do
+		task.spawn(function()
+			local ok, problem = pcall(lane)
+			if not ok then report.failure = tostring(problem) end
+			running -= 1
+		end)
+	end
+	while running > 0 do
+		task.wait()
+	end
+	if report.failure then return report end
+	report.callMs, report.quietCallMs = summarize(loud), summarize(quiet)
+	report.settleMs = report.callMs.median - report.quietCallMs.median
+	return report
 end
 
-report.callMs = summarize(withWait)
-report.quietCallMs = summarize(withoutWait)
-report.settleMs = summarize(settle)
-return report
+local startedAt = os.clock()
+local reports, left = {}, #CONTEXTS
+for _, context in CONTEXTS do
+	task.spawn(function()
+		local ok, result = pcall(check, context)
+		reports[context] = if ok then result else { failure = tostring(result) }
+		left -= 1
+	end)
+end
+while left > 0 do
+	task.wait()
+end
+reports.seconds = math.round(os.clock() - startedAt)
+return reports

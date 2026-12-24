@@ -30,7 +30,7 @@ return function(options: Options?): any
 	local methods: any = {}
 	local plugin: Vm = { isGame = false, required = {}, globals = {} }
 	local running: Vm = { isGame = true, required = {}, globals = {} }
-	local world: any = { notes = {} :: { string }, ctx = {} :: { [string]: any }, bridgeCalls = {} :: { any }, sent = {} :: { string } }
+	local world: any = { notes = {} :: { string }, ctx = {} :: { [string]: any }, bridgeCalls = {} :: { any }, sent = {} :: { string }, logged = {} :: { any } }
 	local execute: (instance: any, vm: Vm) -> any
 
 	local function new(className: string, vm: Vm): any
@@ -307,7 +307,9 @@ return function(options: Options?): any
 		return {}
 	end }
 
-	plugin.required[root.Log.Settle] = { Wait = function() end }
+	plugin.required[root.Log.Settle] = { Run = function(run: () -> any): (any, { any })
+		return run(), world.logged
+	end }
 
 	world.container = container
 	world.replicated = replicated

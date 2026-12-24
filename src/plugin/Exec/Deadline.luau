@@ -99,6 +99,34 @@ function Deadline.OnPassed(deadline: Deadline, fn: () -> ()): () -> ()
 	return stop
 end
 
+export type Gate = { Open: () -> (), Wait: (deadline: Deadline) -> boolean }
+
+-- Lets one waiting thread go on the moment something is done, where looking once a frame would cost it a frame.
+-- `Wait` returns false when the deadline passes first.
+function Deadline.Gate(): Gate
+	local open: boolean = false
+	local waiting: thread? = nil
+	local function wake()
+		local caller = waiting
+		waiting = nil
+		if caller and coroutine.status(caller) == "suspended" then task.spawn(caller) end
+	end
+	return {
+		Open = function()
+			open = true
+			wake()
+		end,
+		Wait = function(deadline: Deadline): boolean
+			if open or Deadline.Passed(deadline) then return open end
+			local callOff = Deadline.OnPassed(deadline, wake)
+			waiting = coroutine.running()
+			coroutine.yield()
+			callOff()
+			return open
+		end,
+	}
+end
+
 function Deadline.Send(deadline: Deadline): Sent?
 	local first: Deadline = soonest(deadline)
 	-- JSON has no infinity.

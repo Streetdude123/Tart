@@ -38,6 +38,13 @@ for side, isServer in { server = true, client = false } do
 	end
 end
 
+Spec["run_luau returns what was logged, and spends no frame on code that can't log"] = function()
+	local world = fakePlaytest()
+	world.logged = { { severity = "print", text = "heard" } }
+	expectContains(world.tool("RunLuau", { code = "return 1" }).content[1].text, "[print] heard")
+	assert(#world.tool("RunLuau", { code = "return 1", format = "json", _quiet = true }).structuredContent.logs == 0)
+end
+
 Spec["edit mode runs in the plugin, and vm = game says why it can't"] = function()
 	local world = fakePlaytest({ isEdit = true })
 	assert(run(world, "return 7").value == 7 and #world.container.children == 0)

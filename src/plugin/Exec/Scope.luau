@@ -203,16 +203,13 @@ function Scope.Clean(scope: Scope)
 
 	local own = create(Deadline.In(CLEANUP_SECONDS), scope.depth)
 	for index = #cleanups, 1, -1 do
-		local done: boolean = false
+		local finished = Deadline.Gate()
 		Scope.Spawn(own, function()
 			local ok: boolean, problem: any = pcall(undo, cleanups[index].item)
-			done = true
 			if not ok then warn(`[Gizmo] a cleanup failed: {problem}`) end
+			finished.Open()
 		end)
-		while not done and not Deadline.Passed(own.deadline) do
-			task.wait()
-		end
-		if not done then warn(`[Gizmo] a cleanup was still running {Deadline.Spent(own.deadline)} and was stopped`) end
+		if not finished.Wait(own.deadline) then warn(`[Gizmo] a cleanup was still running {Deadline.Spent(own.deadline)} and was stopped`) end
 	end
 	Scope.Stop(own)
 end

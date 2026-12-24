@@ -14,7 +14,6 @@
 -- Bridge.ApplyUpdate(kind, id)       the person clicked Update; applies only the commit / sha named
 -- Bridge.Invoke(name, arguments)      call another tool, in any context, through the server
 -- Bridge.Test(action, params)         starts, asks about or ends this window's playtest, which the server keeps
--- Bridge.Ping()                       one empty round trip; false when it didn't complete
 -- Bridge.Ctx*                         the timeline's shared context, which the server holds
 -- Bridge.OnContext(fn)                fn(key, value) for each change another DataModel makes to it, nil when cleared
 --
@@ -463,11 +462,6 @@ end
 
 function Bridge.Request(method: string, params: { [string]: any }, timeout: number?): (boolean, any)
 	return request(method, params, Deadline.In(timeout or 15))
-end
-
--- Only asked over a socket of its own: a link takes a frame each way, which is no quicker than waiting two.
-function Bridge.Ping(): boolean
-	return state.transport.kind == "websocket" and (Bridge.Request("bridge/ping", {}, 1))
 end
 
 function Bridge.Init(toolFolder: Instance, settings: { GetPlaceGuid: () -> string })

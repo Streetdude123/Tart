@@ -3,8 +3,6 @@
 -- What a snippet sees as `tart`. Built once and handed to every snippet and every timeline event,
 -- so they all have the same vocabulary whichever DataModel and VM they happen to be running in.
 
-local RunService = game:GetService("RunService")
-
 local Bridge = require(script.Parent.Bridge)
 local Host = require(script.Parent.Exec.Host)
 local Libs = require(script.Parent.Exec.Libs)
@@ -107,6 +105,6 @@ Env.Proxy = setmetatable({}, {
 	end,
 })
 Libs.Env = Env.Proxy
-if RunService:IsEdit() then Runner.Record = Steps.Begin end
+if Steps.CanRecord then Runner.Record = Steps.Begin end
 
 return Env

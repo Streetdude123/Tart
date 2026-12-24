@@ -1,5 +1,5 @@
 // The live runner end to end: its own process and server, against a simulated Studio playing the fixture.
-import test from "node:test";
+import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -63,6 +63,7 @@ async function live(t, args, { name = "GizmoLiveFixture.rbxl", onLine, broken } 
 
 const statuses = (results) => Object.fromEntries(Object.entries(results).map(([name, { status }]) => [name, status]));
 
+describe("the live runner", { concurrency: 4 }, () => {
 test("the live runner checks edit and a solo test, starts it as often as asked, and leaves nothing running", { skip }, async (t) => {
 	const only = "nested-prints,list-5000,log-bad-byte,message-context,both-answer,module-state,game-errors,remote-functions,"
 		+ "profile-counts,candidate-swap,captured-arguments,big-string,shared-ctx,timeout,cancel-story,settle-in-test,cancel-plugin-vm,cancel-game-vm,cancel-by-agent,paused,player-view,stop-is-true,boot-order-server,boot-order-client";
@@ -178,16 +179,17 @@ test("--bench times every job and still ends the playtest", { skip }, async (t) 
 	assert.equal(code, 0);
 });
 
-test("--bench marks what got slower, and leaves alone what only wobbled", () => {
+test("--bench marks what got slower or longer, and leaves alone what only wobbled", () => {
 	const lines = [];
-	const before = { steady: { p50: 20, p95: 30 }, median: { p50: 20, p95: 60 }, tail: { p50: 20, p95: 30 }, tiny: { p50: 1, p95: 2 }, broken: { p50: 5 } };
-	const after = { steady: { p50: 21, p95: 32 }, median: { p50: 30, p95: 60 }, tail: { p50: 20, p95: 60 }, tiny: { p50: 1.9, p95: 4 }, broken: { problem: "no answer" } };
+	const before = { steady: { p50: 20, p95: 30 }, median: { p50: 20, p95: 60 }, tail: { p50: 20, p95: 30 }, tiny: { p50: 1, p95: 2, chars: 40 }, wordy: { p50: 5, chars: 400 }, broken: { p50: 5 } };
+	const after = { steady: { p50: 21, p95: 32 }, median: { p50: 30, p95: 60 }, tail: { p50: 20, p95: 60 }, tiny: { p50: 1.9, p95: 4, chars: 55 }, wordy: { p50: 5, chars: 800 }, broken: { problem: "no answer" } };
 	bench.print([["original", before], ["this", after]], (line) => lines.push(line));
 	const text = lines.join("\n");
-	assert.match(text, /^median .*SLOWER: p50 \+50%$/m);
-	assert.match(text, /^tail .*SLOWER: p95 \+100%$/m);
-	assert.match(text, /^broken .*SLOWER: now fails$/m);
-	assert.match(text, /3 of 5 got slower: median; tail; broken/);
+	assert.match(text, /^median .*WORSE: p50 \+50%$/m);
+	assert.match(text, /^tail .*WORSE: p95 \+100%$/m);
+	assert.match(text, /^wordy .*WORSE: chars \+100%$/m);
+	assert.match(text, /^broken .*WORSE: now fails$/m);
+	assert.match(text, /4 of 6 got worse: median; tail; wordy; broken/);
 });
 
 test("the test plugin shares no name with another Gizmo in the same Studio", () => {
@@ -225,4 +227,5 @@ test("the simulated Studio answers as the real one did", { skip }, async (t) => 
 	}
 	console.log(`sim contract: ${SIM_STANDS_FOR.length - unknown.length} facts match Studio; not recorded, so unproven: ${unknown.join(", ") || "none"}`);
 	if (unknown.length > 0) t.diagnostic(`simulated answers: ${unknown.map((name) => `${name}=${simulated[name].answer}`).join("; ")}`);
+});
 });

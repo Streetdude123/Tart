@@ -90,8 +90,11 @@ function Tool.Run(arguments: {
 		allowSmall = arguments.allowSmall == true,
 	}
 
+	local isKeyOnly = arguments.apiKey ~= nil and (arguments.file or "") == "" and (arguments.root or "") == ""
 	local owner = arguments.owner
-	if owner == nil or owner == "" or owner == "user" then
+	if isKeyOnly then
+		return { content = {}, postProcess = directive }
+	elseif owner == nil or owner == "" or owner == "user" then
 		local userId = studioUserId()
 		if not userId then
 			return fail("couldn't read the Studio user; pass owner as a group id instead")
@@ -106,8 +109,12 @@ function Tool.Run(arguments: {
 	end
 
 	if type(arguments.file) == "string" and arguments.file ~= "" then
-		directive.file = arguments.file
-		directive.name = arguments.name or arguments.file
+		local file: string = string.gsub(arguments.file, "%.png$", "")
+		if #file > 64 or string.find(file, "[^%w_%-]") then
+			return fail(`file is a name under ~/.gizmo/images (letters, digits, _ and -), not "{arguments.file}"`)
+		end
+		directive.file = file
+		directive.name = arguments.name or file
 	elseif type(arguments.root) == "string" and arguments.root ~= "" then
 		local found, problem = Path.Resolve(arguments.root)
 		if not found then
@@ -126,6 +133,9 @@ function Tool.Run(arguments: {
 		if not image then
 			return fail(`{found:GetFullName()} isn't an EditableImage or an image label showing one`)
 		end
+		if not directive.allowSmall then
+			return fail(`{found:GetFullName()} is {image.Size.X}x{image.Size.Y}, and assets should be 4096px on the long side: upload a file, or pass allowSmall = true`)
+		end
 		local pixels = Canvas.Base64Pixels(image)
 		if not pixels then
 			return fail(
@@ -136,22 +146,12 @@ function Tool.Run(arguments: {
 		directive.height = image.Size.Y
 		directive.pixels = pixels
 		directive.name = arguments.name or found.Name
-	elseif arguments.apiKey then
-		-- Just storing the key is a fine call on its own.
-		directive.name = nil
 	else
 		return fail("give `file` (a PNG gizmo.Render wrote) or `root` (an image in the place)")
 	end
 
-	local what = if directive.file
-		then `~/.gizmo/images/{directive.file}.png`
-		elseif directive.pixels then arguments.root
-		else "nothing"
 	local who = if directive.groupId then `group {directive.groupId}` else `user {directive.userId}`
-	return {
-		content = { { type = "text", text = `uploading {what} as "{directive.name or "-"}" owned by {who}` } },
-		postProcess = directive,
-	}
+	return { content = { { type = "text", text = `"{directive.name}" for {who}` } }, postProcess = directive }
 end
 
 return Tool

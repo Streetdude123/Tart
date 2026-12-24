@@ -86,6 +86,8 @@ interface Outcome {
 	text: string;
 	png?: Buffer;
 	mimeType?: string;
+	/** The job was the whole call, and it wasn't done. */
+	failed?: boolean;
 }
 
 /** Publishes a PNG as a Roblox Image asset: one Render wrote earlier, or pixels sent along. */
@@ -95,14 +97,14 @@ async function uploadDirective(directive: Directive): Promise<Outcome> {
 		stored = `[remembered the API key in ${storeApiKey(directive.apiKey)}] `;
 	}
 	if (typeof directive.name !== "string") {
-		return { text: stored || "[nothing to upload]" };
+		return stored ? { text: stored.trim() } : { text: "[nothing to upload]", failed: true };
 	}
 
 	let png: Buffer;
 	let file: string;
 	if (typeof directive.file === "string") {
 		const path = outputPath({ name: directive.file }, "images", "canvas", "png");
-		if (!existsSync(path)) return { text: `${stored}[no image at ${path} -- render it first]` };
+		if (!existsSync(path)) return { text: `${stored}[no image at ${path} -- render it first]`, failed: true };
 		png = readFileSync(path);
 		file = path;
 	} else if (typeof directive.pixels === "string") {
@@ -110,10 +112,10 @@ async function uploadDirective(directive: Directive): Promise<Outcome> {
 		file = outputPath(directive, "images", "canvas", "png");
 		writeFileSync(file, png);
 	} else {
-		return { text: `${stored}[upload needs a file name or pixels]` };
+		return { text: `${stored}[upload needs a file name or pixels]`, failed: true };
 	}
 	const small = directive.allowSmall === true ? undefined : tooSmall(png);
-	if (small) return { text: `${stored}[not uploaded: ${small}]` };
+	if (small) return { text: `${stored}[not uploaded: ${small}]`, failed: true };
 
 	try {
 		const id = await uploadImage(png, {
@@ -123,9 +125,9 @@ async function uploadDirective(directive: Directive): Promise<Outcome> {
 			groupId: typeof directive.groupId === "number" ? directive.groupId : undefined,
 		});
 		rememberAsset(id, file);
-		return { text: `${stored}[uploaded as rbxassetid://${id}]`, png };
+		return { text: `${stored}[uploaded as rbxassetid://${id}]` };
 	} catch (err) {
-		return { text: `${stored}[upload failed: ${(err as Error).message}]` };
+		return { text: `${stored}[upload failed: ${(err as Error).message}]`, failed: true };
 	}
 }
 
@@ -203,5 +205,5 @@ export async function settle(result: ToolResult): Promise<ToolResult> {
 	if (outcome.png && outcome.png.length <= INLINE_LIMIT) {
 		content.push({ type: "image", data: outcome.png.toString("base64"), mimeType: outcome.mimeType ?? "image/png" });
 	}
-	return { ...rest, content };
+	return { ...rest, content, ...(outcome.failed ? { isError: true } : {}) };
 }

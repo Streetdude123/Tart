@@ -64,7 +64,9 @@ export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {}, c
 	const notifications = [];
 	let buffered = "";
 	let nextId = 1;
-	child.stderr.resume();
+	let lastWords = "";
+	child.stderr.on("data", (chunk) => (lastWords = (lastWords + chunk).slice(-2_000)));
+	const gone = () => new Error(`the server exited (${child.signalCode ?? child.exitCode}): ${lastWords.trim() || "it said nothing"}`);
 	child.stdout.on("data", (chunk) => {
 		buffered += chunk;
 		for (let end = buffered.indexOf("\n"); end >= 0; end = buffered.indexOf("\n")) {
@@ -83,7 +85,7 @@ export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {}, c
 	});
 
 	child.once("exit", () => {
-		for (const { reject } of waiting.values()) reject(new Error("the server exited before it answered"));
+		for (const { reject } of waiting.values()) reject(gone());
 		waiting.clear();
 	});
 
@@ -92,7 +94,7 @@ export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {}, c
 	const request = (method, params = {}) => {
 		const id = nextId++;
 		const reply = new Promise((resolve, reject) => {
-			if (child.exitCode !== null || child.signalCode !== null) throw new Error("the server has exited");
+			if (child.exitCode !== null || child.signalCode !== null) throw gone();
 			waiting.set(id, { resolve, reject });
 			write({ id, method, params });
 		});

@@ -18,6 +18,8 @@ export type Entry = {
 	text: string,
 	-- The key-value pairs of a structured message.
 	context: { [string]: any }?,
+	-- The variables where an error happened, in one line.
+	locals: string?,
 }
 
 local SEVERITY: { [Enum.MessageType]: string } = {
@@ -39,6 +41,14 @@ local Buffer = {
 local entries: { Entry } = table.create(CAPACITY)
 local started = false
 
+-- An error's variables are read before Studio logs it, and nothing says it can't be the other way round.
+local unclaimed: { [string]: string } = {}
+local SAME_ERROR_SECONDS = 1
+
+local function isAbout(entry: Entry, message: string): boolean
+	return entry.severity == "error" and message ~= "" and string.sub(entry.text, -#message) == message
+end
+
 local function push(messageType: Enum.MessageType, text: string, when: number, context: any)
 	if string.find(text, Buffer.OWN, 1, true) then return end
 	Buffer.written += 1
@@ -50,7 +60,26 @@ local function push(messageType: Enum.MessageType, text: string, when: number, c
 		context = context,
 	}
 	entries[(Buffer.written - 1) % CAPACITY + 1] = entry
+	for message, locals in unclaimed do
+		if not isAbout(entry, message) then continue end
+		entry.locals = locals
+		unclaimed[message] = nil
+		break
+	end
 	if Buffer.heard then Buffer.heard(entry) end
+end
+
+-- Puts `locals` with the one error they are about.
+function Buffer.Explain(message: string, locals: string)
+	for cursor = Buffer.written, math.max(Buffer.written - CAPACITY, 0) + 1, -1 do
+		local entry = entries[(cursor - 1) % CAPACITY + 1]
+		if os.time() - entry.time > SAME_ERROR_SECONDS then break end
+		if isAbout(entry, message) then
+			entry.locals = locals
+			return
+		end
+	end
+	unclaimed[message] = locals
 end
 
 function Buffer.Start()

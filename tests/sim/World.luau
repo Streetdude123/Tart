@@ -8,6 +8,7 @@ local roblox: any = require("@lune/roblox")
 local task = require("@lune/task")
 
 local DataModel = require("./DataModel")
+local Debugger = require("./Debugger")
 local History = require("./History")
 local PluginLinks = require("./PluginLinks")
 local Scripts = require("./Scripts")
@@ -124,9 +125,14 @@ function World.new(window: any, role: string, test: any?, number: number?, life:
 	local own: any = if test and number then test.players[number] else nil
 	local attributes: { [string]: any } = {}
 
-	local world: any = { place = place, player = own, game = { G = {} }, plugin = { G = {} } }
+	window.debugging = window.debugging or Debugger.Shared()
+	-- A held DataModel answers nobody.
+	local debugger = Debugger.new(window.debugging, function(isHeld: boolean)
+		if life.held then life.held(isHeld) end
+	end)
+	local world: any = { debugger = debugger, place = place, player = own, game = { G = {} }, plugin = { G = {} } }
 	world.services = {
-		ScriptDebuggerService = Scripts.Debugger(),
+		ScriptDebuggerService = Scripts.Debugger(debugger.service),
 		CollectionService = {
 			AddTag = function(_: any, instance: any, tag: string)
 				instance:AddTag(tag)

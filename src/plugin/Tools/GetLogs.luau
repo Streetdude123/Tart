@@ -66,13 +66,14 @@ export type Message = {
 	severity: string;
 	text: string?;
 	stack: string?;
+	locals: string?;
 	first: number;
 	last: number;
 }
 
 -- A print that reads like the reply's own marks gets its level spelled out, so it can't pass for one.
 local LOOKS_LIKE_A_MARK: { string } = {
-	"^%[print%] ", "^%[info%] ", "^%[warn%] ", "^%[error%] ", "^#%d", "^x%d", "^%d%d:%d%d:%d%d", "^%-%- ", "^  at ", "^| ",
+	"^%[print%] ", "^%[info%] ", "^%[warn%] ", "^%[error%] ", "^#%d", "^x%d", "^%d%d:%d%d:%d%d", "^%-%- ", "^  at ", "^  locals", "^| ",
 }
 
 local function frameText(line: string): string
@@ -101,7 +102,7 @@ local function readMessages(entries: { Buffer.Entry }): { Message }
 	local index: number = 1
 	while index <= #entries do
 		local entry: Buffer.Entry = entries[index]
-		local message: Message = { time = entry.time, severity = entry.severity, first = index, last = index }
+		local message: Message = { time = entry.time, severity = entry.severity, first = index, last = index, locals = entry.locals }
 		local stack: string?, last: number = readStack(entries, index)
 		if not stack then
 			message.text = entry.text
@@ -138,7 +139,7 @@ end
 
 local function renderMessages(messages: { Message }): { string }
 	local lines: { string } = {}
-	local seen: { [string]: { line: number, count: number, time: string } } = {}
+	local seen: { [string]: { line: number, count: number, time: string, locals: string? } } = {}
 	local shownTime: string = ""
 	local index: number = 1
 	while index <= #messages do
@@ -149,6 +150,10 @@ local function renderMessages(messages: { Message }): { string }
 			if renderMessage(messages[index + run]) ~= rendered then break end
 			run += 1
 		end
+		local locals: string? = nil
+		for at = index, index + run - 1 do
+			locals = locals or messages[at].locals
+		end
 		index += run
 
 		local timestamp: string = os.date("%H:%M:%S", message.time) :: string
@@ -158,16 +163,17 @@ local function renderMessages(messages: { Message }): { string }
 		local earlier = seen[rendered]
 		if earlier then
 			earlier.count += run
+			earlier.locals = earlier.locals or locals
 			table.insert(lines, `{time}{times}#{earlier.line}`)
 			continue
 		end
 		table.insert(lines, `{times}{rendered}`)
-		seen[rendered] = { line = #lines, count = run, time = time }
+		seen[rendered] = { line = #lines, count = run, time = time, locals = locals }
 	end
 
 	for _, first in seen do
 		local total: string = if first.count > 1 then `#{first.line} ({first.count} total) ` else ""
-		lines[first.line] = `{first.time}{total}{lines[first.line]}`
+		lines[first.line] = `{first.time}{total}{lines[first.line]}{if first.locals then `\n  {first.locals}` else ""}`
 	end
 	return lines
 end
@@ -178,7 +184,7 @@ local function renderRaw(entries: { Buffer.Entry }, messages: { Message }): { st
 	for _, message: Message in messages do
 		for index: number = message.first, message.last do
 			local entry: Buffer.Entry = entries[index]
-			table.insert(lines, `{os.date("%H:%M:%S", entry.time)} [{entry.severity}] {entry.text}`)
+			table.insert(lines, `{os.date("%H:%M:%S", entry.time)} [{entry.severity}] {entry.text}{if entry.locals then `\n  {entry.locals}` else ""}`)
 		end
 	end
 	return lines

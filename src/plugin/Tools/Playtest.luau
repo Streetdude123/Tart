@@ -12,11 +12,10 @@ local Tool = {}
 Tool.Definition = {
 	name = "playtest",
 	description = "Starts, stops or reports on a live playtest, and leaves it running between "
-		.. "calls. While one is open, run_luau with context server or client runs inside the real "
-		.. "game instead of paying to start one each time, and run_timeline uses it rather than "
-		.. "launching its own. One player gets Play Solo, which is much quicker to start; two or "
-		.. "more gets a real multiplayer test. start returns once the server and every client are "
-		.. "reachable, so the next call can target them. One playtest per Studio window.",
+		.. "calls. While one is open, run_luau with context server or client runs in it, and "
+		.. "run_timeline uses it too. One player gets Play Solo, much "
+		.. "quicker to start; two or more a real multiplayer test. start returns once the "
+		.. "server and every client are reachable. One playtest per Studio window.",
 	inputSchema = {
 		type = "object",
 		properties = {
@@ -31,6 +30,11 @@ Tool.Definition = {
 				minimum = 1,
 				maximum = MAX_PLAYERS,
 			},
+			variables = {
+				type = "boolean",
+				description = "Errors show locals (1 player), but breakpoints pause a line late, delta can be 0 and break on "
+					.. "errors ends off.",
+			},
 		},
 		required = { "action" },
 	},
@@ -39,7 +43,7 @@ Tool.Definition = {
 	timeoutMs = 120000,
 }
 
-function Tool.Run(arguments: { action: string?, players: number? }): Result
+function Tool.Run(arguments: { action: string?, players: number?, variables: boolean? }): Result
 	local action = arguments.action
 
 	if action == "status" then
@@ -62,17 +66,18 @@ function Tool.Run(arguments: { action: string?, players: number? }): Result
 	end
 
 	local players = math.clamp(arguments.players or 1, 1, MAX_PLAYERS)
-	local failure = Session.Start(players)
+	local failure = Session.Start(players, nil, arguments.variables)
 	if failure then
 		return Reply.Fail(failure)
 	end
 
+	local noVariables = if arguments.variables then Session.ReadVariables(players) else nil
 	local missing = Session.Await(players)
 	if missing then
 		Session.EndIfCancelled()
 		return Reply.Fail(`Playtest started, but {missing}. Studio's Output has any [Tart] warnings.`)
 	end
-	return Reply.Text(`Playtest started. Server and {players} client(s) are connected.`)
+	return Reply.Text(`Playtest started. Server and {players} client(s) are connected.{if noVariables then ` No variables: {noVariables}.` else ""}`)
 end
 
 return Tool

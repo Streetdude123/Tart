@@ -7,10 +7,14 @@
 
 local Breakpoints = require(script.Parent.Breakpoints)
 local Bridge = require(script.Parent.Parent.Bridge)
+local Crashes = require(script.Parent.Crashes)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 
 local Session = {}
+
+-- The test started here that is still going.
+local current: {}? = nil
 
 local function service(): any
 	return game:GetService("StudioTestService")
@@ -36,14 +40,36 @@ function Session.Await(clients: number, named: { number }?): (string?, number?)
 	return if peers.ready then nil else peers.reason, peers.player
 end
 
+-- Has errors in the test that was just started read with their variables, or says why not. Both sides listen before the
+-- break mode is turned on, or one would freeze. Afterwards it is set to never, which must be what the person had. Not with
+-- more players: their processes don't take the mode over, and one that joins late would freeze.
+function Session.ReadVariables(players: number): string?
+	if players > 1 then return "only tests with one player can show them" end
+	local test = current
+	-- Asked while the test comes up, since it takes a third of a second.
+	local chosen, problem = Bridge.Test("breakMode")
+	if not chosen then return problem end
+	if chosen.mode == "other" then return "Studio is set to break on errors" end
+	if chosen.mode ~= "never" then return "Studio's break on errors setting can't be read here" end
+	local peers = Bridge.Test("await", { clients = 1 })
+	if not peers or not peers.ready then return if peers then peers.reason else "the playtest can't be reached" end
+	for _, side in { "client", "server" } do
+		local reached, result = Bridge.Invoke("peer", { action = "watch", context = side })
+		if not reached or result.isError then return "the debugger can't be reached" end
+	end
+	if not test or current ~= test then return "the playtest ended" end
+	return if Crashes.Watch() then nil else "the debugger can't be used"
+end
+
 -- `over` runs when the test ends, or when Studio wouldn't start it.
-function Session.Start(players: number, over: (() -> ())?): string?
-	local test, refused = Bridge.Test("start", { players = players })
+function Session.Start(players: number, over: (() -> ())?, variables: boolean?): string?
+	local test, refused = Bridge.Test("start", { players = players, variables = variables })
 	if not test then
 		return refused
 	end
 
 	local failure: string? = nil
+	current = {}
 	Bridge.SetTest(test.id)
 	task.spawn(function()
 		local studio = service()
@@ -60,6 +86,8 @@ function Session.Start(players: number, over: (() -> ())?): string?
 		else
 			failure = `Studio couldn't start the playtest: {problem}`
 		end
+		current = nil
+		Crashes.Stop()
 		if over then over() end
 		Bridge.SetTest(nil)
 		-- Anyone still waiting for this test to come up hears it now rather than timing out.

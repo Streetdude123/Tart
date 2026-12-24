@@ -12,6 +12,8 @@ import { otherTart } from "./neighbour.mjs";
 import { measurePicture } from "./pictures.mjs";
 import { IN_PLUGIN_VM, SERVER, client, firstLine, median, ms, sleep } from "./studio.mjs";
 import { runErrors } from "./run-errors.mjs";
+import { variableChecks } from "./crash-questions.mjs";
+import { recovery } from "./recovery.mjs";
 import { styles } from "./styles.mjs";
 import { undo } from "./undo.mjs";
 
@@ -396,14 +398,14 @@ async function picture(run, name, args) {
 
 const NOT_DRAWING = "Studio isn't drawing (is the display off?)";
 
-/** Input goes nowhere either while Studio draws nothing, which only a picture tells. */
-function needsDrawing(check) {
+/** While Studio draws nothing, which only a picture tells, input goes nowhere and no style is worked out. */
+function needsDrawing(check, where = { context: "client" }) {
 	return {
 		...check,
 		async run(run) {
 			const result = await check.run(run);
 			if (result.ok) return result;
-			const seen = await run.studio.tool("capture_view", { context: "client" }).catch((err) => err.message);
+			const seen = await run.studio.tool("capture_view", where).catch((err) => err.message);
 			return typeof seen === "string" && seen.includes(NOT_DRAWING) ? { skip: NOT_DRAWING } : result;
 		},
 	};
@@ -743,7 +745,7 @@ async function startWith(run, players, start = () => run.studio.start(players > 
 }
 
 export const phases = [
-	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherTart, ...edit, editView, ...styles, ...editConnections] },
+	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherTart, ...edit, editView, ...styles.map((check) => needsDrawing(check, {})), ...editConnections] },
 	{
 		name: "solo",
 		opens: "Play Solo in the fixture window, started and stopped once per --starts",
@@ -753,7 +755,7 @@ export const phases = [
 			factsSolo, stopTruth, bootOrder("server"), bootOrder("client"), leavesNothing("solo-leaves-nothing"),
 		],
 	},
-	{ name: "tools", opens: "Play Solo a few times more, started by Remotes.Playtest and try_scripts", checks: [...toolsEngine, ...byTools] },
+	{ name: "tools", opens: "Play Solo a few times more, started by Remotes.Playtest and try_scripts", checks: [...toolsEngine, ...byTools, ...variableChecks] },
 	{
 		name: "two",
 		opens: "one multiplayer test: three extra Studio windows, a server and two clients",
@@ -767,5 +769,6 @@ export const phases = [
 	{ name: "server-off", opens: "Play Solo four times, each losing the server on the way", checks: [serverOff] },
 	{ name: "undo", opens: "nothing, but it makes and undoes steps in the fixture window", onRequest: true, checks: undo },
 	{ name: "by-hand", opens: "whatever you start: it asks you to press Play", onRequest: true, checks: byHand },
+	{ name: "recovery", opens: "Play Solo once, and it ends the fixture's Studio in the middle and opens it again", onRequest: true, checks: [recovery] },
 	{ name: "killed", opens: "Play Solo eight times through the original's server", onRequest: true, byOriginal: true, checks: [killedServer] },
 ];

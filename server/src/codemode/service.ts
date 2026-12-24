@@ -2,6 +2,7 @@ import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { config } from "../config.js";
 import { findWindows, windowsIn, type OpenWindow, type Windows } from "../bridge/windows.js";
 import type { ToolService } from "../mcp.js";
+import { hintOnce } from "../bridge/game-errors.js";
 import type { ProgressUpdate } from "../bridge/session.js";
 import { RequestLimits, untilAborted, type CallLimits } from "../limits.js";
 import { withoutServerParams } from "../query.js";
@@ -352,7 +353,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		if (returned) sections.push(show(returned, maxReturnChars, () => returned.chars));
 		else if (sections.length === 0) sections.push(renderUnreturned());
 		const images = execResult.images.map((index) => collectedImages[index]!);
-		return { content: [{ type: "text", text: sections.join("\n\n") }, ...images] };
+		return { content: [{ type: "text", text: hintOnce(sections.join("\n\n")) }, ...images] };
 	};
 
 	return {

@@ -12,7 +12,10 @@ local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Registry = require(script.Parent.Registry)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 
-local Dispatch = {}
+local Dispatch = {
+	-- A test client: when another leaves it can take that one's number, and with it a call that one was sent.
+	oneOfSeveral = false,
+}
 
 -- Returns false plus the reason when the message can't be sent, then its size in bytes unless no connection could
 -- take it.
@@ -48,12 +51,12 @@ local function numbered(id: any): (string?, number)
 end
 
 -- `here` when the server knows this is the DataModel it was sent to, so all it doesn't know is what it forgot. Otherwise
--- another one may have had it, unless this one has since heard from that process: there is one at a time in each place.
+-- another one may have had it, unless this one has since heard from that process and there is only one in its place.
 local function neverArrived(id: any, here: boolean): boolean
 	local process, number = numbered(id)
 	if not process then return false end
 	if here then return number > (forgotten[process] or 0) end
-	return arrived[process] ~= nil and number > arrived[process]
+	return not Dispatch.oneOfSeveral and arrived[process] ~= nil and number > arrived[process]
 end
 
 local function remember(id: any, name: string, deadline: Deadline.Deadline): Known

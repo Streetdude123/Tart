@@ -289,7 +289,8 @@ then sends each again with the same `id` and `"again"`:
 
 Ids are `<process>-<number>`, numbered as calls are made. With `"again": "here"` this is the DataModel the call was sent
 to, so an unknown id above the newest one forgotten from its process never got here. With `"again": true` the server isn't
-sure of that, so only an id above the newest one that arrived from its process counts as new.
+sure of that, so only an id above the newest one that arrived from its process counts as new, and in a test client none
+does: it may have taken the number of one that left.
 
 A plugin that doesn't say `remembersCalls` would run a call twice, so the server fails the call instead, saying it may or
 may not have run. A call the server never sent is simply sent.

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bench } from "./live/bench.mjs";
 import { renameShared, rewireEntry } from "./live/build.mjs";
-import { NOT_RECORDED, readFacts } from "./live/facts.mjs";
+import { Facts, NOT_RECORDED, readFacts } from "./live/facts.mjs";
 import { sandbox, startClient } from "./harness.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url)).replace(/\\/g, "/").replace(/\/$/, "");
@@ -69,17 +69,17 @@ test("the live runner checks edit and a solo test, starts it as often as asked, 
 	const { code, output, results } = await live(t, ["--starts", "3", "--rounds", "50", "--only", only]);
 	assert.deepEqual(statuses(results), {
 		...Object.fromEntries(only.split(",").map((name) => [name, "pass"])),
-		"profile-counts": "skip",
-		"captured-arguments": "skip",
+		// The sim has none of what these need.
+		"profile-counts": "FAIL",
+		"captured-arguments": "FAIL",
 		"player-view": "skip",
-		"cancel-by-agent": results["cancel-by-agent"]?.status === "skip" ? "skip" : "pass",
 		"clean after tools": "pass",
 		"clean after the run": "pass",
 	}, output);
 	assert.match(results["stop-is-true"].value, /^3 stops, 0 with links left/);
 	assert.match(results["player-view"].value, /CanCaptureScreenshot\(\) is false/);
 	assert.match(results["clean after the run"].value, /^0 playtest links/);
-	assert.equal(code, 0);
+	assert.equal(code, 1);
 });
 
 test("a check that throws fails on its own, and the playtest still ends", { skip }, async (t) => {
@@ -112,7 +112,7 @@ test("two clients are told apart, and a test started by hand is found and stoppe
 		"two-leaves-nothing": "pass",
 		"two-attach": "pass",
 		"two-reach": "pass",
-		"two-stop": "pass",
+		"two-stop": "skip",
 		"hand-started": "pass",
 		"clean after the run": "pass",
 	}, output);
@@ -156,6 +156,16 @@ test("any other place is refused before anything runs in it", { skip }, async (t
 	assert.match(output, /^refused: the connected place is Burritos_\w+, not GizmoLiveFixture/m);
 	assert.deepEqual(results, {});
 	assert.equal(code, 2);
+});
+
+test("a fact passes only by matching what was recorded, not by going unanswered or by being new", () => {
+	const compare = (answers) => new Facts().compare(answers, ["printOrder"]);
+	const [recorded, facts] = [readFacts(), readFacts()];
+	const fresh = Object.keys(facts).find((name) => facts[name] === NOT_RECORDED);
+	assert.equal(compare({ printOrder: recorded.printOrder.answer }).ok, true);
+	assert.equal(compare({ printOrder: "5 4 3 2 1" }).ok, false);
+	assert.equal(compare({}).ok, false);
+	if (fresh) assert.match(compare({ printOrder: recorded.printOrder.answer, [fresh]: "new" }).skip, /1 not recorded before/);
 });
 
 test("--bench times every job and still ends the playtest", { skip }, async (t) => {

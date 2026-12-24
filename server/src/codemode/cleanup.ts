@@ -1,83 +1,36 @@
-/** Words a value can't end with, so a `/` after one starts a regular expression. */
-const BEFORE_VALUE = new Set("await case delete do else in instanceof new of return throw typeof void yield".split(" "));
+/** Says what is wrong with a script, or nothing if it compiles. */
+export type Check = (source: string) => string | undefined;
 
-const SPACE = /(?:\s|\/\/[^\n]*|\/\*[^]*?\*\/)+/y;
-const WORD = /[\p{ID_Continue}$]+/uy;
-const REGEX = /\/(?:[^/\\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/[a-z]*/y;
-
-/** Where the string opened just before `at` ends: past its quote, or past the `${` that interrupts a template. */
-function stringEnd(code: string, at: number, quote: string): { end: number; interrupted: boolean } {
-	for (; at < code.length; at++) {
-		if (code[at] === "\\") at++;
-		else if (code[at] === quote) return { end: at + 1, interrupted: false };
-		else if (quote === "`" && code[at] === "$" && code[at + 1] === "{") return { end: at + 2, interrupted: true };
-	}
-	return { end: at, interrupted: false };
-}
+const FINALLY = /(?<![\p{ID_Continue}$])finally(?=((?:\s|\/\/[^\n]*|\/\*[^]*?\*\/)*)\{)/gu;
+const PROBE = "let __cleanup__;";
+const ENTER = " __cleanup__(1); try {";
+const LEAVE = "} finally { __cleanup__(-1); } }";
+/** A script with more braces than this in its cleanup runs without marks. */
+const MAX_CHECKS = 400;
 
 /**
  * Has every `finally` block say when it is entered and left, through `__cleanup__`. A cancelled script may still run
  * its cleanup and nothing else, and from outside a call made in `finally` looks like any other. Adds no lines.
+ *
+ * Only a parser knows a block from the same characters in a string, a template or a regular expression, so the one that
+ * will run the script is asked: a stray `#` breaks code and nothing else, and a name can be declared twice only by
+ * declaring it twice in one block.
  */
-export function markCleanup(code: string): string {
-	if (!/\bfinally\b/.test(code)) return code;
-	const open: ("block" | "finally" | "template")[] = [];
-	let marked = "";
-	let last = "";
-	let at = 0;
+export function markCleanup(source: string, check: Check): string {
+	let marked = source;
+	let checks = 0;
+	// Last first, so what is marked never moves what is still to come.
+	for (const { index, 0: word, 1: gap } of [...source.matchAll(FINALLY)].reverse()) {
+		const start = index + word.length + gap!.length + 1;
+		checks += 1;
+		if (check(`${marked.slice(0, index)}#${marked.slice(index)}`) === undefined) continue;
 
-	const match = (pattern: RegExp): string | undefined => {
-		pattern.lastIndex = at;
-		return pattern.exec(code)?.[0];
-	};
-	const take = (text: string, instead = text) => {
-		marked += instead;
-		at += text.length;
-	};
-	const takeString = (from: number, quote: string) => {
-		const { end, interrupted } = stringEnd(code, from, quote);
-		take(code.slice(at, end));
-		if (interrupted) open.push("template");
-		last = interrupted ? "{" : quote;
-	};
-
-	while (at < code.length) {
-		const space = match(SPACE);
-		if (space) {
-			take(space);
-			continue;
-		}
-		const word = match(WORD);
-		if (word) {
-			take(word);
-			last = last === "." ? "property" : word;
-			continue;
-		}
-
-		const char = code[at]!;
-		const regex = char === "/" && (BEFORE_VALUE.has(last) || !/[\p{ID_Continue}$)\]}"'`]$/u.test(last)) ? match(REGEX) : undefined;
-		if (regex) {
-			take(regex);
-			last = ")";
-		} else if (char === '"' || char === "'" || char === "`") {
-			takeString(at + 1, char);
-		} else if (char === "{") {
-			const cleanup = last === "finally";
-			open.push(cleanup ? "finally" : "block");
-			take(char, cleanup ? "{ __cleanup__(1); try {" : char);
-			last = char;
-		} else if (char === "}") {
-			const closed = open.pop();
-			if (closed === "template") {
-				takeString(at + 1, "`");
-				continue;
-			}
-			take(char, closed === "finally" ? "} finally { __cleanup__(-1); } }" : char);
-			last = char;
-		} else {
-			take(char);
-			last = char;
-		}
+		const [before, after] = [marked.slice(0, start), marked.slice(start)];
+		let end = after.indexOf("}");
+		const closes = () => /redefinition/.test(check(`${before}${PROBE}${after.slice(0, end)};${PROBE}${after.slice(end)}`) ?? "");
+		while (end >= 0 && ++checks <= MAX_CHECKS && !closes()) end = after.indexOf("}", end + 1);
+		if (end < 0 || checks > MAX_CHECKS) return source;
+		marked = before + ENTER + after.slice(0, end) + LEAVE + after.slice(end + 1);
 	}
 	return marked;
 }

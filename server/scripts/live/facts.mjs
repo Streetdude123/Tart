@@ -16,12 +16,13 @@ export class Facts {
 	#recorded = readFacts();
 	#answers = {};
 
-	/** Takes `answers` in and says how they compare with the recorded ones. */
-	compare(answers) {
+	/** Takes in the answers to `names` and says how they compare with the recorded ones. */
+	compare(answers, names) {
 		Object.assign(this.#answers, answers);
 		const changed = [];
 		const counts = { same: 0, fresh: 0 };
-		for (const [name, answer] of Object.entries(answers)) {
+		for (const name of new Set([...names, ...Object.keys(answers)])) {
+			const answer = answers[name] ?? `${COULD_NOT_ASK}: no answer`;
 			const before = this.#recorded[name];
 			if (answer.startsWith(COULD_NOT_ASK)) changed.push(`${name}: ${answer}`);
 			else if (before === undefined || before === NOT_RECORDED) counts.fresh += 1;
@@ -29,7 +30,9 @@ export class Facts {
 			else changed.push(`${name} was "${before.answer}" on ${before.studio}, now "${answer}"`);
 		}
 		const summary = `${counts.same} as recorded, ${counts.fresh} not recorded before, ${changed.length} different`;
-		return { ok: changed.length === 0, value: [summary, ...changed].join("; ") };
+		const value = [summary, ...changed].join("; ");
+		// What nobody recorded has nothing to be judged by.
+		return changed.length === 0 && counts.fresh > 0 ? { skip: `${value}: --record them, and compare them with the offline stand-ins` } : { ok: changed.length === 0, value };
 	}
 
 	/** Writes what Studio answered over what was recorded; facts it wasn't asked stay as they were. */

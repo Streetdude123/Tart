@@ -10,6 +10,7 @@ local RunService = game:GetService("RunService")
 
 local Buffer = require(script.Parent.Parent.Log.Buffer)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
+local excerpt = require(script.Parent.Parent.Log.Excerpt)
 local GameVm = require(script.Parent.Parent.Exec.GameVm)
 local Libs = require(script.Parent.Parent.Exec.Libs)
 local Scope = require(script.Parent.Parent.Exec.Scope)
@@ -19,8 +20,6 @@ local Snippet = require(script.Parent.Parent.Exec.Snippet)
 require(script.Parent.Parent.Env)
 
 local MAX_TIMEOUT = 60
-local MAX_OUTPUT_LINES = 200
-local MAX_OUTPUT_CHARS = 6000
 
 type Result = {
 	content: { { type: "text", text: string } },
@@ -95,49 +94,6 @@ Tool.Definition = {
 	timeoutMs = 70000,
 }
 
-local function capLoggedLines(logged: { Buffer.Entry }, gone: number): ({ string }, boolean)
-	if #logged == 0 then
-		return {}, false
-	end
-
-	local raw: { string } = table.create(#logged)
-	for _, entry in logged do
-		table.insert(raw, `  [{entry.severity}] {entry.text}`)
-	end
-
-	local truncated = gone > 0
-	local kept: { string } = raw
-	if #raw > MAX_OUTPUT_LINES then
-		truncated = true
-		local headCount = math.floor(MAX_OUTPUT_LINES * 0.6)
-		local tailCount = MAX_OUTPUT_LINES - headCount
-		local dropped = #raw - MAX_OUTPUT_LINES
-		kept = {}
-		for i = 1, headCount do
-			table.insert(kept, raw[i])
-		end
-		table.insert(kept, `  …(+{dropped} lines dropped; use get_logs for full output)`)
-		for i = #raw - tailCount + 1, #raw do
-			table.insert(kept, raw[i])
-		end
-	end
-
-	if gone > 0 then table.insert(kept, 1, `  …({gone} earlier lines are lost; Gizmo holds the newest {#logged})`) end
-
-	local joined = table.concat(kept, "\n")
-	if #joined > MAX_OUTPUT_CHARS then
-		truncated = true
-		local half = math.floor(MAX_OUTPUT_CHARS * 0.6)
-		local tail = MAX_OUTPUT_CHARS - half
-		local omitted = #joined - MAX_OUTPUT_CHARS
-		return {
-			`{string.sub(joined, 1, half)}\n  …(+{omitted} chars dropped; use get_logs for full output)\n{string.sub(joined, #joined - tail + 1)}`,
-		}, true
-	end
-
-	return kept, truncated
-end
-
 type Arguments = {
 	code: string?,
 	vm: string?,
@@ -201,7 +157,7 @@ local function run(arguments: Arguments): Result
 	-- It rides back untouched: work for the Gizmo server, like writing a Canvas out as a PNG.
 	local directive = outcome.directive
 
-	local cappedLines, logsTruncated = capLoggedLines(logged, gone)
+	local cappedLines, logsTruncated = excerpt(logged, gone)
 
 	-- The server writes the text for a structured result, so a success doesn't send its value twice.
 	if ok and wantsJson and not directive then

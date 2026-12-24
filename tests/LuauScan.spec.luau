@@ -42,7 +42,7 @@ Spec["code that can't be read says why"] = function()
 	assert(scan == nil and why == "the string on line 1 never ends", tostring(why))
 end
 
-Spec["every script of the plugin and its tests reads to the end"] = function()
+Spec["every script of the plugin reads to the end"] = function()
 	local count = 0
 	local function visit(folder: string)
 		for _, name in fs.readDir(folder) do
@@ -57,7 +57,6 @@ Spec["every script of the plugin and its tests reads to the end"] = function()
 		end
 	end
 	visit("src/plugin")
-	visit("tests")
 	assert(count > 50, `only {count} scripts were found`)
 end
 

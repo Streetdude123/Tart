@@ -47,7 +47,7 @@ function Spec.AScriptGetsEveryItemOrAnError()
 	assert(out.named.k1 == 1 and out.named.k5000 == 5000 and out.named.__truncated == nil, "keys were cut")
 
 	-- One table shared 2^30 ways holds no cycle, and is small until it's written out.
-	local shared: any = { 1 }
+	local shared: any = table.create(1000, 1)
 	for _ = 1, 30 do
 		shared = { shared, shared }
 	end

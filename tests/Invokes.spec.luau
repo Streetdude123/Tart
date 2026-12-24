@@ -356,6 +356,7 @@ Spec["a newer Tart in the same game takes over, and counts what it can't show"] 
 	handler(PLAYER, 1)
 	vm.calls()
 	handler(PLAYER, 2)
+	task.wait()
 	local newer = loadPlugin("Lib/Invokes", { globals = vm.environment })
 	local heard: { any } = {}
 	newer.Connect(function(call: any)
@@ -363,12 +364,8 @@ Spec["a newer Tart in the same game takes over, and counts what it can't show"] 
 	end)
 	assert(newer.Lost() == 2 and #heard == 0)
 	handler(PLAYER, 3)
-	-- Lune may run a deferred call after one wait has ended.
-	for _ = 1, 100 do
-		if heard[1] then break end
-		task.wait()
-	end
-	assert(heard[1] == 3)
+	task.wait()
+	assert(#heard == 1 and heard[1] == 3)
 end
 
 local SCRIPT = "r.OnServerInvoke = function(player, x)\n\tprint(x)\nend"

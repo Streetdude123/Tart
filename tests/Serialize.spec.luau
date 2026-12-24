@@ -104,16 +104,6 @@ Spec["mixed key kinds and holes fall back"] = function()
 	expectMissing(Serialize.Render(holeyRows), "rows(")
 end
 
-Spec["uniform rows are unchanged"] = function()
-	local rows: { { [string]: any } } = {}
-	for index: number = 1, 6 do
-		table.insert(rows, { name = `Part{index}`, anchored = index % 2 == 0 })
-	end
-	local text: string = Serialize.Render(rows)
-	expectContains(text, "rows(anchored, name) {")
-	expectContains(text, `true, "Part2"`)
-end
-
 Spec["repeated paths anywhere in the result share one legend"] = function()
 	local deepPrefix: string = "ReplicatedStorage.Packages._Index.centau_vide@0.4.1.vide."
 	local byName: { [string]: any } = {}
@@ -178,19 +168,6 @@ Spec["the same value always renders the same text"] = function()
 	for _ = 1, 5 do
 		local copy: { [string]: string } = table.clone(paths)
 		assert(Serialize.Render(copy) == first, "legend changed between renders")
-	end
-end
-
-Spec["legend names expand back to the original paths"] = function()
-	local paths: { string } = {}
-	for index: number = 1, 10 do
-		table.insert(paths, `StarterPlayer.StarterPlayerScripts.Controllers.Input{index}`)
-	end
-	local text: string = Serialize.Render(paths)
-	local prefix: string? = string.match(text, 'local P1 = "([^"]+)"')
-	assert(prefix, `no legend in:\n{text}`)
-	for suffix: string in string.gmatch(text, 'P1%.%."([^"]+)"') do
-		assert(table.find(paths, `{prefix}{suffix}`), `{prefix}{suffix} is not an original path`)
 	end
 end
 

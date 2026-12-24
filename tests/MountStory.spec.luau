@@ -1,6 +1,7 @@
 --!strict
 
 local roblox: any = require("@lune/roblox")
+local task = require("@lune/task")
 
 local loadPlugin = require("./loadPlugin")
 
@@ -23,6 +24,7 @@ local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?
 			shown.elements += 1
 			added()
 		end
+		task.wait()
 	end }
 	local starterGui = { FindFirstChild = function(): any
 		return mounted[1]

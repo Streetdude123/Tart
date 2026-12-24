@@ -205,5 +205,7 @@ export async function settle(tool: string, result: ToolResult): Promise<ToolResu
 	if (outcome.png && outcome.png.length <= INLINE_LIMIT) {
 		content.push({ type: "image", data: outcome.png.toString("base64"), mimeType: outcome.mimeType ?? "image/png" });
 	}
-	return { ...rest, content, ...(outcome.failed ? { isError: true } : {}) };
+	// Whoever reads the data doesn't read the text.
+	const data = rest.structuredContent && { structuredContent: { ...rest.structuredContent, note: outcome.text } };
+	return { ...rest, ...data, content, ...(outcome.failed ? { isError: true } : {}) };
 }

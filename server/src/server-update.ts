@@ -24,7 +24,7 @@ const GIT_CANDIDATES = [
 		: []),
 ].filter((candidate): candidate is string => Boolean(candidate));
 
-const gitBinary: Promise<string> = (async () => {
+const findGit = async (): Promise<string> => {
 	for (const candidate of GIT_CANDIDATES) {
 		try {
 			await run(candidate, ["--version"], { timeout: GIT_TIMEOUT_MS, windowsHide: true });
@@ -34,7 +34,10 @@ const gitBinary: Promise<string> = (async () => {
 		}
 	}
 	throw new Error("git isn't on this process's PATH; set TART_GIT to git.exe");
-})();
+};
+let found: Promise<string> | undefined;
+// Looked for only once somebody needs it: a failure nobody waits for ends the process.
+const gitBinary = (): Promise<string> => (found ??= findGit());
 
 /** Why git can't be used here, or undefined when it can. Shown in the panel instead of a silent "not a checkout". */
 export async function gitProblem(): Promise<string | undefined> {
@@ -42,7 +45,7 @@ export async function gitProblem(): Promise<string | undefined> {
 		return `${ROOT} isn't a git clone (an npx cache?) -- install from a clone, see docs/plugin-updates.md`;
 	}
 	try {
-		await gitBinary;
+		await gitBinary();
 		return undefined;
 	} catch (err) {
 		return (err as Error).message;
@@ -64,7 +67,7 @@ export async function headCommit(): Promise<string | undefined> {
 }
 
 async function git(...args: string[]): Promise<string> {
-	const { stdout } = await run(await gitBinary, args, { cwd: ROOT, timeout: GIT_TIMEOUT_MS, windowsHide: true });
+	const { stdout } = await run(await gitBinary(), args, { cwd: ROOT, timeout: GIT_TIMEOUT_MS, windowsHide: true });
 	return stdout.trim();
 }
 

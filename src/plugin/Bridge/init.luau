@@ -212,7 +212,7 @@ function handleRawMessage(raw: string)
 	end
 
 	if message.method == "ctx/clear" then
-		ContextStore.Clear(message.params and message.params.seq)
+		ContextStore.Clear(message.params.seq)
 		return
 	end
 	if message.method == "ctx/set" then
@@ -530,12 +530,17 @@ function Bridge.CtxSet(key: string, value: any, from: string): ()
 	if not converts then error(`couldn't set ctx.{key}: {sent}`, 0) end
 	local settle = ContextStore.Write(key, value)
 	local refused: string? = nil
+	local isWriting: boolean = true
 	-- Nothing may yield inside a metamethod, so the write's place in the order is learned later.
 	ask("ctx/set", { key = key, value = sent, from = from }, Deadline.In(15), function(ok: boolean, payload: any)
-		if not ok then refused = payload end
 		settle(if ok then payload.seq else nil)
+		if ok then return end
+		refused = `couldn't set ctx.{key}: {payload}`
+		-- The code that wrote it has gone on, and a timeline reports what the log says.
+		if not isWriting then warn(`[Tart] {refused}. It is back to what it was`) end
 	end)
-	if refused then error(`couldn't set ctx.{key}: {refused}`) end
+	isWriting = false
+	if refused then error(refused, 0) end
 end
 
 function Bridge.CtxRead(key: string): any
@@ -578,8 +583,8 @@ function Bridge.ReportErrors(report: any): boolean
 	return state.handshakeOk and (send({ jsonrpc = "2.0", method = "test/errors", params = report }))
 end
 
+-- The server tells every DataModel, this one included, before it answers.
 function Bridge.CtxClear(): boolean
-	ContextStore.Clear()
 	return (Bridge.Request("ctx/clear", {}, 5))
 end
 

@@ -14,7 +14,7 @@ const { loadOrCreateToken } = await import("../dist/auth.js");
 const { Session } = await import("../dist/bridge/session.js");
 const { SessionRegistry } = await import("../dist/bridge/registry.js");
 const { startBridge } = await import("../dist/bridge/server.js");
-const { defaultLibStore } = await import("../dist/libs.js");
+const { LibStore, defaultLibStore } = await import("../dist/libs.js");
 const { localService } = await import("../dist/mcp.js");
 const { openAsPeer } = await import("./harness.mjs");
 
@@ -87,6 +87,18 @@ test("a failing snippet that took its libraries isn't sent them again, and a ref
 	defaultLibStore.set("fail", "Kit", "return { 1 }");
 	assert.deepEqual(await shipped(), [["Kit"]]);
 	assert.deepEqual(await shipped(), [["Kit"]]);
+});
+
+test("define names every library it dropped to make room, and those it kept before one failed", async () => {
+	const registry = new SessionRegistry({ record() {}, all: () => new Map() });
+	registry.add(editSession("full", [], ({ arguments: args }) => ({ content: [], structuredContent: { value: { name: args._defineLib?.name, exports: [] } } })));
+	const define = async args => (await localService(registry).call("define", args)).content[0].text;
+	for (let index = 0; index < 32; index++) assert.doesNotMatch(await define({ name: `Lib${index}`, source: "return {}" }), /dropped/);
+	assert.deepEqual(JSON.parse(await define({ name: "Extra", source: "return {}" })).dropped, ["Lib0"]);
+	assert.match(await define({ libs: { Good: "return {}", bad: "return {}" } }), /Invalid library name "bad".*Good.* (was|were) defined/s);
+	assert.match(await define({ name: "GOOD", source: "return {}" }), /differs from "Good" only in case/);
+	await define({ name: "GOOD", source: "" });
+	assert.ok(new LibStore().list("full").some(({ name }) => name === "Good"), "its file went with a name that was never there");
 });
 
 test("run_timeline sends libraries ahead for an assertion once, however the assertion names them", async () => {

@@ -282,18 +282,11 @@ end
 -- `frames` reads only the newest N; defaults to LastFrames when `buf` is LastBuffer.
 type AnalyzeOptions = { labels: { string }?, top: number?, frames: number? }
 
-function Profile.Analyze(buf: buffer, options: AnalyzeOptions?): (Report?, string?)
-	local settings: AnalyzeOptions = options or {}
-	local session, why = Profile.Session(buf)
-	if not session then
-		return nil, why
-	end
-
+local function read(session: any, buf: buffer, settings: AnalyzeOptions): (Report?, string?)
 	local tickToMs = session:FetchGlobalDesc().TickToMsCpu
 	local frameMin = session:GetFrameIdMin()
 	local frameMax = session:GetFrameIdMax()
 	if frameMin == 0 and frameMax == 0 then
-		session:Dispose()
 		return nil, "the capture holds no frames"
 	end
 	local windowFrames = settings.frames or (if buf == Profile.LastBuffer then Profile.LastFrames else nil)
@@ -502,8 +495,6 @@ function Profile.Analyze(buf: buffer, options: AnalyzeOptions?): (Report?, strin
 	table.sort(sorted)
 	local worst = order[1]
 
-	session:Dispose()
-
 	return {
 		frames = #frameTimes,
 		spanMs = spanMs,
@@ -520,6 +511,19 @@ function Profile.Analyze(buf: buffer, options: AnalyzeOptions?): (Report?, strin
 		samples = if buf == Profile.LastBuffer then Profile.LastSamples else nil,
 	},
 		nil
+end
+
+function Profile.Analyze(buf: buffer, options: AnalyzeOptions?): (Report?, string?)
+	local session, why = Profile.Session(buf)
+	if not session then
+		return nil, why
+	end
+	local ok: boolean, report: any, problem: string? = pcall(read, session, buf, options or {})
+	session:Dispose()
+	if not ok then
+		error(report, 0)
+	end
+	return report, problem
 end
 
 local function fmtMs(value: number): string
@@ -617,19 +621,18 @@ function Profile.Summarise(report: Report): string
 	return table.concat(lines, "\n")
 end
 
--- The load loop as source, so it runs in whichever VM the setup asks for.
+-- The load loop as source, so it runs in whichever VM the setup asks for. The setup starts on line 1, so an error
+-- in it names its own line.
 local function loadSource(target: Target): string
 	local calls = target.calls or DEFAULT_CALLS
 	local seconds = target.seconds or DEFAULT_SECONDS
 	local perFrame = target.perFrame or math.max(1, math.ceil(calls / (seconds * 60)))
 	local warmup = target.warmup or DEFAULT_WARMUP
 	return string.format(
-		[[
+		[[local function setup() %s
+end
 local RunService = game:GetService("RunService")
 local label = %q
-local function setup()
-%s
-end
 local fn = setup()
 if type(fn) ~= "function" then
 	error("setup must return a function, it returned " .. typeof(fn), 0)
@@ -674,8 +677,8 @@ return {
 	allocatedKbPerCall = if made > 0 then allocatedKb / made else 0,
 }
 ]],
-		target.label,
 		target.setup,
+		target.label,
 		warmup,
 		tostring(seconds),
 		calls,
@@ -842,7 +845,7 @@ export type Delta = {
 	heap: number?,
 	allocation: number?,
 	text: string,
-	-- True when nothing got worse and something got meaningfully better.
+	-- True when nothing got worse, failures included, and something got meaningfully better.
 	better: boolean,
 }
 
@@ -881,6 +884,17 @@ function Profile.Compare(old: Outcome, new: Outcome): Delta
 	end
 	local allocation = ratio(new.allocatedKbPerCall, old.allocatedKbPerCall)
 
+	-- Code that stopped early did less, which every number here would call an improvement.
+	local function failure(outcome: Outcome): string?
+		if outcome.error then return `{outcome.label} didn't run: {outcome.error}` end
+		return if outcome.errors > 0 then `{outcome.label}: {outcome.errors} of {outcome.calls} calls errored` else nil
+	end
+	local failures: { string } = {}
+	for _, outcome in { old, new } do
+		local failed = failure(outcome)
+		if failed then table.insert(failures, failed) end
+	end
+
 	local worse = (perCall or 1) > 1.05 or (worstFrame or 1) > 1.1 or (allocation or 1) > 1.25
 	local gained = (perCall or 1) < 0.85 or (worstFrame or 1) < 0.85 or (allocation or 1) < 0.75
 	local lines = {
@@ -899,9 +913,11 @@ function Profile.Compare(old: Outcome, new: Outcome): Delta
 		`  allocation  {pct(allocation)}`
 			.. string.format("  (%.1f KB -> %.1f KB per call)", old.allocatedKbPerCall, new.allocatedKbPerCall),
 		`  heap growth {pct(heap)}`,
-		if worse
-			then "  verdict: REGRESSION on at least one axis"
+		if #failures > 0
+			then `  verdict: none, the two didn't do the same work. {table.concat(failures, "; ")}`
+			elseif worse then "  verdict: REGRESSION on at least one axis"
 			elseif gained then "  verdict: better"
+			elseif not perCall then "  verdict: none, since time wasn't measured (that needs a MicroProfiler capture of both)"
 			else "  verdict: no meaningful change",
 	}
 	return {
@@ -911,7 +927,7 @@ function Profile.Compare(old: Outcome, new: Outcome): Delta
 		heap = heap,
 		allocation = allocation,
 		text = table.concat(lines, "\n"),
-		better = gained and not worse,
+		better = gained and not worse and #failures == 0,
 	}
 end
 

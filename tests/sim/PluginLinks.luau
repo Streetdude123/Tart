@@ -40,7 +40,7 @@ PluginLinks.signal = signal
 
 -- One DataModel's end of a link. `frozen` holds whatever arrives, as a DataModel stopped in a debugger does, and
 -- `mute` sends nothing either, as one that has ended does.
-local function connectionEnd(kind: string): any
+local function connectionEnd(kind: string, delay: any): any
 	targets += 1
 	local changed = signal()
 	local arrived: { any } = {}
@@ -66,7 +66,7 @@ local function connectionEnd(kind: string): any
 		if own.mute then return end
 		local other = own.other
 		table.insert(other.travelling, message)
-		task.delay(PluginLinks.ONE_WAY, function()
+		delay(PluginLinks.ONE_WAY, function()
 			-- The oldest one, whichever timer this is, because timers this close can fire out of order.
 			table.insert(other.arrived, table.remove(other.travelling, 1))
 			other.deliver()
@@ -106,14 +106,16 @@ local function service(reaches: string?): any
 	}
 end
 
--- The edit window's service.
-function PluginLinks.Edit(): any
-	return service("Test")
+-- The edit window's service. Messages take real time unless `delay` keeps another.
+function PluginLinks.Edit(delay: any?): any
+	local edit = service("Test")
+	edit.delay = delay or task.delay
+	return edit
 end
 
 -- Links a new test DataModel to the window. Returns that DataModel's service, and both ends of the link.
 function PluginLinks.Spawn(edit: any): (any, { toTest: any, toEdit: any, lose: () -> () })
-	local toTest, toEdit = connectionEnd("Test"), connectionEnd("Edit")
+	local toTest, toEdit = connectionEnd("Test", edit.delay), connectionEnd("Edit", edit.delay)
 	toTest.other, toEdit.other = toEdit, toTest
 	local test = service("Edit")
 	test.add(toEdit)

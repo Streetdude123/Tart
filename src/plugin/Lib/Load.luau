@@ -8,6 +8,8 @@
 -- remotes the way the game's own UI would. Ready works on either side: it waits until the
 -- character is fully loaded, so a capture starts from the game's real idle state.
 
+local Scope = require(script.Parent.Parent.Exec.Scope)
+
 local Load = {}
 
 export type RemoteSpec = { remote: Instance, args: { any }?, perSecond: number? }
@@ -89,19 +91,38 @@ function Load.Ready(options: ReadyOptions?): (string, number)
 end
 
 -- Walks, turns, jumps and fires remotes until `seconds` are up. `input` is the timeline's input
--- object for this client event. Returns how many steps and remote calls were made.
+-- object for this client event. Returns how many steps and remote calls it made.
 function Load.Wander(input: any, options: Options?): { steps: number, remoteCalls: number }
 	local settings: Options = options or {}
 	local random = Random.new(settings.seed or math.floor(os.clock() * 1000))
 	local deadline = os.clock() + (settings.seconds or 5)
 	local jumpChance = settings.jump or 0.15
 	local remotes: { RemoteSpec } = settings.remotes or {}
-	local nextFire: { number } = {}
-	for index in remotes do
-		nextFire[index] = 0
-	end
-
 	local steps, remoteCalls = 0, 0
+	-- Each remote keeps its own time, since a step is long and a RemoteFunction may never answer.
+	for _, spec in remotes do
+		local remote: any = spec.remote
+		local args = spec.args or {}
+		local function send()
+			if remote:IsA("RemoteFunction") then
+				remote:InvokeServer(table.unpack(args))
+			else
+				remote:FireServer(table.unpack(args))
+			end
+		end
+		local interval = 1 / (spec.perSecond or 2)
+		Scope.Task.spawn(function()
+			local due = os.clock()
+			while os.clock() < deadline do
+				while due <= os.clock() do
+					due += interval
+					remoteCalls += 1
+					Scope.Task.spawn(pcall, send)
+				end
+				task.wait()
+			end
+		end)
+	end
 	local held: string? = nil
 	while os.clock() < deadline do
 		local key = MOVE_KEYS[random:NextInteger(1, #MOVE_KEYS)]
@@ -114,26 +135,6 @@ function Load.Wander(input: any, options: Options?): { steps: number, remoteCall
 			input:Tap("Space", 0.05)
 		end
 		steps += 1
-
-		local now = os.clock()
-		for index, spec in remotes do
-			if now < nextFire[index] then
-				continue
-			end
-			nextFire[index] = now + 1 / (spec.perSecond or 2)
-			local remote: any = spec.remote
-			local args = spec.args or {}
-			local ok = pcall(function()
-				if remote:IsA("RemoteEvent") or remote:IsA("UnreliableRemoteEvent") then
-					remote:FireServer(table.unpack(args))
-				elseif remote:IsA("RemoteFunction") then
-					remote:InvokeServer(table.unpack(args))
-				end
-			end)
-			if ok then
-				remoteCalls += 1
-			end
-		end
 
 		task.wait(random:NextNumber(0.2, 0.7))
 	end

@@ -154,9 +154,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 	});
 
 	const fetchLive = async (): Promise<Live> => {
-		const list = () => Promise.resolve(inner.list());
-		// Listing changes nothing, so losing the bridge halfway through is no reason to fail the script.
-		const tools = await list().catch(list);
+		const tools = await inner.list();
 		const catalog = parseCatalog(tools.filter((tool) => !disabled.has(baseNameOf(tool.name))));
 		return { ...catalog, windows: windowsIn(tools) ?? NO_WINDOWS };
 	};

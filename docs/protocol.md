@@ -502,13 +502,13 @@ The server hashes the file the same way, so the two only differ when the content
 
 `problem` is `differs`, `not on disk` (a script made in Studio that Rojo has nowhere to write), or
 `not in studio` (a file that never synced). Paths Rojo doesn't manage are skipped entirely. Refused
-with `-32600` when the server can't find a `default.project.json` — start it from the project
-folder, or point `TART_PROJECT` at one.
+with `-32600` when the chat whose call this is part of has no `default.project.json` — start it from the project
+folder, or point `TART_PROJECT` at one — or when chats from two projects have calls open in the window.
 
 ## 9. `source/write` and `ledger/*` — the plugin asking the server to keep something
 
 `source/write` writes a script's file on disk — the one Rojo syncs it from — so an applied fix lands
-in the repo. Refused when the server can't see a Rojo project or Rojo has no file for that path
+in the repo. Refused when the chat has no Rojo project, as above, or Rojo has no file for that path
 (a Studio-only script is Studio's business).
 
 ```json
@@ -569,7 +569,8 @@ A tool in `src/plugin/Tools` hands over work as the second value of its `Run`. I
 ```
 
 What is done with it depends on the tool the server called, not on the message (`TOOL_JOBS` in
-`server/src/postprocess.ts`). A job from any other tool is ignored. The server adds a line saying what happened, and
+`server/src/postprocess.ts`). A job from any other tool is ignored. The server adds a line saying what happened (also as `note` in
+structured data), and
 the picture if there is one.
 
 `screenshot_ui` and `mount_story` leave a GUI as `rbxm`, which `rur-native` draws, or as `nodes` for the built-in

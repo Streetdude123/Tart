@@ -7,12 +7,14 @@ local ContextStore = {
 	values = {} :: { [string]: any },
 }
 
-type Held = { value: any, seq: number }
+type Write = { value: any, seq: number }
 
-local seqs: { [string]: number } = {}
-local clearedAt = 0
+-- The newest write to each key that the server has placed, which is what the key holds for everyone.
+local placed: { [string]: Write } = {}
+-- The write `values` shows, which runs ahead of `placed` while one from here waits for its place.
+local shown: { [string]: Write } = {}
 local unsettled: { [string]: number } = {}
-local held: { [string]: Held } = {}
+local clearedAt = 0
 local waiters: { [string]: { [(value: any) -> ()]: true } } = {}
 local listeners: { (key: string, value: any) -> () } = {}
 
@@ -29,7 +31,17 @@ local function put(key: string, value: any)
 	end
 end
 
-local function accept(key: string, value: any)
+local function place(key: string, write: Write)
+	local newest = placed[key]
+	if write.seq >= clearedAt and (not newest or write.seq >= newest.seq) then placed[key] = write end
+end
+
+-- Shows what the server has, unless a write from here may turn out to be newer.
+local function catchUp(key: string)
+	local newest = placed[key]
+	if unsettled[key] or shown[key] == newest then return end
+	shown[key] = newest
+	local value: any = if newest then newest.value else nil
 	put(key, value)
 	for _, listener in listeners do
 		listener(key, value)
@@ -39,57 +51,35 @@ end
 -- What another DataModel wrote. `seq` is its place in the server's order, which is how a reconnect's history and this
 -- DataModel's own writes are told from newer ones.
 function ContextStore.Set(key: string, value: any, seq: number)
-	if seq < clearedAt or seq < (seqs[key] or 0) then
-		return
-	end
-	if unsettled[key] then
-		-- Which of the two is newer isn't known until the server has placed ours.
-		local other = held[key]
-		if not other or other.seq < seq then
-			held[key] = { value = value, seq = seq }
-		end
-		return
-	end
-	seqs[key] = seq
-	accept(key, value)
+	place(key, { value = value, seq = seq })
+	catchUp(key)
 end
 
--- What this DataModel writes, which it reads back at once. Call the result with the `seq` the server gave it.
+-- What this DataModel writes, which it reads back at once. Call the result with the `seq` the server gave it, or
+-- without one if it was refused.
 function ContextStore.Write(key: string, value: any): (seq: number?) -> ()
+	local write: Write = { value = value, seq = 0 }
 	unsettled[key] = (unsettled[key] or 0) + 1
+	shown[key] = write
 	put(key, value)
 	return function(seq: number?)
 		if seq then
-			seqs[key] = math.max(seqs[key] or 0, seq)
+			write.seq = seq
+			place(key, write)
 		end
-		if unsettled[key] > 1 then
-			unsettled[key] -= 1
-			return
-		end
-		unsettled[key] = nil
-		local other = held[key]
-		held[key] = nil
-		if other and other.seq > math.max(seqs[key] or 0, clearedAt) then
-			seqs[key] = other.seq
-			accept(key, other.value)
-		elseif seq and seq < clearedAt then
-			accept(key, nil)
-		end
+		unsettled[key] = if unsettled[key] > 1 then unsettled[key] - 1 else nil :: any
+		catchUp(key)
 	end
 end
 
-function ContextStore.Clear(seq: number?)
-	if seq then
-		if seq < clearedAt then
-			return
-		end
-		clearedAt = seq
-	end
-	for key in table.clone(ContextStore.values) do
-		-- A write newer than the clear can already be here, or still be waiting for its place.
-		if not seq or (not unsettled[key] and (seqs[key] or 0) < seq) then
-			accept(key, nil)
-		end
+function ContextStore.Clear(seq: number)
+	if seq < clearedAt then return end
+	clearedAt = seq
+	for key, write in table.clone(placed) do
+		-- A write newer than the clear can already be here.
+		if write.seq >= seq then continue end
+		placed[key] = nil
+		catchUp(key)
 	end
 end
 

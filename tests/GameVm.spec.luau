@@ -496,15 +496,17 @@ Spec["Hammer returns the load's own numbers and leaves nothing in the game"] = f
 		local _, _, outcomes = tart.Profile.Hammer({
 			{ label = "good", setup = "return function(i) if i == 2 then error({ code = 'ODD' }) end end", calls = 3, seconds = 1 },
 			{ label = "bad", setup = "return 5" },
+			{ label = "typo", setup = "local rig = 1\nreturn rig +* 2" },
 			{ label = "table", setup = "error({ code = 'NO_RIG' })" },
 		}, { dump = false, vm = VM })
-		return { outcomes.good.calls, outcomes.good.errors, outcomes.bad.error, outcomes.table.error }]]
+		return { outcomes.good.calls, outcomes.good.errors, outcomes.bad.error, outcomes.table.error, outcomes.typo.error }]]
 	for _, vm in { "game", "plugin" } do
 		for _, from in { "game", "plugin" } do
 			local value = run(world, (string.gsub(code, "VM", `"{vm}"`)), { vm = from }).value
 			assert(value[1] == 3 and value[2] == 1, tostring(value))
 			expectContains(value[3], "setup must return a function, it returned number")
 			expectContains(value[4], "NO_RIG")
+			assert(string.find(value[5], ":2:", 1, true), `not the setup's own line: {value[5]}`)
 		end
 	end
 	assert(#world.replicated.children == 1, "a result was left in ReplicatedStorage")
@@ -751,6 +753,19 @@ Spec["a game that is slow to start is waited for again, not started over"] = fun
 	local bridge = world.container:FindFirstChild("__TART_GameBridge")
 	assert(run(world, "return 1", { timeoutSeconds = 1 }).value == 1, "the second call began again from nothing")
 	assert(world.container:FindFirstChild("__TART_GameBridge") == bridge)
+end
+
+Spec["a ctx write the plugin couldn't pass on gives way to what the plugin holds"] = function()
+	local world = fakePlaytest()
+	world.beforeWrite = function()
+		world.beforeWrite = task.wait
+		error("timeline disconnected", 0)
+	end
+	timeline(world, {
+		{ at = 0, blocking = true, code = "ctx.door = 'mine'" },
+		{ at = 0.1, blocking = true, code = "ctx.seen = tostring(ctx.door)" },
+	})
+	assert(world.ctx.seen == "nil", tostring(world.ctx.seen))
 end
 
 return Spec

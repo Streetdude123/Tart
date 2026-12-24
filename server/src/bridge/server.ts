@@ -1,6 +1,6 @@
 import type { IncomingMessage as HttpRequest } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
-import { DroppedCalls, type AskedCall } from "./calls.js";
+import { DroppedCalls, nextCallId, type AskedCall } from "./calls.js";
 import { config, log } from "../config.js";
 import { RequestLimits } from "../limits.js";
 import { isValidToken } from "../auth.js";
@@ -24,7 +24,7 @@ import { readLedger, writeLedger } from "../ledger.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { callWithLibs } from "../lib-ship.js";
 import { LinkedPeers, LinkedSocket, mayOpen, openedAt, type LinkedHello } from "./links.js";
-import { PartJoiner } from "./parts.js";
+import { PartJoiner, sendInFrames } from "./parts.js";
 import type { Playtest } from "./playtest.js";
 import { routeFor, ownerOf } from "./routing.js";
 import { Session, type ProgressUpdate } from "./session.js";
@@ -246,15 +246,9 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		}
 
 		if (msg.method === "source/drift") {
-			const map = rojoMap();
-			if (!map || map.isEmpty) {
-				replyError(
-					socket,
-					msg,
-					TartErrorCode.InvalidRequest,
-					"this server can't see a Rojo project, so it has nothing to compare Studio against. " +
-						"Start it from the project folder, or set TART_PROJECT to the default.project.json.",
-				);
+			const map = rojoMap(session.projects);
+			if (typeof map === "string") {
+				replyError(socket, msg, TartErrorCode.InvalidRequest, map);
 				return;
 			}
 			const asked = (msg.params ?? {}) as { scripts?: ScriptHash[]; root?: unknown };
@@ -269,9 +263,9 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 			// Writes a script's file on disk -- the one Rojo syncs it from -- so an applied fix lands
 			// in the repo, not just in Studio. Refuses anything Rojo doesn't manage: that file is
 			// someone else's, and Studio is the only copy anyway.
-			const map = rojoMap();
-			if (!map || map.isEmpty) {
-				replyError(socket, msg, TartErrorCode.InvalidRequest, "this server can't see a Rojo project, so there's no file to write");
+			const map = rojoMap(session.projects);
+			if (typeof map === "string") {
+				replyError(socket, msg, TartErrorCode.InvalidRequest, map);
 				return;
 			}
 			const params = (msg.params ?? {}) as { path?: unknown; className?: unknown; source?: unknown };
@@ -661,13 +655,15 @@ async function invokeTool(
 		replyError(socket, msg, TartErrorCode.InvalidRequest, "Luau can't set the API key, and only the edit session can upload; call upload_image itself");
 		return;
 	}
+	const [project, ...others] = caller.projects;
+	const from: AskedCall = { id: nextCallId(), again: false, project: others.length > 0 ? undefined : project };
 	try {
 		// Through the same finishing pass as a direct MCP call, so a snippet that draws a Canvas
 		// gets the PNG written whichever side asked for the tool.
 		const reply = await whileAsked(socket, msg.id, params.remainingMs, async (limits) => {
 			const { target, problem } = await routeFor(owner, args, limits.signal);
 			if (!target) throw new Error(problem ?? "the Studio window's connection dropped, so it didn't run");
-			return callWithLibs(owner, target, name, { ...args, __depth: depth + 1 }, undefined, limits);
+			return callWithLibs(owner, target, name, { ...args, __depth: depth + 1 }, undefined, limits, from);
 		});
 		replyOk(socket, msg, { result: await settle(name, reply) });
 	} catch (err) {
@@ -735,8 +731,11 @@ async function handleProxy(socket: WebSocket, msg: IncomingMessage, service: Too
 	if (isResponse(msg)) return;
 	const request = msg as JsonRpcRequest<{ id?: number; name?: string; arguments?: Record<string, unknown>; remainingMs?: number; asked?: AskedCall }>;
 
+	// A session takes a message of any size whole.
+	const answer = (result: object) => socket.send(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { ok: true, ...result } }));
+
 	if (request.method === "proxy/list") {
-		replyOk(socket, request, { tools: await service.list() });
+		answer({ tools: await service.list() });
 		return;
 	}
 	if (request.method === "proxy/cancel") {
@@ -748,7 +747,7 @@ async function handleProxy(socket: WebSocket, msg: IncomingMessage, service: Too
 		const onProgress = (update: ProgressUpdate) =>
 			socket.send(JSON.stringify({ jsonrpc: "2.0", method: "proxy/progress", params: { id: request.id, ...update } }));
 		const result = await whileAsked(socket, request.id, remainingMs, (limits) => service.call(String(name), args ?? {}, onProgress, limits, asked));
-		replyOk(socket, request, { result });
+		answer({ result });
 		return;
 	}
 	replyError(socket, msg, TartErrorCode.MethodNotFound, `unknown method "${request.method}"`);
@@ -757,7 +756,7 @@ async function handleProxy(socket: WebSocket, msg: IncomingMessage, service: Too
 function replyOk(socket: WebSocket, msg: IncomingMessage, extra: Record<string, unknown> = {}): void {
 	const id = (msg as JsonRpcRequest).id;
 	if (id === undefined) return;
-	socket.send(JSON.stringify({ jsonrpc: "2.0", id, result: { ok: true, ...extra } }));
+	sendInFrames(socket, JSON.stringify({ jsonrpc: "2.0", id, result: { ok: true, ...extra } }));
 }
 
 function replyError(socket: WebSocket, msg: IncomingMessage, code: TartErrorCode, message: string): void {

@@ -187,6 +187,7 @@ async function connectSession(open, hello, onCall, takes = () => false) {
 	const answers = new Map();
 	const asked = new Map();
 	let socket;
+	let largestFrame = 0;
 
 	const run = async (id, params) => {
 		const { name, arguments: args } = params;
@@ -208,6 +209,7 @@ async function connectSession(open, hello, onCall, takes = () => false) {
 
 		const accepted = new Promise((resolve, reject) => {
 			own.on("message", async (raw) => {
+				largestFrame = Math.max(largestFrame, raw.length);
 				if (takes(raw.toString())) return;
 				const whole = joiner.take(raw);
 				if (!whole) return;
@@ -242,6 +244,7 @@ async function connectSession(open, hello, onCall, takes = () => false) {
 		calls,
 		cancelled,
 		libs,
+		largestFrame: () => largestFrame,
 		welcome: await connect(),
 		send: (frame) => socket.send(frame),
 		close,

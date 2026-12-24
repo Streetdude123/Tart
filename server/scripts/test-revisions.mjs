@@ -20,7 +20,7 @@ function fixture() {
 		},
 	};
 	const exposed = { tool, placeId: "place", session, exposedName: tool.name };
-	const registry = Object.assign(new EventEmitter(), { resolve: () => exposed, list: () => [exposed], windows: () => ({ open: [], returning: [], settlesAt: 0 }) });
+	const registry = Object.assign(new EventEmitter(), { whileServing: work => work, resolve: () => exposed, list: () => [exposed], windows: () => ({ open: [], returning: [], settlesAt: 0 }) });
 	const service = localService(registry);
 	const read = async args => (await service.call(tool.name, args)).content[0].text;
 	return { state, tool, session, service, read };
@@ -47,6 +47,16 @@ test("a conditional read checks Studio again and cannot reuse another query or s
 	state.error = false;
 	state.text = "short";
 	assert.equal(await read(conditional), "short");
+});
+
+test("a retry key means the same call again, not another one that happens to use it", async () => {
+	const { state, read } = fixture();
+	const first = await read({ pattern: "a", retryKey: "1" });
+	assert.equal(await read({ retryKey: "1", pattern: "a" }), first);
+	assert.equal(state.reads, 1);
+	state.text = "other".repeat(300);
+	assert.match(await read({ pattern: "b", retryKey: "1" }), /^other/);
+	assert.equal(state.reads, 2);
 });
 
 test("only eligible read-only schemas expose ifRevision", async () => {

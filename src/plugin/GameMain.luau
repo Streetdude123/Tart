@@ -43,6 +43,7 @@ return function(home: Instance, plugin: BindableFunction): (...any) -> ...any
 
 	local operations: { [string]: (...any) -> ...any } = {
 		Learn = Bridge.Learn,
+		Seed = Bridge.Seed,
 		Snippet = function(request: any): any
 			request.deadline = Deadline.Receive(request.deadline)
 			return Snippet.Run(request)

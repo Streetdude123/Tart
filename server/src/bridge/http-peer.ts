@@ -4,7 +4,8 @@ import type { WebSocket } from "ws";
 import { isValidToken } from "../auth.js";
 import { config, log } from "../config.js";
 
-const POLL_WAIT_MS = 20_000;
+// A DataModel that died mid-poll only shows once the poll ends, so this bounds how long it looks alive.
+const POLL_WAIT_MS = 5_000;
 const IDLE_EXPIRE_MS = 12_000;
 const ROBLOX_ORIGIN = /^https:\/\/([a-z0-9-]+\.)*roblox\.com$/i;
 
@@ -22,6 +23,8 @@ class HttpPeerSocket extends EventEmitter {
 	private waiterTimer?: NodeJS.Timeout;
 	private idleTimer?: NodeJS.Timeout;
 	private polling = false;
+	private corked = false;
+	private flushQueued = false;
 
 	constructor(private readonly onClosed: () => void) {
 		super();
@@ -30,13 +33,36 @@ class HttpPeerSocket extends EventEmitter {
 
 	send(data: string): void {
 		if (this.readyState !== this.OPEN) return;
-		if (this.waiter) {
-			const deliver = this.waiter;
-			this.clearWaiter();
-			deliver([data]);
-			return;
-		}
 		this.queue.push(data);
+		if (this.flushQueued) return;
+		this.flushQueued = true;
+		// Waits for the end of the tick, so a burst wakes the poll once instead of once per message.
+		setImmediate(() => {
+			this.flushQueued = false;
+			this.wakePoll();
+		});
+	}
+
+	/** Hands the peer a POST body: one message per line. Whatever that queues belongs in the POST's own response. */
+	receive(body: string): string[] {
+		this.touch();
+		this.corked = true;
+		try {
+			for (const line of body.split("\n")) {
+				if (this.readyState !== this.OPEN) break;
+				if (line) this.emit("message", Buffer.from(line, "utf8"));
+			}
+		} finally {
+			this.corked = false;
+		}
+		return this.drain();
+	}
+
+	private wakePoll(): void {
+		if (!this.waiter || this.corked || this.queue.length === 0) return;
+		const deliver = this.waiter;
+		this.clearWaiter();
+		deliver(this.drain());
 	}
 
 	drain(): string[] {
@@ -86,7 +112,7 @@ class HttpPeerSocket extends EventEmitter {
 		if (this.waiter) {
 			const finish = this.waiter;
 			this.clearWaiter();
-			finish([]);
+			finish(this.drain());
 		}
 		this.onClosed();
 		this.emit("close");
@@ -180,9 +206,10 @@ export function createHttpPeerHandler(
 		}
 
 		if (req.method === "POST" && url.pathname === "/peer/send") {
-			void readBody(req, config.maxMessageBytes)
-				.then((raw) => {
+			void readBody(req, config.maxFrameBytes)
+				.then(async (raw) => {
 					let peer = peers.get(sessionId);
+					const greeting = peer === undefined;
 					if (!peer) {
 						peer = new HttpPeerSocket(() => {
 							if (peers.get(sessionId) === peer) peers.delete(sessionId);
@@ -190,9 +217,10 @@ export function createHttpPeerHandler(
 						peers.set(sessionId, peer);
 						attachSocket(peer as unknown as WebSocket, req);
 					}
-					peer.touch();
-					peer.emit("message", Buffer.from(raw, "utf8"));
-					writeJson(res, 200, { messages: peer.drain(), open: peer.readyState === peer.OPEN });
+					let messages = peer.receive(raw);
+					// The first message is the hello, and its reply can take a moment to work out.
+					if (greeting && messages.length === 0) messages = await peer.poll();
+					writeJson(res, 200, { messages, open: peer.readyState === peer.OPEN });
 				})
 				.catch((err: Error) => {
 					writeJson(res, 400, { error: err.message });
@@ -206,8 +234,12 @@ export function createHttpPeerHandler(
 				writeJson(res, 410, { messages: [], open: false });
 				return;
 			}
+			// A dropped poll means the DataModel died or is about to say hello again; either way this peer is done.
+			res.once("close", () => {
+				if (!res.writableEnded) peer.close(1001, "the poll was dropped");
+			});
 			void peer.poll().then((messages) => {
-				if (res.writableEnded) return;
+				if (res.writableEnded || res.destroyed) return;
 				writeJson(res, 200, { messages, open: peer.readyState === peer.OPEN });
 			});
 			return;

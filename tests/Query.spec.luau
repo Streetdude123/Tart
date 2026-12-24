@@ -2,6 +2,7 @@
 
 local Query = require("../src/plugin/Lib/Query")
 local Roblox = require("@lune/roblox")
+local loadPlugin = require("./loadPlugin")
 
 local Instance = Roblox.Instance
 
@@ -107,6 +108,19 @@ Spec["line counts follow the last line, not a trailing newline"] = function()
 	assert(rowsFor("one") == 1, "one line without newline")
 	assert(rowsFor("one\n") == 1, "trailing newline does not add a line")
 	assert(rowsFor("one\ntwo") == 2, "two lines")
+end
+
+Spec["without a root, Find covers the place's services themselves and skips one it may not read"] = function()
+	local place: any = Roblox.Instance.new("DataModel")
+	local sound: any = place:GetService("SoundService")
+	place:GetService("RunService")
+	local locked: any = setmetatable({}, { __index = function() error("lacking capability RobloxScript") end })
+	local children: { any } = place:GetChildren()
+	table.insert(children, 1, locked)
+	local query = loadPlugin("Lib/Query", { globals = { game = { GetChildren = function() return children end } } })
+	local found: { any } = query.Find()
+	assert(#found == 1 and found[1] == sound, `found {#found}`)
+	assert(query.Find(nil, "SoundService")[1] == sound)
 end
 
 return Spec

@@ -68,6 +68,10 @@ export interface HelloParams {
 	alsoClient?: boolean;
 	/** A peer sends the edit session's sessionId, which is what pairs the two. */
 	linkId?: string;
+	/** The playtest a peer belongs to, or that an edit session is in the middle of running. */
+	testId?: string;
+	/** Seconds a peer's DataModel has been running, so a reconnect doesn't reset the playtest's age. */
+	uptime?: number;
 }
 
 export interface ToolsChangedParams {

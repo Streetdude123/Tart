@@ -8,19 +8,24 @@ local task = require("@lune/task")
 type Spec = { [string]: () -> () }
 
 local SPECS: { [string]: Spec } = {
+	ContextStore = require("./ContextStore.spec"),
 	CameraHold = require("./CameraHold.spec"),
 	CaptureView = require("./CaptureView.spec"),
 	GameVm = require("./GameVm.spec"),
 	JsonAndScene = require("./JsonAndScene.spec"),
 	LibCache = require("./LibCache.spec"),
+	PlaceIdentity = require("./PlaceIdentity.spec"),
 	Query = require("./Query.spec"),
+	Report = require("./Report.spec"),
 	ReadTools = require("./ReadTools.spec"),
 	Remotes = require("./Remotes.spec"),
 	SceneLint = require("./SceneLint.spec"),
 	Serialize = require("./Serialize.spec"),
 	Settle = require("./Settle.spec"),
 	Runner = require("./Runner.spec"),
+	Shortening = require("./Shortening.spec"),
 	ToolSnapshot = require("./ToolSnapshot.spec"),
+	Wire = require("./Wire.spec"),
 }
 
 -- A wait that never ends has to fail the run rather than hang it.

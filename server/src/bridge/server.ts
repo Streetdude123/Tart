@@ -22,6 +22,7 @@ import { rojoMap, type ScriptHash } from "../rojo.js";
 import { readLedger, writeLedger } from "../ledger.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { callWithLibs } from "../lib-ship.js";
+import { PartJoiner } from "./parts.js";
 import { routeFor, ownerOf } from "./routing.js";
 import { Session, type ProgressUpdate } from "./session.js";
 import type { SessionRegistry } from "./registry.js";
@@ -40,7 +41,7 @@ export function startBridge(registry: SessionRegistry, service: ToolService): Pr
 		const httpServer = createServer(httpPeers.handle);
 		const wss = new WebSocketServer({
 			server: httpServer,
-			maxPayload: config.maxMessageBytes,
+			maxPayload: config.maxFrameBytes,
 			// A webpage can open a socket to localhost, so browser origins are refused. The token is
 			// the real gate; this just keeps a stray tab from even reaching it. Studio has sent no
 			// Origin so far, but a roblox.com one is allowed in case a build starts adding it.
@@ -79,15 +80,19 @@ export function startBridge(registry: SessionRegistry, service: ToolService): Pr
 function attach(socket: WebSocket, request: HttpRequest, registry: SessionRegistry, service: ToolService): void {
 	let session: Session | undefined;
 	let proxied = false;
+	const joiner = new PartJoiner(config.maxMessageBytes);
+	let greeted = false;
 
 	const handshakeTimer = setTimeout(() => {
 		reject(socket, "no session/hello within the handshake window");
 	}, HANDSHAKE_TIMEOUT_MS);
 
 	socket.on("message", (raw) => {
+		const whole = session ? joiner.take(raw as Buffer) : raw;
+		if (!whole) return;
 		let msg: IncomingMessage;
 		try {
-			msg = JSON.parse(raw.toString());
+			msg = JSON.parse(whole.toString());
 		} catch {
 			reject(socket, "message was not valid JSON");
 			return;
@@ -100,13 +105,19 @@ function attach(socket: WebSocket, request: HttpRequest, registry: SessionRegist
 
 		if (!session) {
 			clearTimeout(handshakeTimer);
-			const hello = handleHello(socket, msg, registry, request);
-			if (hello === "proxy") {
-				proxied = true;
-				attachProxy(socket, service);
-			} else {
-				session = hello;
+			if (greeted) {
+				reject(socket, "wait for the session/hello reply");
+				return;
 			}
+			greeted = true;
+			void handleHello(socket, msg, registry, request, (accepted) => {
+				if (accepted === "proxy") {
+					proxied = true;
+					attachProxy(socket, service);
+				} else {
+					session = accepted;
+				}
+			});
 			return;
 		}
 
@@ -138,6 +149,11 @@ function attach(socket: WebSocket, request: HttpRequest, registry: SessionRegist
 
 		if (msg.method.startsWith("ctx/")) {
 			handleContext(socket, msg, session, registry);
+			return;
+		}
+
+		if (msg.method.startsWith("test/")) {
+			void handleTest(socket, msg, session, registry);
 			return;
 		}
 
@@ -271,7 +287,7 @@ function attach(socket: WebSocket, request: HttpRequest, registry: SessionRegist
 					replyError(socket, msg, GizmoErrorCode.InvalidParams, "ledger/write entry must be an object, or absent to clear");
 					return;
 				}
-				replyOk(socket, msg, { placeId, entries: writeLedger(placeId, params.key, record) });
+				replyOk(socket, msg, { placeId, ...writeLedger(placeId, params.key, record) });
 			} catch (err) {
 				replyError(socket, msg, GizmoErrorCode.InternalError, (err as Error).message);
 			}
@@ -291,14 +307,13 @@ function attach(socket: WebSocket, request: HttpRequest, registry: SessionRegist
 		if (!session) return;
 		session.dispose(reason);
 		if (session.role !== "plugin") {
-			registry.detachPeer(session);
+			const test = session.linkId ? registry.get(session.linkId)?.test : undefined;
+			if (test?.id === session.testId) test?.leave(session);
 			return;
 		}
 		// An edit session going away takes its playtest with it -- those DataModels die with the
 		// Studio window they belong to.
-		for (const peer of [session.peers.server, ...session.peers.clients]) {
-			peer?.closeSocket(GizmoCloseCode.Superseded, "the Studio window closed");
-		}
+		session.test?.end("the Studio window closed");
 		registry.remove(session);
 	};
 
@@ -306,15 +321,17 @@ function attach(socket: WebSocket, request: HttpRequest, registry: SessionRegist
 	socket.on("error", (err) => teardown(`the Studio connection errored: ${err.message}`));
 }
 
-function handleHello(
+/** `accept` runs before the reply goes out, so the socket's owner is settled by the time anything follows it. */
+async function handleHello(
 	socket: WebSocket,
 	msg: IncomingMessage,
 	registry: SessionRegistry,
 	request: HttpRequest,
-): Session | "proxy" | undefined {
+	accept: (as: Session | "proxy") => void,
+): Promise<void> {
 	if (isResponse(msg) || msg.method !== "session/hello") {
 		reject(socket, "the first message must be session/hello");
-		return undefined;
+		return;
 	}
 
 	const params = (msg.params ?? {}) as HelloParams;
@@ -322,7 +339,7 @@ function handleHello(
 		log(`rejected a connection from ${request.socket.remoteAddress} — bad token`);
 		replyError(socket, msg, GizmoErrorCode.Unauthorized, "invalid token");
 		reject(socket, "invalid token");
-		return undefined;
+		return;
 	}
 
 	// Catching a version mismatch here beats letting it surface as baffling behaviour later.
@@ -335,14 +352,15 @@ function handleHello(
 				: `params.protocolVersion is missing — send ${PROTOCOL_VERSION}`;
 		replyError(socket, msg, GizmoErrorCode.UnsupportedVersion, detail);
 		reject(socket, detail);
-		return undefined;
+		return;
 	}
 
 	// Another Gizmo process that lost the race for the port. It forwards its MCP client's
 	// requests here rather than owning any Studio session.
 	if (params.role === "proxy") {
+		accept("proxy");
 		replyOk(socket, msg, { protocolVersion: PROTOCOL_VERSION });
-		return "proxy";
+		return;
 	}
 
 	let tools;
@@ -356,7 +374,7 @@ function handleHello(
 	} catch (err) {
 		replyError(socket, msg, GizmoErrorCode.InvalidParams, (err as Error).message);
 		reject(socket, "malformed session/hello");
-		return undefined;
+		return;
 	}
 
 	const session = new Session(
@@ -371,27 +389,44 @@ function handleHello(
 		session.reportedRevision = params.revision;
 	}
 
+	// Asked now, because the answer is only there while this connection is.
+	session.pid = registry.processes.pidOf(request);
+	if (typeof params.testId === "string") session.testId = params.testId;
+
 	// The plugin can't see this process's settings, so it is told how much one message may hold.
-	const welcome = { protocolVersion: PROTOCOL_VERSION, maxMessageBytes: config.maxMessageBytes };
+	const welcome = { protocolVersion: PROTOCOL_VERSION, maxMessageBytes: config.maxMessageBytes, parts: true };
 	if (params.role === "server" || params.role === "client") {
 		session.alsoClient = params.alsoClient === true;
 		session.role = params.role;
 		session.linkId = params.linkId;
-		// A peer that can't find its edit session is an orphan from a Studio window that already
-		// closed, and nothing will ever call it.
-		const index = registry.attachPeer(session);
-		if (index === undefined) {
-			replyError(socket, msg, GizmoErrorCode.NoSession, `no edit session "${params.linkId}" to attach to`);
+		const attached = await registry.attachPeer(session, typeof params.uptime === "number" ? params.uptime : 0);
+		if ("problem" in attached) {
+			// NoSession is the refusal a peer retries, since its window may still be reconnecting.
+			replyError(socket, msg, attached.retry ? GizmoErrorCode.NoSession : GizmoErrorCode.SessionClosed, attached.problem);
 			reject(socket, "unattached playtest peer");
-			return undefined;
+			return;
 		}
-		// The index is how a client learns which player it is; nothing in a DataModel can tell it.
-		replyOk(socket, msg, { ...welcome, peerIndex: index });
-		return session;
+		if (socket.readyState !== socket.OPEN) {
+			attached.test.leave(session);
+			return;
+		}
+		accept(session);
+		replyOk(socket, msg, {
+			...welcome,
+			// The index is how a client learns which player it is; nothing in a DataModel can tell it.
+			peerIndex: attached.index,
+			linkId: attached.owner.sessionId,
+			testId: attached.test.id,
+			batch: true,
+		});
+		catchUp(session, attached.owner);
+		return;
 	}
 
+	accept(session);
 	registry.add(session);
 	replyOk(socket, msg, welcome);
+	catchUp(session, session);
 
 	// Report, never install: the panel shows what's available and the person decides. The same
 	// state answers `updates/check` whenever the panel asks again.
@@ -401,7 +436,6 @@ function handleHello(
 		if (state.plugin) log(`a different plugin build is bundled (${state.plugin.sha256.slice(0, 12)}); reported to ${session.placeName}`);
 		socket.send(JSON.stringify({ jsonrpc: "2.0", method: "updates/state", params: state }));
 	});
-	return session;
 }
 
 /**
@@ -424,14 +458,68 @@ async function updatesState() {
 	};
 }
 
+/** The edit session starting, asking about, or reporting the end of its window's playtest — see bridge/playtest.ts. */
+async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Session, registry: SessionRegistry): Promise<void> {
+	const { method, params } = msg as JsonRpcRequest<{ id?: unknown; reason?: unknown; players?: unknown; clients?: unknown }>;
+	if (window.role !== "plugin") {
+		replyError(socket, msg, GizmoErrorCode.InvalidRequest, "only the edit session runs playtests");
+		return;
+	}
+	const test = window.test?.live ? window.test : undefined;
+
+	switch (method) {
+		case "test/start":
+			if (test) {
+				replyError(socket, msg, GizmoErrorCode.InvalidRequest, `a playtest is already running (${test.describe()})`);
+				return;
+			}
+			{
+				const started = registry.beginTest(window, true);
+				started.expect(typeof params?.players === "number" ? params.players : 1);
+				replyOk(socket, msg, { id: started.id });
+			}
+			return;
+		case "test/ended":
+			// Without an id the window saw a test end that it didn't start.
+			if (params?.id === undefined ? !test?.byGizmo : params.id === test?.id) {
+				test?.end(typeof params?.reason === "string" ? params.reason : "the playtest ended");
+			}
+			replyOk(socket, msg);
+			return;
+		case "test/status":
+			replyOk(socket, msg, { running: test?.describe() });
+			return;
+		case "test/await":
+			if (typeof params?.clients !== "number") {
+				replyError(socket, msg, GizmoErrorCode.InvalidParams, "test/await needs clients");
+				return;
+			}
+			replyOk(socket, msg, { ...(test ? await test.ready(params.clients) : { ready: false, reason: window.test?.ended ?? "no playtest is running" }) });
+			return;
+		case "test/stop":
+			replyOk(socket, msg, { problem: await test?.stop() });
+			return;
+		default:
+			replyError(socket, msg, GizmoErrorCode.MethodNotFound, `unknown method "${method}"`);
+	}
+}
+
 /**
  * The timeline's shared context. Every DataModel in a playtest reaches it through here, because
  * the socket is the only thing they have in common — see bridge/context.ts.
  */
-function publishContext(owner: Session, method: "ctx/set" | "ctx/clear", key?: string, value?: unknown): void {
-	const message = JSON.stringify({ jsonrpc: "2.0", method, params: { key, value } });
+function publishContext(owner: Session, method: "ctx/set" | "ctx/clear", params: object, except?: Session): void {
+	const message = JSON.stringify({ jsonrpc: "2.0", method, params });
 	const peers = new Set([owner, owner.peers.server, ...owner.peers.clients]);
-	for (const peer of peers) peer?.sendContextUpdate(message);
+	// The writer has the value already, and its reply says where in the order it landed.
+	for (const peer of peers) if (peer !== except) peer?.sendContextUpdate(message);
+}
+
+/** Whatever a session missed before it connected, so its own copy of the context is always whole. */
+function catchUp(session: Session, owner: Session): void {
+	for (const { method, params } of owner.context.history()) {
+		session.sendContextUpdate(JSON.stringify({ jsonrpc: "2.0", method, params }));
+	}
 }
 
 function handleContext(
@@ -461,9 +549,9 @@ function handleContext(
 				replyError(socket, msg, GizmoErrorCode.InvalidParams, "ctx/set needs a key");
 				return;
 			}
-			context.set(params.key, params.value, params.from ?? caller.role, params.at ?? 0);
-			publishContext(owner, "ctx/set", params.key, params.value);
-			replyOk(socket, msg);
+			const seq = context.set(params.key, params.value, params.from ?? caller.role, params.at ?? 0);
+			publishContext(owner, "ctx/set", { key: params.key, value: params.value, seq }, caller);
+			replyOk(socket, msg, { seq });
 			return;
 		case "ctx/get":
 			replyOk(socket, msg, { value: typeof params.key === "string" ? context.get(params.key) : undefined });
@@ -473,8 +561,7 @@ function handleContext(
 			replyOk(socket, msg);
 			return;
 		case "ctx/clear":
-			context.clear();
-			publishContext(owner, "ctx/clear");
+			publishContext(owner, "ctx/clear", { seq: context.clear() });
 			replyOk(socket, msg);
 			return;
 		case "ctx/snapshot":

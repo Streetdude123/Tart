@@ -267,7 +267,7 @@
           "type": "integer"
         },
         "raw": {
-          "description": "One full line per message. By default a time covers the lines after it, plain prints have no [level], #N repeats an earlier message, and an error's stack is one line, innermost call first.",
+          "description": "One full line per message. By default a time covers the lines after it, plain prints have no [level], #N alone repeats the message marked #N, xN is a run of it, and a stack is one line, innermost call first.",
           "type": "boolean"
         },
         "severity": {
@@ -295,7 +295,7 @@
     }
   },
   {
-    "description": "Lists what's under an instance, as an indented tree of name and class. Takes a root so you can look at one model instead of the whole place, or roots to read several in one call; the default depth is shallow on purpose. Use the className filter to answer 'where are the Motor6Ds' without reading everything in between. A name without a class is its class, +N counts children below depth, and similar siblings share a line.",
+    "description": "Lists what's under an instance, as an indented tree of name and class. Takes a root so you can look at one model instead of the whole place, or roots to read several in one call; the default depth is shallow on purpose. Use the className filter to answer 'where are the Motor6Ds' without reading everything in between. A name without a class is its class, +N counts everything under it that isn't listed, and similar siblings share a line.",
     "inputSchema": {
       "properties": {
         "className": {
@@ -312,7 +312,7 @@
           "type": "string"
         },
         "depth": {
-          "description": "How many levels below the root to show. Defaults to 3.",
+          "description": "How many levels below the root to show. Defaults to 3, or to all of them with className.",
           "maximum": 20,
           "minimum": 1,
           "type": "integer"
@@ -413,7 +413,7 @@
           "type": "string"
         },
         "root": {
-          "description": "Dotted path to scan under, like \"ServerScriptService\". Defaults to game.",
+          "description": "Dotted path to scan under, like \"ServerScriptService\". Defaults to the whole place.",
           "type": "string"
         }
       },
@@ -514,12 +514,11 @@
     }
   },
   {
-    "description": "Internal. Reports on, or ends, the DataModel it runs in.",
+    "description": "Internal. Ends the playtest it runs in.",
     "inputSchema": {
       "properties": {
         "action": {
           "enum": [
-            "ping",
             "stop"
           ],
           "type": "string"
@@ -531,10 +530,6 @@
             "client"
           ],
           "type": "string"
-        },
-        "player": {
-          "minimum": 1,
-          "type": "integer"
         }
       },
       "required": [

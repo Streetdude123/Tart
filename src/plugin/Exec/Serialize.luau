@@ -37,17 +37,78 @@ type PathLegend = {
 
 local Serialize = {}
 
+local float32: buffer = buffer.create(4)
+
+local function toFloat32(value: number): number
+	buffer.writef32(float32, 0, value)
+	return buffer.readf32(float32, 0)
+end
+
+-- The shortest text that reads back as the same number. Engine properties are 32-bit floats, so 0.3 arrives as
+-- 0.30000001192092896 and goes out as what was typed.
 local function num(value: number): string
 	if value % 1 == 0 and math.abs(value) < 1e15 then
 		return string.format("%d", value)
 	end
-	return string.format("%.4g", value)
+	if toFloat32(value) == value then
+		for digits: number = 1, 9 do
+			local short: string = string.format(`%.{digits}g`, value)
+			if toFloat32(tonumber(short) :: number) == value then return short end
+		end
+	end
+	return tostring(value)
+end
+
+local function isContinuation(byte: number?): boolean
+	return byte ~= nil and byte >= 0x80 and byte < 0xC0
+end
+
+-- At most `maxBytes` of `text` from `from`, moved off the middle of a character at either end.
+function Serialize.Clip(text: string, maxBytes: number, from: number?): string
+	local first: number = from or 1
+	local last: number = first + maxBytes - 1
+	for _ = 1, 3 do
+		if first > 1 and isContinuation(string.byte(text, first)) then first += 1 end
+		if isContinuation(string.byte(text, last + 1)) then last -= 1 end
+	end
+	return string.sub(text, first, last)
+end
+
+-- `text` with each byte that isn't UTF-8 written as Luau would escape it.
+local function escapeBytes(text: string): string
+	if utf8.len(text) then return text end
+	local pieces: { string } = {}
+	local from: number = 1
+	while from <= #text do
+		local length: number?, badAt: number? = utf8.len(text, from)
+		if length then break end
+		table.insert(pieces, string.sub(text, from, badAt :: number - 1))
+		table.insert(pieces, string.format("\\%d", string.byte(text, badAt :: number)))
+		from = badAt :: number + 1
+	end
+	table.insert(pieces, string.sub(text, from))
+	return table.concat(pieces)
+end
+
+-- A copy of a message with every string made UTF-8, which is all JSON can carry.
+function Serialize.Encodable(value: any, copies: { [any]: any }?): any
+	if type(value) == "string" then return escapeBytes(value) end
+	if type(value) ~= "table" then return value end
+	local known: { [any]: any } = copies or {}
+	if known[value] then return known[value] end
+	local copy: { [any]: any } = {}
+	known[value] = copy
+	for key: any, item: any in value do
+		copy[Serialize.Encodable(key, known)] = Serialize.Encodable(item, known)
+	end
+	return copy
 end
 
 local function quote(text: string): string
 	local clipped = text
 	if #text > MAX_STRING then
-		clipped = `{string.sub(text, 1, MAX_STRING)}... (+{#text - MAX_STRING} more)`
+		local kept: string = Serialize.Clip(text, MAX_STRING)
+		clipped = `{kept}... (+{#text - #kept} more)`
 	end
 	if not string.find(clipped, "\n", 1, true) then
 		return string.format("%q", clipped)
@@ -365,9 +426,18 @@ local function jsonNumber(value: number): any
 	return value
 end
 
--- One string that isn't UTF-8 makes JSONEncode refuse the whole reply.
+-- Bytes are named by their count: spelled out they would cost four characters each.
 local function jsonString(value: string): string
 	return if utf8.len(value) then value else `<{#value} bytes, not UTF-8>`
+end
+
+-- JSON keys are strings, so 1 and "1" would be one key and the second would replace the first.
+local function freeKey(taken: { [any]: any }, key: any): string
+	local name: string = escapeBytes(tostring(key))
+	while taken[name] ~= nil do
+		name ..= "'"
+	end
+	return name
 end
 
 local function toJson(value: any, depth: number, open: { [any]: boolean }): any
@@ -450,7 +520,7 @@ local function toJson(value: any, depth: number, open: { [any]: boolean }): any
 				out.__truncated = `+{totalKeys - JSON_MAX_ELEMENTS} more keys`
 				break
 			end
-			out[jsonString(tostring(key))] = toJson(item, depth + 1, open)
+			out[freeKey(out, key)] = toJson(item, depth + 1, open)
 		end
 	end
 

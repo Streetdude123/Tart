@@ -103,24 +103,11 @@ function Tool.Run(arguments: { root: string?, maxResults: number?, minLines: num
 		root = found
 	end
 
-	local excluded: { [Instance]: boolean } = {}
-	local scripts: { Instance } = {}
-	local scopes: { Instance } = if root == game then Query.Services() else { root }
-	for _, scope in scopes do
-		for _, instance in scope:QueryDescendants(`.{EXCLUDE_TAG} >> LuaSourceContainer`) do
-			excluded[instance] = true
-		end
-		local found: { Instance } = scope:QueryDescendants(`LuaSourceContainer:not(.{EXCLUDE_TAG})`)
-		table.move(found, 1, #found, #scripts + 1, scripts)
-	end
-
+	local scripts: { Instance }, excluded: number = Query.Scripts(root, EXCLUDE_TAG)
 	local entries: { Entry } = {}
 	local unreadable = 0
 	local totalLines, totalCode = 0, 0
 	for _, instance in scripts do
-		if excluded[instance] then
-			continue
-		end
 		-- Reading Source needs script injection allowed for the plugin.
 		local readable, source = pcall(function()
 			return (instance :: any).Source
@@ -176,6 +163,9 @@ function Tool.Run(arguments: { root: string?, maxResults: number?, minLines: num
 		end
 		local hotNote: string = if #hot > 0 then ` [{table.concat(hot, ", ")}]` else ""
 		table.insert(out, `{entry.lines} {entry.code} {entry.className} {entry.path}{hotNote}`)
+	end
+	if excluded > 0 then
+		table.insert(out, `-- {excluded} script(s) tagged {EXCLUDE_TAG} left out`)
 	end
 	if unreadable > 0 then
 		table.insert(

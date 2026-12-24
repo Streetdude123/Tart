@@ -246,20 +246,23 @@ return function(options: Options?): any
 	end
 
 	local root = mount("src/plugin", "Gizmo")
-	local onContext: any = nil
+	local contextStore: any = nil
 	local bridge: any = {
 		Connection = function(): any
 			return { role = "server", maxMessageBytes = 1e6 }
 		end,
 		OnContext = function(listen: any)
-			onContext = listen
+			contextStore.OnChange(listen)
 		end,
 		CtxSet = function(key: string, value: any)
-			task.wait()
-			world.ctx[key] = value
+			world.beforeWrite()
+			contextStore.Write(key, value)()
 		end,
-		CtxGet = function(key: string): any
+		CtxRead = function(key: string): any
 			return world.ctx[key]
+		end,
+		CtxValues = function(): any
+			return world.ctx
 		end,
 		CtxSnapshot = function(): any
 			return { values = table.clone(world.ctx) }
@@ -290,10 +293,14 @@ return function(options: Options?): any
 	function world.breakGame()
 		root.GameMain.Source = "error('main broke')"
 	end
-	-- Another context wrote to the timeline's ctx; no key is a clear.
-	function world.hear(key: string?, value: any)
-		if key then world.ctx[key] = value end
-		onContext(key, value)
+	-- Runs as a write from the game reaches the plugin.
+	world.beforeWrite = task.wait
+	-- Another context wrote to the timeline's ctx.
+	function world.hear(key: string, value: any)
+		contextStore.Set(key, value)
+	end
+	function world.hearClear()
+		contextStore.Clear()
 	end
 	function world.module(name: string, source: string, parent: any?): any
 		local module = new("ModuleScript", plugin)
@@ -311,6 +318,8 @@ return function(options: Options?): any
 		if plugin.required[target] == nil then plugin.required[target] = execute(target, plugin) end
 		return plugin.required[target]
 	end
+	contextStore = world.plugin("Bridge/ContextStore")
+	world.ctx = contextStore.values
 	function world.tool(name: string, arguments: any): any
 		return world.plugin(`Tools/{name}`).Run(arguments)
 	end

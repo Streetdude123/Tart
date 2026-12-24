@@ -23,7 +23,6 @@ import { routeFor } from "./bridge/routing.js";
 import type { ProgressUpdate, Session } from "./bridge/session.js";
 
 const EAGER_TOOLS = new Set(["run_luau", "playtest"]);
-const PEER_WAIT_MS = { solo: 20_000, multiplayer: 90_000 }; // solo peers attach in a second or two; a cold 8-client launch runs close to a minute
 
 const mode = process.env.GIZMO_QUERY_MODE ?? "query";
 const useQuery = mode === "query" || mode === "defer";
@@ -412,18 +411,20 @@ async function callLocal(
 }
 
 /**
- * A playtest start hands back before Studio has launched anything. Waiting here for the peers to
- * attach saves the agent a status-poll turn, and its next server or client call can't miss.
+ * A plugin from before test/start hands back before Studio has launched anything, and asks for the wait
+ * here. A current one starts and awaits its playtest itself.
  */
 async function awaitPeers(registry: SessionRegistry, session: Session, reply: ToolResult): Promise<ToolResult> {
 	if (reply.postProcess?.kind !== "awaitPeers") return reply;
 	const { postProcess, ...rest } = reply;
 	const players = typeof postProcess.players === "number" ? postProcess.players : 1;
-	const waitMs = players <= 1 ? PEER_WAIT_MS.solo : PEER_WAIT_MS.multiplayer;
-	const ready = await registry.waitForPeers(session, players, waitMs);
+	const test = session.test?.live ? session.test : registry.beginTest(session, false);
+	test.expect(players);
+	const { ready, reason } = await test.ready(players);
+	if (!ready) rest.isError = true;
 	const note = ready
 		? `Server and ${players} client(s) are connected.`
-		: `Gizmo inside the playtest hasn't connected after ${waitMs / 1000}s, so server and client calls will fail. Studio's output has its [Gizmo] warnings.`;
+		: `But ${reason}, so server and client calls may fail. Studio's output has any [Gizmo] warnings.`;
 	// some clients join text blocks with nothing between them
 	const last = rest.content[rest.content.length - 1];
 	if (last?.type === "text") {

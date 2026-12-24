@@ -45,31 +45,21 @@ Tool.Definition = {
 	timeoutMs = 300000,
 }
 
--- What this DataModel has heard of the timeline context, for a part that starts after it was written.
-local contextValues: { [string]: any } = {}
 local partsInGame = 0
 
--- Ordered, so the game never ends up holding the older of two values.
-local news = Wire.Queue(function(packed: string)
-	GameVm.Call(Deadline.In(PREPARE_SECONDS), "Learn", Wire.Unpack(packed))
+-- Keys rather than values, so what crosses is the latest and a late item can't undo a newer one.
+local news = Wire.Queue(function(key: string)
+	GameVm.Call(Deadline.In(PREPARE_SECONDS), "Learn", key, Bridge.CtxRead(key))
 end)
 
-Bridge.OnContext(function(key: string?, value: any)
-	if key == nil then
-		table.clear(contextValues)
-	else
-		contextValues[key] = value
-	end
-	if partsInGame > 0 then news.Push(Wire.Pack(key, value)) end
+Bridge.OnContext(function(key: string)
+	if partsInGame > 0 then news.Push(key) end
 end)
 
 local function runInGame(request: Part.Request, prepare: Deadline.Deadline): (boolean, string)
 	partsInGame += 1
 	local ok: boolean, succeeded: any, report: any = pcall(function(): ...any
-		news.Push(Wire.Pack(nil))
-		for key, value in contextValues do
-			news.Push(Wire.Pack(key, value))
-		end
+		GameVm.Call(prepare, "Seed", Bridge.CtxValues())
 		news.Drained()
 		request.prepare = Deadline.Send(prepare)
 		return GameVm.Call(prepare, "Timeline", request)

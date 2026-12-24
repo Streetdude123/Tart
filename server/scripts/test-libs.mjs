@@ -89,6 +89,15 @@ test("a failing snippet that took its libraries isn't sent them again, and a ref
 	assert.deepEqual(await shipped(), [["Kit"]]);
 });
 
+test("define names every library it dropped to make room, and those it kept before one failed", async () => {
+	const registry = new SessionRegistry({ record() {}, all: () => new Map() });
+	registry.add(editSession("full", [], ({ arguments: args }) => ({ content: [], structuredContent: { value: { name: args._defineLib?.name, exports: [] } } })));
+	const define = async args => (await localService(registry).call("define", args)).content[0].text;
+	for (let index = 0; index < 32; index++) assert.doesNotMatch(await define({ name: `Lib${index}`, source: "return {}" }), /dropped/);
+	assert.deepEqual(JSON.parse(await define({ name: "Extra", source: "return {}" })).dropped, ["Lib0"]);
+	assert.match(await define({ libs: { Good: "return {}", bad: "return {}" } }), /Invalid library name "bad".*Good.* (was|were) defined/s);
+});
+
 test("run_timeline sends libraries ahead for an assertion once, however the assertion names them", async () => {
 	defaultLibStore.set("assert", "Kit", "return {}");
 	const calls = [];

@@ -168,7 +168,7 @@ async function defineSingleLib(
 		const exportsList = Array.isArray(rawExports) ? rawExports.map(String) : [];
 		const stored = defaultLibStore.set(session.placeId, name, source, exportsList);
 		session.shippedLibs.set(name, stored.hash);
-		return { ok: true, data: { name: stored.name, hash: stored.hash, exports: stored.exports } };
+		return { ok: true, data: { name: stored.name, hash: stored.hash, exports: stored.exports, ...(stored.dropped.length > 0 ? { dropped: stored.dropped } : {}) } };
 	} catch (err) {
 		return { ok: false, error: (err as Error).message };
 	}
@@ -186,11 +186,13 @@ async function handleDefine(registry: SessionRegistry, args: Record<string, unkn
 		}
 		const results: Record<string, unknown>[] = [];
 		for (const [rawName, rawSource] of entries) {
-			if (typeof rawSource !== "string") {
-				return errorResult(`Library "${rawName}" source must be a string.`);
+			const res = typeof rawSource === "string"
+				? await defineSingleLib(session, rawName.trim(), rawSource, limits)
+				: { ok: false as const, error: `Library "${rawName}" source must be a string.` };
+			if (!res.ok) {
+				const kept = results.map(({ name }) => name).join(", ");
+				return errorResult(res.error + (kept && `\n${kept} ${results.length > 1 ? "were" : "was"} defined; the rest wasn't.`));
 			}
-			const res = await defineSingleLib(session, rawName.trim(), rawSource, limits);
-			if (!res.ok) return errorResult(res.error);
 			results.push(res.data);
 		}
 		return dataResult({ libs: results });

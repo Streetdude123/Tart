@@ -94,6 +94,8 @@ export type ToolResult = {
 	job?: Record<string, unknown>;
 	/** The plugin stored the `_libs` and `_libsDeleted` that came with this call, whether or not the call then failed. */
 	libsSynced?: boolean;
+	/** From a tool that restarted the playtest its call was about: the new one, which its caller means from then on. */
+	test?: string;
 };
 
 /** JSON-RPC error codes. -32000 and below are ours. */
@@ -284,6 +286,7 @@ export function coerceToolResult(value: unknown): ToolResult {
 				if (structured) result.structuredContent = structured;
 				if (candidate.isError) result.isError = true;
 				if (candidate.libsSynced === true) result.libsSynced = true;
+				if (typeof candidate.test === "string") result.test = candidate.test;
 				return result;
 			}
 		}
@@ -296,6 +299,7 @@ export function coerceToolResult(value: unknown): ToolResult {
 			};
 			if (candidate.isError) result.isError = true;
 			if (candidate.libsSynced === true) result.libsSynced = true;
+			if (typeof candidate.test === "string") result.test = candidate.test;
 			return result;
 		}
 	}

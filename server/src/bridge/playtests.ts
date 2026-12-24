@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { LinkedSocket } from "./links.js";
 import { Playtest } from "./playtest.js";
+import type { Session } from "./session.js";
 
 /**
  * One Studio window's playtests. There can be several: Studio links the next one's DataModels while the last one's game
@@ -58,11 +59,25 @@ export class Playtests {
 		this.latest = socket.test;
 	}
 
-	/** A server has said hello that can't name its test. Its plugin takes a window to run one at a time, so the one before is over. */
-	replace(socket: LinkedSocket): void {
-		const before = socket.test;
-		this.latest = this.begin(false);
-		this.latest.link(socket);
+	/** It says hello. */
+	join(socket: LinkedSocket, peer: Session, uptimeSeconds = 0): void {
+		const { test, isNamed } = socket;
+		// One that already said hello has only lost its own socket.
+		if (peer.role === "server" && !isNamed && !socket.peer && (test.server || test.closing)) this.replace(test, socket);
+		socket.peer = peer;
+		peer.link = socket;
+		socket.test.join(peer, uptimeSeconds);
+	}
+
+	/** A plugin that can't name its test takes a window to run one at a time, so with a second server the one before is over. Clients are linked after theirs. */
+	private replace(before: Playtest, server: LinkedSocket): void {
+		const next = (this.latest = this.begin(false));
+		for (const socket of before.linkedFrom(server)) {
+			const { peer } = socket;
+			if (peer) before.leave(peer);
+			next.link(socket);
+			if (peer) next.join(peer, 0);
+		}
 		before.end("a newer playtest took its place");
 	}
 
@@ -81,7 +96,7 @@ export class Playtests {
 		for (const test of this.live) test.end(reason);
 	}
 
-	describe(test = this.current): string | undefined {
+	describe(test: Playtest | undefined): string | undefined {
 		if (!test?.live) return undefined;
 		const others = this.live.length - 1;
 		return test.describe() + (others > 0 ? `; ${others} other playtest${others > 1 ? "s" : ""} still open` : "");

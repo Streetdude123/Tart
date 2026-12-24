@@ -173,7 +173,10 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 		age = 5,
 		overrides = {
 			["Exec/Inject"] = compiler(forSnippets),
-			["Env"] = { Proxy = { state = kept } },
+			["Env"] = { Proxy = { state = kept, Tool = function(name: string, inner: any): (boolean, string)
+				local reached, result = load("Bridge").Invoke(name, inner, 120)
+				return reached and not result.isError, if reached then result.content[1].text else tostring(result)
+			end } },
 			["Lib/Query"] = { Find = world.find },
 			["Exec/Libs"] = {
 				Preload = function() end,

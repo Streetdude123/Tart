@@ -269,8 +269,7 @@ class Studio {
 		if (link.readyState === link.CLOSED) return;
 		if (link.peer) this.dropped.hold(link.peer, "its own socket dropped");
 		const session = Object.assign(this.open(link.number, over, `peer ${link.number}`), { role: "client", player: link.player });
-		link.peer = session;
-		this.test.join(session, 0);
+		link.window.tests.join(link, session);
 		session.notify(JSON.stringify({ id: "", method: "welcome", params: { player: session.player } }));
 		this.dropped.giveBack(session);
 	}

@@ -72,9 +72,6 @@ end
 -- The playtest that whatever is running here is about. Nothing when that is whichever is open.
 function Scope.Test(): string?
 	local scope = Scope.Current()
-	while scope and not scope.test do
-		scope = scope.parent
-	end
 	return if scope then scope.test else nil
 end
 
@@ -95,6 +92,7 @@ function Scope.Inner(deadline: Deadline): Scope
 	local scope = create(deadline, if parent then parent.depth else 0, if parent then parent.call else nil)
 	if parent then
 		scope.parent = parent
+		scope.test = parent.test
 		parent.children[scope] = true
 	end
 	return scope
@@ -244,7 +242,7 @@ function Scope.Clean(scope: Scope)
 	if #cleanups == 0 then return end
 
 	local own = create(Deadline.In(CLEANUP_SECONDS), scope.depth)
-	own.test, own.parent = scope.test, scope.parent
+	own.test = scope.test
 	for index = #cleanups, 1, -1 do
 		local finished = Deadline.Gate()
 		Scope.Spawn(own, function()

@@ -363,7 +363,8 @@ shuts down, which a slow `BindToClose` can stretch to seconds, and it can run a 
 Calls and questions are about the *current* one: Tart's own before a person's, then the latest, and one that is closing
 only when there is no other. That is where a call starts, and it doesn't change under it: once a call has started a
 playtest or looked at the open one, the plugin sends its id as `test` with every `test/*` and `tool/invoke` it still makes, and a
-playtest's own DataModel always means the one it is in. Naming one that is over reaches nothing, never the next one.
+playtest's own DataModel always means the one it is in. Naming one that is over reaches nothing, never the next one,
+unless the call itself restarted it through a tool: the result of that tool then has the new one's id as `test`.
 Stopping "the current one" at the end of a timeline could otherwise end a person's game. The edit session drives it:
 
 | method | params | result |

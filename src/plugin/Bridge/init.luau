@@ -493,6 +493,8 @@ function Bridge.Invoke(name: string, arguments: { [string]: any }?, timeout: num
 	if not ok then
 		return false, payload
 	end
+	-- The tool restarted the playtest this run was about.
+	if payload.result.test then Scope.SetTest(payload.result.test) end
 	return true, payload.result
 end
 

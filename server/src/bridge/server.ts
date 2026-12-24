@@ -500,15 +500,10 @@ function handleLinkedHello(
 	if (isClient) session.player = link.player;
 	// It had a socket and lost it, so what that one was asked is this one's to settle.
 	if (link.peer) dropped.hold(link.peer, "its own socket dropped");
-	const { server } = link.test;
-	if (session.role === "server" && !link.isNamed && server && server.sessionId !== session.sessionId) window.tests.replace(link);
-	const { test } = link;
-	link.peer = session;
-	session.link = link;
-	test.join(session, typeof params.uptime === "number" ? params.uptime : 0);
+	window.tests.join(link, session, typeof params.uptime === "number" ? params.uptime : 0);
 	log(`playtest ${session.role === "server" ? "server" : `client ${session.player}`} attached to ${window.placeName}`);
 	if (socket.readyState !== socket.OPEN) {
-		test.leave(session);
+		link.test.leave(session);
 		return;
 	}
 	accept(session);

@@ -101,6 +101,11 @@ export class Playtest {
 		this.settle();
 	}
 
+	/** `socket` and whatever Studio linked after it. */
+	linkedFrom(socket: LinkedSocket): LinkedSocket[] {
+		return [...this.links].filter(({ number }) => number >= socket.number);
+	}
+
 	/** Its window is back, and names what it has linked before it says `linked`. */
 	resume(used: readonly number[]): void {
 		for (const player of used) this.used.add(player);

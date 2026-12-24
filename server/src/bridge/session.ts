@@ -167,7 +167,9 @@ export class Session {
 		const revision = (response.result as { revision?: unknown })?.revision;
 		if (typeof revision === "number") this.revision = revision;
 
-		call.succeed(coerceToolResult(response.result));
+		const result = coerceToolResult(response.result);
+		if (typeof response.job === "object" && response.job !== null) result.job = response.job as Record<string, unknown>;
+		call.succeed(result);
 	}
 
 	/** Rejects in-flight calls immediately rather than letting them ride out their timeouts. */

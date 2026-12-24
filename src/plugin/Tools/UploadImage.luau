@@ -11,7 +11,6 @@ local Canvas = require(script.Parent.Parent.Lib.Canvas)
 type Result = {
 	content: { { type: "text", text: string } },
 	isError: boolean?,
-	postProcess: { [string]: any }?,
 }
 
 local Tool = {}
@@ -80,12 +79,9 @@ function Tool.Run(arguments: {
 	name: string?,
 	description: string?,
 	owner: string?,
-	apiKey: string?,
 	allowSmall: boolean?,
-}): Result
-	local directive: { [string]: any } = {
-		kind = "upload",
-		apiKey = arguments.apiKey,
+}): (Result, { [string]: any }?)
+	local job: { [string]: any } = {
 		description = arguments.description,
 		allowSmall = arguments.allowSmall == true,
 	}
@@ -96,18 +92,18 @@ function Tool.Run(arguments: {
 		if not userId then
 			return fail("couldn't read the Studio user; pass owner as a group id instead")
 		end
-		directive.userId = userId
+		job.userId = userId
 	else
 		local groupId = tonumber(owner)
 		if not groupId then
 			return fail(`owner must be "user" or a group id, not "{owner}"`)
 		end
-		directive.groupId = groupId
+		job.groupId = groupId
 	end
 
 	if type(arguments.file) == "string" and arguments.file ~= "" then
-		directive.file = arguments.file
-		directive.name = arguments.name or arguments.file
+		job.file = arguments.file
+		job.name = arguments.name or arguments.file
 	elseif type(arguments.root) == "string" and arguments.root ~= "" then
 		local found, problem = Path.Resolve(arguments.root)
 		if not found then
@@ -132,26 +128,19 @@ function Tool.Run(arguments: {
 				`{found:GetFullName()} is too big to send ({image.Size.X}x{image.Size.Y}); render it with gizmo.Render first and upload the file`
 			)
 		end
-		directive.width = image.Size.X
-		directive.height = image.Size.Y
-		directive.pixels = pixels
-		directive.name = arguments.name or found.Name
-	elseif arguments.apiKey then
-		-- Just storing the key is a fine call on its own.
-		directive.name = nil
+		job.width = image.Size.X
+		job.height = image.Size.Y
+		job.pixels = pixels
+		job.name = arguments.name or found.Name
 	else
 		return fail("give `file` (a PNG gizmo.Render wrote) or `root` (an image in the place)")
 	end
 
-	local what = if directive.file
-		then `~/.gizmo/images/{directive.file}.png`
-		elseif directive.pixels then arguments.root
-		else "nothing"
-	local who = if directive.groupId then `group {directive.groupId}` else `user {directive.userId}`
+	local what = if job.file then `~/.gizmo/images/{job.file}.png` else arguments.root
+	local who = if job.groupId then `group {job.groupId}` else `user {job.userId}`
 	return {
-		content = { { type = "text", text = `uploading {what} as "{directive.name or "-"}" owned by {who}` } },
-		postProcess = directive,
-	}
+		content = { { type = "text", text = `uploading {what} as "{job.name}" owned by {who}` } },
+	}, job
 end
 
 return Tool

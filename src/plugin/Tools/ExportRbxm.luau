@@ -25,7 +25,6 @@ type Arguments = {
 type Result = {
 	content: { { type: "text", text: string } },
 	structuredContent: { [string]: any }?,
-	postProcess: { [string]: any }?,
 	isError: boolean?,
 }
 
@@ -103,7 +102,7 @@ Tool.Definition = {
 	timeoutMs = 60000,
 }
 
-function Tool.Run(arguments: Arguments): Result
+function Tool.Run(arguments: Arguments): (Result, { [string]: any }?)
 	local name = arguments.name
 	local serviceName = arguments.service
 	local paths = arguments.paths
@@ -151,8 +150,7 @@ function Tool.Run(arguments: Arguments): Result
 	return {
 		content = { { type = "text", text = `exported {#roots} roots ({sizeKb} KB) from {sourceLabel}` } },
 		structuredContent = { roots = #roots, bytes = modelBytes },
-		postProcess = { kind = "file", name = name, ext = "rbxm", data = encoded },
-	}
+	}, { name = name, ext = "rbxm", data = encoded }
 end
 
 return Tool

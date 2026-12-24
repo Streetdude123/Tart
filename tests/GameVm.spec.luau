@@ -83,10 +83,15 @@ Spec["an error only a plugin could avoid names the one thing to change"] = funct
 	expectContains(run(world, "game:GetService('StudioService')").value, 'vm = "plugin"')
 end
 
-Spec["a postProcess job and odd tables come back whole"] = function()
+Spec["what a snippet returns is only ever a value, and odd tables come back whole"] = function()
 	local world = fakePlaytest()
-	local job = world.tool("RunLuau", { code = "return { postProcess = { kind = 'file', data = 'QQ==' } }", _quiet = true })
-	assert(job.postProcess.data == "QQ==")
+	for _, vm in { "game", "plugin" } do
+		local reply, job = world.tool("RunLuau", {
+			code = "return { postProcess = { kind = 'file', data = 'QQ==' } }, { kind = 'file' }", vm = vm, format = "json", _quiet = true,
+		})
+		assert(job == nil and reply.postProcess == nil and reply.job == nil, vm)
+		assert(reply.structuredContent.value.postProcess.data == "QQ==", vm)
+	end
 	local value = run(world, "return { 1, 2, [5] = 'five', name = 'x' }").value
 	assert(value["1"] == 1 and value["5"] == "five" and value.name == "x")
 end

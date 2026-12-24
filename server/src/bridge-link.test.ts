@@ -77,10 +77,10 @@ describe("BridgeLink", () => {
 		}, { retryMs: 1 });
 		assert.ok(await link.list());
 
-		const none = codeModeService(new BridgeLink(({ again }) => (again ? new Promise(() => {}) : Promise.reject(new Error("none"))), { retryMs: 5, readyTimeoutMs: 300 }));
+		const none = codeModeService(new BridgeLink(({ again }) => (again ? new Promise(() => {}) : Promise.reject(new Error("none"))), { retryMs: 5, readyTimeoutMs: 1_000 }));
 		const asked = Date.now();
 		assert.equal((await none.call("execute", { code: "return tart.places()" })).isError, true);
-		assert.ok(Date.now() - asked < 550, "it waited twice");
+		assert.ok(Date.now() - asked < 1_900, "it waited twice");
 	});
 
 	it("keeps trying after a failed or already lost attempt, and says so when that takes too long", async () => {

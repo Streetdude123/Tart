@@ -50,7 +50,8 @@ Tool.Definition = {
 			},
 			raw = {
 				type = "boolean";
-				description = "Expand repeated messages. By default #N refers to an earlier message at the shown timestamp.";
+				description = "One full line per message. By default a time covers the lines after it, plain prints have no "
+					.. "[level], #N repeats an earlier message, and an error's stack is one line, innermost call first.";
 			};
 			match = {
 				type = "string",
@@ -66,21 +67,46 @@ export type LogMessage = {
 	count: number;
 }
 
+-- Studio logs an error's stack as separate lines between two markers. Returns it as one, and the index after it.
+local function foldStack(entries: { Buffer.Entry }, first: number): (string?, number)
+	if entries[first].text ~= "Stack Begin" then return nil, first end
+	local frames: { string } = {}
+	for index: number = first + 1, #entries do
+		local text: string = entries[index].text
+		if text == "Stack End" then return `  at {table.concat(frames, " < ")}`, index + 1 end
+		local path: string?, line: string?, rest: string? = string.match(text, "^Script '(.-)', Line (%d+)(.*)$")
+		if not path then return nil, first end
+		local functionName: string? = string.match(rest :: string, "^ %- %a* ?(.+)$")
+		table.insert(frames, if functionName then `{path}:{line} {functionName}` else `{path}:{line}`)
+	end
+	return nil, first
+end
+
 local function renderLogs(entries: { Buffer.Entry }, first: number, raw: boolean?): { string }
 	local lines: { string } = {}
 	local messages: { [string]: LogMessage } = {}
+	local shownTime: string = ""
 	local index: number = first
 	while index <= #entries do
 		local entry: Buffer.Entry = entries[index]
 		local timestamp: string = os.date("%H:%M:%S", entry.time) :: string
-		local message: string = `[{entry.severity}] {entry.text}`
-		local line: string = `{timestamp} {message}`
 		if raw then
-			table.insert(lines, line)
+			table.insert(lines, `{timestamp} [{entry.severity}] {entry.text}`)
 			index += 1
 			continue
 		end
 
+		local stack: string?, afterStack: number = foldStack(entries, index)
+		if stack then
+			table.insert(lines, stack)
+			index = afterStack
+			continue
+		end
+
+		local time: string = if timestamp == shownTime then "" else `{timestamp} `
+		shownTime = timestamp
+		local message: string = if entry.severity == "print" then entry.text else `[{entry.severity}] {entry.text}`
+		local line: string = `{time}{message}`
 		local nextIndex: number = index + 1
 		while nextIndex <= #entries do
 			local following: Buffer.Entry = entries[nextIndex]
@@ -92,7 +118,7 @@ local function renderLogs(entries: { Buffer.Entry }, first: number, raw: boolean
 		local messageData: LogMessage? = messages[message]
 		if messageData then
 			messageData.count += occurrences
-			line = `{timestamp} #{messageData.firstLine}`
+			line = `{time}#{messageData.firstLine}`
 		else
 			messages[message] = { firstLine = #lines + 1, count = occurrences }
 		end

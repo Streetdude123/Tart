@@ -11,8 +11,10 @@ local SPECS: { [string]: Spec } = {
 	GameVmInstall = require("./GameVmInstall.spec"),
 	JsonAndScene = require("./JsonAndScene.spec"),
 	Query = require("./Query.spec"),
+	ReadTools = require("./ReadTools.spec"),
 	SceneLint = require("./SceneLint.spec"),
 	Serialize = require("./Serialize.spec"),
+	ToolSnapshot = require("./ToolSnapshot.spec"),
 	Tools = require("./Tools.spec"),
 }
 

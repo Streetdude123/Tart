@@ -1,6 +1,7 @@
 --!strict
 
 local Path = require(script.Parent.Parent.Path)
+local Query = require(script.Parent.Parent.Lib.Query)
 
 local DEFAULT_MAX_RESULTS = 50
 local HARD_MAX_RESULTS = 500
@@ -27,7 +28,7 @@ Tool.Definition = {
 		properties = {
 			root = {
 				type = "string",
-				description = 'Dotted path to count under, like "ServerScriptService". Defaults to game.',
+				description = 'Dotted path to count under, like "ServerScriptService". Defaults to the whole place.',
 			},
 			maxResults = {
 				type = "integer",
@@ -103,14 +104,20 @@ function Tool.Run(arguments: { root: string?, maxResults: number?, minLines: num
 	end
 
 	local excluded: { [Instance]: boolean } = {}
-	for _, instance in root:QueryDescendants(`.{EXCLUDE_TAG} >> LuaSourceContainer`) do
-		excluded[instance] = true
+	local scripts: { Instance } = {}
+	local scopes: { Instance } = if root == game then Query.Services() else { root }
+	for _, scope in scopes do
+		for _, instance in scope:QueryDescendants(`.{EXCLUDE_TAG} >> LuaSourceContainer`) do
+			excluded[instance] = true
+		end
+		local found: { Instance } = scope:QueryDescendants(`LuaSourceContainer:not(.{EXCLUDE_TAG})`)
+		table.move(found, 1, #found, #scripts + 1, scripts)
 	end
 
 	local entries: { Entry } = {}
 	local unreadable = 0
 	local totalLines, totalCode = 0, 0
-	for _, instance in root:QueryDescendants(`LuaSourceContainer:not(.{EXCLUDE_TAG})`) do
+	for _, instance in scripts do
 		if excluded[instance] then
 			continue
 		end
@@ -144,8 +151,8 @@ function Tool.Run(arguments: { root: string?, maxResults: number?, minLines: num
 	local minLines = arguments.minLines or 0
 	local limit = math.clamp(arguments.maxResults or DEFAULT_MAX_RESULTS, 1, HARD_MAX_RESULTS)
 	local out = {
-		`{#entries} script(s) under {root:GetFullName()}: {totalLines} lines, {totalCode} of them code`,
-		"",
+		`{#entries} script(s) under {if root == game then "the place" else root:GetFullName()}: {totalLines} lines, {totalCode} of them code`,
+		"lines code class path [hot]",
 	}
 	local shown = 0
 	for _, entry in entries do
@@ -167,17 +174,8 @@ function Tool.Run(arguments: { root: string?, maxResults: number?, minLines: num
 		if entry.connects > 0 then
 			table.insert(hot, `{entry.connects} connect`)
 		end
-		table.insert(
-			out,
-			string.format(
-				"%6d  (%5d code)  %-12s %s%s",
-				entry.lines,
-				entry.code,
-				entry.className,
-				entry.path,
-				if #hot > 0 then "  [" .. table.concat(hot, ", ") .. "]" else ""
-			)
-		)
+		local hotNote: string = if #hot > 0 then ` [{table.concat(hot, ", ")}]` else ""
+		table.insert(out, `{entry.lines} {entry.code} {entry.className} {entry.path}{hotNote}`)
 	end
 	if unreadable > 0 then
 		table.insert(

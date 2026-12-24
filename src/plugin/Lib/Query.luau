@@ -16,6 +16,7 @@ local PLACE_SERVICES: { string } = {
 	"Workspace";
 	"Lighting";
 	"MaterialService";
+	"Players";
 	"ReplicatedFirst";
 	"ReplicatedStorage";
 	"ServerScriptService";
@@ -79,6 +80,11 @@ local function resolveRoots(roots: (Instance | { Instance })?): { Instance }
 		table.insert(services, service)
 	end
 	return services
+end
+
+-- The services a place is made of. game's other children are Studio's own: big, mostly unreadable and never the answer.
+function Query.Services(): { Instance }
+	return resolveRoots(nil)
 end
 
 local function matchesFilter(instance: Instance, filter: Filter?): boolean

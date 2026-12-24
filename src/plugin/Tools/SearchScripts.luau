@@ -2,10 +2,12 @@
 
 local Bridge = require(script.Parent.Parent.Bridge)
 local Path = require(script.Parent.Parent.Path)
+local Query = require(script.Parent.Parent.Lib.Query)
 
 local DEFAULT_MAX_RESULTS = 40
 local HARD_MAX_RESULTS = 200
 local MAX_CONTEXT = 10
+local MAX_LINE_CHARS = 240
 
 type Result = {
 	content: { { type: "text", text: string } },
@@ -36,7 +38,7 @@ Tool.Definition = {
 			},
 			root = {
 				type = "string",
-				description = 'Dotted path to search under, like "ServerScriptService". Defaults to game.',
+				description = 'Dotted path to search under, like "ServerScriptService". Defaults to the whole place.',
 			},
 			contextLines = {
 				type = "integer",
@@ -76,20 +78,26 @@ local function fingerprint(source: string): number
 end
 
 local function searchScope(root: Instance): { Instance }
-	local instances: { Instance } = root:GetDescendants()
+	if root == game then return Query.Find(nil, "LuaSourceContainer") end
+	local scripts: { Instance } = Query.Find(root, "LuaSourceContainer")
 	if root:IsA("LuaSourceContainer") then
-		table.insert(instances, 1, root)
+		table.insert(scripts, 1, root)
 	end
-	return instances
+	return scripts
+end
+
+-- A minified line would be most of the reply, so only what surrounds the match is shown.
+local function clipLine(line: string, matchStart: number): string
+	if #line <= MAX_LINE_CHARS then return line end
+	local first: number = math.max(1, matchStart - MAX_LINE_CHARS // 3)
+	local clipped: string = string.sub(line, first, first + MAX_LINE_CHARS - 1)
+	return `{if first > 1 then "…" else ""}{clipped}… ({#line} chars)`
 end
 
 local function checkDrift(root: Instance): Result
 	local scripts = {}
 	local unreadable = 0
 	for _, instance in searchScope(root) do
-		if not instance:IsA("LuaSourceContainer") then
-			continue
-		end
 		local readable, source = pcall(function()
 			return (instance :: any).Source
 		end)
@@ -179,9 +187,6 @@ function Tool.Run(
 	local truncated = false
 
 	for _, instance in searchScope(root) do
-		if not instance:IsA("LuaSourceContainer") then
-			continue
-		end
 		-- Reading Source needs the same script injection permission writing it does.
 		local readable, source = pcall(function()
 			return (instance :: any).Source
@@ -215,13 +220,18 @@ function Tool.Run(
 
 			local firstLine: number = math.max(number - context, lastLine + 1)
 			local endLine: number = math.min(number + context, #lines)
+			local shown: string = clipLine(line, lineMatch)
+			if context == 0 then
+				table.insert(out, `{number}: {string.match(shown, "^%s*(.*)$")}`)
+				lastLine = number
+				continue
+			end
 			if number <= lastLine then
 				local hitIndex: number = #out - (lastLine - number)
-				out[hitIndex] = `>{number}: {line}`
+				out[hitIndex] = `>{number}: {shown}`
 			end
 			for index: number = firstLine, endLine do
-				local marker: string = if index == number then ">" else " "
-				table.insert(out, `{marker}{index}: {lines[index]}`)
+				table.insert(out, if index == number then `>{index}: {shown}` else ` {index}: {clipLine(lines[index], 1)}`)
 			end
 			lastLine = endLine
 		end

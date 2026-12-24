@@ -169,7 +169,7 @@
           "type": "integer"
         },
         "root": {
-          "description": "Dotted path to count under, like \"ServerScriptService\". Defaults to game.",
+          "description": "Dotted path to count under, like \"ServerScriptService\". Defaults to the whole place.",
           "type": "string"
         }
       },
@@ -258,7 +258,7 @@
           "type": "integer"
         },
         "raw": {
-          "description": "Expand repeated messages. By default #N refers to an earlier message at the shown timestamp.",
+          "description": "One full line per message. By default a time covers the lines after it, plain prints have no [level], #N repeats an earlier message, and an error's stack is one line, innermost call first.",
           "type": "boolean"
         },
         "severity": {
@@ -286,11 +286,20 @@
     }
   },
   {
-    "description": "Lists what's under an instance, as an indented tree of name and class. Takes a root so you can look at one model instead of the whole place, or roots to read several in one call; the default depth is shallow on purpose. Use the className filter to answer 'where are the Motor6Ds' without reading everything in between. Without a filter, 10 or more siblings of one class print as one line with a count and the first few names.",
+    "description": "Lists what's under an instance, as an indented tree of name and class. Takes a root so you can look at one model instead of the whole place, or roots to read several in one call; the default depth is shallow on purpose. Use the className filter to answer 'where are the Motor6Ds' without reading everything in between. A name without a class is its class, +N counts children below depth, and similar siblings share a line.",
     "inputSchema": {
       "properties": {
         "className": {
           "description": "Only list instances that IsA this class. Their ancestors are still shown so the paths make sense.",
+          "type": "string"
+        },
+        "context": {
+          "description": "Which DataModel: plugin (default) is the edit session, server and client a running playtest.",
+          "enum": [
+            "plugin",
+            "server",
+            "client"
+          ],
           "type": "string"
         },
         "depth": {
@@ -305,8 +314,14 @@
           "minimum": 1,
           "type": "integer"
         },
+        "player": {
+          "description": "Which test client, 1-based, with context client.",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
         "root": {
-          "description": "Dotted path to start from, like \"Workspace.Rig\". Defaults to game.",
+          "description": "Dotted path to start from, like \"Workspace.Rig\". Defaults to the place's own services.",
           "type": "string"
         },
         "roots": {
@@ -588,6 +603,7 @@
     },
     "tags": {
       "idempotent": true,
+      "internal": true,
       "readOnly": true,
       "title": "Print"
     }
@@ -789,7 +805,7 @@
           "type": "number"
         },
         "vm": {
-          "description": "plugin (default) or game. game shares the running scripts' require cache, so require(SomeModule) hands back the live one rather than a fresh copy. Needs a playtest, and the result is rendered to text on the game's side, so only the text comes back.",
+          "description": "plugin (default) or game. game shares the running scripts' require cache, so require(SomeModule) hands back the live one rather than a fresh copy. Needs a playtest.",
           "enum": [
             "plugin",
             "game"
@@ -797,7 +813,7 @@
           "type": "string"
         },
         "waitUntil": {
-          "description": "Optional read-only Luau body. Return truthy when ready, then code runs once. Shares timeoutSeconds. Plugin VM only.",
+          "description": "Optional read-only Luau body. Return truthy when ready, then code runs once. Shares timeoutSeconds.",
           "type": "string"
         }
       },
@@ -964,7 +980,7 @@
           "type": "string"
         },
         "root": {
-          "description": "Dotted path to search under, like \"ServerScriptService\". Defaults to game.",
+          "description": "Dotted path to search under, like \"ServerScriptService\". Defaults to the whole place.",
           "type": "string"
         }
       },

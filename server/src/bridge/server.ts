@@ -21,6 +21,7 @@ import { runPostProcess, settle } from "../postprocess.js";
 import { rojoMap, type ScriptHash } from "../rojo.js";
 import { readLedger, writeLedger } from "../ledger.js";
 import { readFileSync, writeFileSync } from "node:fs";
+import { callWithLibs } from "../lib-ship.js";
 import { routeFor, ownerOf } from "./routing.js";
 import { Session, type ProgressUpdate } from "./session.js";
 import type { SessionRegistry } from "./registry.js";
@@ -518,7 +519,7 @@ async function invokeTool(
 	try {
 		// Through the same finishing pass as a direct MCP call, so a snippet that draws a Canvas
 		// gets the PNG written whichever side asked for the tool.
-		const result = await settle(await target.call(params.name, { ...args, __depth: depth + 1 }));
+		const result = await settle(await callWithLibs(owner, target, params.name, { ...args, __depth: depth + 1 }));
 		replyOk(socket, msg, { result });
 	} catch (err) {
 		replyError(socket, msg, GizmoErrorCode.InternalError, (err as Error).message);

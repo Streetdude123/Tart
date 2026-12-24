@@ -7,6 +7,8 @@ local process = require("@lune/process")
 type Spec = { [string]: () -> () }
 
 local SPECS: { [string]: Spec } = {
+	CameraHold = require("./CameraHold.spec"),
+	CaptureView = require("./CaptureView.spec"),
 	JsonAndScene = require("./JsonAndScene.spec"),
 	Query = require("./Query.spec"),
 	SceneLint = require("./SceneLint.spec"),

@@ -75,8 +75,8 @@ return function(options: Options): any
 	end })
 	world.buffer = {
 		written = 0,
-		Since = function(cursor: number): { any }
-			return table.move(logged, cursor + 1, #logged, 1, {})
+		Since = function(cursor: number): ({ any }, number)
+			return table.move(logged, cursor + 1, #logged, 1, {}), 0
 		end,
 	}
 	function world.log(severity: string, text: string)

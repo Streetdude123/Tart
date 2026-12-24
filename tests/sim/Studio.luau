@@ -152,7 +152,7 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 					return run()
 				end,
 			},
-			["Log/Buffer"] = { written = 0, Since = function() return {} end },
+			["Log/Buffer"] = { written = 0, Since = function() return {}, 0 end },
 			["Exec/Host"] = { Explain = function(problem: string): string return problem end },
 			-- The game's VM is this one, so a timeline's context needs no second copy.
 			["Exec/GameVm"] = {

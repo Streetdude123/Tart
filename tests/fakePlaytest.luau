@@ -307,8 +307,8 @@ return function(options: Options?): any
 		end,
 	}
 	plugin.required[root.Bridge] = bridge
-	plugin.required[root.Log.Buffer] = { written = 0, Since = function(): any
-		return {}
+	plugin.required[root.Log.Buffer] = { written = 0, Since = function(): (any, number)
+		return {}, 0
 	end }
 
 	plugin.required[root.Log.Settle] = { Run = function(run: () -> any): (any, { any }, number)

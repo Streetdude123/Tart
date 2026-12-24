@@ -3,6 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { clicks } from "./clicks.mjs";
 import { editConnections, leavesNothing, soloConnections, twoConnections } from "./connections.mjs";
 import { swapTwo, swapWith, toolsEngine, touch } from "./engine.mjs";
 import { withSink } from "./facts.mjs";
@@ -705,7 +706,7 @@ export const phases = [
 		opens: "Play Solo in the fixture window, started and stopped once per --starts",
 		prepare: (run) => startWith(run, 1),
 		checks: [
-			...solo, ...screenshots, touch, ...soloConnections,
+			...solo, ...screenshots, touch, clicks, ...soloConnections,
 			factsSolo, stopTruth, bootOrder("server"), bootOrder("client"), leavesNothing("solo-leaves-nothing"),
 		],
 	},

@@ -33,7 +33,7 @@ The tasks aren't held out: the dearest runs of one series changed Tart before th
 - After series 2: a script that failed lost the answers of the calls before it, and a playtest run had no `data`, so agents did both again.
 - After series 3, not measured: a client can be asked for by its player's name. Agents did that in 3 of 11 two-player runs, first without a word reaching client 1, then refused.
 
-Not settled: `slow-script`, and what pictures cost or save. Both need the display on. The original's agents asked for no picture; Tart's did in some runs of `fix-shop-ui`, `ground-crates` and `gift-two-players`, and got a refusal.
+Not settled: `slow-script`, and what pictures cost or save. Both need the display on. The original's agents asked for a picture in 1 of 77 runs, Tart's in 19 of 77 (`fix-shop-ui`, `ground-crates` and `gift-two-players`), where nearly every one was refused.
 
 ## Axes
 

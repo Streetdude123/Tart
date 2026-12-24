@@ -9,6 +9,7 @@
 -- when this server uploaded them (~/.gizmo/images/assets.json) and a placeholder otherwise, and a
 -- ViewportFrame is a box naming what's inside it.
 
+local Canvas = require(script.Parent.Parent.Lib.Canvas)
 local Path = require(script.Parent.Parent.Path)
 
 local MAX_NODES = 4000
@@ -98,44 +99,6 @@ end
 local ALIGN_X = { [Enum.TextXAlignment.Left] = 0, [Enum.TextXAlignment.Center] = 0.5, [Enum.TextXAlignment.Right] = 1 }
 local ALIGN_Y = { [Enum.TextYAlignment.Top] = 0, [Enum.TextYAlignment.Center] = 0.5, [Enum.TextYAlignment.Bottom] = 1 }
 
-local base64: (buffer) -> string
-do
-	local ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-	local ENCODE = table.create(64)
-	for i = 1, 64 do
-		ENCODE[i - 1] = string.byte(ALPHABET, i)
-	end
-	base64 = function(bytes: buffer): string
-		local length = buffer.len(bytes)
-		local out = buffer.create(math.ceil(length / 3) * 4)
-		local o = 0
-		local full = length - length % 3
-		for i = 0, full - 1, 3 do
-			local n = buffer.readu8(bytes, i) * 65536 + buffer.readu8(bytes, i + 1) * 256 + buffer.readu8(bytes, i + 2)
-			buffer.writeu8(out, o, ENCODE[n // 262144])
-			buffer.writeu8(out, o + 1, ENCODE[n // 4096 % 64])
-			buffer.writeu8(out, o + 2, ENCODE[n // 64 % 64])
-			buffer.writeu8(out, o + 3, ENCODE[n % 64])
-			o += 4
-		end
-		local rest = length - full
-		if rest == 1 then
-			local a = buffer.readu8(bytes, full)
-			buffer.writeu8(out, o, ENCODE[a // 4])
-			buffer.writeu8(out, o + 1, ENCODE[a % 4 * 16])
-			buffer.writeu8(out, o + 2, 61)
-			buffer.writeu8(out, o + 3, 61)
-		elseif rest == 2 then
-			local a, b = buffer.readu8(bytes, full), buffer.readu8(bytes, full + 1)
-			buffer.writeu8(out, o, ENCODE[a // 4])
-			buffer.writeu8(out, o + 1, ENCODE[a % 4 * 16 + b // 16])
-			buffer.writeu8(out, o + 2, ENCODE[b % 16 * 4])
-			buffer.writeu8(out, o + 3, 61)
-		end
-		return buffer.tostring(out)
-	end
-end
-
 -- One EditableImage's pixels are read once however many labels show it.
 local pixelCache: { [EditableImage]: { px: string, pw: number, ph: number }? } = {}
 
@@ -147,12 +110,8 @@ local function imagePixels(image: EditableImage): { px: string, pw: number, ph: 
 	local size = image.Size
 	local result = nil
 	if size.X <= MAX_IMAGE_SIDE and size.Y <= MAX_IMAGE_SIDE then
-		local ok, bytes = pcall(function()
-			return image:ReadPixelsBuffer(Vector2.zero, size)
-		end)
-		if ok then
-			result = { px = base64(bytes), pw = size.X, ph = size.Y }
-		end
+		local pixels = Canvas.Base64Pixels(image)
+		if pixels then result = { px = pixels, pw = size.X, ph = size.Y } end
 	end
 	pixelCache[image] = result
 	return result
@@ -438,7 +397,7 @@ function Tool.Run(arguments: { root: string?, scale: number?, name: string? }): 
 		content = {
 			{
 				type = "text",
-				text = `{state.count} element(s) under {root:GetFullName()}, {size.X}x{size.Y} at {string.format(
+				text = `{state.count} element(s) under {root:GetFullName()}, {math.round(size.X)}x{math.round(size.Y)} at {string.format(
 					"%.2f",
 					scale
 				)}x{note}`,

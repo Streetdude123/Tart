@@ -10,7 +10,8 @@ import { median, sleep } from "./studio.mjs";
 const BIG_STRING_CHUNKS = 196_608;
 const HAND_START_WAIT_MS = 30_000;
 const SETTLE_ROUNDS = 8;
-const MOST_SETTLE_FRAMES = 1.5;
+// To the next frame, where the code starts, and one more for its lines.
+const MOST_CALL_FRAMES = 2.5;
 const LATE_BY_AT_MOST_MS = 1_500;
 const CANCELLED_WITHIN_SECONDS = 1;
 const RAN_OUT = /time.?out|timed out|still running|took longer/i;
@@ -225,7 +226,7 @@ const solo = [
 	},
 	{
 		name: "big-string",
-		proves: "3 MB fits from the test server, past HttpService's 1024 KB request limit",
+		proves: "3 MB fits from the test server",
 		async run({ studio }) {
 			const startedAt = performance.now();
 			const { length, same } = await studio.run(
@@ -281,18 +282,18 @@ const readMark = `return game:GetService("RunService"):GetAttribute("LiveAgent")
 solo.push(
 	{
 		name: "settle-in-test",
-		proves: "run_luau in a test's server and client returns every line its code printed, for about one frame's wait",
+		proves: "run_luau in a test's server and client returns every line its code printed, within two frames",
 		async run({ studio, rounds }) {
 			const source = rounds ? settleRounds({ ROUNDS: rounds, WAITING_ROUNDS: Math.ceil(rounds / 5) }) : settleSource;
 			const reports = await studio.luau(source, { timeoutSeconds: 60 });
 			const values = [];
 			let ok = true;
 			for (const [side, where] of [["server", { context: "server" }], ["client", PLAYER]]) {
-				const { failure, lost, lines, rounds, missing, settleMs } = reports[side];
+				const { failure, lost, lines, rounds, missing, callMs } = reports[side];
 				if (failure) throw new Error(`${side}: ${failure}`);
 				const frame = await studio.probe("frame", { ...where, ...IN_PLUGIN_VM });
-				ok &&= lost === 0 && lines > 0 && settleMs <= frame * MOST_SETTLE_FRAMES;
-				values.push(`${side}: ${lost} of ${lines} lines lost in ${rounds} rounds, waiting costs ${settleMs.toFixed(1)} ms at the median, a frame is ${frame.toFixed(1)} ms${lost ? ` (${missing.slice(0, 3).join(", ")})` : ""}`);
+				ok &&= lost === 0 && lines > 0 && callMs.median <= frame * MOST_CALL_FRAMES;
+				values.push(`${side}: ${lost} of ${lines} lines lost in ${rounds} rounds, a call takes ${callMs.median.toFixed(1)} ms at the median, a frame is ${frame.toFixed(1)} ms${lost ? ` (${missing.slice(0, 3).join(", ")})` : ""}`);
 			}
 			return { ok, value: values.join("; ") };
 		},

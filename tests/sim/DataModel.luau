@@ -20,6 +20,27 @@ DataModel.task = setmetatable({
 	end,
 }, { __index = task })
 
+-- What serde can't be given a value for.
+local NULL = "\0null"
+
+-- Studio's JSONEncode writes null for engine types and wraps a number JSON has no word for.
+local function encodable(value: any): any
+	if type(value) == "userdata" then return NULL end
+	if type(value) == "number" and (value ~= value or math.abs(value) == math.huge) then
+		return { m = NULL, t = "numeric", v = tostring(value) }
+	end
+	if type(value) ~= "table" then return value end
+	local copy: any = {}
+	for key, item in value do
+		copy[key] = encodable(item)
+	end
+	return copy
+end
+
+function DataModel.JSONEncode(value: any): string
+	return (string.gsub(serde.encode("json", encodable(value)), '"\\u0000null"', "null"))
+end
+
 export type Options = {
 	root: string,
 	name: string,
@@ -34,7 +55,6 @@ export type Options = {
 	warn: ((...any) -> ())?,
 }
 
-local MAX_BODY_BYTES = 1024 * 1024
 local MAX_STREAM_CLIENTS = 4
 
 local guidCount = 0
@@ -48,15 +68,12 @@ function DataModel.HttpService(options: Options): any
 			return string.format("%08d-sim-%04d", math.random(1, 99999999), guidCount)
 		end,
 		JSONEncode = function(_: any, value: any): string
-			return serde.encode("json", value)
+			return DataModel.JSONEncode(value)
 		end,
 		JSONDecode = function(_: any, text: string): any
 			return serde.decode("json", text)
 		end,
 		RequestAsync = function(_: any, request: any): any
-			if #(request.Body or "") > MAX_BODY_BYTES then
-				error("Post data too large. Limit: 1024 KB")
-			end
 			if not options.isServer then
 				error("Http requests can only be executed by game server")
 			end
@@ -84,14 +101,15 @@ function DataModel.HttpService(options: Options): any
 	}
 end
 
+-- The newest listener hears first, as in Studio.
 function DataModel.Event(): any
 	local listeners: { (...any) -> () } = {}
 	return {
 		Connect = function(_: any, fn: (...any) -> ())
-			table.insert(listeners, fn)
+			table.insert(listeners, 1, fn)
 		end,
 		Once = function(_: any, fn: (...any) -> ())
-			table.insert(listeners, fn)
+			table.insert(listeners, 1, fn)
 		end,
 		Fire = function(...: any)
 			for _, fn in listeners do

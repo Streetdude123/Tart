@@ -36,7 +36,7 @@ async function cancelEach(studio, where, args, waits) {
 	const values = [];
 	for (const wait of waits) {
 		const ended = await withSink((url) => studio.probe("cancel", { args: { ...args, wait, url }, timeoutSeconds: 40, ...where }));
-		if (ended.missing) return { skip: "this plugin build doesn't show its Dispatch; use --prepare's" };
+		if (ended.missing) throw new Error("this plugin build doesn't show its Dispatch; use --prepare's");
 		const stopped = /was stopped|couldn't be stopped/.exec(ended.said)?.[0];
 		const cleaned = wait === "story" ? !ended.mounted : ended.mark === "cleaned up";
 		if (!ended.started || !stopped || !cleaned || ended.seconds > CANCELLED_WITHIN_SECONDS) {
@@ -77,7 +77,7 @@ const edit = [
 			await studio.luau('print("live byte [\\255] end")');
 			const reply = await studio.tool("get_logs", { match: "live byte", count: 5 });
 			const line = (reply.text ?? JSON.stringify(reply.data)).split("\n").at(-1);
-			return { ok: /live byte \[.*\] end/.test(line), value: line };
+			return { ok: /live byte \[.+\] end/.test(line), value: line };
 		},
 	},
 	{
@@ -127,6 +127,7 @@ edit.push({
 });
 
 // Asked elsewhere: they need a playtest.
+const probeFacts = [...readFileSync(new URL("./probes/facts.luau", import.meta.url), "utf8").matchAll(/^function facts\.(\w+)/gm)].map(([, name]) => name);
 const NEEDS_TEST = ["scriptStart", "gameWritesSource", "clientRequest", "streamClients"];
 
 edit.push({
@@ -135,7 +136,7 @@ edit.push({
 	async run({ studio, facts }) {
 		const answers = await withSink((url) => studio.probe("facts", { args: { url }, timeoutSeconds: 30 }));
 		for (const name of NEEDS_TEST) delete answers[name];
-		return facts.compare(answers);
+		return facts.compare(answers, probeFacts.filter((name) => !NEEDS_TEST.includes(name)));
 	},
 });
 
@@ -163,10 +164,10 @@ function bootOrder(side) {
 		async run(run) {
 			run.cycles ??= starts(run);
 			const marks = (await run.cycles).sides[side];
-			if (marks.some((mark) => mark.plugin === undefined || mark.plugin === null)) return { skip: "this plugin build doesn't mark when it ran; use --prepare's" };
+			if (marks.some((mark) => mark.plugin === undefined || mark.plugin === null)) throw new Error("this plugin build doesn't mark when it ran; use --prepare's");
 			const gameFirst = marks.filter((mark) => mark.sawPlugin === false).length;
 			const lateBy = marks.map((mark) => Math.round((mark.plugin - mark.game) * 1000));
-			return { ok: gameFirst === marks.length, value: `game first in ${gameFirst} of ${marks.length}; the plugin came ${lateBy.join(" ")} ms later` };
+			return { ok: gameFirst === marks.length && marks.length > 0, value: `game first in ${gameFirst} of ${marks.length}; the plugin came ${lateBy.join(" ")} ms later` };
 		},
 	};
 }
@@ -189,14 +190,14 @@ const solo = [
 	},
 	{
 		name: "module-state",
-		proves: "require in the game's VM returns the module the game is running, not a fresh copy",
+		proves: "require returns the module the game is running, not a fresh copy, with vm = game and with no vm named",
 		async run({ studio }) {
 			const logs = await studio.tool("get_logs", { context: "server", match: "%[fixture%] token" });
 			const printed = (logs.text ?? "").match(/token ([\w-]+)/)?.[1];
 			const read = await studio.probe("live_state", { context: "server", vm: "game" });
 			const byDefault = await studio.probe("live_state", { context: "server" });
 			return {
-				ok: printed !== undefined && read.token === printed && read.advanced > 0,
+				ok: printed !== undefined && read.token === printed && byDefault.token === printed && read.advanced > 0,
 				value: `read ${read.token}, printed ${printed}; without vm it's ${byDefault.token === printed ? "live too" : "a copy"}`,
 			};
 		},
@@ -215,7 +216,6 @@ const solo = [
 		proves: "a remote hands a buffer, an Instance, a nil hole and a 500-item table back to a client unchanged",
 		async run({ studio }) {
 			const { ticket, signature } = await studio.probe("odd_offer", { context: "server", ...IN_PLUGIN_VM });
-			if (!ticket) return { skip: "this build has no Lib/Handover" };
 			const { count, expected, changed } = await studio.probe("odd_take", { args: { ticket }, ...PLAYER, ...IN_PLUGIN_VM });
 			return {
 				ok: count === expected && changed.length === 0,
@@ -276,6 +276,7 @@ const cancelIn = (vm) => ({
 	run: ({ studio }) => cancelEach(studio, { context: "server", ...IN_PLUGIN_VM }, { vm }, ["wait", "request", "invoke"]),
 });
 
+const AGENT_CODE_SECONDS = 4;
 const readMark = `return game:GetService("RunService"):GetAttribute("LiveAgent")`;
 
 solo.push(
@@ -312,11 +313,15 @@ solo.push(
 				return performance.now() - startedAt;
 			};
 			const luau = `local marks = game:GetService("RunService") gizmo.OnEnd(function() marks:SetAttribute("LiveAgent", "cleaned up") end)
-				marks:SetAttribute("LiveAgent", "waiting") task.wait(12) marks:SetAttribute("LiveAgent", "went on") task.wait(1)`;
+				marks:SetAttribute("LiveAgent", "waiting") task.wait(${AGENT_CODE_SECONDS}) marks:SetAttribute("LiveAgent", "went on") task.wait(1)`;
 			const code = 'await studio.run_luau({ code: luau, context: "server", timeoutSeconds: 20 });';
-			if (!(await studio.cancelled(code, luau, () => mark("waiting")))) return { skip: "this build's harness has no cancel, so its server has none either" };
+			await studio.cancelled(code, luau, () => mark("waiting"));
 			const took = await mark("cleaned up");
-			return { ok: took !== undefined, value: took === undefined ? "still running 10 s after the cancel" : `cleaned up within ${ms(took)} of the cancel` };
+			if (took === undefined) return { ok: false, value: "not cleaned up 10 s after the cancel" };
+			// Cleaned up isn't stopped: only the code going quiet past its wait says that.
+			await sleep(AGENT_CODE_SECONDS * 1000 + 500);
+			const wentOn = (await studio.luau(readMark, { context: "server", ...IN_PLUGIN_VM })) !== "cleaned up";
+			return { ok: !wentOn, value: `cleaned up within ${ms(took)} of the cancel${wentOn ? ", but the code went on" : ""}` };
 		},
 	},
 	{
@@ -451,7 +456,7 @@ const screenshots = [
 ].map(needsView);
 
 const editMode = async (studio) => ((await studio.probe("edit_mode")) ? "active" : "not active");
-const howLinksArrived = (arrivals) => (arrivals.at(-1) - arrivals[0] > 0.02 ? "one at a time" : "together");
+const howLinksArrived = (arrivals) => (!(arrivals.length >= 2) ? "couldn't ask: nobody saw the links arrive" : arrivals.at(-1) - arrivals[0] > 0.02 ? "one at a time" : "together");
 
 const factsSolo = {
 	name: "facts-solo",
@@ -479,8 +484,9 @@ const factsSolo = {
 		]);
 		if (seconds >= 0) studio.mayBeRunning = false;
 		answers.linkLoss = seconds < 0 ? "never" : seconds < 0.2 ? "at once" : seconds <= 1.5 ? "0.2 to 1.5 s after EndTest" : "later than 1.5 s after EndTest";
-		const { ok, value } = facts.compare(answers);
-		return { ok, value: `${value}; links gone ${seconds.toFixed(2)} s after EndTest` };
+		const { ok, value, skip } = facts.compare(answers, [...NEEDS_TEST, "bootOrder"]);
+		const gone = `; links gone ${seconds.toFixed(2)} s after EndTest`;
+		return skip ? { skip: skip + gone } : { ok, value: value + gone };
 	},
 };
 
@@ -512,22 +518,12 @@ const fixtureSource = (name) => readFileSync(new URL(`./fixture/server/${name}`,
 const lineOf = (source, text) => source.split("\n").findIndex((line) => line.includes(text)) + 1;
 const PROFILE_SECONDS = 2;
 
-/** The answer of a tool, or what to skip with when this build hasn't got it. */
-async function toolOrSkip(studio, name, args) {
-	const answer = await studio.tool(name, args).catch((err) => {
-		if (/too old|is not a function|unknown tool/i.test(err.message)) return { skip: `this build has no ${name}` };
-		throw err;
-	});
-	return answer;
-}
-
 // The tools under test start these playtests themselves.
 const byTools = [
 	{
 		name: "remote-functions",
 		proves: "breakpoints that only log, set before a playtest starts, record calls to named and anonymous RemoteFunction handlers",
 		async run({ studio }) {
-			if (!(await studio.luau("return gizmo.Remotes.Playtest ~= nil"))) return { skip: "this build has no gizmo.Remotes.Playtest" };
 			studio.mayBeRunning = true;
 			const said = await studio.luau("return gizmo.Remotes.Playtest()", { timeoutSeconds: 60 });
 			const { named, anonymous, plain } = await studio.probe("remote_calls", { context: "server" });
@@ -544,14 +540,12 @@ const byTools = [
 		async run({ studio }) {
 			const source = fixtureSource("Main.server.luau");
 			studio.mayBeRunning = true;
-			const result = await toolOrSkip(studio, "profile_scripts", {
+			const { text } = await studio.tool("profile_scripts", {
 				observe: { seconds: PROFILE_SECONDS },
 				autoSections: [FIXTURE_MAIN],
 				sections: [{ script: FIXTURE_MAIN, fromLine: lineOf(source, "local sum = 0"), toLine: lineOf(source, "return sum") - 1, label: "loop" }],
 				dump: false,
 			});
-			if (result.skip) return result;
-			const { text } = result;
 			const calls = Number(text.match(/^ {2}(\d+) .* work:\d+$/m)?.[1] ?? 0);
 			const runs = Number(text.match(/loop: (\d+) runs/)?.[1] ?? 0);
 			const sampled = /^ {2}[\d.]+ms \([\d.]+\) .*work/m.test(text);
@@ -571,8 +565,7 @@ const byTools = [
 			const readSource = `return game:GetService("ServerScriptService").Fixture.State.Source`;
 			const candidate = fixtureSource("State.luau").replace("ticks = 0", "ticks = 1e6");
 			studio.mayBeRunning = true;
-			const started = await toolOrSkip(studio, "try_scripts", { scripts: [{ script: FIXTURE_STATE, source: candidate }] });
-			if (started.skip) return started;
+			await studio.tool("try_scripts", { scripts: [{ script: FIXTURE_STATE, source: candidate }] });
 			const back = !(await studio.luau(readSource)).includes("1e6");
 			const ticks = await studio.luau(`return (require :: any)(game:GetService("ServerScriptService").Fixture.State).ticks`, { context: "server", vm: "game" });
 			return { ok: back && ticks >= 1e6, value: `the test ran ${ticks >= 1e6 ? "the candidate" : "the original"}; the edit place holds ${back ? "the original" : "the candidate"}` };
@@ -585,7 +578,7 @@ const twoClients = [
 		name: "facts-two",
 		proves: "a multiplayer test behaves as the offline stand-ins assume: links and EditModeActive",
 		async run({ studio, facts }) {
-			return facts.compare({ linkCountTwoClients: String(await studio.links()), editModeDuringTwoClients: await editMode(studio) });
+			return facts.compare({ linkCountTwoClients: String(await studio.links()), editModeDuringTwoClients: await editMode(studio) }, []);
 		},
 	},
 	{
@@ -621,11 +614,9 @@ const twoClients = [
 			const deadline = Date.now() + 10_000;
 			while (during > windowsBefore && studioWindows() > windowsBefore && Date.now() < deadline) await sleep(250);
 			const after = studioWindows();
-			const counted = during > windowsBefore;
-			return {
-				ok: leftOver === 0 && (!counted || after === windowsBefore),
-				value: `answered in ${ms(answered)} with ${leftOver} links left${gone === undefined ? " that never went" : ""}; Studio processes ${counted ? `${windowsBefore} before, ${during} during, ${after} after` : "didn't rise, so only links were counted"}`,
-			};
+			const links = `answered in ${ms(answered)} with ${leftOver} links left${gone === undefined ? " that never went" : ""}`;
+			if (leftOver === 0 && !(during > windowsBefore)) return { skip: `${links}; the count of Studio processes didn't rise, so nothing says the windows closed` };
+			return { ok: leftOver === 0 && after === windowsBefore, value: `${links}; Studio processes ${windowsBefore} before, ${during} during, ${after} after` };
 		},
 	},
 ];
@@ -649,7 +640,7 @@ const byHand = [
 				status = (await studio.tool("playtest", { action: "status" })).text;
 			}
 			const { answered, leftOver } = await studio.stop();
-			return { ok: leftOver === 0, value: `found as "${status}", stopped in ${ms(answered)} with ${leftOver} links left` };
+			return { ok: leftOver === 0 && /1 client/.test(status), value: `found as "${status}", stopped in ${ms(answered)} with ${leftOver} links left` };
 		},
 	},
 ];

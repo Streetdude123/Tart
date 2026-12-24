@@ -2,6 +2,7 @@
 
 local Lint = require(script.Parent.Parent.Lib.Lint)
 local Path = require(script.Parent.Parent.Path)
+local Query = require(script.Parent.Parent.Lib.Query)
 
 local DEFAULT_MAX_RESULTS = 60
 local HARD_MAX_RESULTS = 400
@@ -29,7 +30,7 @@ Tool.Definition = {
 		properties = {
 			root = {
 				type = "string",
-				description = 'Dotted path to scan under, like "ServerScriptService". Defaults to game.',
+				description = 'Dotted path to scan under, like "ServerScriptService". Defaults to the whole place.',
 			},
 			minSeverity = {
 				type = "string",
@@ -62,18 +63,11 @@ function Tool.Run(arguments: { root: string?, minSeverity: string?, maxResults: 
 	local floor = Lint.Rank[arguments.minSeverity or "medium"] or 2
 	local limit = math.clamp(arguments.maxResults or DEFAULT_MAX_RESULTS, 1, HARD_MAX_RESULTS)
 
-	local excluded: { [Instance]: boolean } = {}
-	for _, instance in root:QueryDescendants(`.{EXCLUDE_TAG} >> LuaSourceContainer`) do
-		excluded[instance] = true
-	end
-
+	local scripts: { Instance }, excluded: number = Query.Scripts(root, EXCLUDE_TAG)
 	local rows: { Row } = {}
 	local scanned, unreadable, skipped = 0, 0, 0
 	local perScript: { [string]: number } = {}
-	for _, instance in root:QueryDescendants(`LuaSourceContainer:not(.{EXCLUDE_TAG})`) do
-		if excluded[instance] then
-			continue
-		end
+	for _, instance in scripts do
 		local readable, source = pcall(function()
 			return (instance :: any).Source
 		end)
@@ -108,7 +102,7 @@ function Tool.Run(arguments: { root: string?, minSeverity: string?, maxResults: 
 	end)
 
 	local out = {
-		`{#rows} finding(s) at {arguments.minSeverity or "medium"} or worse across {scanned} script(s) under {root:GetFullName()}`,
+		`{#rows} finding(s) at {arguments.minSeverity or "medium"} or worse across {scanned} script(s) under {if root == game then "the place" else root:GetFullName()}`,
 	}
 	if #rows > 0 then
 		-- Which scripts to open first: the sum of their severities.
@@ -135,7 +129,7 @@ function Tool.Run(arguments: { root: string?, minSeverity: string?, maxResults: 
 		table.insert(
 			out,
 			string.format(
-				"%-6s %s:%d  %s [%s] -- %s",
+				"%s %s:%d %s [%s] -- %s",
 				finding.severity,
 				row.path,
 				finding.line,
@@ -150,6 +144,9 @@ function Tool.Run(arguments: { root: string?, minSeverity: string?, maxResults: 
 			out,
 			`-- {skipped} script(s) over {MAX_LINES} lines skipped; tag them {EXCLUDE_TAG} or lint them alone`
 		)
+	end
+	if excluded > 0 then
+		table.insert(out, `-- {excluded} script(s) tagged {EXCLUDE_TAG} left out`)
 	end
 	if unreadable > 0 then
 		table.insert(out, `-- {unreadable} script(s) couldn't be read (allow script injection for Gizmo)`)

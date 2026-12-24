@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { BridgeLink, NotSentError, type Attempt } from "./bridge-link.js";
+import type { ToolService } from "./mcp.js";
+
+function backendNamed(name: string, call?: ToolService["call"]): ToolService {
+	return {
+		list: () => [],
+		call: call ?? (async () => ({ content: [{ type: "text", text: name }] })),
+		onChanged: () => {},
+		offChanged: () => {},
+	};
+}
+
+function answeredBy(result: Awaited<ReturnType<ToolService["call"]>>): unknown {
+	return (result.content[0] as { text?: string }).text;
+}
+
+describe("BridgeLink", () => {
+	it("holds a call made while the bridge is away, and gives it to the one that comes back", async () => {
+		const attempts: Attempt[] = [];
+		let comeBack!: (backend: ToolService) => void;
+		const link = new BridgeLink((attempt) => {
+			attempts.push(attempt);
+			if (attempts.length === 1) return Promise.resolve(backendNamed("first"));
+			return new Promise((resolve) => (comeBack = resolve));
+		});
+		assert.equal(answeredBy(await link.call("x", {})), "first");
+
+		attempts[0]!.onLost();
+		attempts[0]!.onLost();
+		const waiting = link.call("x", {});
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.deepEqual(attempts.map((attempt) => attempt.again), [false, true]);
+		comeBack(backendNamed("second"));
+		assert.equal(answeredBy(await waiting), "second");
+	});
+
+	it("sends a call again only when it never left", async () => {
+		let sent = 0;
+		const failing = (error: Error, lose: () => void) =>
+			backendNamed("lost", async () => {
+				sent += 1;
+				lose();
+				throw error;
+			});
+		const linkThatFails = (error: Error) => {
+			let attached = 0;
+			return new BridgeLink(async ({ onLost }) => (attached++ === 0 ? failing(error, onLost) : backendNamed("next")));
+		};
+
+		assert.equal(answeredBy(await linkThatFails(new NotSentError("closed")).call("x", {})), "next");
+		await assert.rejects(linkThatFails(new Error("may have run")).call("x", {}), /may have run/);
+		assert.equal(sent, 2);
+	});
+
+	it("keeps trying after a failed or already lost attempt, and says so when that takes too long", async () => {
+		let attempts = 0;
+		const link = new BridgeLink(
+			async ({ onLost }) => {
+				attempts += 1;
+				if (attempts === 1) throw new Error("refused");
+				if (attempts === 2) onLost();
+				return backendNamed(`attempt ${attempts}`);
+			},
+			{ retryMs: 1 },
+		);
+		assert.equal(answeredBy(await link.call("x", {})), "attempt 3");
+
+		const stuck = new BridgeLink(() => new Promise(() => {}), { readyTimeoutMs: 20 });
+		await assert.rejects(stuck.call("x", {}), /Nothing was sent to Studio/);
+	});
+});

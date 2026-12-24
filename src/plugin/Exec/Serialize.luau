@@ -37,17 +37,78 @@ type PathLegend = {
 
 local Serialize = {}
 
+local float32: buffer = buffer.create(4)
+
+local function toFloat32(value: number): number
+	buffer.writef32(float32, 0, value)
+	return buffer.readf32(float32, 0)
+end
+
+-- The shortest text that reads back as the same number. Engine properties are 32-bit floats, so 0.3 arrives as
+-- 0.30000001192092896 and goes out as what was typed.
 local function num(value: number): string
 	if value % 1 == 0 and math.abs(value) < 1e15 then
 		return string.format("%d", value)
 	end
-	return string.format("%.4g", value)
+	if toFloat32(value) == value then
+		for digits: number = 1, 9 do
+			local short: string = string.format(`%.{digits}g`, value)
+			if toFloat32(tonumber(short) :: number) == value then return short end
+		end
+	end
+	return tostring(value)
+end
+
+local function isContinuation(byte: number?): boolean
+	return byte ~= nil and byte >= 0x80 and byte < 0xC0
+end
+
+-- At most `maxBytes` of `text` from `from`, moved off the middle of a character at either end.
+function Serialize.Clip(text: string, maxBytes: number, from: number?): string
+	local first: number = from or 1
+	local last: number = first + maxBytes - 1
+	for _ = 1, 3 do
+		if first > 1 and isContinuation(string.byte(text, first)) then first += 1 end
+		if isContinuation(string.byte(text, last + 1)) then last -= 1 end
+	end
+	return string.sub(text, first, last)
+end
+
+-- `text` with each byte that isn't UTF-8 written as Luau would escape it.
+local function escapeBytes(text: string): string
+	if utf8.len(text) then return text end
+	local pieces: { string } = {}
+	local from: number = 1
+	while from <= #text do
+		local length: number?, badAt: number? = utf8.len(text, from)
+		if length then break end
+		table.insert(pieces, string.sub(text, from, badAt :: number - 1))
+		table.insert(pieces, string.format("\\%d", string.byte(text, badAt :: number)))
+		from = badAt :: number + 1
+	end
+	table.insert(pieces, string.sub(text, from))
+	return table.concat(pieces)
+end
+
+-- A copy of a message with every string made UTF-8, which is all JSON can carry.
+function Serialize.Encodable(value: any, copies: { [any]: any }?): any
+	if type(value) == "string" then return escapeBytes(value) end
+	if type(value) ~= "table" then return value end
+	local known: { [any]: any } = copies or {}
+	if known[value] then return known[value] end
+	local copy: { [any]: any } = {}
+	known[value] = copy
+	for key: any, item: any in value do
+		copy[Serialize.Encodable(key, known)] = Serialize.Encodable(item, known)
+	end
+	return copy
 end
 
 local function quote(text: string): string
 	local clipped = text
 	if #text > MAX_STRING then
-		clipped = `{string.sub(text, 1, MAX_STRING)}... (+{#text - MAX_STRING} more)`
+		local kept: string = Serialize.Clip(text, MAX_STRING)
+		clipped = `{kept}... (+{#text - #kept} more)`
 	end
 	if not string.find(clipped, "\n", 1, true) then
 		return string.format("%q", clipped)
@@ -355,8 +416,12 @@ local function render(value: any, depth: number, open: { [any]: boolean }, legen
 	return "{\n" .. table.concat(lines, "\n") .. "\n" .. string.rep(INDENT, depth) .. "}"
 end
 
-local JSON_MAX_DEPTH = 6
-local JSON_MAX_ELEMENTS = 200
+-- Data is for a script to compute on, so it is whole or refused. These only stop a value that would hang Studio:
+-- how much text fits in a message is the bridge's to say.
+local JSON_MAX_DEPTH = 100
+local JSON_MAX_ENTRIES = 1_000_000
+
+type Budget = { entries: number }
 
 local function jsonNumber(value: number): any
 	if value ~= value then return "NaN" end
@@ -365,12 +430,21 @@ local function jsonNumber(value: number): any
 	return value
 end
 
--- One string that isn't UTF-8 makes JSONEncode refuse the whole reply.
+-- Bytes are named by their count: spelled out they would cost four characters each.
 local function jsonString(value: string): string
 	return if utf8.len(value) then value else `<{#value} bytes, not UTF-8>`
 end
 
-local function toJson(value: any, depth: number, open: { [any]: boolean }): any
+-- JSON keys are strings, so 1 and "1" would be one key and the second would replace the first.
+local function freeKey(taken: { [any]: any }, key: any): string
+	local name: string = escapeBytes(tostring(key))
+	while taken[name] ~= nil do
+		name ..= "'"
+	end
+	return name
+end
+
+local function toJson(value: any, depth: number, open: { [any]: boolean }, budget: Budget): any
 	local kind: string = typeof(value)
 	if kind == "nil" or kind == "boolean" then
 		return value
@@ -415,7 +489,7 @@ local function toJson(value: any, depth: number, open: { [any]: boolean }): any
 		return "<cycle>"
 	end
 	if depth >= JSON_MAX_DEPTH then
-		return "<depth>"
+		error(`the returned value nests more than {JSON_MAX_DEPTH} tables deep; return a flatter one`, 0)
 	end
 	open[value] = true
 
@@ -432,26 +506,14 @@ local function toJson(value: any, depth: number, open: { [any]: boolean }): any
 	if totalKeys ~= arrayLen then
 		isPureArray = false
 	end
+	budget.entries -= totalKeys
+	if budget.entries < 0 then
+		error(`the returned value holds more than {JSON_MAX_ENTRIES} entries; filter it in the snippet and return fewer`, 0)
+	end
 
-	local out: { [any]: any } = {}
-	if isPureArray then
-		local limit: number = math.min(arrayLen, JSON_MAX_ELEMENTS)
-		for index: number = 1, limit do
-			out[index] = toJson(value[index], depth + 1, open)
-		end
-		if arrayLen > JSON_MAX_ELEMENTS then
-			out[limit + 1] = `…(+{arrayLen - JSON_MAX_ELEMENTS} more)`
-		end
-	else
-		local count: number = 0
-		for key: any, item: any in value do
-			count += 1
-			if count > JSON_MAX_ELEMENTS then
-				out.__truncated = `+{totalKeys - JSON_MAX_ELEMENTS} more keys`
-				break
-			end
-			out[jsonString(tostring(key))] = toJson(item, depth + 1, open)
-		end
+	local out: { [any]: any } = if isPureArray then table.create(arrayLen) else {}
+	for key: any, item: any in value do
+		out[if isPureArray then key else freeKey(out, key)] = toJson(item, depth + 1, open, budget)
 	end
 
 	open[value] = nil
@@ -459,9 +521,9 @@ local function toJson(value: any, depth: number, open: { [any]: boolean }): any
 end
 
 -- Converts any Luau value into a JSON-safe tree (Instances -> {path, ClassName}, datatypes -> arrays,
--- NaN/inf -> strings, cycles -> "<cycle>", depth > 6 -> "<depth>") for structured code-mode returns.
+-- NaN/inf -> strings, cycles -> "<cycle>") for structured code-mode returns. Throws for a value too big to convert.
 function Serialize.ToJsonValue(value: any): any
-	return toJson(value, 0, {})
+	return toJson(value, 0, {}, { entries = JSON_MAX_ENTRIES })
 end
 
 function Serialize.Render(value: any): string

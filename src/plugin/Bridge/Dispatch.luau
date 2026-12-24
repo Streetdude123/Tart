@@ -9,9 +9,8 @@ local Registry = require(script.Parent.Registry)
 
 local Dispatch = {}
 
--- Returns false plus the reason when the message could not be encoded, which is the only way
--- sending fails and would otherwise be silent.
-type Send = (message: { [string]: any }) -> (boolean, string?)
+-- Returns false plus the reason when the message can't be sent. `lost` hears of one that failed on its way.
+type Send = (message: { [string]: any }, lost: ((reason: string) -> ())?) -> (boolean, string?)
 
 local function textResult(text: string, isError: boolean?): { [string]: any }
 	local result: { [string]: any } = { content = { { type = "text", text = text } } }
@@ -50,9 +49,17 @@ local function runTool(send: Send, id: any, name: string, arguments: any)
 	-- and the server coerces it. Encoding can still fail -- a tool returning an Instance, say --
 	-- and Claude would otherwise just see the call time out.
 	local result = if type(returned) == "table" then returned else textResult(tostring(returned or "done"))
-	local encoded, failure = send({ jsonrpc = "2.0", id = id, result = result })
-	if not encoded then
-		send({ jsonrpc = "2.0", id = id, result = textResult(`{name} returned something unencodable: {failure}`, true) })
+	local reported = false
+	local function sayWhy(reason: string)
+		if reported then
+			return
+		end
+		reported = true
+		send({ jsonrpc = "2.0", id = id, result = textResult(`{name} ran, but its result couldn't be sent: {reason}`, true) })
+	end
+	local sent, failure = send({ jsonrpc = "2.0", id = id, result = result }, sayWhy)
+	if not sent then
+		sayWhy(failure :: string)
 	end
 end
 

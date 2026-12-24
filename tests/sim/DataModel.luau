@@ -1,0 +1,160 @@
+--!strict
+
+-- Runs the plugin's own modules under Lune, as Studio would in one DataModel, with the engine calls
+-- the bridge and the playtest code make replaced by whatever the caller passes in.
+
+local fs = require("@lune/fs")
+local luau = require("@lune/luau")
+local net = require("@lune/net")
+local roblox = require("@lune/roblox")
+local serde = require("@lune/serde")
+local task = require("@lune/task")
+
+local DataModel = {}
+
+-- Studio lets a running thread defer itself and then yield; Lune drops that resume.
+local studioTask = setmetatable({
+	defer = function(target: any, ...: any): any
+		if type(target) ~= "thread" then return task.defer(target, ...) end
+		return task.delay(0, target, ...)
+	end,
+}, { __index = task })
+
+export type Options = {
+	root: string,
+	name: string,
+	placeId: number,
+	isServer: boolean,
+	isClient: boolean,
+	services: { [string]: any },
+	overrides: { [string]: any }?,
+	request: ((options: any) -> any)?,
+	openSocket: ((options: any) -> any)?,
+	warn: ((...any) -> ())?,
+}
+
+local guidCount = 0
+
+local function httpService(options: Options): any
+	return {
+		GenerateGUID = function(_: any, _braces: boolean?): string
+			guidCount += 1
+			return string.format("%08d-sim-%04d", math.random(1, 99999999), guidCount)
+		end,
+		JSONEncode = function(_: any, value: any): string
+			return serde.encode("json", value)
+		end,
+		JSONDecode = function(_: any, text: string): any
+			return serde.decode("json", text)
+		end,
+		RequestAsync = function(_: any, request: any): any
+			return (options.request :: any)(request)
+		end,
+		CreateWebStreamClient = function(_: any, _kind: any, request: any): any
+			return (options.openSocket :: any)(request)
+		end,
+	}
+end
+
+function DataModel.Event(): any
+	local listeners: { (...any) -> () } = {}
+	return {
+		Connect = function(_: any, fn: (...any) -> ())
+			table.insert(listeners, fn)
+		end,
+		Once = function(_: any, fn: (...any) -> ())
+			table.insert(listeners, fn)
+		end,
+		Fire = function(...: any)
+			for _, fn in listeners do
+				task.spawn(fn, ...)
+			end
+		end,
+	}
+end
+
+-- Returns a `require` that takes a path under src/plugin, such as "Playtest/Session".
+function DataModel.new(options: Options): (path: string) -> any
+	local base = `{options.root}/src/plugin`
+	local born = os.clock()
+	local loaded: { [string]: any } = {}
+	local load: (path: string) -> any
+
+	local function node(path: string): any
+		return setmetatable({}, {
+			__index = function(_: any, key: string): any
+				if key == "__path" then
+					return path
+				elseif key == "Parent" then
+					return node(string.match(path, "^(.*)/[^/]+$") or "")
+				end
+				return node(if path == "" then key else `{path}/{key}`)
+			end,
+		})
+	end
+
+	local services: { [string]: any } = {
+		HttpService = httpService(options),
+		RunService = {
+			IsServer = function() return options.isServer end,
+			IsClient = function() return options.isClient end,
+			IsEdit = function() return options.isServer and options.isClient end,
+		},
+		UserInputService = {},
+	}
+	for name, service in options.services do
+		services[name] = service
+	end
+
+	local game = {
+		Name = options.name,
+		PlaceId = options.placeId,
+		Loaded = DataModel.Event(),
+		IsLoaded = function() return true end,
+		GetService = function(_: any, name: string): any
+			return services[name] or error(`the sim has no {name}`)
+		end,
+	}
+
+	local environment: { [string]: any } = {
+		game = game,
+		task = studioTask,
+		time = function(): number
+			return os.clock() - born
+		end,
+		warn = options.warn or function() end,
+		Enum = setmetatable({}, {
+			__index = function()
+				return setmetatable({}, { __index = function(_: any, key: string) return key end })
+			end,
+		}),
+		Vector2 = (roblox :: any).Vector2,
+		require = function(target: any): any
+			return load(target.__path)
+		end,
+	}
+
+	function load(path: string): any
+		local override = (options.overrides or {} :: any)[path]
+		if override ~= nil then
+			return override
+		end
+		if loaded[path] ~= nil then
+			return loaded[path]
+		end
+		local file = `{base}/{path}.luau`
+		if not fs.isFile(file) then
+			file = `{base}/{path}/init.luau`
+		end
+		local env = table.clone(environment)
+		env.script = node(path)
+		local result = luau.load(fs.readFile(file), { debugName = path, environment = env })()
+		loaded[path] = result
+		return result
+	end
+	return load
+end
+
+DataModel.net = net
+
+return DataModel

@@ -303,7 +303,7 @@ claude mcp add gizmo -e GIZMO_PROJECT="D:/MyGame/default.project.json" -- node "
 | `GIZMO_NO_DAEMON` | off | `1` disables auto-spawning the detached `--bridge` daemon. |
 | `GIZMO_TIMEOUT_MS` | `30000` | Per-tool timeout (ms). |
 | `GIZMO_CODE_TIMEOUT_MS` | `120000` | Timeout for a Code Mode `execute` run (ms). |
-| `GIZMO_MAX_MESSAGE_MB` | `8` | Max single WebSocket message size. |
+| `GIZMO_MAX_MESSAGE_MB` | `64` | Largest message the plugin may send. |
 | `GIZMO_DISABLED_TOOLS` | — | Comma-separated tool names to hide. |
 | `GIZMO_QUERY_MODE` | `query` | Classic-mode query setting (`query`, `baseline`, `helpers`, `defer`). |
 | `GIZMO_LIST_OFFLINE` | off | `1` keeps listing tools for closed places. |

@@ -46,7 +46,7 @@ type Options = {
 	running: boolean?,
 	client: boolean?,
 	method: string?,
-	transport: string?,
+	answer: string?,
 	failShot: number?,
 	width: number?,
 	still: boolean?,
@@ -156,13 +156,11 @@ local function studio(options: Options): World
 
 	local modules: any = {
 		Bridge = {
-			Connection = function(): any return { transport = options.transport } end,
 			Post = function(directive: any): (boolean, string)
 				table.insert(posts, directive)
 				task.wait()
 				if directive.kind == "capture_method" then return true, options.method or "tiles" end
-				local last = directive.offset + tonumber(directive.pixels) >= directive.total
-				return true, if last then "ok:" else "more"
+				return true, options.answer or "ok:"
 			end,
 		},
 		CameraHold = CameraHold,
@@ -297,19 +295,13 @@ function Spec.NoViewIsOneClearLine()
 	assert(old.isError and string.find(old.content[1].text, "newer Gizmo server"), old.content[1].text)
 end
 
-function Spec.PartsFitTheTransport()
-	for transport, limit in { websocket = 3 * 1024 * 1024, http = 700 * 1024, missing = 3 * 1024 * 1024 } do
-		local world = studio({ running = true, width = 1600, transport = if transport == "missing" then nil else transport })
-		world.Tool.Run({ maxSide = 8000 })
-		local sent, largest = 0, 0
-		for _, post in world.posts do
-			local size = tonumber(post.pixels) or 0
-			sent += size
-			largest = math.max(largest, size)
-		end
-		expect(`{transport} sends every byte`, sent, 1600 * 900 * 4)
-		expect(`{transport} largest part`, largest, limit)
-	end
+function Spec.AFrameGoesWholeAndARefusalIsPassedOn()
+	local world = studio({ running = true, width = 1600 })
+	world.Tool.Run({ maxSide = 8000 })
+	expect("one method, one frame", #world.posts, 2)
+	expect("every byte", tonumber(world.posts[2].pixels), 1600 * 900 * 4)
+	local refused = studio({ running = true, answer = "the disk is full" }).Tool.Run({})
+	assert(refused.isError and string.find(refused.content[1].text, "the disk is full"), refused.content[1].text)
 end
 
 return Spec

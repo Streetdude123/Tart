@@ -2,6 +2,8 @@ import { EventEmitter } from "node:events";
 import { config, log } from "../config.js";
 import type { Manifest } from "../manifest.js";
 import type { ToolDefinition } from "../protocol.js";
+import { Playtest } from "./playtest.js";
+import { systemProcesses, type ProcessTable } from "./processes.js";
 import { Session } from "./session.js";
 
 export interface ExposedTool {
@@ -25,6 +27,9 @@ interface Contributor {
 	session?: Session;
 }
 
+/** What an attach came to: the seat it took, or why it was refused and whether asking again could help. */
+export type Attached = { owner: Session; test: Playtest; index: number } | { problem: string; retry: boolean };
+
 const MAX_PREFIX = 24;
 const REMEMBERED_SHOWN = 3;
 
@@ -42,7 +47,10 @@ export class SessionRegistry extends EventEmitter {
 	private readonly sessions = new Map<string, Session>();
 	private exposed = new Map<string, ExposedTool>();
 
-	constructor(private readonly manifest: Manifest) {
+	constructor(
+		private readonly manifest: Manifest,
+		readonly processes: ProcessTable = systemProcesses,
+	) {
 		super();
 		this.rebuild();
 	}
@@ -55,67 +63,83 @@ export class SessionRegistry extends EventEmitter {
 	 * A playtest DataModel hangs off the edit session rather than joining the registry. It runs the
 	 * same plugin and knows the same tools, but listing it would advertise every tool a second
 	 * time — what it's actually for is being somewhere a call can be sent.
-	 *
-	 * Returns the client index, 1-based, or 0 for the server peer.
 	 */
-	attachPeer(peer: Session): number | undefined {
-		const plugin = peer.linkId ? this.sessions.get(peer.linkId) : undefined;
-		if (!plugin) return undefined;
-
-		if (peer.role === "server") {
-			plugin.peers.server = peer;
-			// Play Solo is a single DataModel that is both, so it stands in as client 1 too.
-			if (peer.alsoClient) plugin.peers.clients.push(peer);
-			log(`playtest server attached to ${plugin.placeName}`);
-			this.emit("peers", plugin);
-			return 0;
+	async attachPeer(peer: Session, uptimeSeconds = 0): Promise<Attached> {
+		const owner = await this.windowOf(peer);
+		if (!owner) {
+			const problem = peer.testId
+				? `the Studio window that started it isn't connected (session ${peer.linkId})`
+				: "Gizmo couldn't tell which connected Studio window it belongs to. Start it with Gizmo's playtest tool instead";
+			return { problem, retry: true };
 		}
+		peer.linkId = owner.sessionId;
 
-		plugin.peers.clients.push(peer);
-		const index = plugin.peers.clients.length;
-		log(`playtest client ${index} attached to ${plugin.placeName}`);
-		this.emit("peers", plugin);
-		return index;
+		let test = owner.test;
+		if (test && peer.testId === test.id && !test.live) return { problem: `that playtest is over: ${test.ended}`, retry: false };
+		if (test?.live && peer.testId && peer.testId !== test.id) return { problem: "a newer playtest took its place", retry: false };
+
+		// The window is certain by now and runs one test at a time, so a second server means the first one's test is over.
+		const second = peer.role === "server" && !peer.testId && test?.server && test.server.sessionId !== peer.sessionId;
+		if (!test?.live || (second && !test.byGizmo)) test = this.beginTest(owner, false, peer.testId);
+		peer.testId = test.id;
+
+		const index = test.join(peer, uptimeSeconds);
+		log(`playtest ${index === 0 ? "server" : `client ${index}`} attached to ${owner.placeName}`);
+		return { owner, test, index };
 	}
 
-	/** Resolves true once the playtest's server and `players` clients have all attached, false on timeout. */
-	waitForPeers(plugin: Session, players: number, timeoutMs: number): Promise<boolean> {
-		const ready = () => plugin.peers.server !== undefined && plugin.peers.clients.length >= players;
-		if (ready()) return Promise.resolve(true);
-		return new Promise((resolve) => {
-			const finish = (outcome: boolean) => {
-				clearTimeout(timer);
-				this.off("peers", onPeers);
-				resolve(outcome);
-			};
-			const onPeers = (attachedTo: Session) => {
-				if (attachedTo === plugin && ready()) finish(true);
-			};
-			const timer = setTimeout(() => finish(false), timeoutMs);
-			this.on("peers", onPeers);
-		});
+	/** Starts a window's next playtest. It can only run one, so whichever it had is over. */
+	beginTest(owner: Session, byGizmo: boolean, id?: string): Playtest {
+		owner.test?.end("a newer playtest took its place");
+		owner.test = new Playtest(byGizmo, id);
+		return owner.test;
 	}
 
-	detachPeer(peer: Session): void {
-		const plugin = peer.linkId ? this.sessions.get(peer.linkId) : undefined;
-		if (!plugin) return;
+	/**
+	 * A test the window started carries the window's own id. For one a person started, the operating
+	 * system knows: a peer's process is its window's, or was launched by it or by another peer's.
+	 */
+	private async windowOf(peer: Session): Promise<Session | undefined> {
+		if (peer.testId && peer.linkId) return this.sessions.get(peer.linkId);
 
-		if (plugin.peers.server === peer) plugin.peers.server = undefined;
-		// Spliced rather than blanked, so client 2 becomes client 1 when the first one leaves and
-		// a payload aimed at "the only client" still lands.
-		const index = plugin.peers.clients.indexOf(peer);
-		if (index >= 0) plugin.peers.clients.splice(index, 1);
+		const pid = await peer.pid;
+		if (pid !== undefined) {
+			const own = await this.windowWithProcess(pid, peer);
+			if (own) return own;
+			const parent = await this.processes.parentOf(pid);
+			const launcher = parent === undefined ? undefined : await this.windowWithProcess(parent, peer);
+			if (launcher) return launcher;
+		}
+		// Plugins from before testId send whichever window connected last, which is better than nothing only here.
+		return peer.linkId ? this.sessions.get(peer.linkId) : undefined;
+	}
+
+	private async windowWithProcess(pid: number, except: Session): Promise<Session | undefined> {
+		for (const window of [...this.sessions.values()].reverse()) {
+			for (const session of [window, window.peers.server, ...window.peers.clients]) {
+				if (session && session !== except && (await session.pid) === pid) return window;
+			}
+		}
+		return undefined;
 	}
 
 	add(session: Session): void {
 		// A plugin reload can leave the old socket alive; evict it so it doesn't hold names.
 		const previous = this.sessions.get(session.sessionId);
 		if (previous) {
+			// The playtest and its context are the window's, not the connection's.
+			session.test = previous.test;
+			session.context = previous.context;
+			previous.test = undefined;
 			previous.dispose(`replaced by a new connection from ${session.placeName}`);
 			previous.closeSocket();
 		}
 
 		this.sessions.set(session.sessionId, session);
+		// Only the window knows how a test it started is doing: it says which one it's still inside, if any.
+		const { test, testId } = session;
+		if (test?.live && test.byGizmo && test.id !== testId) test.end("the playtest ended");
+		if (testId && test?.id !== testId) this.beginTest(session, true, testId);
 		this.manifest.record(session.placeId, session.placeName, session.tools);
 		log(`${session.placeName} connected with ${session.tools.length} tool(s)`);
 		this.rebuild();
@@ -143,11 +167,10 @@ export class SessionRegistry extends EventEmitter {
 		return this.sessions.size > 0;
 	}
 
-	/** True while a call is in flight or a playtest is attached, when dropping the sockets would lose work. */
+	/** True while a call is in flight or a playtest is running, when dropping the sockets would lose work. */
 	isBusy(): boolean {
 		return [...this.sessions.values()].some((session) => {
-			const { server, clients } = session.peers;
-			return session.hasPendingCalls || server !== undefined || clients.length > 0;
+			return session.hasPendingCalls || session.test?.live === true;
 		});
 	}
 
@@ -158,7 +181,7 @@ export class SessionRegistry extends EventEmitter {
 		for (const session of this.sessions.values()) {
 			const peers = [session.peers.server ? "server" : "", ...session.peers.clients.map((_, i) => `client${i + 1}`)].filter(Boolean);
 			lines.push(
-				`connected: "${session.placeName}" placeId=${session.placeId} session=${session.sessionId.slice(0, 8)} ` +
+				`connected: "${session.placeName}" placeId=${session.placeId} session=${windowTag(session)} ` +
 					`tools=${session.tools.length}` + (peers.length ? ` playtest=[${peers.join(", ")}]` : ""),
 			);
 		}
@@ -252,6 +275,11 @@ export class SessionRegistry extends EventEmitter {
 			return (counts.get(base) ?? 0) > 1 ? `${base}_${contributor.discriminator.slice(-4)}` : base;
 		});
 	}
+}
+
+/** The same four characters that tell two like-named windows apart in tool names and in the panel. */
+function windowTag(session: Session): string {
+	return session.sessionId.slice(-4);
 }
 
 function byPlace(a: Contributor, b: Contributor): number {

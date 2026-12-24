@@ -12,21 +12,48 @@ type Field = {
 	read: FieldReader,
 }
 
-local PLACE_SERVICES: { string } = {
-	"Workspace";
-	"Lighting";
-	"MaterialService";
-	"Players";
-	"ReplicatedFirst";
-	"ReplicatedStorage";
-	"ServerScriptService";
-	"ServerStorage";
-	"StarterGui";
-	"StarterPack";
-	"StarterPlayer";
-	"SoundService";
-	"Teams";
-	"TextChatService";
+-- Studio and the engine keep these for themselves: big, mostly unreadable, and never the answer.
+local STUDIO_OWN: { [string]: boolean } = {
+	CoreGui = true;
+	CoreGuiConfiguration = true;
+	CorePackages = true;
+	CSGDictionaryService = true;
+	DebuggerManager = true;
+	MetaBreakpointManager = true;
+	NetworkClient = true;
+	NetworkServer = true;
+	NonReplicatedCSGDictionaryService = true;
+	PlatformLibraries = true;
+	PluginDebugService = true;
+	PluginGuiService = true;
+	PluginManagementService = true;
+	RobloxPluginGuiService = true;
+	RobloxReplicatedStorage = true;
+	RobloxServerStorage = true;
+	Stats = true;
+	StudioData = true;
+	StudioService = true;
+}
+
+-- The engine adds a couple of hundred services that hold nothing. These are worth naming even then.
+local SHOWN_WHEN_EMPTY: { [string]: boolean } = {
+	Chat = true;
+	Lighting = true;
+	LocalizationService = true;
+	MaterialService = true;
+	Players = true;
+	ReplicatedFirst = true;
+	ReplicatedStorage = true;
+	ServerScriptService = true;
+	ServerStorage = true;
+	SoundService = true;
+	StarterGui = true;
+	StarterPack = true;
+	StarterPlayer = true;
+	Teams = true;
+	TestService = true;
+	TextChatService = true;
+	Workspace = true;
 }
 
 local Query = {}
@@ -69,22 +96,26 @@ local COMPUTED_FIELDS: { [string]: FieldReader } = {
 	end;
 }
 
-local function resolveRoots(roots: (Instance | { Instance })?): { Instance }
-	if typeof(roots) == "Instance" then return { roots :: Instance } end
-	if roots then return roots :: { Instance } end
+local function isPlaceService(service: Instance): boolean
+	local className: string = service.ClassName
+	return not STUDIO_OWN[className] and (SHOWN_WHEN_EMPTY[className] or #service:GetChildren() > 0)
+end
 
+-- The whole place, for every tool. It leaves out what is known to be Studio's rather than listing what is the
+-- place's, so a service nobody thought of turns up instead of vanishing.
+function Query.Services(): { Instance }
 	local services: { Instance } = {}
-	for _, serviceName: string in PLACE_SERVICES do
-		local service: Instance? = game:FindService(serviceName)
-		if not service then continue end
-		table.insert(services, service)
+	for _, service: Instance in game:GetChildren() do
+		-- A service this context may not read can't be the place's.
+		local readable: boolean, isPlace: any = pcall(isPlaceService, service)
+		if readable and isPlace then table.insert(services, service) end
 	end
 	return services
 end
 
--- The services a place is made of. game's other children are Studio's own: big, mostly unreadable and never the answer.
-function Query.Services(): { Instance }
-	return resolveRoots(nil)
+local function resolveRoots(roots: (Instance | { Instance })?): { Instance }
+	if typeof(roots) == "Instance" then return { roots :: Instance } end
+	return if roots then roots :: { Instance } else Query.Services()
 end
 
 local function matchesFilter(instance: Instance, filter: Filter?): boolean
@@ -117,16 +148,50 @@ local function buildFields(fields: { [any]: any }?): { Field }
 	return built
 end
 
--- Descendants of each root (the place's services when roots is nil), filtered by IsA or a predicate.
+-- Descendants of each root, filtered by IsA or a predicate. Without roots, the place's services and all they hold.
 function Query.Find(roots: (Instance | { Instance })?, filter: Filter?): { Instance }
 	local matches: { Instance } = {}
 	for _, root: Instance in resolveRoots(roots) do
+		if roots == nil and matchesFilter(root, filter) then table.insert(matches, root) end
 		for _, descendant: Instance in root:GetDescendants() do
 			if not matchesFilter(descendant, filter) then continue end
 			table.insert(matches, descendant)
 		end
 	end
 	return matches
+end
+
+-- Every script at or under `root`, less what `skipTag` marks (a script, or anything above it up to the root), and how many that was.
+function Query.Scripts(root: Instance, skipTag: string?): ({ Instance }, number)
+	local scripts: { Instance } = {}
+	local skippedCount: number = 0
+	local skipped: { [Instance]: boolean } = {}
+	local function isSkipped(instance: Instance): boolean
+		if instance == game then return false end
+		local known: boolean? = skipped[instance]
+		if known ~= nil then return known end
+		local parent: Instance? = instance.Parent
+		local result: boolean = instance:HasTag(skipTag :: string)
+			or (instance ~= root and parent ~= nil and isSkipped(parent))
+		skipped[instance] = result
+		return result
+	end
+	if root ~= game then
+		-- Asked for by name, so its own tag doesn't hide it.
+		skipped[root] = false
+		if root:IsA("LuaSourceContainer") then table.insert(scripts, root) end
+	end
+	local scopes: { Instance } = if root == game then Query.Services() else { root }
+	for _, scope: Instance in scopes do
+		for _, script: Instance in scope:QueryDescendants("LuaSourceContainer") do
+			if skipTag and isSkipped(script) then
+				skippedCount += 1
+				continue
+			end
+			table.insert(scripts, script)
+		end
+	end
+	return scripts, skippedCount
 end
 
 -- Property names (plus computed path and lines) in the array part, name = function(instance) in the hash part.

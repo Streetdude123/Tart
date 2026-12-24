@@ -5,14 +5,15 @@
 local RunService = game:GetService("RunService")
 
 local Env = require(script.Parent.Parent.Env)
-local Host = require(script.Parent.Parent.Exec.Host)
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
+local Failure = require(script.Parent.Parent.Exec.Failure)
 local Inject = require(script.Parent.Parent.Exec.Inject)
 local Libs = require(script.Parent.Parent.Exec.Libs)
 local Runtime = require(script.Parent.Runtime)
 
 local Part = {}
 
-export type Request = { events: { Spec }, duration: number?, origin: string }
+export type Request = { events: { Spec }, duration: number?, origin: string, prepare: Deadline.Sent? }
 
 type Spec = { at: number, blocking: boolean?, label: string?, code: string }
 
@@ -20,14 +21,22 @@ type Spec = { at: number, blocking: boolean?, label: string?, code: string }
 function Part.Run(request: Request): (boolean, string)
 	-- Compiled up front, all of them, before the clock starts: an event that doesn't compile
 	-- should stop the run rather than fire a hole in the middle of it.
+	local prepare = Deadline.Receive(request.prepare)
 	local compiled: { Runtime.Event } = {}
 	for index, spec in request.events do
 		local run, problem = Inject.Compile(spec.code, "ctx, input, gizmo")
 		if not run then
 			return false, `{spec.label or `events[{index}]`} didn't compile: {problem}`
 		end
-		Libs.Preload(spec.code)
-		table.insert(compiled, { at = spec.at, blocking = spec.blocking, label = spec.label, run = run })
+		local stalled = Libs.Preload(spec.code, prepare)
+		if stalled then
+			return false, `{stalled}. No event ran.`
+		end
+		local function start(...: any)
+			local ok: boolean, raised: any = pcall(run, ...)
+			if not ok then error(Failure.Text(raised), 0) end
+		end
+		table.insert(compiled, { at = spec.at, blocking = spec.blocking, label = spec.label, run = start })
 	end
 
 	local ctx = Runtime.Context(request.origin)
@@ -35,7 +44,7 @@ function Part.Run(request: Request): (boolean, string)
 	-- the server would have nothing to press against.
 	local input = if RunService:IsClient() then Runtime.Input() else nil
 	local succeeded: boolean = Runtime.Run(compiled, ctx, input, Env.Proxy, request.duration or 0, function(text: string): ()
-		ctx:Note(Host.Explain(text))
+		ctx:Note(text)
 	end)
 
 	if input then

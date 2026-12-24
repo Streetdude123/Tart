@@ -8,12 +8,16 @@ local RunService = game:GetService("RunService")
 
 local Bridge = require(script.Parent.Parent.Bridge)
 local Buffer = require(script.Parent.Parent.Log.Buffer)
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local GameVm = require(script.Parent.Parent.Exec.GameVm)
 local Libs = require(script.Parent.Parent.Exec.Libs)
+local Settle = require(script.Parent.Parent.Log.Settle)
 local Wire = require(script.Parent.Parent.Exec.Wire)
 local Part = require(script.Parent.Parent.Timeline.Part)
 
 local MAX_LOG_LINES = 60
+-- For everything before the first event: reaching the game and loading libraries.
+local PREPARE_SECONDS = 10
 
 type Result = {
 	content: { { type: "text", text: string } },
@@ -41,33 +45,24 @@ Tool.Definition = {
 	timeoutMs = 300000,
 }
 
--- What this DataModel has heard of the timeline context, for a part that starts after it was written.
-local contextValues: { [string]: any } = {}
 local partsInGame = 0
 
--- Ordered, so the game never ends up holding the older of two values.
-local news = Wire.Queue(function(packed: string)
-	GameVm.Call("Learn", Wire.Unpack(packed))
+-- Keys rather than values, so what crosses is the latest and a late item can't undo a newer one.
+local news = Wire.Queue(function(key: string)
+	GameVm.Call(Deadline.In(PREPARE_SECONDS), "Learn", key, Bridge.CtxRead(key))
 end)
 
-Bridge.OnContext(function(key: string?, value: any)
-	if key == nil then
-		table.clear(contextValues)
-	else
-		contextValues[key] = value
-	end
-	if partsInGame > 0 then news.Push(Wire.Pack(key, value)) end
+Bridge.OnContext(function(key: string)
+	if partsInGame > 0 then news.Push(key) end
 end)
 
-local function runInGame(request: Part.Request): (boolean, string)
+local function runInGame(request: Part.Request, prepare: Deadline.Deadline): (boolean, string)
 	partsInGame += 1
 	local ok: boolean, succeeded: any, report: any = pcall(function(): ...any
-		news.Push(Wire.Pack(nil))
-		for key, value in contextValues do
-			news.Push(Wire.Pack(key, value))
-		end
+		GameVm.Call(prepare, "Seed", Bridge.CtxValues())
 		news.Drained()
-		return GameVm.Call("Timeline", request)
+		request.prepare = Deadline.Send(prepare)
+		return GameVm.Call(prepare, "Timeline", request)
 	end)
 	partsInGame -= 1
 	if not ok then error(succeeded, 0) end
@@ -80,24 +75,26 @@ local function runEvents(arguments: { events: any, duration: number?, origin: st
 		return { content = { { type = "text", text = "events must be an array" } }, isError = true }
 	end
 
+	local prepare = Deadline.In(PREPARE_SECONDS)
 	local cursor = Buffer.written
 	local request: Part.Request = {
 		events = events,
 		duration = arguments.duration,
 		origin = arguments.origin or Bridge.Connection().role,
+		prepare = Deadline.Send(prepare),
 	}
 	local function note(text: string)
 		Bridge.CtxNote(`[{request.origin}] {text}`)
 	end
 
-	local called: boolean, succeeded: any, report: any = pcall(if RunService:IsEdit() then Part.Run else runInGame, request)
+	local called: boolean, succeeded: any, report: any = pcall(if RunService:IsEdit() then Part.Run else runInGame, request, prepare)
 	if not called then
 		return { content = { { type = "text", text = tostring(succeeded) } }, isError = true }
 	end
 
 	-- Output goes back as context notes rather than in this reply, because run_timeline reads the
 	-- context and never sees the individual replies.
-	task.wait()
+	Settle.Wait()
 	local logged = Buffer.Since(cursor)
 	for index, entry in logged do
 		if index > MAX_LOG_LINES then

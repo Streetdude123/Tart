@@ -62,7 +62,7 @@ test("runPlaytestOnce starts, runs server/client + logs, and stops in one call",
 	assert.match(text, /client:\nreturned: client/);
 	assert.match(text, /server_logs:\nlog:server/);
 	assert.match(text, /client_logs:\nlog:client/);
-	assert.match(text, /Playtest stopped\. Studio is back in Edit mode\./);
+	assert.doesNotMatch(text, /Playtest stopped/);
 });
 
 test("runPlaytestOnce always stops playtest even if server snippet throws", async () => {

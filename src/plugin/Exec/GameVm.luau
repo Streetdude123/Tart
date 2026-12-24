@@ -17,17 +17,14 @@ local RunService = game:GetService("RunService")
 local ServerScriptService = game:GetService("ServerScriptService")
 
 local Bridge = require(script.Parent.Parent.Bridge)
+local Deadline = require(script.Parent.Deadline)
 local Host = require(script.Parent.Host)
 local Libs = require(script.Parent.Libs)
 local Query = require(script.Parent.Parent.Lib.Query)
-local Runner = require(script.Parent.Runner)
 local Snippet = require(script.Parent.Snippet)
 local Wire = require(script.Parent.Wire)
 
 local BRIDGE_NAME = "__GIZMO_GameBridge"
-local READY_TIMEOUT = 5
--- The game's side enforces the snippet's own limit; this only catches one that stopped answering.
-local REPLY_GRACE = 2
 
 -- Everything leaves the DataModel once it's loaded, so scans of the game don't find Gizmo's modules
 -- and no path leads a game script to the plugin's bindable.
@@ -112,7 +109,7 @@ end
 
 local installed: Installed? = nil
 
-local function ensure(): Installed
+local function ensure(deadline: Deadline.Deadline): Installed
 	if RunService:IsEdit() then
 		error("there's no game VM in edit mode -- this needs a playtest. Start one with the playtest tool, or use the "
 			.. "plugin context, which runs in Studio itself.", 0)
@@ -127,8 +124,7 @@ local function ensure(): Installed
 
 	-- The bridge is an ordinary game script, so it starts on its own schedule, not ours.
 	local bridge = (current :: Installed).script
-	local deadline = os.clock() + READY_TIMEOUT
-	while bridge:GetAttribute("State") == nil and os.clock() < deadline do
+	while bridge:GetAttribute("State") == nil and not Deadline.Passed(deadline) do
 		task.wait()
 	end
 	local state = bridge:GetAttribute("State")
@@ -140,8 +136,23 @@ local function ensure(): Installed
 		else "the game bridge script never started -- is the playtest actually running?", 0)
 end
 
+-- Only the game's side watches the clock: two would let a snippet start after its caller gave up.
+-- What this watches for is a bridge the game destroyed, whose answer never comes.
 local function invoke(current: Installed, operation: string, ...: any): ...any
-	return Wire.Unpack(Wire.Ask(current.toGame, Wire.Pack(operation, ...)))
+	local packed: string = Wire.Pack(operation, ...)
+	local done: boolean, ok: boolean, reply: any = false, false, nil
+	task.spawn(function()
+		ok, reply = pcall(Wire.Ask, current.toGame, packed)
+		done = true
+	end)
+	while not done do
+		if not current.script.Parent then
+			error("the game removed Gizmo's bridge script during this call, so it may not have finished", 0)
+		end
+		task.wait()
+	end
+	if not ok then error(reply, 0) end
+	return Wire.Unpack(reply)
 end
 
 local function syncLibs(current: Installed)
@@ -169,32 +180,42 @@ local function syncLibs(current: Installed)
 end
 
 -- Calls one of GameMain.luau's operations, or anything on the game's `gizmo` by its dotted path.
+-- `deadline` is for reaching the game; an operation that takes time is sent one of its own.
 -- Arguments and results cross as JSON. Raises when the game can't be reached, or what it raised.
-function GameVm.Call(operation: string, ...: any): ...any
-	local current = ensure()
+function GameVm.Call(deadline: Deadline.Deadline, operation: string, ...: any): ...any
+	local current = ensure(deadline)
 	syncLibs(current)
 	return invoke(current, operation, ...)
 end
 
 function GameVm.Snippet(request: Snippet.Request): Snippet.Outcome
-	local limit = request.timeoutSeconds
-	local ok: boolean, outcome: any = Runner.Run(function(): any
-		return (GameVm.Call("Snippet", request))
-	end, { timeout = if limit then limit + READY_TIMEOUT + REPLY_GRACE else nil })
+	local ok: boolean, outcome: any = pcall(function(): any
+		local current = ensure(request.deadline)
+		syncLibs(current)
+		local sent: any = table.clone(request)
+		-- Read last, so getting there came out of the same time.
+		sent.deadline = Deadline.Send(request.deadline)
+		return (invoke(current, "Snippet", sent))
+	end)
 	return if ok then outcome else { ok = false, text = tostring(outcome) }
 end
 
 -- Returns ok, the rendered result, and the same result as plain data (tables, strings, numbers and
 -- booleans). The snippet runs as a function body, so `return` works. No timeout means no limit.
 function GameVm.Run(source: string, options: Options?): (boolean, string, any)
-	local called: boolean, ok: any, text: any, data: any = pcall(GameVm.Call, "Game.Run", source, options)
-	if not called then return false, tostring(ok), nil end
-	return ok, text, data
+	local given: Options = options or {}
+	local outcome = GameVm.Snippet({
+		code = source,
+		waitUntil = given.waitUntil,
+		deadline = Deadline.In(given.timeoutSeconds),
+		format = given.format,
+	})
+	return outcome.ok, outcome.text or "", outcome.data
 end
 
 -- Reads a live module, or one dotted `field` of it, by its dotted DataModel path.
 function GameVm.Require(path: string, field: string?): (boolean, string, any)
-	local called: boolean, ok: any, text: any, data: any = pcall(GameVm.Call, "Game.Require", path, field)
+	local called: boolean, ok: any, text: any, data: any = pcall(GameVm.Call, Deadline.In(nil), "Game.Require", path, field)
 	if not called then return false, tostring(ok), nil end
 	return ok, text, data
 end

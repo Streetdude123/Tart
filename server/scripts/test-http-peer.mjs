@@ -98,7 +98,9 @@ test("HTTP peer attaches to edit session, handles tool calls via long-poll, and 
 	const helloJson = await helloRes.json();
 	assert.equal(helloJson.open, true);
 	assert.equal(helloJson.messages.length, 1);
-	assert.equal(JSON.parse(helloJson.messages[0]).result.peerIndex, 0);
+	const welcome = JSON.parse(helloJson.messages[0]).result;
+	assert.equal(welcome.peerIndex, 0);
+	assert.equal(welcome.parts, true);
 
 	// Start long-poll, invoke a server tool call, and reply over HTTP
 	const pollPromise = fetch(`${base}/peer/poll?session=peer-1`, {
@@ -113,19 +115,48 @@ test("HTTP peer attaches to edit session, handles tool calls via long-poll, and 
 	assert.equal(rpc.method, "tool/call");
 	assert.equal(rpc.params.name, "run_luau");
 
-	const replyRes = await fetch(`${base}/peer/send`, {
-		method: "POST",
-		headers: { "X-GIZMO-Token": token, "X-GIZMO-Session": "peer-1", "Content-Type": "application/json" },
-		body: JSON.stringify({
-			jsonrpc: "2.0",
-			id: rpc.id,
-			result: { content: [{ type: "text", text: "returned: 42" }] },
-		}),
-	});
-	assert.equal(replyRes.status, 200);
+	// The reply is over what HttpService puts in one request, so it comes as parts
+	const text = "é".repeat(1_500_000);
+	const reply = JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text }] } });
+	const middle = Math.floor(reply.length / 2);
+	for (const [index, piece] of [reply.slice(0, middle), reply.slice(middle)].entries()) {
+		const replyRes = await fetch(`${base}/peer/send`, {
+			method: "POST",
+			headers: { "X-GIZMO-Token": token, "X-GIZMO-Session": "peer-1", "Content-Type": "application/json" },
+			body: `part 7 ${index + 1} 2 ${piece}`,
+		});
+		assert.equal(replyRes.status, 200);
+	}
 
 	const toolResult = await callPromise;
-	assert.equal(toolResult.content[0].text, "returned: 42");
+	assert.equal(toolResult.content[0].text, text);
+
+	// Several messages in one request, answered in that request's own response, leaving a waiting poll alone
+	let pollEnded = false;
+	const dropped = new AbortController();
+	const waiting = fetch(`${base}/peer/poll?session=peer-1`, {
+		headers: { "X-GIZMO-Token": token },
+		signal: dropped.signal,
+	}).then(() => (pollEnded = true), () => {});
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	const lines = ["ctx/set", "ctx/get", "ctx/snapshot"].map((method, index) =>
+		JSON.stringify({ jsonrpc: "2.0", id: 10 + index, method, params: { key: "k", value: 5 } }));
+	const batchRes = await fetch(`${base}/peer/send`, {
+		method: "POST",
+		headers: { "X-GIZMO-Token": token, "X-GIZMO-Session": "peer-1" },
+		body: lines.join("\n"),
+	});
+	const answers = (await batchRes.json()).messages.map((raw) => JSON.parse(raw));
+	assert.deepEqual(answers.map((message) => message.id ?? message.method), [10, 11, 12]);
+	assert.equal(answers[1].result.value, 5);
+	assert.equal(pollEnded, false);
+
+	// A peer whose poll drops is gone at once
+	assert.ok(registry.get("edit-1").peers.server);
+	dropped.abort();
+	await waiting;
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	assert.equal(registry.get("edit-1").peers.server, undefined);
 
 	// Close peer cleanly
 	const closeRes = await fetch(`${base}/peer/close?session=peer-1`, {

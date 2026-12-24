@@ -3,6 +3,7 @@
 local Bridge = require(script.Parent.Parent.Bridge)
 local Path = require(script.Parent.Parent.Path)
 local Query = require(script.Parent.Parent.Lib.Query)
+local Serialize = require(script.Parent.Parent.Exec.Serialize)
 
 local DEFAULT_MAX_RESULTS = 40
 local HARD_MAX_RESULTS = 200
@@ -77,27 +78,18 @@ local function fingerprint(source: string): number
 	return hash
 end
 
-local function searchScope(root: Instance): { Instance }
-	if root == game then return Query.Find(nil, "LuaSourceContainer") end
-	local scripts: { Instance } = Query.Find(root, "LuaSourceContainer")
-	if root:IsA("LuaSourceContainer") then
-		table.insert(scripts, 1, root)
-	end
-	return scripts
-end
-
 -- A minified line would be most of the reply, so only what surrounds the match is shown.
 local function clipLine(line: string, matchStart: number): string
 	if #line <= MAX_LINE_CHARS then return line end
 	local first: number = math.max(1, matchStart - MAX_LINE_CHARS // 3)
-	local clipped: string = string.sub(line, first, first + MAX_LINE_CHARS - 1)
+	local clipped: string = Serialize.Clip(line, MAX_LINE_CHARS, first)
 	return `{if first > 1 then "…" else ""}{clipped}… ({#line} chars)`
 end
 
 local function checkDrift(root: Instance): Result
 	local scripts = {}
 	local unreadable = 0
-	for _, instance in searchScope(root) do
+	for _, instance in Query.Scripts(root) do
 		local readable, source = pcall(function()
 			return (instance :: any).Source
 		end)
@@ -186,7 +178,7 @@ function Tool.Run(
 	local unreadable = 0
 	local truncated = false
 
-	for _, instance in searchScope(root) do
+	for _, instance in Query.Scripts(root) do
 		-- Reading Source needs the same script injection permission writing it does.
 		local readable, source = pcall(function()
 			return (instance :: any).Source
@@ -241,7 +233,7 @@ function Tool.Run(
 	end
 
 	if hits == 0 then
-		local text = `no script under {root:GetFullName()} matched`
+		local text = `no script under {if root == game then "the place" else root:GetFullName()} matched`
 		if unreadable > 0 then
 			text ..= `. {unreadable} script(s) couldn't be read -- allow script injection for Gizmo in Plugin Management`
 		end

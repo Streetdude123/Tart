@@ -1,6 +1,7 @@
 --!strict
 
 local Path = require(script.Parent.Parent.Path)
+local Query = require(script.Parent.Parent.Lib.Query)
 
 local Services = {
 	Serialization = game:GetService("SerializationService"),
@@ -9,22 +10,6 @@ local Services = {
 
 local SAFE_NAME_PATTERN = "^[%w_%-]+$"
 local MAX_NAME_LENGTH = 64
-
-local EXPORTABLE_SERVICES: { [string]: boolean } = {
-	Workspace = true,
-	Lighting = true,
-	ReplicatedStorage = true,
-	ReplicatedFirst = true,
-	ServerStorage = true,
-	ServerScriptService = true,
-	StarterGui = true,
-	StarterPack = true,
-	StarterPlayer = true,
-	SoundService = true,
-	Teams = true,
-	TextChatService = true,
-	MaterialService = true,
-}
 
 local SKIPPED_SERVICE_CLASSES: { [string]: boolean } = {
 	Terrain = true,
@@ -132,10 +117,16 @@ function Tool.Run(arguments: Arguments): Result
 	local roots: { Instance }
 	local sourceLabel: string
 	if serviceName then
-		if not EXPORTABLE_SERVICES[serviceName] then
-			return Fail(`can't export service "{serviceName}"`)
+		local service: Instance? = nil
+		for _, candidate in Query.Services() do
+			if candidate.ClassName == serviceName then
+				service = candidate
+			end
 		end
-		roots = CollectServiceChildren(game:GetService(serviceName))
+		if not service then
+			return Fail(`"{serviceName}" isn't one of this place's services, or it's empty`)
+		end
+		roots = CollectServiceChildren(service)
 		sourceLabel = serviceName
 	else
 		local problems: { string }

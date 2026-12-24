@@ -1,0 +1,219 @@
+--!strict
+
+-- Lib/Remotes against remotes that behave as documented: messages wait while nothing is connected and go
+-- to whatever connects first, unreliable ones are lost instead, and a callback can't be read
+-- (https://create.roblox.com/docs/scripting/events/remote).
+
+local task = require("@lune/task")
+
+local Serialize = require("../src/plugin/Exec/Serialize")
+local loadPlugin = require("./loadPlugin")
+
+local Spec = {}
+
+local function signal(queues: boolean?): any
+	local self: any = { listeners = {}, waiting = {} }
+	function self.Connect(_: any, listener: any): any
+		self.listeners[listener] = true
+		local waiting = self.waiting
+		self.waiting = {}
+		for _, message in waiting do
+			task.defer(listener, table.unpack(message))
+		end
+		return { Disconnect = function()
+			self.listeners[listener] = nil
+		end }
+	end
+	function self.Fire(...: any)
+		if queues and next(self.listeners) == nil then table.insert(self.waiting, { ... }) end
+		for listener in table.clone(self.listeners) do
+			listener(...)
+		end
+	end
+	function self.Count(): number
+		local count = 0
+		for _ in self.listeners do
+			count += 1
+		end
+		return count
+	end
+	return self
+end
+
+local function folder(): any
+	local root: any = { children = {}, DescendantAdded = signal(), Destroying = signal() }
+	function root.GetDescendants(): { any }
+		return table.clone(root.children)
+	end
+	return root
+end
+
+local function add(root: any, className: string, path: string): any
+	local remote: any = { ClassName = className, Name = path, Destroying = signal() }
+	function remote.IsA(_: any, class: string): boolean
+		return class == className
+	end
+	function remote.GetFullName(): string
+		return path
+	end
+	function remote.IsDescendantOf(_: any, other: any): boolean
+		return other == root and table.find(root.children, remote) ~= nil
+	end
+	function remote.Destroy()
+		table.remove(root.children, table.find(root.children, remote))
+		remote.Destroying.Fire()
+	end
+	if className == "RemoteFunction" then
+		setmetatable(remote, { __index = function(_: any, key: string)
+			error(`{key} is a callback member; you can only set the callback value, get is not available`)
+		end })
+	else
+		remote.OnServerEvent = signal(className == "RemoteEvent")
+	end
+	table.insert(root.children, remote)
+	root.DescendantAdded.Fire(remote)
+	return remote
+end
+
+local function load(): any
+	local handover = loadPlugin("Lib/Handover", { globals = { game = { GetService = function() end } } })
+	handover.Offer = function(args: any): any
+		return { offered = args }
+	end
+	return loadPlugin("Lib/Remotes", {
+		modules = {
+			Failure = { Text = tostring },
+			Handover = handover,
+			Path = { Resolve = function(): any
+				return nil
+			end },
+			Serialize = Serialize,
+		},
+		globals = { game = { GetService = function(): any
+			return { IsServer = function(): boolean
+				return true
+			end }
+		end } },
+	})
+end
+
+local PLAYER = { Name = "Ada" }
+
+local function has(text: any, expected: string)
+	assert(type(text) == "string" and string.find(text, expected, 1, true), `expected {expected} in: {text}`)
+end
+
+local function lacks(text: string?, unexpected: string)
+	assert(not string.find(text or "", unexpected, 1, true), `didn't expect {unexpected} in: {text}`)
+end
+
+Spec["watching again adds no listeners, and Stop and Destroy take them all away"] = function()
+	local remotes, root = load(), folder()
+	local buy, sell = add(root, "RemoteEvent", "A.Buy"), add(root, "RemoteEvent", "A.Sell")
+	for _ = 1, 3 do
+		assert(remotes.WatchAll(root) == 2)
+	end
+	assert(root.DescendantAdded.Count() == 1 and buy.OnServerEvent.Count() == 1)
+	sell.Destroy()
+	assert(sell.OnServerEvent.Count() == 0 and sell.Destroying.Count() == 0, "a destroyed remote is still held")
+	remotes.Stop()
+	assert(buy.OnServerEvent.Count() == 0 and buy.Destroying.Count() == 0)
+	assert(root.DescendantAdded.Count() == 0 and root.Destroying.Count() == 0)
+	remotes.WatchAll(root)
+	assert(buy.OnServerEvent.Count() == 1, "it can't watch again after Stop")
+end
+
+Spec["a remote added later is watched, once the code that made it has connected"] = function()
+	local remotes, root = load(), folder()
+	remotes.WatchAll(root)
+	local late = add(root, "RemoteEvent", "A.Late")
+	assert(late.OnServerEvent.Count() == 0)
+	task.wait(0.05)
+	late.OnServerEvent.Fire(PLAYER, 1)
+	has(remotes.Report(), "1x A.Late (client to server)")
+end
+
+Spec["each root names its own functions, and Clear doesn't hide them"] = function()
+	local remotes, a, b = load(), folder(), folder()
+	add(a, "RemoteFunction", "A.GetPrice")
+	add(b, "RemoteFunction", "B.GetStock")
+	local count, note = remotes.WatchAll(a)
+	assert(count == 0)
+	has(note, "A.GetPrice")
+	lacks(select(2, remotes.WatchAll(b)), "A.GetPrice")
+	remotes.Clear()
+	has(remotes.Report(), "A.GetPrice, B.GetStock")
+	remotes.Stop()
+	has(remotes.Report(), "A.GetPrice, B.GetStock")
+end
+
+Spec["past the limit the newest calls stay, and the report says how many went"] = function()
+	local remotes, root = load(), folder()
+	local buy = add(root, "RemoteEvent", "A.Buy")
+	remotes.WatchAll(root)
+	for index = 1, 700 do
+		buy.OnServerEvent.Fire(PLAYER, index)
+	end
+	local calls = remotes.Calls()
+	assert(#calls == 500 and calls[1].captured[1] == 201 and calls[500].captured[1] == 700)
+	has(remotes.Report(), "500 call(s) across 1 remote(s) (200 older ones dropped)")
+	remotes.Clear()
+	assert(#remotes.Calls() == 0)
+end
+
+Spec["messages the watch may have taken from the game are named, and only those"] = function()
+	local remotes, root = load(), folder()
+	local early, unreliable = add(root, "RemoteEvent", "A.Early"), add(root, "UnreliableRemoteEvent", "A.Aim")
+	early.OnServerEvent.Fire(PLAYER, 1)
+	early.OnServerEvent.Fire(PLAYER, 2)
+	remotes.WatchAll(root)
+	unreliable.OnServerEvent.Fire(PLAYER, 3)
+	task.wait(0.05)
+	early.OnServerEvent.Fire(PLAYER, 4)
+	has(remotes.Report(), "the game missed them if it hadn't connected yet: A.Early (2)")
+	lacks(remotes.Report(), "A.Aim (1)")
+end
+
+Spec["a call recorded from outside shows its outcome and drops the not-watched note"] = function()
+	local remotes, root = load(), folder()
+	local price, stock = add(root, "RemoteFunction", "A.GetPrice"), add(root, "RemoteFunction", "A.GetStock")
+	remotes.WatchAll(root)
+	remotes.Record(price, "client to server", "Ada", table.pack("Taco"), { results = table.pack(12), duration = 0.0025 })
+	remotes.Record(price, "client to server", "Ada", table.pack("Nope"), { error = "no such item" })
+	local report = remotes.Report()
+	has(report, "2x A.GetPrice")
+	has(report, "12")
+	has(report, "(2.5ms)")
+	has(report, "failed: no such item")
+	has(report, "one callback: A.GetStock")
+	remotes.Intercepted(stock)
+	lacks(remotes.Report(), "not watched")
+	assert(remotes.WatchAll(root) == 2, "an intercepted function counts as watched")
+	stock.Destroy()
+	assert(stock.Destroying.Count() == 0)
+end
+
+Spec["a shape offers the latest call's own arguments, once per remote"] = function()
+	local remotes, root = load(), folder()
+	local buy = add(root, "RemoteEvent", "A.Buy")
+	remotes.WatchAll(root)
+	local packet = buffer.fromstring("\0\255")
+	buy.OnServerEvent.Fire(PLAYER)
+	buy.OnServerEvent.Fire(PLAYER, "Sword", nil, packet, nil)
+	local shapes = remotes.Shapes()
+	assert(#shapes == 1 and shapes[1].calls == 2)
+	assert(table.concat(shapes[1].signature, " ") == "string nil buffer nil", table.concat(shapes[1].signature, " "))
+	local offered = shapes[1].sample.offered
+	assert(offered.n == 4 and offered[3] == packet)
+	has(shapes[1].args, "Sword")
+end
+
+Spec["Gizmo's own remotes are neither watched nor named"] = function()
+	local remotes, root = load(), folder()
+	local ours = add(root, "RemoteFunction", "GizmoHandover 1")
+	local count, note = remotes.WatchAll(root)
+	assert(count == 0 and note == nil and ours.Destroying.Count() == 0, tostring(note))
+	has(remotes.Watch(ours), "Gizmo's own")
+end
+
+return Spec

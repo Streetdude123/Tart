@@ -3,7 +3,7 @@ import { GLYPH_HEIGHT, label, textWidth } from "./font.js";
 import { Surface } from "./image.js";
 
 // Studio takes its own viewport screenshot, scales it to the size it will have on the sheet and
-// sends it here in parts, so no capture needs a platform tool, a permission or a file in between.
+// sends it here, so no capture needs a platform tool, a permission or a file in between.
 
 const MAX_FRAME_SIDE = 8192;
 const STALE_MS = 120_000;
@@ -22,10 +22,8 @@ export interface Frame {
 interface PendingFrame {
 	width: number;
 	height: number;
-	zstd: boolean;
-	total: number;
-	received: number;
-	parts: Buffer[];
+	rows: number;
+	strips: Buffer[];
 }
 
 interface Batch {
@@ -53,10 +51,10 @@ export function takeFrames(batchId: string): Map<string, Frame> {
 }
 
 /**
- * Adds one part of an RGBA frame. Tiles may be compressed and are cut at any byte (`offset` of
- * `total`); a plugin from before tiles sends plain whole-viewport pixels cut into rows (`row`).
+ * Files one RGBA frame. A plugin from before tiles sends it as strips of plain rows (`row`), one
+ * message each; every other sends it whole.
  */
-export function receiveFramePart(directive: Record<string, unknown>): string {
+export function receiveFrame(directive: Record<string, unknown>): string {
 	const batch = batchOf(String(directive.batchId));
 	const angle = String(directive.angle);
 	const fail = (why: string) => {
@@ -69,30 +67,26 @@ export function receiveFramePart(directive: Record<string, unknown>): string {
 	for (const side of [width, height]) {
 		if (!Number.isInteger(side) || side < 1 || side > MAX_FRAME_SIDE) return fail("bad frame size");
 	}
-	const rows = directive.row !== undefined;
-	const zstd = directive.zstd === true;
-	if (zstd && !unzstd) return fail("this Node can't read zstd");
 	const size = width * height * 4;
-	const total = rows ? size : Number(directive.total);
-	const offset = rows ? Number(directive.row) * width * 4 : Number(directive.offset);
+	let pixels: Buffer = Buffer.from(typeof directive.pixels === "string" ? directive.pixels : "", "base64");
 
-	if (offset === 0) batch.pending.set(angle, { width, height, zstd, total, received: 0, parts: [] });
-	const frame = batch.pending.get(angle);
-	const part = Buffer.from(typeof directive.pixels === "string" ? directive.pixels : "", "base64");
-	const fits =
-		frame && frame.width === width && frame.height === height && frame.total === total && offset === frame.received &&
-		part.length > 0 && offset + part.length <= total && total <= size * 2;
-	if (!fits) return fail("part missing or out of order");
-
-	frame.parts.push(part);
-	frame.received += part.length;
-	if (frame.received < total) return "more";
-
-	batch.pending.delete(angle);
-	let pixels: Buffer = Buffer.concat(frame.parts);
-	if (zstd) {
+	if (directive.row !== undefined) {
+		if (directive.row === 0) batch.pending.set(angle, { width, height, rows: 0, strips: [] });
+		const frame = batch.pending.get(angle);
+		const rows = pixels.length / (width * 4);
+		const fits =
+			frame && frame.width === width && frame.height === height && frame.rows === directive.row &&
+			Number.isInteger(rows) && rows > 0 && frame.rows + rows <= height;
+		if (!fits) return fail("strip missing or out of order");
+		frame.strips.push(pixels);
+		frame.rows += rows;
+		if (frame.rows < height) return "more";
+		batch.pending.delete(angle);
+		pixels = Buffer.concat(frame.strips);
+	} else if (directive.zstd === true) {
+		if (!unzstd) return fail("this Node can't read zstd");
 		try {
-			pixels = unzstd!(pixels, { maxOutputLength: size });
+			pixels = unzstd(pixels, { maxOutputLength: size });
 		} catch (err) {
 			return fail((err as Error).message);
 		}

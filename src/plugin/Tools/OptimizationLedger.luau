@@ -4,6 +4,8 @@
 -- what was found, what was proposed, what the user said. Read it at the start of a pass so a
 -- second session doesn't redo the first one's work, and write it as each script is closed out.
 
+local HttpService = game:GetService("HttpService")
+
 local Bridge = require(script.Parent.Parent.Bridge)
 
 type Result = {
@@ -43,11 +45,16 @@ local function text(body: string, isError: boolean?): Result
 	return { content = { { type = "text", text = body } }, isError = isError }
 end
 
+local function fieldText(value: any): string
+	if type(value) ~= "table" then return tostring(value) end
+	return HttpService:JSONEncode(value)
+end
+
 local function renderEntry(script: string, entry: { [string]: any }): string
 	local extras: { string } = {}
 	for field, value in entry do
 		if field ~= "status" and field ~= "summary" and field ~= "updatedAt" then
-			table.insert(extras, `{field}={tostring(value)}`)
+			table.insert(extras, `{field}={fieldText(value)}`)
 		end
 	end
 	table.sort(extras)
@@ -65,7 +72,7 @@ local function render(entries: { [string]: any }): string
 		return "the ledger is empty for this place"
 	end
 	table.sort(scripts)
-	local lines: { string } = { `{#scripts} script(s) in the ledger:` }
+	local lines: { string } = { `{#scripts} script(s) in the ledger, updatedAt left out:` }
 	for _, script in scripts do
 		table.insert(lines, renderEntry(script, entries[script]))
 	end
@@ -102,7 +109,11 @@ function Tool.Run(arguments: { action: string?, script: string?, entry: { [strin
 		return text(tostring(payload), true)
 	end
 	local entry: { [string]: any }? = (payload.entries or {})[arguments.script]
-	return text(if entry then renderEntry(arguments.script :: string, entry) else `cleared {arguments.script}`)
+	if entry then
+		return text(renderEntry(arguments.script :: string, entry))
+	end
+	-- A server from before `existed` can't tell a clear from a misspelled path.
+	return text(if payload.existed then `cleared {arguments.script}` else `the ledger has no {arguments.script}`)
 end
 
 return Tool

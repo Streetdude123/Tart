@@ -18,7 +18,10 @@ local writes = Wire.Queue(function(packed: string)
 	local ok: boolean, problem: any = pcall(Host.Ask, "Bridge", "CtxSet", packed)
 	local left: number = unsent[key] - 1
 	unsent[key] = if left > 0 then left else nil :: any
-	if not ok then error(problem, 0) end
+	if ok then return end
+	local isRead: boolean, held: any = pcall(Host.Ask, "Bridge", "CtxRead", Wire.Pack(key))
+	if isRead and not unsent[key] then contextValues[key] = Wire.Unpack(held) end
+	error(problem, 0)
 end)
 
 -- Yields until every write has reached the plugin.

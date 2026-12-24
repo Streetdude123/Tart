@@ -741,4 +741,17 @@ Spec["a game that is slow to start is waited for again, not started over"] = fun
 	assert(world.container:FindFirstChild("__TART_GameBridge") == bridge)
 end
 
+Spec["a ctx write the plugin couldn't pass on gives way to what the plugin holds"] = function()
+	local world = fakePlaytest()
+	world.beforeWrite = function()
+		world.beforeWrite = task.wait
+		error("timeline disconnected", 0)
+	end
+	timeline(world, {
+		{ at = 0, blocking = true, code = "ctx.door = 'mine'" },
+		{ at = 0.1, blocking = true, code = "ctx.seen = tostring(ctx.door)" },
+	})
+	assert(world.ctx.seen == "nil", tostring(world.ctx.seen))
+end
+
 return Spec

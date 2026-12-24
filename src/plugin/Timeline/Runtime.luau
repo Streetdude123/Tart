@@ -298,6 +298,14 @@ function Runtime.Input(): any
 		if buttonUp("left") then seen(true) end
 	end
 
+	local function fingerUp(id: number, called: number): boolean
+		local at = fingers[id]
+		fingers[id] = nil
+		return at ~= nil and attempt(`Lift finger {called}`, function()
+			virtual:SendTouch(id, Enum.UserInputState.End, at)
+		end)
+	end
+
 	-- A finger is the places it goes through, {x, y, x, y, ...}; pass a list of them for several. They touch
 	-- down together, move for `seconds` and lift together, so one point is a tap or a hold and two a drag.
 	function input.Touch(_: any, gesture: any, seconds: number?)
@@ -321,13 +329,7 @@ function Runtime.Input(): any
 		local function lift()
 			local lifted = false
 			for finger, id in ids do
-				local at = fingers[id]
-				fingers[id] = nil
-				if at then
-					lifted = attempt(`Lift finger {finger}`, function()
-						virtual:SendTouch(id, Enum.UserInputState.End, at)
-					end) or lifted
-				end
+				lifted = fingerUp(id, finger) or lifted
 			end
 			if lifted then seen(true) end
 		end
@@ -400,11 +402,8 @@ function Runtime.Input(): any
 		for name in down do
 			buttonUp(name)
 		end
-		for id, at in fingers do
-			fingers[id] = nil
-			attempt(`Lift finger {id}`, function()
-				virtual:SendTouch(id, Enum.UserInputState.End, at)
-			end)
+		for id in fingers do
+			fingerUp(id, id)
 		end
 	end
 

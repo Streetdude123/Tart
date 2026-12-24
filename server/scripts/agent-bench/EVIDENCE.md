@@ -7,10 +7,31 @@
 | 1 Claim | done | Recommend Tart over the original Gizmo if it gets at least as many answers right and takes at least 15% fewer input tokens or 15% less wall time over a round of all tasks. Smallest difference that matters: 15%. |
 | 2 Axes | done | Below. |
 | 3 Cases | done | Below; expected values in `tasks.mjs`, worked out from `reset.luau` or reported by the running game itself. |
-| 4 Measure | open | Needs the real Studio. Raw records: `results.jsonl` and `transcripts/` in the run's folder; every number comes from `run.mjs --report DIR`. |
-| 5 Red | edit tasks done, game tasks open | `run.mjs --sim --scripted`: 8 of 8 right agents pass, 8 of 8 wrong ones fail. The four game tasks' checks are tested on made-up reports in `../test-agent-bench.mjs`; `run.mjs --scripted` in the real Studio finishes this step. |
-| 6 Noise floor | open | The spread of the three whole rounds, which the report prints beside each median. |
-| 7 Read | open | Three best and three worst transcripts. |
+| 4 Measure | done, but for slow-script | Two series of 7 tasks x 3 rounds x 2 products, below. Raw records: `results.jsonl` and `transcripts/` in the run's folder; every number comes from `run.mjs --report DIR`. |
+| 5 Red | done | `run.mjs --sim --scripted`: 8 of 8 right agents pass, 8 of 8 wrong ones fail. The four game tasks' checks are tested on made-up reports in `../test-agent-bench.mjs`; in the real Studio, `run.mjs --scripted` tells right from wrong for all 7 tasks and both products. |
+| 6 Noise floor | done | About 7%: what the unchanged original's mean cost moved between the two series. Also the spread of the three whole rounds, which the report prints beside each median. |
+| 7 Read | done | What the dearest runs had in common is below. |
+
+## Results
+
+Medians of three whole rounds, `claude-sonnet-5-6` at medium effort, 2026-12-24. The original is `f75f022` in both series.
+
+| | Series 1: original | Tart `d211115` | Series 2: original | Tart `c6a8275` |
+|---|---|---|---|---|
+| right answers | 21 of 21 | 21 of 21 | 21 of 21 | 21 of 21 |
+| input tokens | 301k | 274k (-9%) | 257k | 244k (-5%) |
+| cost | $0.427 | $0.426 (0%) | $0.391 | $0.364 (-7%) |
+| wall time | 171 s | 166 s (-3%) | 165 s | 155 s (-6%) |
+| left a playtest running | 3 runs | none | 3 runs | none |
+
+**The claim fails for a whole round**: neither series reaches 15%. By need of a running game, series 2 gives -34% input tokens and -47% time with one, +13% and +13% without.
+
+The dearest runs of series 1 changed Tart before series 2, on the same tasks, so series 2 isn't held out:
+
+- Agents asked for the largest reply before knowing what was in it, and one library's source filled it. They are no longer offered the choice, and long strings share a reply's room. Tart's mean cost a round fell from $0.451 to $0.367.
+- `player: "Player2"` ran in client 1 without a word. It is refused now.
+
+Not settled: `slow-script`, and what pictures cost or save. Both need the display on; some of Tart's edit-only turns went to captures it refused.
 
 ## Axes
 

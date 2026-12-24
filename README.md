@@ -36,7 +36,35 @@ Tart automatically spawns a tiny detached bridge daemon on `127.0.0.1:8792`. Res
 
 ## Benchmarks
 
-These were measured on [Gizmo](https://github.com/V4IN-GLORY/Gizmo), before Tart was split off from it. Tart hasn't been put through the same suite yet.
+### Tart against Gizmo
+
+Tart was split off from [Gizmo](https://github.com/V4IN-GLORY/Gizmo), which is already lean, so that is what it has to beat. `claude-sonnet-5-6` at medium effort did 7 jobs in a small game with each, 3 rounds, with nothing else to help it. Medians:
+
+| | Gizmo | Tart | |
+|---|---:|---:|---:|
+| Right answers | 21 of 21 | 21 of 21 | |
+| **Jobs in a running game:** input tokens a job | 47.6k | **31.3k** | **-34%** |
+| time a job | 34.6 s | **18.5 s** | **-47%** |
+| **Jobs in the editor only:** input tokens a job | **25.3k** | 28.7k | +13% |
+| time a job | **16.6 s** | 18.7 s | +13% |
+| **A whole round:** cost | $0.391 | $0.364 | -7% |
+| input tokens | 257k | 244k | -5% |
+| time | 165 s | 155 s | -6% |
+
+Reach for Tart when the work needs a running game. For editing alone the two are about level, and the differences over a whole round are no bigger than those between one round and the next. The screen was off for these runs, so neither could take a picture, and the job of finding a slow script was left out. How it was done: [EVIDENCE.md](server/scripts/agent-bench/EVIDENCE.md).
+
+The same calls timed in Studio, one at a time:
+
+| | Gizmo | Tart |
+|---|---:|---:|
+| `run_luau` | 50 ms | **17 ms** |
+| `capture_view` | 2,037 ms | **696 ms** |
+| Stopping a playtest | 1,535 ms | **1,094 ms** |
+| Starting a playtest | 2,217 ms | 2,073 ms |
+
+### Gizmo against other bridges
+
+These were measured on Gizmo before the split. Tart hasn't been put through the same suite.
 
 Gizmo was benchmarked head-to-head against Roblox Studio's official MCP and Chrrxs `@chrrxs/robloxstudio-mcp@3.7.0` on the same live Studio place using raw `claude-sonnet-5-5` (no skills, no slash commands, no local file access — every answer had to come from live Studio tool calls).
 

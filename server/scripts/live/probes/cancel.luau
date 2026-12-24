@@ -6,12 +6,13 @@ if not live then return { missing = true } end
 local MARK = "LiveCancel"
 local START_SECONDS = 10
 local END_SECONDS = 15
+local WAIT_SECONDS = 3
 local marks = game:GetService("RunService")
 
 local WAITS = {
-	wait = "task.wait(20)",
+	wait = `task.wait({WAIT_SECONDS})`,
 	request = `game:GetService("HttpService"):RequestAsync(\{ Url = "{ARGS.url}", Method = "GET" })`,
-	invoke = 'local f = Instance.new("BindableFunction") f.OnInvoke = function() task.wait(20) end f:Invoke()',
+	invoke = `local f = Instance.new("BindableFunction") f.OnInvoke = function() task.wait({WAIT_SECONDS}) end f:Invoke()`,
 }
 
 local name, arguments = "mount_story", { story = "ReplicatedStorage.Stories", screenshot = false }
@@ -64,11 +65,16 @@ local answered = untilTrue(END_SECONDS, function()
 	return reply ~= nil
 end)
 local seconds = os.clock() - cancelledAt
+local said = if answered then reply.content[1].text else "nothing"
+if string.find(said, "was stopped", 1, true) and (ARGS.wait == "wait" or ARGS.wait == "invoke") then
+	-- Said to be stopped, so it must stay quiet past the end of its wait.
+	task.wait(math.max(WAIT_SECONDS + 0.5 - (os.clock() - cancelledAt), 0))
+end
 local mark = marks:GetAttribute(MARK)
 marks:SetAttribute(MARK, nil)
 return {
 	started = started and not early,
-	said = if answered then reply.content[1].text else "nothing",
+	said = said,
 	seconds = seconds,
 	mark = mark,
 	mounted = isStoryMounted(),

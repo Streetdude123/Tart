@@ -98,6 +98,48 @@ describe("the deadline", () => {
 	});
 });
 
+describe("a script that goes wrong", () => {
+	const broken = /stopped where it was, without reaching its `finally`/;
+
+	it("can recurse without end, before or after a call, and still clean up", async () => {
+		for (const first of ["", "await gizmo.status(); "]) {
+			const result = await run(`${first}const f = (list) => list.map(() => f(list)); try { f([1]); } finally { await gizmo.status(); console.log("tidied"); }`);
+			assert.deepEqual([result.error, result.logs], ["InternalError: stack overflow", ["tidied"]]);
+		}
+	});
+
+	it("ends alone when it uses up Node's own stack or all its memory", async () => {
+		const executor = new QuickJsExecutor();
+		const execute = (code: string) => executor.execute(code, { deadline: new Deadline(5_000), invoke: async () => ({ value: {} }) });
+		const other = execute("await new Promise((r) => setTimeout(r, 300)); return 'fine';");
+		const deep = "let a = []; for (let i = 0; i < 300000; i++) a = [a]; JSON.stringify(a);";
+		assert.match((await execute(deep)).error!, broken);
+		assert.match((await execute(`await gizmo.status(); ${deep}`)).error!, broken);
+		assert.match((await execute("const a = []; for (;;) a.push([a.length]);")).error!, /out of memory/);
+		assert.equal((await execute("return 1;")).value, 1);
+		assert.equal((await other).value, "fine");
+	});
+
+	it("can't hold the server up for as long as its tools may take", async () => {
+		const deadline = new Deadline(60_000);
+		const startedAt = Date.now();
+		const result = await new QuickJsExecutor().execute("while (!gizmo.status().text) {}", {
+			deadline,
+			invoke: async () => {
+				deadline.startTool(60_000);
+				return { value: null };
+			},
+		});
+		assert.match(result.error!, /computed for 10s without awaiting anything/);
+		assert.ok(Date.now() - startedAt < 13_000);
+	});
+
+	it("is told when it forgets to await in a loop", async () => {
+		const result = await run("const calls = []; for (let i = 0; i < 6000; i++) calls.push(gizmo.status()); return (await Promise.all(calls)).length;", 20_000);
+		assert.match(result.error!, /5000 gizmo calls are still waiting/);
+	});
+});
+
 describe("withErrorHint", () => {
 	it("explains known failures once and leaves others alone", () => {
 		const hung = withErrorHint("server:\nerror: the snippet was still running after 20s and was cancelled");

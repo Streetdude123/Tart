@@ -211,7 +211,7 @@ function Snippets.Tools(window: any, role: string, life: any, load: (path: strin
 				end
 				assert(target.__path == "ServerScriptService.Fixture.State", "the sim only has the fixture's State module")
 				-- The plugin's VM has its own require cache, so there the game's module is a fresh copy.
-				return if arguments.vm == "game" then window.state else { token = "never started", ticks = 0 }
+				return if arguments.vm ~= "plugin" then window.state else { token = "never started", ticks = 0 }
 			end,
 		}
 		local ok, value = pcall(luau.load :: any, arguments.code, { debugName = "snippet", environment = environment })

@@ -51,10 +51,6 @@ const ERROR_HINTS: readonly ErrorHint[] = [
 		hint: "The sandbox has no Node, file or network APIs, only plain JS, console, setTimeout and gizmo.*.",
 	},
 	{
-		pattern: /^no playtest is running/im,
-		hint: 'Call gizmo.playtest({action:"run",server,client}) with the Luau to run, or gizmo.playtest({action:"start"}) and then repeat this call.',
-	},
-	{
 		pattern: /press Stop in Studio/,
 		hint: 'Ask the user to press Stop in Studio, then call gizmo.playtest({action:"start"}).',
 	},

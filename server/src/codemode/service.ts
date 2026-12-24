@@ -249,7 +249,9 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		onProgress?: (update: ProgressUpdate) => void,
 	): Promise<CallToolResult> => {
 		const collectedImages: CollectedImage[] = [];
+		/** The last answers, for a script that forgets to return one. */
 		const given: { tool: string; reply: InvokeResult }[] = [];
+		let answered = 0;
 		const deadline = new Deadline(timeoutMs, limits);
 		let latestRevisionNotice: string | undefined;
 
@@ -331,14 +333,13 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		/** Every answer under its own name, so a script that forgot to return costs no second turn and no clean-up step passes for the result. */
 		const renderUnreturned = (): string => {
 			if (given.length === 0) return "(finished without a `return`)";
-			const shown = given.slice(-MAX_UNRETURNED);
-			const share = Math.max(MIN_UNRETURNED_CHARS, Math.floor(maxReturnChars / shown.length));
-			const answers = shown.map(({ tool, reply }) => {
+			const share = Math.max(MIN_UNRETURNED_CHARS, Math.floor(maxReturnChars / given.length));
+			const answers = given.map(({ tool, reply }) => {
 				const images = (reply.value as { images?: unknown[] } | null)?.images?.length ?? 0;
 				const unseen = images > 0 ? `\n(${images} image${images > 1 ? "s" : ""} not shown: return the reply to see ${images > 1 ? "them" : "it"})` : "";
 				return `${tool}: ${show(asReturned(reply), share, () => JSON.stringify(reply.value).length)}${unseen}`;
 			});
-			const skipped = given.length > shown.length ? `, last ${shown.length} of ${given.length} calls` : "";
+			const skipped = answered > given.length ? `, last ${given.length} of ${answered} calls` : "";
 			return [`(no \`return\`; what each call gave${skipped})`, ...answers].join("\n");
 		};
 
@@ -347,13 +348,14 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			luau,
 			invoke: async (base, args, limits, place) => {
 				const reply = await route(base, args, limits, place);
-				given.push({ tool: base.replace(/^gizmo_/, ""), reply });
+				answered += 1;
+				if (given.push({ tool: base.replace(/^gizmo_/, ""), reply }) > MAX_UNRETURNED) given.shift();
 				return reply;
 			},
 		});
 
 		const sections: string[] = [];
-		if (execResult.logs.length > 0) sections.push(`[console]\n${spill.cap(execResult.logs.join("\n"), MAX_CONSOLE_CHARS)}`);
+		if (execResult.logs.length > 0) sections.push(`[console]\n${spill.cap(execResult.logs.join("\n"), Math.min(MAX_CONSOLE_CHARS, maxReturnChars / 2))}`);
 
 		if (execResult.error) {
 			sections.push(withErrorHint(execResult.error, { code, tools: pluginTools.map((tool) => tool.name) }));

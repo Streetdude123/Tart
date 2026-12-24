@@ -230,6 +230,11 @@ const READS_AS_VALUE =
 /** What this server puts on a line of its own around a value. */
 const READS_AS_SECTION = /^(?:\[(?:output|note|console|the place changed)\b|…\[)/m;
 
+/** A string the script logs, which prints as it is unless it could pass for something the server says. */
+export function renderLogged(text: string): string {
+	return READS_AS_SECTION.test(text) ? renderString(text) : text;
+}
+
 function renderString(text: string): string {
 	const edgeSpace = !text.includes("\n") && text.trim() !== text;
 	if (!edgeSpace && !READS_AS_VALUE.test(text) && !READS_AS_SECTION.test(text)) return text;

@@ -353,4 +353,23 @@ Spec["a call with no time left never runs, and cancelling one that's running put
 	assert(#plugin.sent == before + 2 and plugin.sent[before + 2].method == "tool/ended" and plugin.sent[before + 2].params.id == "a-9")
 end
 
+Spec["a write that nobody awaits any more still arrives"] = function()
+	local session = connect(SERVER)
+	local heard: any = nil
+	session.bridge.OnContext(function(_: string, value: any)
+		heard = value
+	end)
+	local waiting = resume(session.bridge.CtxAwait, "door", 5)
+	coroutine.close(waiting)
+	session.receive(serde.encode("json", { method = "ctx/set", params = { key = "door", value = "open", seq = 1 } }))
+	assert(heard == "open")
+
+	local got: any = nil
+	resume(function()
+		got = session.bridge.CtxAwait("lamp", 5)
+	end)
+	session.receive(serde.encode("json", { method = "ctx/set", params = { key = "lamp", value = "lit", seq = 2 } }))
+	assert(got == "lit")
+end
+
 return Spec

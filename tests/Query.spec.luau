@@ -123,4 +123,14 @@ Spec["without a root, Find covers the place's services themselves and skips one 
 	assert(query.Find(nil, "SoundService")[1] == sound)
 end
 
+Spec["Find means the place by game too, and none of Studio's own"] = function()
+	local place: any = Roblox.Instance.new("DataModel")
+	Instance.new("Script").Parent = place:GetService("CoreGui")
+	local own: any = Instance.new("Script")
+	own.Parent = place:GetService("ServerScriptService")
+	local query = loadPlugin("Lib/Query", { globals = { game = place, typeof = (Roblox :: any).typeof or typeof } })
+	local found: { any } = query.Find(place, "Script")
+	assert(#found == 1 and found[1] == own, `found {#found}`)
+end
+
 return Spec

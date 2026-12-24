@@ -82,8 +82,13 @@ local OVERRUN = 0.1
 -- setup step wants. Running late is recorded rather than silently shifting everything after it.
 function Runtime.Run(events: { Event }, ctx: any, input: any, tart: any, duration: number, note: (string) -> ()): boolean
 	local succeeded: boolean = true
+	-- table.sort may swap equals, and events of one time go in the order given.
+	local place: { [Event]: number } = {}
+	for index, event in events do
+		place[event] = index
+	end
 	table.sort(events, function(a, b)
-		return a.at < b.at
+		return if a.at ~= b.at then a.at < b.at else place[a] < place[b]
 	end)
 
 	local started = os.clock()

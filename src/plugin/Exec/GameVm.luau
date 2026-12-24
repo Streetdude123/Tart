@@ -194,11 +194,13 @@ local function ensure(deadline: Deadline.Deadline): Installed
 	end
 	if now.ready then return now end
 
-	installed = nil
 	local problem = failure()
-	error(if problem
-		then `Tart couldn't load in the game's VM: {problem}`
-		else "the game bridge script never started -- is the playtest actually running?", 0)
+	if not problem then
+		-- It stays, so the next call gets what this one waited for, and one still waiting isn't cut off.
+		error(`the game hadn't started Tart's bridge script {Deadline.Spent(deadline)}, so nothing ran. The game may still be loading or be busy; try again`, 0)
+	end
+	installed = nil
+	error(`Tart couldn't load in the game's VM: {problem}`, 0)
 end
 
 -- The game keeps the time itself: two clocks would let a snippet start after its caller gave up. So this

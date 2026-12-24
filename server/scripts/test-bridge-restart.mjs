@@ -2,10 +2,8 @@
 // the next bridge as the window it was.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { connectPlugin, sandbox, startClient } from "./harness.mjs";
+import { connectPlugin, sandbox, startClient, textOf, wait } from "./harness.mjs";
 
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const textOf = (reply) => reply.content.map((block) => block.text).join("\n");
 const ok = (code) => ({ content: [{ type: "text", text: `ended ${code}` }] });
 const run = (code) => ({ code: `return gizmo.run_luau({ code: ${JSON.stringify(code)}, format: "text" })` });
 

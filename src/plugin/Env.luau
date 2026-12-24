@@ -6,6 +6,7 @@
 local Bridge = require(script.Parent.Bridge)
 local Host = require(script.Parent.Exec.Host)
 local Libs = require(script.Parent.Exec.Libs)
+local Reply = require(script.Parent.Exec.Reply)
 local Scope = require(script.Parent.Exec.Scope)
 local Query = require(script.Parent.Lib.Query)
 local Scene = require(script.Parent.Lib.Scene)
@@ -90,13 +91,7 @@ function Env.Tool(name: string, arguments: { [string]: any }?): (boolean, string
 		return false, tostring(result), nil
 	end
 
-	local parts = {}
-	for _, item in result.content or {} do
-		if type(item.text) == "string" then
-			table.insert(parts, item.text)
-		end
-	end
-	return result.isError ~= true, table.concat(parts, "\n"), result.structuredContent
+	return result.isError ~= true, table.concat(Reply.Texts(result), "\n"), result.structuredContent
 end
 
 -- Built once at load: protects built-ins from accidental overwrite (`gizmo.Find = nil`).

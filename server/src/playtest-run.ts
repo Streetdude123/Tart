@@ -1,6 +1,7 @@
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { ProgressUpdate } from "./bridge/session.js";
 import { RequestLimits, cleanupLimits, type CallLimits } from "./limits.js";
+import { errorResult } from "./results.js";
 
 export interface ToolCaller {
 	call(
@@ -35,8 +36,6 @@ export function extendPlaytestTool(tool: Tool): Tool {
 	const schema = tool.inputSchema;
 	const props = (schema.properties ?? {}) as Record<string, unknown>;
 	const action = (props.action ?? {}) as Record<string, unknown>;
-	const existingEnum = Array.isArray(action.enum) ? action.enum : ["start", "stop", "status"];
-	const nextEnum = existingEnum.includes("run") ? existingEnum : [...existingEnum, "run"];
 	return {
 		...tool,
 		description: (tool.description ?? "") + RUN_DESCRIPTION_SUFFIX,
@@ -44,7 +43,7 @@ export function extendPlaytestTool(tool: Tool): Tool {
 			...schema,
 			properties: {
 				...props,
-				action: { ...action, enum: nextEnum },
+				action: { ...action, enum: [...((action.enum as string[] | undefined) ?? []), "run"] },
 				...RUN_EXTRA_PROPERTIES,
 			} as Tool["inputSchema"]["properties"],
 		},
@@ -68,20 +67,20 @@ export async function runPlaytestOnce(
 ): Promise<CallToolResult> {
 	const { server, client, waitUntil, logs, players, timeoutSeconds = DEFAULT_RUN_TIMEOUT_SECONDS } = args;
 	if (server !== undefined && (typeof server !== "string" || !server)) {
-		return { content: [{ type: "text", text: "server must be a non-empty string" }], isError: true };
+		return errorResult("server must be a non-empty string");
 	}
 	if (client !== undefined && (typeof client !== "string" || !client)) {
-		return { content: [{ type: "text", text: "client must be a non-empty string" }], isError: true };
+		return errorResult("client must be a non-empty string");
 	}
 	if (waitUntil !== undefined && (typeof waitUntil !== "string" || !waitUntil)) {
-		return { content: [{ type: "text", text: "waitUntil must be a non-empty string" }], isError: true };
+		return errorResult("waitUntil must be a non-empty string");
 	}
 	if (logs !== undefined && typeof logs !== "boolean") {
-		return { content: [{ type: "text", text: "logs must be a boolean" }], isError: true };
+		return errorResult("logs must be a boolean");
 	}
 
 	if (typeof timeoutSeconds !== "number" || !(timeoutSeconds >= 1 && timeoutSeconds <= MAX_RUN_TIMEOUT_SECONDS)) {
-		return { content: [{ type: "text", text: `timeoutSeconds must be a number from 1 to ${MAX_RUN_TIMEOUT_SECONDS}` }], isError: true };
+		return errorResult(`timeoutSeconds must be a number from 1 to ${MAX_RUN_TIMEOUT_SECONDS}`);
 	}
 
 	const prefix = playtestName.replace(/playtest$/, "");
@@ -94,10 +93,7 @@ export async function runPlaytestOnce(
 	// Checked before isError: these starts can leave a test open, while any other failed start opened none.
 	if (startText.includes("hasn't connected") || limits.signal.aborted) {
 		const stopAfterFail = await service.call(playtestName, { action: "stop" }, onProgress, cleanup);
-		return {
-			content: [{ type: "text", text: `${startText}\n\n${textOf(stopAfterFail)}` }],
-			isError: true,
-		};
+		return errorResult(`${startText}\n\n${textOf(stopAfterFail)}`);
 	}
 	if (startResult.isError) return startResult;
 

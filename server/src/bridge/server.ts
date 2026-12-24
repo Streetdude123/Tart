@@ -14,7 +14,6 @@ import {
 	type IncomingMessage,
 	type JsonRpcRequest,
 	type ProgressParams,
-	type RevisionParams,
 	type ToolDefinition,
 	type ToolsChangedParams,
 } from "../protocol.js";
@@ -141,7 +140,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		}
 
 		if (isResponse(msg)) {
-			session.handleMessage(msg);
+			session.handleReply(msg);
 			return;
 		}
 
@@ -157,12 +156,6 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 
 		if (msg.method === "tool/ended") {
 			session.cancelled.delete(String((msg.params as { id?: string })?.id));
-			return;
-		}
-
-		if (msg.method === "place/revision") {
-			const revision = (msg.params as RevisionParams)?.revision;
-			if (typeof revision === "number") session.revision = revision;
 			return;
 		}
 
@@ -423,11 +416,6 @@ async function handleHello(
 		params.placeName || params.placeId,
 		tools,
 	);
-	if (typeof params.revision === "number") {
-		session.revision = params.revision;
-		session.reportedRevision = params.revision;
-	}
-
 	if (typeof params.testId === "string") session.testId = params.testId;
 
 	accept(session);
@@ -530,11 +518,9 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 				replyError(socket, msg, GizmoErrorCode.InvalidRequest, `a playtest is already running (${test.describe()})`);
 				return;
 			}
-			{
-				const started = registry.beginTest(window, true);
-				started.expect(typeof params?.players === "number" ? params.players : 1);
-				replyOk(socket, msg, { id: started.id });
-			}
+			const started = registry.beginTest(window, true);
+			started.expect(typeof params?.players === "number" ? params.players : 1);
+			replyOk(socket, msg, { id: started.id });
 			return;
 		case "test/ended":
 			if (test && params?.id === test.id) {
@@ -598,7 +584,6 @@ function handleContext(
 		key?: string;
 		value?: unknown;
 		from?: string;
-		at?: number;
 		text?: string;
 	};
 	const context = owner.context;
@@ -609,12 +594,9 @@ function handleContext(
 				replyError(socket, msg, GizmoErrorCode.InvalidParams, "ctx/set needs a key");
 				return;
 			}
-			const seq = context.set(params.key, params.value, params.from ?? caller.role, params.at ?? 0);
+			const seq = context.set(params.key, params.value, params.from ?? caller.role);
 			publishContext(owner, "ctx/set", { key: params.key, value: params.value, seq }, caller);
 			replyOk(socket, msg, { seq });
-			return;
-		case "ctx/get":
-			replyOk(socket, msg, { value: typeof params.key === "string" ? context.get(params.key) : undefined });
 			return;
 		case "ctx/note":
 			if (typeof params.text === "string") context.note(params.text);

@@ -12,16 +12,14 @@ local Bridge = require(script.Parent.Parent.Bridge)
 local Env = require(script.Parent.Parent.Env)
 local Marker = require(script.Parent.Parent.Lib.Marker)
 local Profile = require(script.Parent.Parent.Lib.Profile)
+local Reply = require(script.Parent.Parent.Exec.Reply)
 local Session = require(script.Parent.Parent.Playtest.Session)
 
 local DEFAULT_SECONDS = 2
 local MAX_TARGETS = 8
 local MAX_TOTAL_SECONDS = 120
 
-type Result = {
-	content: { { type: "text", text: string } },
-	isError: boolean?,
-}
+type Result = Reply.Result
 
 local Tool = {}
 
@@ -179,10 +177,6 @@ Tool.Definition = {
 	timeoutMs = 240000,
 }
 
-local function text(body: string, isError: boolean?): Result
-	return { content = { { type = "text", text = body } }, isError = isError }
-end
-
 local function checkTargets(targets: any, observing: boolean): (string?, number)
 	if targets == nil and observing then
 		return nil, 0
@@ -251,12 +245,12 @@ end
 local function capture(arguments: any): Result
 	local problem = checkTargets(arguments.targets, arguments.observe ~= nil)
 	if problem then
-		return text(problem, true)
+		return Reply.Fail(problem)
 	end
 	local marker: Profile.Marker? = nil
 	if arguments.sections or arguments.autoSections then
 		local placed, result = pcall(Marker.Place, arguments.autoSections or {}, arguments.sections or {})
-		if not placed then return text(tostring(result), true) end
+		if not placed then return Reply.Fail(tostring(result)) end
 		marker = result
 	end
 
@@ -266,13 +260,13 @@ local function capture(arguments: any): Result
 		marker.Remove()
 		body ..= if marker.Notice() then `\n\n{marker.Notice()}` else ""
 	end
-	return text(body, failed or not ran)
+	return Reply.Text(body, failed or not ran)
 end
 
 local function orchestrate(arguments: any): Result
 	local problem, totalSeconds = checkTargets(arguments.targets, arguments.observe ~= nil)
 	if problem then
-		return text(problem, true)
+		return Reply.Fail(problem)
 	end
 	if arguments.observe then
 		totalSeconds += (arguments.observe.seconds or 3)
@@ -282,7 +276,7 @@ local function orchestrate(arguments: any): Result
 	if installed then
 		local _, why = Profile.Install()
 		if why then
-			return text(why, true)
+			return Reply.Fail(why)
 		end
 	end
 
@@ -294,7 +288,7 @@ local function orchestrate(arguments: any): Result
 	if not Session.IsRunning() then
 		local failure = Session.Start(math.clamp(arguments.players or 1, player or 1, 8))
 		if failure then
-			return text(failure, true)
+			return Reply.Fail(failure)
 		end
 		started = true
 		table.insert(notes, 'the playtest is still open -- stop it with playtest { action = "stop" } when you\'re done')
@@ -304,7 +298,7 @@ local function orchestrate(arguments: any): Result
 	local notUp = Session.Await(if onClient then 1 else 0, if player then { player } else nil)
 	if notUp then
 		if started then Session.EndIfCancelled() end
-		return text(`the {context} never came up ({notUp})`, true)
+		return Reply.Fail(`the {context} never came up ({notUp})`)
 	end
 
 	local reached, result = Bridge.Invoke("profile_scripts", {
@@ -323,19 +317,14 @@ local function orchestrate(arguments: any): Result
 
 	if not reached then
 		if started then Session.EndIfCancelled() end
-		return text(`couldn't run the profile in the {context}: {tostring(result)}`, true)
+		return Reply.Fail(`couldn't run the profile in the {context}: {tostring(result)}`)
 	end
 
-	local body = {}
-	for _, item in result.content or {} do
-		if type(item.text) == "string" then
-			table.insert(body, item.text)
-		end
-	end
+	local body = Reply.Texts(result)
 	if #notes > 0 then
 		table.insert(body, `-- {table.concat(notes, "\n-- ")}`)
 	end
-	return text(table.concat(body, "\n\n"), result.isError == true)
+	return Reply.Text(table.concat(body, "\n\n"), result.isError == true)
 end
 
 function Tool.Run(arguments: any): Result

@@ -10,8 +10,6 @@ import {
 	GizmoCloseCode,
 	GizmoErrorCode,
 	coerceToolResult,
-	isResponse,
-	type IncomingMessage,
 	type JsonRpcResponse,
 	type ProgressParams,
 	type SessionRole,
@@ -31,11 +29,6 @@ export class Session {
 	private closed = false;
 	/** Calls that were cancelled and haven't answered yet, so their code may still be running here. */
 	readonly cancelled = new Set<string>();
-
-	/** Bumped by the plugin whenever it changes the place. */
-	revision?: number;
-	/** The last revision the MCP client was told about, so notices only fire on a change. */
-	reportedRevision?: number;
 
 	role: SessionRole = "plugin";
 	/** Set on a peer: the sessionId of the edit session whose playtest it belongs to. */
@@ -133,11 +126,6 @@ export class Session {
 		this.sendCall(call, again);
 	}
 
-	handleMessage(msg: IncomingMessage): void {
-		if (!isResponse(msg)) return;
-		this.settle(msg);
-	}
-
 	/** A tool that reports progress is alive, so its timeout starts over. Its deadline stays. */
 	handleProgress(params: ProgressParams): void {
 		const call = this.pending.get(String(params.id));
@@ -150,7 +138,7 @@ export class Session {
 		call.onProgress?.(update);
 	}
 
-	private settle(response: JsonRpcResponse): void {
+	handleReply(response: JsonRpcResponse): void {
 		const call = this.pending.get(String(response.id));
 		if (!call) {
 			if (this.cancelled.delete(String(response.id))) return;
@@ -161,10 +149,6 @@ export class Session {
 			call.fail(response.error.code, response.error.message);
 			return;
 		}
-
-		// A reply can carry the place's revision alongside the result.
-		const revision = (response.result as { revision?: unknown })?.revision;
-		if (typeof revision === "number") this.revision = revision;
 
 		const result = coerceToolResult(response.result);
 		if (typeof response.job === "object" && response.job !== null) result.job = response.job as Record<string, unknown>;

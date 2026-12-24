@@ -1,9 +1,7 @@
 # Updates need a click in Studio — both halves
 
-Nothing updates on its own. Not the server, not the plugin. It used to: `--auto-install-plugin`
-overwrote `%LOCALAPPDATA%\Roblox\Plugins\Gizmo.rbxmx` on every launch, and the recommended
-install (`npx -y github:...`) re-fetched `main` and ran it on every launch. One compromised
-commit would have run on every machine using Gizmo, with nobody looking. Now:
+Nothing updates on its own, not the server and not the plugin: otherwise one compromised commit
+would run on every machine using Gizmo, with nobody looking.
 
 ## Install once, from a clone
 
@@ -36,9 +34,9 @@ The state is `updates/state { server, plugin, running, head, git }` (pushed) and
   the server re-reads the bundled file, refuses if the sha no longer matches, and otherwise
   writes it (temp file + rename). Studio hot-reloads a changed local plugin.
 - **running / head** — the commit this server process started from vs. what its checkout is at
-  now. The server is launched headless by the MCP client, so after a server update it keeps
-  running the old build; when the two differ the panel says so and tells you to restart the
-  Claude/MCP session. Applying the server update also refreshes the plugin row, since the new
+  now. After an update the shared bridge restarts itself onto the new build once no call or playtest
+  is running, but a chat that is already open keeps the old one until you start a new session. While
+  the two differ the panel says so. Applying the server update also refreshes the plugin row, since the new
   checkout usually brings a new build.
 - **git** — false when the server isn't a git checkout; the row then says to update it by hand.
 

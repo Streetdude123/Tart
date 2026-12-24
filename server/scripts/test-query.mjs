@@ -40,15 +40,12 @@ for (const mode of [undefined, "baseline", "helpers", "query", "defer"]) {
 		const effective = mode ?? "query";
 		const { classicTools } = await import("../dist/mcp.js?mode=" + (mode ?? "default"));
 		const input = ["run_luau", "a__run_luau", "b__run_luau"].map(name => ({
-			name, description: name.startsWith("b__") ? "older plugin" : "gizmo.Rows",
-			inputSchema: { type: "object" }, _meta: { "anthropic/alwaysLoad": true }
+			name, description: "", inputSchema: { type: "object" }, _meta: { "anthropic/alwaysLoad": true }
 		}));
 		const tools = classicTools(input);
 		const queries = effective === "query" || effective === "defer";
-		assert.deepEqual(tools.filter(t => t.name.endsWith("query")).map(t => t.name), queries ? ["query", "a__query"] : []);
+		assert.deepEqual(tools.filter(t => t.name.endsWith("query")).map(t => t.name), queries ? ["query", "a__query", "b__query"] : []);
 		assert.equal(!!tools.find(t => t.name === "run_luau")._meta["anthropic/alwaysLoad"], effective !== "defer");
 		assert.equal(input[0]._meta["anthropic/alwaysLoad"], true);
-		assert.equal(tools.at(-1), input.at(-1));
-		assert.equal(classicTools([...input, queryTool("query")]).filter(t => t.name === "query").length, 1);
 	});
 }

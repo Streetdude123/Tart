@@ -8,7 +8,6 @@
 local FONT_UI = "rbxasset://fonts/families/BuilderSans.json"
 local FONT_MONO = "rbxasset://fonts/families/RobotoMono.json"
 
--- Theme-independent tokens, copied onto both theme sheets so no derive chain is needed.
 local SHARED: { [string]: any } = {
 	Rad = UDim.new(0, 6),
 	RadBtn = UDim.new(0, 5),
@@ -21,7 +20,7 @@ local SHARED: { [string]: any } = {
 	SizeMicro = 11,
 }
 
-local DARK = {
+local PALETTE: { [string]: Color3 } = {
 	Ground = Color3.fromHex("0F1113"),
 	Raised = Color3.fromHex("181B1E"),
 	HairlineStrong = Color3.fromHex("343A40"),
@@ -46,23 +45,17 @@ local Style = {}
 local sheets: { style: StyleSheet, tokens: StyleSheet }? = nil
 local signalName = "Idle"
 
-local function tokenSheet(name: string, palette: { [string]: any }, container: Instance): StyleSheet
-	local sheet = Instance.new("StyleSheet")
-	sheet.Name = name
-	for key, value in palette do
-		sheet:SetAttribute(key, value)
-	end
-	for key, value in SHARED do
-		sheet:SetAttribute(key, value)
-	end
-	sheet.Parent = container
-	return sheet
-end
-
 -- The sheets live inside the tree they style, so the panel carries its own styling wherever it
 -- is mounted and a single Destroy on the root takes the whole thing with it.
 local function build(container: Instance)
-	local tokens = tokenSheet("GizmoTokens", DARK, container)
+	local tokens = Instance.new("StyleSheet")
+	tokens.Name = "GizmoTokens"
+	for _, values in { PALETTE :: { [string]: any }, SHARED } do
+		for key, value in values do
+			tokens:SetAttribute(key, value)
+		end
+	end
+	tokens.Parent = container
 
 	local style = Instance.new("StyleSheet")
 	style.Name = "GizmoStyle"
@@ -196,7 +189,7 @@ local function applySignal()
 	if not live then
 		return
 	end
-	live.tokens:SetAttribute("Signal", DARK["Signal" .. signalName])
+	live.tokens:SetAttribute("Signal", PALETTE["Signal" .. signalName])
 end
 
 -- Creates the sheets on first call, then links them to `root` and everything beneath it.

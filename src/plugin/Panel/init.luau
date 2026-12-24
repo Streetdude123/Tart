@@ -1,32 +1,7 @@
 --!strict
 --!optimize 2
 
--- The panel's instance tree and its styling. There is no protocol, no state machine and no
--- validation in here -- it builds the widgets, styles them, and hands them back for you to wire.
---
---   local root = Panel.Mount(parent)
---
---   Panel.ConnectButton     TextButton
---   Panel.DisconnectButton  TextButton  (starts disabled; set .Interactable)
---   Panel.PortInput         TextBox
---   Panel.TokenInput        TextBox
---   Panel.StatusLine        TextLabel   the sentence under the buttons
---   Panel.StatusWord        TextLabel   the word beside the lamp
---
---   Panel.SetSignal("Idle" | "Work" | "Live" | "Fault")   lamp + hairline colour; Work animates
---   Panel.SetTokenOpen(open)                              the auth-token drawer
---   Panel.SetStatusWord(text)                              the word beside the lamp
---   Panel.SetStatusLine(text)                              the sentence under the buttons
---   Panel.SetConnectEnabled(enabled)                       ConnectButton.Interactable
---   Panel.SetDisconnectEnabled(enabled)                    DisconnectButton.Interactable
---   Panel.Destroy()
---
---   Panel.ConnectRequested      ()             Connect button clicked
---   Panel.DisconnectRequested   ()             Disconnect button clicked
---   Panel.PortChanged           (text: string) PortInput text edited
---   Panel.TokenChanged          (text: string) TokenInput text edited
---
--- Clicking the disclosure row toggles the drawer on its own. Everything else is yours.
+-- The panel's instance tree: no protocol, no state machine and no validation. init.server.luau wires it.
 
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
@@ -69,20 +44,18 @@ local Panel = {
 	TokenChanged = nil :: any,
 }
 
-Panel._connectRequestedBindable = Instance.new("BindableEvent")
-Panel._disconnectRequestedBindable = Instance.new("BindableEvent")
-Panel._checkUpdatesBindable = Instance.new("BindableEvent")
-Panel._serverUpdateBindable = Instance.new("BindableEvent")
-Panel._pluginUpdateBindable = Instance.new("BindableEvent")
-Panel._portChangedBindable = Instance.new("BindableEvent")
-Panel._tokenChangedBindable = Instance.new("BindableEvent")
-Panel.ConnectRequested = Panel._connectRequestedBindable.Event
-Panel.DisconnectRequested = Panel._disconnectRequestedBindable.Event
-Panel.CheckUpdatesRequested = Panel._checkUpdatesBindable.Event
-Panel.ServerUpdateRequested = Panel._serverUpdateBindable.Event
-Panel.PluginUpdateRequested = Panel._pluginUpdateBindable.Event
-Panel.PortChanged = Panel._portChangedBindable.Event
-Panel.TokenChanged = Panel._tokenChangedBindable.Event
+local requests: { [string]: BindableEvent } = {
+	ConnectRequested = Instance.new("BindableEvent"),
+	DisconnectRequested = Instance.new("BindableEvent"),
+	CheckUpdatesRequested = Instance.new("BindableEvent"),
+	ServerUpdateRequested = Instance.new("BindableEvent"),
+	PluginUpdateRequested = Instance.new("BindableEvent"),
+	PortChanged = Instance.new("BindableEvent"),
+	TokenChanged = Instance.new("BindableEvent"),
+}
+for name, bindable in requests do
+	(Panel :: any)[name] = bindable.Event
+end
 
 local gradient: UIGradient
 local tokenGroup: Frame
@@ -501,29 +474,29 @@ function Panel.Mount(parent: Instance): Frame
 	resizeConn = root:GetPropertyChangedSignal("AbsoluteSize"):Connect(applyResponsiveLayout)
 	applyResponsiveLayout()
 	Panel.CheckButton.Activated:Connect(function()
-		Panel._checkUpdatesBindable:Fire()
+		requests.CheckUpdatesRequested:Fire()
 	end)
 	Panel.ServerUpdateButton.Activated:Connect(function()
-		Panel._serverUpdateBindable:Fire()
+		requests.ServerUpdateRequested:Fire()
 	end)
 	Panel.PluginUpdateButton.Activated:Connect(function()
-		Panel._pluginUpdateBindable:Fire()
+		requests.PluginUpdateRequested:Fire()
 	end)
 	disclosure.Activated:Connect(function()
 		Panel.SetTokenOpen(not tokenOpen)
 	end)
 
 	Panel.ConnectButton.Activated:Connect(function()
-		Panel._connectRequestedBindable:Fire()
+		requests.ConnectRequested:Fire()
 	end)
 	Panel.DisconnectButton.Activated:Connect(function()
-		Panel._disconnectRequestedBindable:Fire()
+		requests.DisconnectRequested:Fire()
 	end)
 	Panel.PortInput.FocusLost:Connect(function()
-		Panel._portChangedBindable:Fire(Panel.PortInput.Text)
+		requests.PortChanged:Fire(Panel.PortInput.Text)
 	end)
 	Panel.TokenInput.FocusLost:Connect(function()
-		Panel._tokenChangedBindable:Fire(Panel.TokenInput.Text)
+		requests.TokenChanged:Fire(Panel.TokenInput.Text)
 	end)
 
 	table.clear(orders)
@@ -542,13 +515,9 @@ function Panel.Destroy()
 	if Panel.Root then
 		Panel.Root:Destroy()
 	end
-	Panel._connectRequestedBindable:Destroy()
-	Panel._disconnectRequestedBindable:Destroy()
-	Panel._portChangedBindable:Destroy()
-	Panel._tokenChangedBindable:Destroy()
-	Panel._checkUpdatesBindable:Destroy()
-	Panel._serverUpdateBindable:Destroy()
-	Panel._pluginUpdateBindable:Destroy()
+	for _, bindable in requests do
+		bindable:Destroy()
+	end
 end
 
 return Panel

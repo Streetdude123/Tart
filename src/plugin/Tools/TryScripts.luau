@@ -5,14 +5,12 @@
 -- place (Playtest/Swap.luau); stopping the playtest is the whole revert.
 
 local Path = require(script.Parent.Parent.Path)
+local Reply = require(script.Parent.Parent.Exec.Reply)
 local Swap = require(script.Parent.Parent.Playtest.Swap)
 
 local MAX_SCRIPTS = 16
 
-type Result = {
-	content: { { type: "text", text: string } },
-	isError: boolean?,
-}
+type Result = Reply.Result
 
 local Tool = {}
 
@@ -54,41 +52,37 @@ Tool.Definition = {
 	timeoutMs = 150000,
 }
 
-local function text(body: string, isError: boolean?): Result
-	return { content = { { type = "text", text = body } }, isError = isError }
-end
-
 function Tool.Run(arguments: { scripts: { { script: string, source: string } }?, players: number? }): Result
 	local scripts = arguments.scripts
 	if type(scripts) ~= "table" or #scripts == 0 then
-		return text("scripts must be a non-empty array of { script, source }", true)
+		return Reply.Fail("scripts must be a non-empty array of { script, source }")
 	end
 	if #scripts > MAX_SCRIPTS then
-		return text(`at most {MAX_SCRIPTS} scripts per call`, true)
+		return Reply.Fail(`at most {MAX_SCRIPTS} scripts per call`)
 	end
 
 	local replacements: { Swap.Replacement } = {}
 	for index, entry in scripts do
 		if type(entry.source) ~= "string" or entry.source == "" then
-			return text(`script {index} needs a source`, true)
+			return Reply.Fail(`script {index} needs a source`)
 		end
 		local instance, why = Path.Resolve(entry.script)
 		if not instance then
-			return text(why :: string, true)
+			return Reply.Fail(why :: string)
 		end
 		local _, unreadable = Swap.ReadSource(instance)
 		if unreadable then
-			return text(unreadable, true)
+			return Reply.Fail(unreadable)
 		end
 		table.insert(replacements, { instance = instance, source = entry.source })
 	end
 
 	local failure, restarted = Swap.Start(replacements, arguments.players or 1)
 	if failure then
-		return text(failure, true)
+		return Reply.Fail(failure)
 	end
 
-	return text(
+	return Reply.Text(
 		`playtest {if restarted then "restarted" else "running"} with {#replacements} script(s) replaced. The place and disk hold the originals: `
 			.. "stopping the playtest is the revert."
 	)

@@ -7,11 +7,9 @@
 
 local Path = require(script.Parent.Parent.Path)
 local Canvas = require(script.Parent.Parent.Lib.Canvas)
+local Reply = require(script.Parent.Parent.Exec.Reply)
 
-type Result = {
-	content: { { type: "text", text: string } },
-	isError: boolean?,
-}
+type Result = Reply.Result
 
 local Tool = {}
 
@@ -69,10 +67,6 @@ local function studioUserId(): number?
 	return if ok then id else nil
 end
 
-local function fail(text: string): Result
-	return { content = { { type = "text", text = text } }, isError = true }
-end
-
 function Tool.Run(arguments: {
 	file: string?,
 	root: string?,
@@ -90,13 +84,13 @@ function Tool.Run(arguments: {
 	if owner == nil or owner == "" or owner == "user" then
 		local userId = studioUserId()
 		if not userId then
-			return fail("couldn't read the Studio user; pass owner as a group id instead")
+			return Reply.Fail("couldn't read the Studio user; pass owner as a group id instead")
 		end
 		job.userId = userId
 	else
 		local groupId = tonumber(owner)
 		if not groupId then
-			return fail(`owner must be "user" or a group id, not "{owner}"`)
+			return Reply.Fail(`owner must be "user" or a group id, not "{owner}"`)
 		end
 		job.groupId = groupId
 	end
@@ -104,14 +98,14 @@ function Tool.Run(arguments: {
 	if type(arguments.file) == "string" and arguments.file ~= "" then
 		local file: string = string.gsub(arguments.file, "%.png$", "")
 		if #file > 64 or string.find(file, "[^%w_%-]") then
-			return fail(`file is a name under ~/.gizmo/images (letters, digits, _ and -), not "{arguments.file}"`)
+			return Reply.Fail(`file is a name under ~/.gizmo/images (letters, digits, _ and -), not "{arguments.file}"`)
 		end
 		job.file = file
 		job.name = arguments.name or file
 	elseif type(arguments.root) == "string" and arguments.root ~= "" then
 		local found, problem = Path.Resolve(arguments.root)
 		if not found then
-			return fail(problem :: string)
+			return Reply.Fail(problem :: string)
 		end
 		local image: EditableImage? = nil
 		if found:IsA("EditableImage") then
@@ -124,14 +118,14 @@ function Tool.Run(arguments: {
 			end
 		end
 		if not image then
-			return fail(`{found:GetFullName()} isn't an EditableImage or an image label showing one`)
+			return Reply.Fail(`{found:GetFullName()} isn't an EditableImage or an image label showing one`)
 		end
 		if not job.allowSmall then
-			return fail(`{found:GetFullName()} is {image.Size.X}x{image.Size.Y}, and assets should be 4096px on the long side: upload a file, or pass allowSmall = true`)
+			return Reply.Fail(`{found:GetFullName()} is {image.Size.X}x{image.Size.Y}, and assets should be 4096px on the long side: upload a file, or pass allowSmall = true`)
 		end
 		local pixels = Canvas.Base64Pixels(image)
 		if not pixels then
-			return fail(
+			return Reply.Fail(
 				`{found:GetFullName()} is too big to send ({image.Size.X}x{image.Size.Y}); render it with gizmo.Render first and upload the file`
 			)
 		end
@@ -140,11 +134,11 @@ function Tool.Run(arguments: {
 		job.pixels = pixels
 		job.name = arguments.name or found.Name
 	else
-		return fail("give `file` (a PNG gizmo.Render wrote) or `root` (an image in the place)")
+		return Reply.Fail("give `file` (a PNG gizmo.Render wrote) or `root` (an image in the place)")
 	end
 
 	local who = if job.groupId then `group {job.groupId}` else `user {job.userId}`
-	return { content = { { type = "text", text = `"{job.name}" for {who}` } } }, job
+	return Reply.Text(`"{job.name}" for {who}`), job
 end
 
 return Tool

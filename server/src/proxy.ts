@@ -6,7 +6,6 @@ import { GizmoCloseCode, PROTOCOL_VERSION, type JsonRpcResponse } from "./protoc
 import type { AskedCall } from "./bridge/calls.js";
 import { framesOf } from "./bridge/parts.js";
 import { LostError, NotSentError, RefusedError } from "./bridge-link.js";
-import type { CallLimits } from "./limits.js";
 import type { ToolService } from "./mcp.js";
 import type { ProgressUpdate } from "./bridge/session.js";
 

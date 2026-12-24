@@ -1,8 +1,10 @@
 --!strict
 
 local Bridge = require(script.Parent.Parent.Bridge)
+local fnv = require(script.Parent.Parent.Lib.Fnv)
 local Path = require(script.Parent.Parent.Path)
 local Query = require(script.Parent.Parent.Lib.Query)
+local Reply = require(script.Parent.Parent.Exec.Reply)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 local Serialize = require(script.Parent.Parent.Exec.Serialize)
 
@@ -11,10 +13,7 @@ local HARD_MAX_RESULTS = 200
 local MAX_CONTEXT = 10
 local MAX_LINE_CHARS = 240
 
-type Result = {
-	content: { { type: "text", text: string } },
-	isError: boolean?,
-}
+type Result = Reply.Result
 
 local Tool = {}
 
@@ -59,24 +58,10 @@ Tool.Definition = {
 	tags = { title = "Search Scripts", readOnly = true, idempotent = true },
 }
 
--- FNV-1a, 32 bit. The server runs the same thing over the file on disk; agreeing exactly with it
--- matters far more than the hash being a good one, since all either side ever does is compare a
--- file against itself.
-local function mul32(a: number, b: number): number
-	-- Split because a * 16777619 loses low bits once a is near 2^32 -- doubles run out of mantissa
-	-- well before the product fits.
-	local high = bit32.band(bit32.rshift(a, 16) * b, 0xFFFF)
-	return bit32.band(bit32.lshift(high, 16) + bit32.band(a, 0xFFFF) * b, 0xFFFFFFFF)
-end
-
+-- The server hashes the file on disk the same way.
 local function fingerprint(source: string): number
 	-- Line endings and a trailing newline are the editor's business, not a real difference.
-	local text = source:gsub("\r\n", "\n"):gsub("%s+$", "")
-	local hash = 2166136261
-	for index = 1, #text do
-		hash = mul32(bit32.bxor(hash, string.byte(text, index)), 16777619)
-	end
-	return hash
+	return fnv((source:gsub("\r\n", "\n"):gsub("%s+$", "")))
 end
 
 -- A minified line would be most of the reply, so only what surrounds the match is shown.
@@ -108,7 +93,7 @@ local function checkDrift(root: Instance): Result
 
 	local ok, payload = Bridge.Request("source/drift", { scripts = scripts, root = Path.Names(root) }, 30)
 	if not ok then
-		return { content = { { type = "text", text = tostring(payload) } }, isError = true }
+		return Reply.Fail(tostring(payload))
 	end
 
 	local drift = payload.drift or {}
@@ -117,7 +102,7 @@ local function checkDrift(root: Instance): Result
 		if unreadable > 0 then
 			text ..= ` {unreadable} couldn't be read -- allow script injection for Gizmo in Plugin Management.`
 		end
-		return { content = { { type = "text", text = text } } }
+		return Reply.Text(text)
 	end
 
 	local lines = { `{#drift} of {#scripts} script(s) disagree with {payload.projectPath}:` }
@@ -129,7 +114,7 @@ local function checkDrift(root: Instance): Result
 	table.insert(lines, '"not in studio" means the file exists but never synced; "not on disk"')
 	table.insert(lines, "means the script was made in Studio and Rojo has nothing to write it to.")
 
-	return { content = { { type = "text", text = table.concat(lines, "\n") } } }
+	return Reply.Text(table.concat(lines, "\n"))
 end
 
 local function splitLines(source: string): { string }
@@ -138,7 +123,7 @@ local function splitLines(source: string): { string }
 end
 
 local function invalidPattern(problem: unknown): Result
-	return { content = { { type = "text", text = `pattern isn't valid: {problem}` } }, isError = true }
+	return Reply.Fail(`pattern isn't valid: {problem}`)
 end
 
 function Tool.Run(
@@ -148,7 +133,7 @@ function Tool.Run(
 	if type(arguments.root) == "string" and arguments.root ~= "" then
 		local found, why = Path.Resolve(arguments.root :: string)
 		if not found then
-			return { content = { { type = "text", text = why :: string } }, isError = true }
+			return Reply.Fail(why :: string)
 		end
 		root = found
 	end
@@ -159,10 +144,7 @@ function Tool.Run(
 
 	local pattern = arguments.pattern
 	if type(pattern) ~= "string" or pattern == "" then
-		return {
-			content = { { type = "text", text = "pass either a pattern to search for or drift = true" } },
-			isError = true,
-		}
+		return Reply.Fail("pass either a pattern to search for or drift = true")
 	end
 	local valid, problem = pcall(string.find, "", pattern)
 	if not valid then return invalidPattern(problem) end
@@ -240,7 +222,7 @@ function Tool.Run(
 		if unreadable > 0 then
 			text ..= `. {unreadable} script(s) couldn't be read -- allow script injection for Gizmo in Plugin Management`
 		end
-		return { content = { { type = "text", text = text } } }
+		return Reply.Text(text)
 	end
 
 	if truncated then
@@ -250,7 +232,7 @@ function Tool.Run(
 		table.insert(out, `-- {unreadable} script(s) couldn't be read (script injection not allowed)`)
 	end
 
-	return { content = { { type = "text", text = table.concat(out, "\n") } } }
+	return Reply.Text(table.concat(out, "\n"))
 end
 
 return Tool

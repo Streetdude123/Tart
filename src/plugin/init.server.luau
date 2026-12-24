@@ -113,7 +113,7 @@ local function showUpdates()
 		then `Plugin: {if u.plugin.fresh then "not installed" else "different build bundled"} ({string.sub(u.plugin.sha256, 1, 8)})`
 		else "Plugin: up to date"
 	local restart = if u.running and u.head and u.running ~= u.head
-		then `Server on disk is {short(u.head)} but this session runs {short(u.running)} -- restart the Claude/MCP session.`
+		then `Server on disk is {short(u.head)} but {short(u.running)} is running. The bridge restarts itself; open chats need a new session.`
 		else nil
 	Panel.SetUpdates({ server = server, serverAction = u.server ~= nil, plugin = plugin, pluginAction = u.plugin ~= nil, restart = restart })
 	if u.server then

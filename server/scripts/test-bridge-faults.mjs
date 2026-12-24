@@ -9,10 +9,9 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { PROTOCOL_VERSION } from "../dist/protocol.js";
-import { connectPlugin, pluginTools, sandbox, startClient } from "./harness.mjs";
+import { connectPlugin, pluginTools, sandbox, startClient, textOf, wait } from "./harness.mjs";
 
 const entry = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "index.js");
-const textOf = (reply) => reply.content.map((block) => block.text).join("\n");
 const LARGE = 9_000_000;
 
 async function withBridge(t, env = {}) {
@@ -74,7 +73,7 @@ test("nothing a connection sends ends the bridge", async (t) => {
 		socket.send(accepted);
 		await new Promise((resolve) => socket.once("message", resolve));
 		socket.send(JSON.stringify(odd));
-		await new Promise((resolve) => setTimeout(resolve, 100));
+		await wait(100);
 		socket.terminate();
 		alive(JSON.stringify(odd));
 	}
@@ -225,7 +224,7 @@ test("a session the bridge refuses soon says why, and stays to say it again", as
 		elsewhere.remove();
 	});
 	await session.initialize();
-	while (!printed().includes("bad token")) await new Promise((resolve) => setTimeout(resolve, 20));
+	while (!printed().includes("bad token")) await wait(20);
 	for (let ask = 0; ask < 2; ask++) {
 		const asked = Date.now();
 		assert.match(textOf(await session.execute({ code: "return gizmo.places()" })), /refused this session \(invalid token\)\. Nothing was sent to Studio/);

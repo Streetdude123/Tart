@@ -10,6 +10,7 @@
 local Bridge = require(script.Parent.Parent.Bridge)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Path = require(script.Parent.Parent.Path)
+local Reply = require(script.Parent.Parent.Exec.Reply)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 local Session = require(script.Parent.Parent.Playtest.Session)
 local Swap = require(script.Parent.Parent.Playtest.Swap)
@@ -17,10 +18,7 @@ local Swap = require(script.Parent.Parent.Playtest.Swap)
 local SYNC_TIMEOUT = 20
 local PREVIOUS_PREFIX = "__GIZMO_Previous_"
 
-type Result = {
-	content: { { type: "text", text: string } },
-	isError: boolean?,
-}
+type Result = Reply.Result
 
 local Tool = {}
 
@@ -58,10 +56,6 @@ Tool.Definition = {
 	timeoutMs = 240000,
 }
 
-local function text(body: string, isError: boolean?): Result
-	return { content = { { type = "text", text = body } }, isError = isError }
-end
-
 local function normalise(source: string): string
 	return (source:gsub("\r\n", "\n"):gsub("%s+$", ""))
 end
@@ -86,20 +80,20 @@ end
 
 function Tool.Run(arguments: { script: string?, source: string?, check: string?, players: number? }): Result
 	if type(arguments.script) ~= "string" or type(arguments.source) ~= "string" or arguments.source == "" then
-		return text("apply_fix needs script and source", true)
+		return Reply.Fail("apply_fix needs script and source")
 	end
 	local instance, why = Path.Resolve(arguments.script :: string)
 	if not instance then
-		return text(why :: string, true)
+		return Reply.Fail(why :: string)
 	end
 	local before, unreadable = Swap.ReadSource(instance)
 	if not before then
-		return text(unreadable :: string, true)
+		return Reply.Fail(unreadable :: string)
 	end
 
 	local written, reply = writeFile(instance, arguments.source :: string)
 	if not written then
-		return text(`couldn't write the file: {tostring(reply)}`, true)
+		return Reply.Fail(`couldn't write the file: {tostring(reply)}`)
 	end
 	local file: string = reply.file
 	local previousOnDisk: string = reply.previous
@@ -121,7 +115,7 @@ function Tool.Run(arguments: { script: string?, source: string?, check: string?,
 	local keepApplied = Scope.Cleanup(putBack)
 	local function revert(reason: string): Result
 		keepApplied()
-		return text(`NOT applied: {reason}\n{putBack()}`, true)
+		return Reply.Fail(`NOT applied: {reason}\n{putBack()}`)
 	end
 
 	local synced = waitForSync(instance, arguments.source :: string)
@@ -163,12 +157,7 @@ function Tool.Run(arguments: { script: string?, source: string?, check: string?,
 		if not reached then
 			return revert(`the check couldn't run: {tostring(result)}`)
 		end
-		local body = ""
-		for _, item in result.content or {} do
-			if type(item.text) == "string" then
-				body ..= item.text
-			end
-		end
+		local body = table.concat(Reply.Texts(result))
 		if result.isError or not string.match(body, "^returned: true") then
 			return revert(`the check didn't pass:\n{body}`)
 		end
@@ -177,12 +166,7 @@ function Tool.Run(arguments: { script: string?, source: string?, check: string?,
 
 	local reached, logs = Bridge.Invoke("get_logs", { context = "server", severity = "error", sinceSeconds = math.ceil(os.clock() - (restartedAt :: number)) + 1 }, 10)
 	if not reached then return revert(`the server's log couldn't be read: {tostring(logs)}`) end
-	local errorText = ""
-	for _, item in logs.content or {} do
-		if type(item.text) == "string" then
-			errorText ..= item.text
-		end
-	end
+	local errorText = table.concat(Reply.Texts(logs))
 	if errorText ~= "" and not string.find(errorText, "^no log lines") then
 		return revert(`the server logged errors after the restart:\n{errorText}`)
 	end
@@ -192,7 +176,7 @@ function Tool.Run(arguments: { script: string?, source: string?, check: string?,
 	local gone = string.match(errorText, "^no log lines matched; (%d+) older lines")
 	table.insert(lines, `no server errors {if gone then `in the lines still held; {gone} earlier ones are lost` else "since the restart"}`)
 	keepApplied()
-	return text(table.concat(lines, "\n"))
+	return Reply.Text(table.concat(lines, "\n"))
 end
 
 return Tool

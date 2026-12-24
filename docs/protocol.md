@@ -14,7 +14,7 @@ reaches out, so it doesn't care whether Studio is open.
 
 **Your plugin owns the tools.** You write them in Luau with their own names, descriptions
 and schemas, hand the list to the server when you connect, and they show up in Claude. The
-server has no tools of its own and never needs editing to add one.
+server adds a few of its own (`status`, `query`, `define`, `libs`) and never needs editing to add yours.
 
 Every message both ways is one JSON object, [JSON-RPC 2.0](https://www.jsonrpc.org/specification)
 shaped: `{jsonrpc, id, method, params}` going out, `{jsonrpc, id, result}` or
@@ -28,7 +28,7 @@ shaped: `{jsonrpc, id, method, params}` going out, `{jsonrpc, id, result}` or
 4. Wait for `tool/call` messages and reply to each with the matching `id`.
 5. Reconnect with backoff when the socket drops.
 
-That's the whole job. Everything after step 4 — progress, revisions, re-registering — is
+That's the whole job. Everything after step 4 — progress, re-registering — is
 optional and can wait until the basics work.
 
 ## Getting the token in
@@ -94,8 +94,7 @@ Must be your **first** message, within 5 seconds of connecting, or the socket cl
     "sessionId": "b1e7…",
     "placeId": "1234567890",
     "placeName": "My Game",
-    "tools": [],
-    "revision": 1
+    "tools": []
   }
 }
 ```
@@ -323,33 +322,7 @@ started, and still runs what that code registered with `gizmo.OnEnd`; a loop tha
 it has ended, even so. If it isn't running, send `tool/ended` with the same `params` instead. Until either comes, the
 server counts it as running, and repeats the cancel after a reconnect in case it was lost.
 
-## 5. `place/revision` — flag that the place moved
-
-Keep a counter and bump it whenever your tools change the place. Send it either as a
-notification:
-
-```json
-{ "jsonrpc": "2.0", "method": "place/revision", "params": { "revision": 7 } }
-```
-
-or, more simply, alongside a tool result:
-
-```json
-{ "jsonrpc": "2.0", "id": 42, "result": { "content": [ … ], "revision": 7 } }
-```
-
-When the number changes, the server appends a line to the next result Claude sees:
-
-```
-[the place changed — now at revision 7; earlier reads may be stale]
-```
-
-That's the whole feature — it stops Claude acting on instance paths it read before an edit
-moved them. It only fires when the number actually changes, and a plugin that never sends
-one never sees the line. Send a starting `revision` in `session/hello` so the first call
-after connecting doesn't report a change that didn't happen.
-
-## 6. `tools/changed` — re-register
+## 5. `tools/changed` — re-register
 
 Send this any time after the handshake to replace your **entire** tool list. It's a full
 replacement, not a merge. Claude's tool list updates without a reconnect, which makes it the
@@ -361,7 +334,7 @@ hot-reload path while you're iterating.
 
 Omit `id` if you don't want a reply.
 
-## 7. `role` and `test/*` — one plugin, several DataModels
+## 6. `role` and `test/*` — one plugin, several DataModels
 
 The plugin doesn't only run in the edit DataModel. Studio loads it into a playtest's server and
 into each test client too, so one Studio window opens several sessions on this bridge — the same
@@ -437,7 +410,7 @@ then `test/linked`. Until that one, a DataModel that hasn't been named may still
 
 A Studio without the service can't be reached in a playtest, and the plugin says so.
 
-## 8. `tool/invoke` and `ctx/*` — tools calling tools, and shared state
+## 7. `tool/invoke` and `ctx/*` — tools calling tools, and shared state
 
 Both of these exist because a timeline's contexts are separate DataModels. This server is the only
 thing they all reach.
@@ -468,7 +441,6 @@ that VM, so such a call may only read (tools tagged `readOnly`) or run code in a
 | method | params | result |
 |---|---|---|
 | `ctx/set` | `key`, `value`, `from` | `seq` |
-| `ctx/get` | `key` | `value` |
 | `ctx/note` | `text` | `ok` |
 | `ctx/clear` | — | `ok` |
 | `ctx/snapshot` | — | `values`, `writes`, `notes` |
@@ -483,9 +455,9 @@ peer's own writes immediately. Use `ctx:Await` for a cross-peer dependency; it w
 A session that connects late is sent the same broadcasts it missed. The final assertion
 reads `ctx/snapshot` after every context returns.
 
-## 9. `source/drift` — the plugin asking the server
+## 8. `source/drift` — the plugin asking the server
 
-The one request that goes plugin to server. Studio can read its own scripts but not the disk; the
+Studio can read its own scripts but not the disk; the
 server can do both halves of the comparison, so the plugin sends what it has and gets back only the
 disagreements.
 
@@ -528,7 +500,7 @@ The server hashes the file the same way, so the two only differ when the content
 with `-32600` when the server can't find a `default.project.json` — start it from the project
 folder, or point `GIZMO_PROJECT` at one.
 
-## 9b. `source/write` and `ledger/*` — the plugin asking the server to keep something
+## 9. `source/write` and `ledger/*` — the plugin asking the server to keep something
 
 `source/write` writes a script's file on disk — the one Rojo syncs it from — so an applied fix lands
 in the repo. Refused when the server can't see a Rojo project or Rojo has no file for that path
@@ -548,18 +520,16 @@ caller can put it back.
 (stamping `updatedAt`); an absent `entry` deletes the key. Both reply with `{ placeId, entries }`,
 and a write adds `existed`: whether the key was there before.
 
-## 9c. `updates/*` — updates, by consent
+## 10. `updates/*` — updates, by consent
 
 After it accepts an edit session's hello, and whenever the plugin sends `updates/check {}`, the
 server *reports* `updates/state { server, plugin, running, head, git }`: whether its git checkout
 is behind upstream (`server: { from, to, commits }`, applied by `server/update-apply { commit }`,
 which fast-forwards and rebuilds), whether the `Gizmo.rbxmx` bundled next to it differs from the
-installed one (`plugin`, below), and the commit it's running vs. the one on disk. The old shape
-of the plugin part, for reference:
+installed one (`plugin`, below), and the commit it's running vs. the one on disk:
 
 ```json
-{ "jsonrpc": "2.0", "method": "plugin/update-available",
-  "params": { "sha256": "<hex>", "destination": "<path>", "fresh": false, "bytes": 311993 } }
+{ "plugin": { "sha256": "<hex>", "destination": "<path>", "fresh": false, "bytes": 311993 } }
 ```
 
 The plugin shows a button. When a person clicks it, the plugin sends the sha it was shown:
@@ -573,7 +543,7 @@ The server re-reads the bundled file and writes it only if its sha still matches
 nothing is pending, or the request didn't come from the edit session. See
 [`plugin-updates.md`](plugin-updates.md).
 
-## 10. Work the server does for the plugin
+## 11. Work the server does for the plugin
 
 The plugin has no filesystem and no Open Cloud access, so the server writes files, draws pictures and uploads.
 

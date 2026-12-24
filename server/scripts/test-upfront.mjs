@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
 import test from "node:test";
-import { connectPlugin, pluginTools, sandbox, startClient } from "./harness.mjs";
+import { connectPlugin, pluginTools, sandbox, startClient, textOf } from "./harness.mjs";
 
 /** Characters every agent pays in every session: the tool list plus the server's instructions. */
 const UPFRONT_BUDGET = 2_800;
@@ -17,7 +17,6 @@ async function withServer(t, options) {
 	return { box, client, welcome: await client.initialize() };
 }
 
-const textOf = (result) => result.content.map((block) => block.text ?? "").join("\n");
 const listBytes = async (client) => JSON.stringify((await client.request("tools/list")).tools);
 
 test("the up-front text stays under budget and names every tool", async (t) => {
@@ -72,12 +71,6 @@ test("the tool list doesn't wait for the bridge", { timeout: 10_000 }, async (t)
 	});
 	await client.initialize();
 	assert.equal((await client.request("tools/list")).tools[0].name, "execute");
-});
-
-test("a tool the connected plugin is too old to have says so", async (t) => {
-	const { box, client } = await withServer(t);
-	await connectPlugin(box, { tools: pluginTools.filter((tool) => tool.name !== "capture_view") });
-	assert.match(textOf(await client.execute({ code: "return gizmo.capture_view();" })), /too old to have capture_view/);
 });
 
 test("a query comes back as data, reads a running playtest, and skips the wait for output", async (t) => {

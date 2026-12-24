@@ -36,13 +36,9 @@ local function accept(key: string, value: any)
 	end
 end
 
--- What another DataModel wrote. `seq` is its place in the server's order, because an HTTP peer hears the
--- server over two requests at once and an older write can land last.
-function ContextStore.Set(key: string, value: any, seq: number?)
-	if not seq then
-		accept(key, value)
-		return
-	end
+-- What another DataModel wrote. `seq` is its place in the server's order, which is how a reconnect's history and this
+-- DataModel's own writes are told from newer ones.
+function ContextStore.Set(key: string, value: any, seq: number)
 	if seq < clearedAt or seq < (seqs[key] or 0) then
 		return
 	end

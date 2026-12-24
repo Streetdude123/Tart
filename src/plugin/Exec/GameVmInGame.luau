@@ -2,26 +2,11 @@
 
 -- Stands in for GameVm.luau in the running game, where the game's VM is right here.
 
-local Deadline = require(script.Parent.Deadline)
 local Failure = require(script.Parent.Failure)
 local Path = require(script.Parent.Parent.Path)
-local Scope = require(script.Parent.Scope)
 local Snippet = require(script.Parent.Snippet)
 
-local GameVm = { Snippet = Snippet.Run }
-
-export type Options = { timeoutSeconds: number?, waitUntil: string?, format: string? }
-
-function GameVm.Run(source: string, options: Options?): (boolean, string, any)
-	local given: Options = options or {}
-	local outcome = Snippet.Run({
-		code = source,
-		waitUntil = given.waitUntil,
-		deadline = Deadline.Within(Scope.Deadline(), given.timeoutSeconds),
-		format = given.format,
-	})
-	return outcome.ok, outcome.text or "", outcome.data
-end
+local GameVm = { Snippet = Snippet.Run, Run = Snippet.Runner(Snippet.Run) }
 
 -- Reads the module the game holds, with whatever state it has built up by now. `path` is a dotted
 -- DataModel path; `field` a dotted path inside the module's table, so one value costs one value.

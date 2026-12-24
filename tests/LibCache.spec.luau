@@ -1,5 +1,6 @@
 --!strict
 
+local expectContains = require("./expectContains")
 local task = require("@lune/task")
 
 local loadPlugin = require("./loadPlugin")
@@ -8,10 +9,6 @@ local Deadline = loadPlugin("Exec/Deadline")
 local LibCache = loadPlugin("Exec/LibCache", { modules = { Deadline = Deadline } })
 
 local Spec = {}
-
-local function expectContains(text: any, expected: string)
-	assert(type(text) == "string" and string.find(text, expected, 1, true), `expected {expected} in: {text}`)
-end
 
 Spec["mentioned libraries come dependencies first, by whole word, cycles included"] = function()
 	local names = LibCache.Mentioned("local kit = gizmo.lib.Kit", {

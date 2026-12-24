@@ -187,18 +187,13 @@ export function encodePng(surface: Surface): Buffer {
 	header.writeUInt32BE(surface.height, 4);
 	header[8] = 8; // bit depth
 	header[9] = 6; // truecolour with alpha
-	// compression, filter and interlace methods: the only values PNG defines.
-	header[10] = 0;
-	header[11] = 0;
-	header[12] = 0;
 
-	// Every scanline gets filter type 0. Picking real filters would compress better and matters
+	// Every scanline keeps filter type 0. Picking real filters would compress better and matters
 	// not at all for a few hundred kilobytes written once.
 	const stride = surface.width * 4;
 	const raw = Buffer.alloc((stride + 1) * surface.height);
 	for (let row = 0; row < surface.height; row++) {
 		const at = row * (stride + 1);
-		raw[at] = 0;
 		Buffer.from(surface.pixels.buffer, row * stride, stride).copy(raw, at + 1);
 	}
 

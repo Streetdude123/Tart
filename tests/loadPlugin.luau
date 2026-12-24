@@ -7,6 +7,12 @@ local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local task = require("@lune/task")
 
+-- Pure helpers, which no test has a reason to stand in for.
+local SHARED: { [string]: any } = {
+	Fnv = require("../src/plugin/Lib/Fnv"),
+	Reply = require("../src/plugin/Exec/Reply"),
+}
+
 export type StandIns = {
 	modules: { [string]: any }?,
 	globals: { [string]: any }?,
@@ -49,6 +55,7 @@ function load(path: string, standIns: StandIns?): any
 			if found == nil and (target.name == "Deadline" or target.name == "Scope") then
 				found = ofRun(target.name, scheduler)
 			end
+			if found == nil then found = SHARED[target.name] end
 			assert(found ~= nil, `{path} requires {target.name}, which the test doesn't stand in for`)
 			return found
 		end,

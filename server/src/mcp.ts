@@ -22,11 +22,12 @@ import { RETRY_KEY, type ToolDefinition, type ToolResult } from "./protocol.js";
 import { settle } from "./postprocess.js";
 import { storeApiKey } from "./upload.js";
 import { StdinMessages } from "./stdin-messages.js";
+import { dataResult, errorResult } from "./results.js";
 import { RetryCache } from "./retry-cache.js";
 import { DEFAULT_MAX_RETURN_CHARS, defaultSpillStore } from "./spill.js";
 import type { ExposedTool, SessionRegistry } from "./bridge/registry.js";
 import { routeFor } from "./bridge/routing.js";
-import { findWindows, listedName, windowsIn, withWindows, withoutWindows, type Windows } from "./bridge/windows.js";
+import { findWindows, withWindows, withoutWindows } from "./bridge/windows.js";
 import type { ProgressUpdate, Session } from "./bridge/session.js";
 
 const EAGER_TOOLS = new Set(["run_luau", "playtest"]);
@@ -37,14 +38,12 @@ const helperHint = "Prefer gizmo.Find, gizmo.Rows, gizmo.Count and gizmo.Grep ov
 
 /** How classic mode shows the tools. GIZMO_QUERY_MODE only changes this: the other modes describe their tools themselves. */
 export function classicTools(tools: readonly Tool[]): Tool[] {
-	const own = new Set(tools.map((tool) => tool.name));
 	return withServerTools(withoutWindows(tools))
-		.filter((tool) => listsQuery || own.has(tool.name) || !/(^|__)query$/.test(tool.name))
+		.filter((tool) => listsQuery || !/(^|__)query$/.test(tool.name))
 		.map((tool) => {
-			const takesHint = (listsQuery || queryMode === "helpers") && /(^|__)run_luau$/.test(tool.name) && tool.description?.includes("gizmo.Rows");
-			if (!takesHint) return tool;
+			if (!(listsQuery || queryMode === "helpers") || !/(^|__)run_luau$/.test(tool.name)) return tool;
 			const luau: Tool = { ...tool, description: helperHint + tool.description };
-			if (queryMode === "defer" && !own.has(tool.name.replace(/run_luau$/, "query"))) {
+			if (queryMode === "defer") {
 				luau._meta = { ...luau._meta };
 				delete luau._meta["anthropic/alwaysLoad"];
 			}
@@ -165,11 +164,7 @@ async function defineSingleLib(
 			const text = reply.content.map((c) => (c.type === "text" ? c.text : "")).filter(Boolean).join("\n");
 			return { ok: false, error: text || `Failed to compile library ${name}` };
 		}
-		const structured = reply.structuredContent as { value?: { exports?: unknown } } | undefined;
-		const rawExports =
-			structured?.value && typeof structured.value === "object"
-				? (structured.value as { exports?: unknown }).exports
-				: undefined;
+		const rawExports = (reply.structuredContent as { value?: { exports?: unknown } } | undefined)?.value?.exports;
 		const exportsList = Array.isArray(rawExports) ? rawExports.map(String) : [];
 		const stored = defaultLibStore.set(session.placeId, name, source, exportsList);
 		session.shippedLibs.set(name, stored.hash);
@@ -198,8 +193,7 @@ async function handleDefine(registry: SessionRegistry, args: Record<string, unkn
 			if (!res.ok) return errorResult(res.error);
 			results.push(res.data);
 		}
-		const data = { libs: results };
-		return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data };
+		return dataResult({ libs: results });
 	}
 
 	const name = typeof args.name === "string" ? args.name.trim() : "";
@@ -209,16 +203,14 @@ async function handleDefine(registry: SessionRegistry, args: Record<string, unkn
 	}
 	const res = await defineSingleLib(session, name, source, limits);
 	if (!res.ok) return errorResult(res.error);
-	return { content: [{ type: "text", text: JSON.stringify(res.data) }], structuredContent: res.data };
+	return dataResult(res.data);
 }
 
 function handleLibs(registry: SessionRegistry, args: Record<string, unknown>): CallToolResult {
 	const place = typeof args.place === "string" ? args.place : undefined;
 	const { session, error } = resolveEditSession(registry, place);
 	if (!session) return errorResult(error ?? "No connected Studio session.");
-	const libs = defaultLibStore.list(session.placeId);
-	const data = { place: session.placeName, libs };
-	return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data };
+	return dataResult({ place: session.placeName, libs: defaultLibStore.list(session.placeId) });
 }
 
 function statusReport(registry: SessionRegistry): CallToolResult {
@@ -256,34 +248,13 @@ const HYBRID_MODE_INSTRUCTIONS =
 
 /** Adds the tools this server builds out of the plugin's own. */
 export function enhancedService(service: ToolService): ToolService {
-	let listing: Promise<{ ownQueries: ReadonlySet<string>; windows: Windows | undefined }> | undefined;
-	service.onChanged(() => {
-		listing = undefined;
-	});
-	const readListing = () =>
-		(listing ??= Promise.resolve(service.list()).then(
-			(tools) => ({
-				ownQueries: new Set(tools.map((tool) => tool.name).filter((name) => /(^|__)query$/.test(name))),
-				windows: windowsIn(tools),
-			}),
-			(err) => {
-				listing = undefined;
-				throw err;
-			},
-		));
-	/** A plugin that brought its own `query` keeps it. */
-	const isOwnQuery = async (name: string) => {
-		const { ownQueries, windows } = await readListing();
-		return ownQueries.has(listedName(windows, name));
-	};
-
 	return {
 		list: async () => withServerTools(await service.list()),
 		call: async (name, args, onProgress, limits) => {
 			if (/(^|__)playtest$/.test(name) && args.action === "run") {
 				return runPlaytestOnce(service, name, args, onProgress, limits);
 			}
-			if (/(^|__)query$/.test(name) && !(await isOwnQuery(name))) {
+			if (/(^|__)query$/.test(name)) {
 				try {
 					const result = await service.call(name.replace(/query$/, "run_luau"), queryCall(args), onProgress, limits);
 					const reply = result.structuredContent as { value?: Record<string, unknown> } | undefined;
@@ -429,37 +400,14 @@ async function callLocal(
 		const reply = await callWithLibs(session, target, exposed.tool.name, stored ? withoutKey : conditional ? readArgs : args, onProgress, limits, asked && { ...asked, here: registry.windowNamed(name.split("__")[0]!) === target });
 		const settled = await settle(exposed.tool.name, reply);
 		if (stored) settled.content.push({ type: "text", text: stored });
-		const result = withRevisionNotice(
-			conditional ? validateRead(exposed, readArgs, ifRevision, settled) : settled,
-			session,
-		);
-		// Only a real reply is cached � a timeout is exactly what's worth retrying.
+		const result = conditional ? validateRead(exposed, readArgs, ifRevision, settled) : settled;
+		// Only a real reply is cached: a timeout is exactly what's worth retrying.
 		if (cacheKey) retries.set(cacheKey, result);
 		return result;
 	} catch (err) {
 		return errorResult((err as Error).message);
 	}
 }
-
-/**
- * Notes the new revision whenever the place moves, whether this call moved it or something
- * else did — either way, paths read before it may be stale. A plugin that never reports a
- * revision never sees this.
- */
-function withRevisionNotice(result: ToolResult, session: Session): ToolResult {
-	const { revision } = session;
-	if (revision === undefined || revision === session.reportedRevision) return result;
-
-	session.reportedRevision = revision;
-	return {
-		...result,
-		content: [
-			...result.content,
-			{ type: "text", text: `[the place changed — now at revision ${revision}; earlier reads may be stale]` },
-		],
-	};
-}
-
 
 function advertise(exposed: ExposedTool): Tool {
 	const { tool } = exposed;
@@ -557,8 +505,4 @@ export function capDirectResult(result: CallToolResult): CallToolResult {
 		return { ...block, text: defaultSpillStore.cap(block.text) };
 	});
 	return changed ? { ...result, content } : result;
-}
-
-function errorResult(text: string): CallToolResult {
-	return { content: [{ type: "text", text }], isError: true };
 }

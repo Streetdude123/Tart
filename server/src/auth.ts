@@ -5,7 +5,6 @@ import { config, log } from "./config.js";
 
 let token = "";
 
-/** Reuses an existing token so restarting the server doesn't break a running plugin. */
 const TOKEN_CHARS = 32;
 /** Far longer than another process takes to write what it has just created. */
 const HALF_WRITTEN_MS = 1_000;
@@ -21,9 +20,9 @@ function savedToken(): string | undefined {
 
 /** Processes that start together all have to end up with the same one, so whoever creates the file decides. */
 export function loadOrCreateToken(): string {
-	const fresh = randomBytes(32).toString("hex");
 	const saved = savedToken();
 	if (saved) return (token = saved);
+	const fresh = randomBytes(32).toString("hex");
 	mkdirSync(dirname(config.tokenPath), { recursive: true });
 	try {
 		writeFileSync(config.tokenPath, fresh, { mode: 0o600, flag: "wx" });

@@ -2,9 +2,8 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { connectPlugin, sandbox, startClient } from "./harness.mjs";
+import { connectPlugin, sandbox, startClient, wait } from "./harness.mjs";
 
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const until = async (check) => {
 	for (const deadline = Date.now() + 5_000; !check(); await wait(5)) assert.ok(Date.now() < deadline, String(check));
 };

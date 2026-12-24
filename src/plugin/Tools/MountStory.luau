@@ -9,6 +9,7 @@
 -- the way UI Labs' hot reloader does it: every require reached from the story runs fresh, with
 -- `script` set and string paths ("./root", "../Make") resolved, so the mount matches the plugin.
 
+local Reply = require(script.Parent.Parent.Exec.Reply)
 local Runner = require(script.Parent.Parent.Exec.Runner)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 local Path = require(script.Parent.Parent.Path)
@@ -22,10 +23,7 @@ local ScriptEditorService = game:GetService("ScriptEditorService")
 local GUI_NAME = "GizmoStory"
 local STYLE_RESOLVE_WAIT = 0.2 -- a StyleLink reads class defaults for a frame after linking
 
-type Result = {
-	content: { { type: "text", text: string } },
-	isError: boolean?,
-}
+type Result = Reply.Result
 
 local Tool = {}
 
@@ -77,10 +75,6 @@ Tool.Definition = {
 	tags = { title = "Mount Story" },
 	timeoutMs = 60000,
 }
-
-local function fail(text: string): Result
-	return { content = { { type = "text", text = text } }, isError = true }
-end
 
 -- "./x", "../x", "@self/x", "@game/x" relative to `module`, the way Luau string requires read.
 local function resolvePath(module: ModuleScript, path: string): ModuleScript
@@ -236,7 +230,7 @@ function Tool.Run(arguments: {
 
 	local container, problem = Path.Resolve(arguments.story)
 	if not container then
-		return fail(problem :: string)
+		return Reply.Fail(problem :: string)
 	end
 	local function isStory(instance: Instance): boolean
 		return instance:IsA("ModuleScript") and string.match(instance.Name, "%.story$") ~= nil
@@ -248,17 +242,17 @@ function Tool.Run(arguments: {
 	end
 	local found: ModuleScript? = stories[1]
 	if not found then
-		return fail(`{container:GetFullName()} has no *.story ModuleScript child`)
+		return Reply.Fail(`{container:GetFullName()} has no *.story ModuleScript child`)
 	end
 	local background: Color3? = parseColor(arguments.background)
 	if arguments.background and not background then
-		return fail(`background must be "r,g,b" 0-255, not "{arguments.background}"`)
+		return Reply.Fail(`background must be "r,g,b" 0-255, not "{arguments.background}"`)
 	end
 
 	local load = newLoader()
 	local okRequire, story = Runner.Run(load, { deadline = Scope.Deadline(), what = "the story" }, found)
 	if not okRequire then
-		return fail(`story failed to load: {story}`)
+		return Reply.Fail(`story failed to load: {story}`)
 	end
 
 	local values: { [string]: any } = {}
@@ -272,11 +266,11 @@ function Tool.Run(arguments: {
 	local overrides: { [string]: any } = arguments.controls or {}
 	for name, value in overrides do
 		if controls and controls[name] == nil then
-			return fail(`the story has no control "{name}"; it has {table.concat(controlNames, ", ")}`)
+			return Reply.Fail(`the story has no control "{name}"; it has {table.concat(controlNames, ", ")}`)
 		end
 		if typeof(values[name]) == "Color3" and type(value) == "string" then
 			local color = parseColor(value)
-			if not color then return fail(`control {name} is a colour: give "r,g,b" 0-255, not "{value}"`) end
+			if not color then return Reply.Fail(`control {name} is a colour: give "r,g,b" 0-255, not "{value}"`) end
 			values[name] = color
 		else
 			values[name] = value
@@ -317,7 +311,7 @@ function Tool.Run(arguments: {
 
 	local okMount, cleanupOrError = Runner.Run(mountStory, { deadline = Scope.Deadline(), what = "the story" }, story, target, values)
 	if not okMount then
-		return fail(`story errored while mounting: {cleanupOrError}`)
+		return Reply.Fail(`story errored while mounting: {cleanupOrError}`)
 	end
 	mounted.cleanup = if type(cleanupOrError) == "function" then cleanupOrError else nil
 

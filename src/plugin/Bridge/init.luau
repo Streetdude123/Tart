@@ -524,10 +524,7 @@ function Bridge.Invoke(name: string, arguments: { [string]: any }?, timeout: num
 	return true, payload.result
 end
 
--- The timeline's shared context. It lives on the server because the edit DataModel, the test
--- server and each test client are separate processes -- this socket is the only thing they share.
--- Asks the Gizmo server to finish something this side can't: writing a Canvas recording out as a
--- PNG. A tool result can carry the same directive back, but a timeline event isn't a tool result.
+-- Asks the Gizmo server to finish something this side can't, like writing a Canvas recording out as a PNG.
 function Bridge.Post(directive: { [string]: any }): (boolean, string)
 	local ok, payload = Bridge.Request("post/process", directive, 30)
 	if not ok then
@@ -536,6 +533,8 @@ function Bridge.Post(directive: { [string]: any }): (boolean, string)
 	return true, tostring(if type(payload) == "table" then payload.outcome else payload)
 end
 
+-- The timeline's shared context lives on the server because the edit DataModel, the test server and each test client
+-- are separate processes.
 function Bridge.CtxSet(key: string, value: any, from: string): ()
 	if not state.handshakeOk then error("timeline disconnected") end
 	if type(key) ~= "string" then error("timeline keys must be strings") end

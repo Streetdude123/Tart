@@ -5,7 +5,7 @@ import type { WebSocket } from "ws";
 import { BridgeLink, LostError, type Attempt } from "../bridge-link.js";
 import type { CallLimits } from "../limits.js";
 import type { ToolService } from "../mcp.js";
-import type { IncomingMessage } from "../protocol.js";
+import type { JsonRpcResponse } from "../protocol.js";
 import { DroppedCalls, type AskedCall } from "./calls.js";
 import { LinkedPeers, openedAt, type LinkedSocket } from "./links.js";
 import { Playtest } from "./playtest.js";
@@ -318,7 +318,7 @@ class Studio {
 		const { method, params } = message as Message;
 		if (method === "tool/ended") session.cancelled.delete(params.id);
 		else if (method) session.handleProgress(params as never);
-		else session.handleMessage(message as IncomingMessage);
+		else session.handleReply(message as JsonRpcResponse);
 	}
 
 	private open(number: number, socket: object, id: string): Session {
@@ -536,7 +536,7 @@ test("nothing is sent for a caller already gone, and a call on a closing socket 
 	const after = new Session(socket as unknown as WebSocket, "window", "1", "Place", []);
 	dropped.giveBack(after);
 	const { id } = JSON.parse(sent[0]!) as { id: string };
-	after.handleMessage({ jsonrpc: "2.0", id, result: { content: [] } } as IncomingMessage);
+	after.handleReply({ jsonrpc: "2.0", id, result: { content: [] } });
 	await waiting;
 });
 
@@ -551,7 +551,7 @@ test("a plugin that comes back is asked what became of a call", async () => {
 	const after = new Session(socket, "window", "1", "Place", []);
 	dropped.giveBack(after);
 	assert.deepEqual(sent.map((message) => [message.id, message.params.again]), [[id, "here"]]);
-	after.handleMessage({ jsonrpc: "2.0", id, result: { content: [] } } as IncomingMessage);
+	after.handleReply({ jsonrpc: "2.0", id, result: { content: [] } });
 	await answer;
 	assert.equal(after.hasPendingCalls, false);
 });
@@ -577,6 +577,6 @@ test("a replaced connection that closes later doesn't lose the calls it left", a
 	const after = open();
 	dropped.giveBack(after);
 	assert.deepEqual(sent.map(({ method, id, params }) => [method, id ?? params.id]), [["tool/cancel", first], ["tool/call", second]]);
-	after.handleMessage({ jsonrpc: "2.0", id: second!, result: { content: [] } } as IncomingMessage);
+	after.handleReply({ jsonrpc: "2.0", id: second!, result: { content: [] } });
 	await answer;
 });

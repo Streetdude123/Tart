@@ -1,14 +1,12 @@
 --!strict
 
 local Buffer = require(script.Parent.Parent.Log.Buffer)
+local Reply = require(script.Parent.Parent.Exec.Reply)
 
 local DEFAULT_COUNT = 50
 local MAX_COUNT = 300
 
-type Result = {
-	content: { { type: "text", text: string } },
-	isError: boolean?,
-}
+type Result = Reply.Result
 
 local Tool = {}
 
@@ -197,10 +195,7 @@ function Tool.Run(arguments: { count: number?, severity: string?, sinceSeconds: 
 		-- much more useful answer than an empty log.
 		local ok, problem = pcall(string.find, "", match)
 		if not ok then
-			return {
-				content = { { type = "text", text = `match isn't a valid pattern: {problem}` } },
-				isError = true,
-			}
+			return Reply.Fail(`match isn't a valid pattern: {problem}`)
 		end
 	end
 
@@ -226,7 +221,7 @@ function Tool.Run(arguments: { count: number?, severity: string?, sinceSeconds: 
 
 	if #kept == 0 then
 		local gone: string = if dropped > 0 then `; {dropped} older lines are no longer held` else ""
-		return { content = { { type = "text", text = `no log lines matched{gone}` } } }
+		return Reply.Text(`no log lines matched{gone}`)
 	end
 
 	-- Counted in Studio's lines, but a message is never cut in two.
@@ -245,7 +240,7 @@ function Tool.Run(arguments: { count: number?, severity: string?, sinceSeconds: 
 		table.insert(lines, 1, `-- the last {shownLines} of {keptLines} lines{gone}`)
 	end
 
-	return { content = { { type = "text", text = table.concat(lines, "\n") } } }
+	return Reply.Text(table.concat(lines, "\n"))
 end
 
 return Tool

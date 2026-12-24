@@ -134,14 +134,7 @@ export class LibStore {
 	delete(placeId: string, name: string): boolean {
 		const map = this.placeMap(placeId);
 		const existed = map.delete(name);
-		const filePath = join(this.placeDir(placeId), `${name}.luau`);
-		if (existsSync(filePath)) {
-			try {
-				unlinkSync(filePath);
-			} catch {
-				// ignore
-			}
-		}
+		this.removeFile(placeId, name);
 		if (existed) this.persistMeta(placeId, map);
 		return existed;
 	}
@@ -204,6 +197,14 @@ export class LibStore {
 		}
 	}
 
+	private removeFile(placeId: string, name: string): void {
+		try {
+			unlinkSync(join(this.placeDir(placeId), `${name}.luau`));
+		} catch {
+			// Never written, or held open by something else.
+		}
+	}
+
 	private totalBytes(map: Map<string, StoredLib>): number {
 		let total = 0;
 		for (const lib of map.values()) {
@@ -223,14 +224,7 @@ export class LibStore {
 			}
 			if (!victim) break;
 			map.delete(victim);
-			const filePath = join(this.placeDir(placeId), `${victim}.luau`);
-			if (existsSync(filePath)) {
-				try {
-					unlinkSync(filePath);
-				} catch {
-					// ignore
-				}
-			}
+			this.removeFile(placeId, victim);
 		}
 	}
 }

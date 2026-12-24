@@ -8,6 +8,7 @@ local Failure = require(script.Parent.Failure)
 local Inject = require(script.Parent.Inject)
 local Libs = require(script.Parent.Libs)
 local Runner = require(script.Parent.Runner)
+local Scope = require(script.Parent.Scope)
 local Serialize = require(script.Parent.Serialize)
 
 local Snippet = {}
@@ -29,6 +30,12 @@ export type Outcome = {
 	text: string?,
 	-- The result as plain JSON-safe data.
 	data: any,
+}
+
+export type Options = {
+	timeoutSeconds: number?,
+	waitUntil: string?,
+	format: string?,
 }
 
 local function failed(problem: any): Outcome
@@ -65,6 +72,21 @@ function Snippet.Run(request: Request): Outcome
 	if not ok then return failed(produced) end
 
 	return Snippet.Answer(produced, request.format)
+end
+
+-- GameVm.Run, over whatever runs a request on that side. Returns ok, the rendered result, and the same result as
+-- plain data. The snippet runs as a function body, so `return` works. No timeout means no limit.
+function Snippet.Runner(run: (request: Request) -> Outcome): (source: string, options: Options?) -> (boolean, string, any)
+	return function(source: string, options: Options?): (boolean, string, any)
+		local given: Options = options or {}
+		local outcome = run({
+			code = source,
+			waitUntil = given.waitUntil,
+			deadline = Deadline.Within(Scope.Deadline(), given.timeoutSeconds),
+			format = given.format,
+		})
+		return outcome.ok, outcome.text or "", outcome.data
+	end
 end
 
 return Snippet

@@ -2,15 +2,13 @@
 
 local Path = require(script.Parent.Parent.Path)
 local Query = require(script.Parent.Parent.Lib.Query)
+local Reply = require(script.Parent.Parent.Exec.Reply)
 
 local DEFAULT_DEPTH = 3
 local DEFAULT_MAX_NODES = 300
 local HARD_MAX_NODES = 2000
 
-type Result = {
-	content: { { type: "text", text: string } },
-	isError: boolean?,
-}
+type Result = Reply.Result
 
 local Tool = {}
 
@@ -247,10 +245,6 @@ end
 
 type Arguments = { root: string?, roots: { string }?, depth: number?, className: string?, maxNodes: number? }
 
-local function failure(text: string): Result
-	return { content = { { type = "text", text = text } }, isError = true }
-end
-
 -- IsA returns false for a misspelled class rather than erroring, so an empty result and a
 -- typo are the same thing from here. Saying both beats guessing which one it was.
 local function noneFound(root: Instance, className: string): string
@@ -273,7 +267,7 @@ end
 function Tool.Run(arguments: Arguments): Result
 	local className = arguments.className
 	if className ~= nil and type(className) ~= "string" then
-		return failure("className must be a string")
+		return Reply.Fail("className must be a string")
 	end
 
 	local state: Walk = {
@@ -289,7 +283,7 @@ function Tool.Run(arguments: Arguments): Result
 	local resolvedGame = false
 	for _, rootPath in listRootPaths(arguments) do
 		if type(rootPath) ~= "string" then
-			return failure("roots must be a list of dotted paths")
+			return Reply.Fail("roots must be a list of dotted paths")
 		end
 
 		local root: Instance = game
@@ -319,7 +313,7 @@ function Tool.Run(arguments: Arguments): Result
 	end
 
 	if resolvedCount == 0 then
-		return failure(table.concat(blocks, "\n"))
+		return Reply.Fail(table.concat(blocks, "\n"))
 	end
 
 	if resolvedGame then
@@ -333,7 +327,7 @@ function Tool.Run(arguments: Arguments): Result
 		table.insert(blocks, `-- {state.skipped} more instances past maxNodes {state.maxNodes}; raise it or narrow the root`)
 	end
 
-	return { content = { { type = "text", text = table.concat(blocks, "\n\n") } } }
+	return Reply.Text(table.concat(blocks, "\n\n"))
 end
 
 return Tool

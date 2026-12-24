@@ -377,8 +377,10 @@ return function(options: Options?): any
 	-- Runs as a write from the game reaches the plugin.
 	world.beforeWrite = task.wait
 	-- Another context wrote to the timeline's ctx.
+	local heard: number = 0
 	function world.hear(key: string, value: any)
-		contextStore.Set(key, value)
+		heard += 1
+		contextStore.Set(key, value, heard)
 	end
 	function world.hearClear()
 		contextStore.Clear()

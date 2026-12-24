@@ -2,6 +2,7 @@
 
 local Path = require(script.Parent.Parent.Path)
 local Query = require(script.Parent.Parent.Lib.Query)
+local Reply = require(script.Parent.Parent.Exec.Reply)
 
 local Services = {
 	Serialization = game:GetService("SerializationService"),
@@ -22,18 +23,7 @@ type Arguments = {
 	paths: { string }?,
 }
 
-type Result = {
-	content: { { type: "text", text: string } },
-	structuredContent: { [string]: any }?,
-	isError: boolean?,
-}
-
-local function Fail(message: string): Result
-	return {
-		content = { { type = "text", text = message } },
-		isError = true,
-	}
-end
+type Result = Reply.Result
 
 local function CollectServiceChildren(service: Instance): { Instance }
 	local roots: { Instance } = {}
@@ -107,10 +97,10 @@ function Tool.Run(arguments: Arguments): (Result, { [string]: any }?)
 	local serviceName = arguments.service
 	local paths = arguments.paths
 	if type(name) ~= "string" or #name > MAX_NAME_LENGTH or not string.match(name, SAFE_NAME_PATTERN) then
-		return Fail("name must be 1-64 letters, digits, _ or -")
+		return Reply.Fail("name must be 1-64 letters, digits, _ or -")
 	end
 	if (serviceName == nil) == (paths == nil) then
-		return Fail("pass exactly one of `service` or `paths`")
+		return Reply.Fail("pass exactly one of `service` or `paths`")
 	end
 
 	local roots: { Instance }
@@ -123,7 +113,7 @@ function Tool.Run(arguments: Arguments): (Result, { [string]: any }?)
 			end
 		end
 		if not service then
-			return Fail(`"{serviceName}" isn't one of this place's services, or it's empty`)
+			return Reply.Fail(`"{serviceName}" isn't one of this place's services, or it's empty`)
 		end
 		roots = CollectServiceChildren(service)
 		sourceLabel = serviceName
@@ -131,17 +121,17 @@ function Tool.Run(arguments: Arguments): (Result, { [string]: any }?)
 		local problems: { string }
 		roots, problems = ResolvePaths(paths :: { string })
 		if #problems > 0 then
-			return Fail(table.concat(problems, "\n"))
+			return Reply.Fail(table.concat(problems, "\n"))
 		end
 		sourceLabel = `{#roots} paths`
 	end
 	if #roots == 0 then
-		return Fail(`nothing to export from {sourceLabel}`)
+		return Reply.Fail(`nothing to export from {sourceLabel}`)
 	end
 
 	local serialized, model = pcall(Services.Serialization.SerializeInstancesAsync, Services.Serialization, roots)
 	if not serialized then
-		return Fail(`couldn't serialize {sourceLabel}: {model}`)
+		return Reply.Fail(`couldn't serialize {sourceLabel}: {model}`)
 	end
 	local modelBytes: number = buffer.len(model)
 	local encoded: string = buffer.tostring(Services.Encoding:Base64Encode(model))

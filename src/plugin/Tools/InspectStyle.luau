@@ -6,14 +6,12 @@
 
 local CollectionService = game:GetService("CollectionService")
 
+local Reply = require(script.Parent.Parent.Exec.Reply)
 local Serialize = require(script.Parent.Parent.Exec.Serialize)
 local Path = require(script.Parent.Parent.Path)
 local Style = require(script.Parent.Parent.Lib.Style)
 
-type Result = {
-	content: { { type: "text", text: string } },
-	isError: boolean?,
-}
+type Result = Reply.Result
 
 local Tool = {}
 
@@ -73,14 +71,10 @@ local function show(value: any): string
 	return Serialize.Render(value)
 end
 
-local function fail(text: string): Result
-	return { content = { { type = "text", text = text } }, isError = true }
-end
-
 function Tool.Run(arguments: { root: string, properties: { string }? }): Result
 	local found, problem = Path.Resolve(arguments.root)
 	if not found then
-		return fail(problem :: string)
+		return Reply.Fail(problem :: string)
 	end
 	local instance = found :: Instance
 	local asked: { string }? = if arguments.properties and #arguments.properties > 0 then arguments.properties else nil
@@ -169,7 +163,7 @@ function Tool.Run(arguments: { root: string, properties: { string }? }): Result
 	if defaults then
 		defaults:Destroy()
 	end
-	return { content = { { type = "text", text = table.concat(lines, "\n") } } }
+	return Reply.Text(table.concat(lines, "\n"))
 end
 
 return Tool

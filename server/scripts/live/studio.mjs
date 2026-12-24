@@ -155,8 +155,8 @@ export class Studio {
 		return { answered, leftOver, gone };
 	}
 
-	async #untilGone(since = performance.now(), withinMs = GONE_WITHIN_MS) {
-		while (performance.now() - since < withinMs) {
+	async #untilGone(since = performance.now()) {
+		while (performance.now() - since < GONE_WITHIN_MS) {
 			if ((await this.links()) === 0) return performance.now() - since;
 			await sleep(100);
 		}

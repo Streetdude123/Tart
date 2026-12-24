@@ -58,13 +58,6 @@ local ANSWERS: { [string]: { string } } = {
 
 local GameVm = {}
 
-export type Options = {
-	timeoutSeconds: number?,
-	waitUntil: string?,
-	-- text or json skips building the other; nil builds both.
-	format: string?,
-}
-
 type Installed = {
 	script: Instance,
 	toGame: BindableFunction,
@@ -290,18 +283,7 @@ function GameVm.Snippet(request: Snippet.Request): Snippet.Outcome
 	return if ok then outcome else { ok = false, text = tostring(outcome) }
 end
 
--- Returns ok, the rendered result, and the same result as plain data (tables, strings, numbers and
--- booleans). The snippet runs as a function body, so `return` works. No timeout means no limit.
-function GameVm.Run(source: string, options: Options?): (boolean, string, any)
-	local given: Options = options or {}
-	local outcome = GameVm.Snippet({
-		code = source,
-		waitUntil = given.waitUntil,
-		deadline = Deadline.Within(Scope.Deadline(), given.timeoutSeconds),
-		format = given.format,
-	})
-	return outcome.ok, outcome.text or "", outcome.data
-end
+GameVm.Run = Snippet.Runner(GameVm.Snippet)
 
 -- Reads a live module, or one dotted `field` of it, by its dotted DataModel path.
 function GameVm.Require(path: string, field: string?): (boolean, string, any)

@@ -11,9 +11,7 @@ const SNAPSHOT = new URL("../../plugin-tools.json", import.meta.url);
 export function withServerTools(tools: readonly Tool[]): Tool[] {
 	return tools.flatMap((tool): Tool[] => {
 		if (/(^|__)playtest$/.test(tool.name)) return [extendPlaytestTool(tool)];
-		if (!/(^|__)run_luau$/.test(tool.name) || !tool.description?.includes("gizmo.Rows")) return [tool];
-		const query = tool.name.replace(/run_luau$/, "query");
-		return tools.some((other) => other.name === query) ? [tool] : [queryTool(query), tool];
+		return /(^|__)run_luau$/.test(tool.name) ? [queryTool(tool.name.replace(/run_luau$/, "query")), tool] : [tool];
 	});
 }
 

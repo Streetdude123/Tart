@@ -24,7 +24,6 @@ const STOP_TIMEOUT_MS = 30_000;
  *
  * It is over when Studio has unlinked the last of its DataModels, however it was ended. One that Gizmo
  * started also waits for Studio's own call to return, because until then Studio won't start another.
- * DataModels that connect by themselves can die without a word, so there the window's word is enough.
  */
 export class Playtest {
 	server?: Session;

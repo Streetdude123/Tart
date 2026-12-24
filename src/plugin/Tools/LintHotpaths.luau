@@ -67,6 +67,7 @@ function Tool.Run(arguments: { root: string?, minSeverity: string?, maxResults: 
 	local rows: { Row } = {}
 	local scanned, unreadable, skipped = 0, 0, 0
 	local perScript: { [string]: number } = {}
+	local broken: { string } = {}
 	for _, instance in scripts do
 		local readable, source = pcall(function()
 			return (instance :: any).Source
@@ -80,9 +81,14 @@ function Tool.Run(arguments: { root: string?, minSeverity: string?, maxResults: 
 			skipped += 1
 			continue
 		end
-		scanned += 1
 		local path = instance:GetFullName()
-		for _, finding in Lint.Script(source) do
+		local findings, why = Lint.Script(source)
+		if not findings then
+			table.insert(broken, `{path} ({why})`)
+			continue
+		end
+		scanned += 1
+		for _, finding in findings do
 			if Lint.Rank[finding.severity] >= floor then
 				table.insert(rows, { path = path, finding = finding })
 				perScript[path] = (perScript[path] or 0) + Lint.Rank[finding.severity]
@@ -138,6 +144,9 @@ function Tool.Run(arguments: { root: string?, minSeverity: string?, maxResults: 
 				finding.detail
 			)
 		)
+	end
+	if #broken > 0 then
+		table.insert(out, `-- {#broken} script(s) not checked, because their code is broken: {table.concat(broken, "; ", 1, math.min(8, #broken))}`)
 	end
 	if skipped > 0 then
 		table.insert(

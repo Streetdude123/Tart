@@ -10,7 +10,7 @@ local loadPlugin = require("./loadPlugin")
 
 local Spec = {}
 
-local MarkLines = loadPlugin("Lib/MarkLines", { modules = { LuauScan = loadPlugin("Lib/LuauScan") } })
+local MarkLines = loadPlugin("Lib/MarkLines", { modules = { LuauScan = loadPlugin("Lib/LuauScan", { modules = { LuauLexer = loadPlugin("Lib/LuauLexer") } }) } })
 
 local SHOP = [[
 local Shop = {}
@@ -75,7 +75,8 @@ end
 
 type Break = { Line: number, Condition: string, ContinueExecution: boolean }
 
-local function profile(arguments: any, play: (world: any, hit: (line: number) -> ()) -> ()): (string, any)
+local function profile(arguments: any, play: (world: any, hit: (line: number) -> ()) -> (), source: string?, isWatched: boolean?): (string, any, { [number]: boolean })
+	local ever: { [number]: boolean } = {}
 	local set: { [number]: Break } = {}
 	local most = 0
 	local world: any
@@ -85,6 +86,7 @@ local function profile(arguments: any, play: (world: any, hit: (line: number) ->
 			ScriptDebuggerService = {
 				AddBreakpoint = function(_: any, _: any, wanted: Break): any
 					set[wanted.Line] = wanted
+					ever[wanted.Line] = true
 					local count = 0
 					for _ in set do
 						count += 1
@@ -114,7 +116,8 @@ local function profile(arguments: any, play: (world: any, hit: (line: number) ->
 			},
 		},
 	})
-	local shop = world.module("Shop", SHOP)
+	local shop = world.module("Shop", source or SHOP)
+	if isWatched then world.inGame("_G.__GIZMO_Invokes = { calls = {}, total = 0, covered = {}, unseen = {} }") end
 	task.delay(0.1, play, world, function(line: number)
 		local breakpoint = set[line]
 		assert(breakpoint and breakpoint.ContinueExecution, `nothing is set on line {line}`)
@@ -122,9 +125,10 @@ local function profile(arguments: any, play: (world: any, hit: (line: number) ->
 	end)
 	arguments.observe = { seconds = 0.4 }
 	local reply = world.tool("ProfileScripts", arguments)
-	assert(most > 0 and next(set) == nil, "breakpoints were left in the game")
-	assert(shop.Source == SHOP, "the script was changed")
-	return reply.content[1].text, reply
+	assert(most > 0, `no breakpoint was set: {reply.content[1].text}`)
+	assert(next(set) == nil, "breakpoints were left in the game")
+	assert(shop.Source == (source or SHOP), "the script was changed")
+	return reply.content[1].text, reply, ever
 end
 
 Spec["autoSections joins counted calls with sampled time and names what never ran"] = function()
@@ -136,6 +140,16 @@ Spec["autoSections joins counted calls with sampled time and names what never ra
 	expectContains(body, "3  6.0  6.0  2.000  price:2")
 	expectContains(body, "never called: Shop.Sell:6")
 	expectContains(body, "no sample caught them: (anonymous):13")
+end
+
+Spec["a line that watches RemoteFunction calls is left alone, and the rest is still counted"] = function()
+	local source = "local remote = script.Remote\nremote.OnServerInvoke = function(player, item)\n\tlocal cost = item.cost\n\treturn cost\nend\n"
+		.. "local function sell()\n\tremote:Destroy()\nend\nsell()\n"
+	for _, isWatched in { true, false } do
+		local body, _, set = profile({ autoSections = { "ServerScriptService.Shop" } }, function() end, source, isWatched)
+		assert((set[3] == nil) == isWatched and set[7] ~= nil, `watched {isWatched}: line 3 was {if set[3] then "set" else "left"}`)
+		assert((string.find(body, "Remotes.Report has it", 1, true) ~= nil) == isWatched, body)
+	end
 end
 
 Spec["sections are timed, and a run that never reaches the end is counted apart"] = function()

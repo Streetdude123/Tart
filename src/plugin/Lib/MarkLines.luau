@@ -51,8 +51,14 @@ local function displayName(block: LuauScan.Block): string
 	return if block.connect then `({block.connect} handler)` else "(anonymous)"
 end
 
+local function scanned(source: string): LuauScan.Scan
+	local scan, why = LuauScan.Scan(source)
+	if not scan then error(`its source can't be read: {why}`, 0) end
+	return scan
+end
+
 function MarkLines.Functions(source: string): { Entry }
-	local scan = LuauScan.Scan(source)
+	local scan = scanned(source)
 	local tokens = scan.tokens
 	local full = crowded(scan)
 	local entries: { Entry } = {}
@@ -81,7 +87,7 @@ end
 
 -- Returns the lines that start and end the range, or why it can't be timed.
 function MarkLines.Section(source: string, fromLine: number, toLine: number): (Range?, string?)
-	local scan = LuauScan.Scan(source)
+	local scan = scanned(source)
 	local tokens = scan.tokens
 	local first, after = nil, #tokens + 1
 	for index, token in tokens do

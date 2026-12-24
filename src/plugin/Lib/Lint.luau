@@ -106,8 +106,10 @@ local function literalArgs(tokens: { LuauScan.Token }, paren: number): boolean
 	return tokens[at] ~= nil
 end
 
-function Lint.Script(source: string): { Finding }
-	local scan = LuauScan.Scan(source)
+-- Returns why not when the source can't be read.
+function Lint.Script(source: string): ({ Finding }?, string?)
+	local scan, why = LuauScan.Scan(source)
+	if not scan then return nil, why end
 	local tokens = scan.tokens
 	local findings: { Finding } = {}
 

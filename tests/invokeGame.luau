@@ -14,7 +14,7 @@ local lexer = loadPlugin("Lib/LuauLexer")
 local sites = loadPlugin("Playtest/InvokeSites", { modules = { LuauLexer = lexer } })
 local hook = loadPlugin("Playtest/InvokeHook", { modules = { Buffer = buffer } })
 local points = loadPlugin("Playtest/InvokePoints", {
-	modules = { InvokeHook = hook, InvokeSites = sites, LuauLexer = lexer, LuauScan = loadPlugin("Lib/LuauScan") },
+	modules = { InvokeHook = hook, InvokeSites = sites, LuauLexer = lexer, LuauScan = loadPlugin("Lib/LuauScan", { modules = { LuauLexer = lexer } }) },
 })
 
 local Game = {}

@@ -5,6 +5,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { WebSocketServer } from "ws";
+import { BridgeLink, type Attempt } from "./bridge-link.js";
 import { build } from "./build-stamp.js";
 import { config, log } from "./config.js";
 import { loadOrCreateToken } from "./auth.js";
@@ -15,30 +16,26 @@ import { localService, startMcp, type ToolService } from "./mcp.js";
 import { connectProxy } from "./proxy.js";
 import { isApplyingServerUpdate } from "./server-update.js";
 
-const RETRY_MS = 1_000;
+const CONNECT_DELAY_MS = 100;
 const SPAWN_CONNECT_ATTEMPTS = 50;
-const SPAWN_CONNECT_DELAY_MS = 100;
+// A bridge that restarts itself is back within about a second, so give it that before starting another.
+const RETURN_CONNECT_ATTEMPTS = 15;
 const WMI_SPAWN_TIMEOUT_MS = 15_000;
 const BUILD_CHECK_MS = 5_000;
 
-function readBridgePidInfo(): { pid?: number; stamp?: string } {
+function readBridgePid(): number | undefined {
 	try {
-		const raw = readFileSync(config.bridgePidPath, "utf8").trim();
-		const [pidStr, stamp] = raw.split(/\s+/);
-		const pid = Number(pidStr);
-		return {
-			pid: Number.isInteger(pid) && pid > 0 ? pid : undefined,
-			stamp: stamp || undefined,
-		};
+		const pid = Number(readFileSync(config.bridgePidPath, "utf8").trim());
+		return Number.isInteger(pid) && pid > 0 ? pid : undefined;
 	} catch {
-		return {};
+		return undefined;
 	}
 }
 
 function writeBridgePid(): void {
 	try {
 		mkdirSync(dirname(config.bridgePidPath), { recursive: true });
-		writeFileSync(config.bridgePidPath, `${process.pid} ${build.runningStamp}\n`);
+		writeFileSync(config.bridgePidPath, `${process.pid}\n`);
 	} catch (err) {
 		log("couldn't write bridge pid file:", (err as Error).message);
 	}
@@ -46,8 +43,7 @@ function writeBridgePid(): void {
 
 function clearBridgePid(): void {
 	try {
-		const { pid } = readBridgePidInfo();
-		if (pid === process.pid) {
+		if (readBridgePid() === process.pid) {
 			rmSync(config.bridgePidPath, { force: true });
 		}
 	} catch {
@@ -56,7 +52,7 @@ function clearBridgePid(): void {
 }
 
 function stopBridge(): boolean {
-	const { pid } = readBridgePidInfo();
+	const pid = readBridgePid();
 	if (!pid) {
 		rmSync(config.bridgePidPath, { force: true });
 		return false;
@@ -105,7 +101,10 @@ async function runBridgeDaemon(): Promise<void> {
 	restartOnNewBuild(registry, bridge);
 }
 
-/** The bridge outlives every MCP client, so nothing else would move it onto a rebuilt dist/. */
+/**
+ * Only the bridge decides when it restarts: it alone knows whether a playtest is running, and the
+ * sessions sharing it can be from different builds.
+ */
 function restartOnNewBuild(registry: SessionRegistry, bridge: WebSocketServer): void {
 	const timer = setInterval(() => {
 		if (!build.isReplaced() || registry.isBusy() || isApplyingServerUpdate()) return;
@@ -163,17 +162,36 @@ async function spawnBridgeDaemon(): Promise<void> {
 	log(`spawned detached Gizmo bridge daemon (pid ${child.pid ?? "?"})`);
 }
 
-async function waitForProxy(onClose: () => void): Promise<ToolService> {
-	let lastErr: Error | undefined;
-	for (let attempt = 0; attempt < SPAWN_CONNECT_ATTEMPTS; attempt++) {
+async function connectWithin(attempts: number, onLost: () => void): Promise<ToolService> {
+	for (let attempt = 1; ; attempt++) {
 		try {
-			return await connectProxy(onClose);
+			return await connectProxy(onLost);
 		} catch (err) {
-			lastErr = err as Error;
-			await new Promise((resolve) => setTimeout(resolve, SPAWN_CONNECT_DELAY_MS));
+			if (attempt >= attempts) throw err;
+			await new Promise((resolve) => setTimeout(resolve, CONNECT_DELAY_MS));
 		}
 	}
-	throw lastErr ?? new Error("timed out connecting to Gizmo bridge daemon");
+}
+
+/**
+ * Every MCP client spawns its own Gizmo process, while one detached --bridge daemon owns the port, so
+ * Studio stays connected when a client restarts. This finds that daemon, or starts it, or stands in for it.
+ */
+async function attachToBridge({ again, onLost }: Attempt, serveHere: () => Promise<ToolService>): Promise<ToolService> {
+	try {
+		return await connectWithin(again && config.autoDaemon ? RETURN_CONNECT_ATTEMPTS : 1, onLost);
+	} catch {
+		// Nothing is listening yet.
+	}
+	if (config.autoDaemon) {
+		try {
+			await spawnBridgeDaemon();
+			return await connectWithin(SPAWN_CONNECT_ATTEMPTS, onLost);
+		} catch (err) {
+			log("couldn't reach a detached bridge daemon, serving the bridge from this process:", (err as Error).message);
+		}
+	}
+	return serveHere();
 }
 
 async function main(): Promise<void> {
@@ -193,94 +211,14 @@ async function main(): Promise<void> {
 	const registry = new SessionRegistry(manifest);
 	const local = localService(registry);
 
-	// Every MCP client spawns its own Gizmo stdio process, while one detached --bridge daemon owns
-	// the WebSocket port so Studio never disconnects when a client/harness restarts.
-	let backend: ToolService = local;
-	const listeners = new Set<() => void>();
-	let settledOnce = false;
-	const notifyListeners = () => {
-		if (!settledOnce) return;
-		for (const listener of listeners) listener();
-	};
-
-	const facade: ToolService = {
-		list: async () => {
-			await initialSettle;
-			return backend.list();
-		},
-		call: async (name, args, onProgress) => {
-			await initialSettle;
-			return backend.call(name, args, onProgress);
-		},
-		onChanged: (listener) => void listeners.add(listener),
-		offChanged: (listener) => void listeners.delete(listener),
-	};
-	local.onChanged(() => {
-		if (backend === local) notifyListeners();
-	});
-
-	const attachProxy = (proxy: ToolService) => {
-		backend = proxy;
-		backend.onChanged(() => {
-			notifyListeners();
-		});
-	};
-
-	const settle = async (): Promise<void> => {
-		const onProxyClose = () => void setTimeout(settle, RETRY_MS);
-		if (config.autoDaemon) {
-			// If a detached bridge daemon is running an older build than dist/ on disk, restart it automatically.
-			const running = readBridgePidInfo();
-			// What's on disk, not this process's own build: a session from before a rebuild must not stop the newer bridge.
-			const expectedStamp = build.stamp();
-			if (running.pid && running.stamp !== expectedStamp) {
-				log(`bridge daemon pid ${running.pid} is stale (${running.stamp ?? "unstamped"} != ${expectedStamp}) — restarting`);
-				if (stopBridge()) {
-					await new Promise((resolve) => setTimeout(resolve, 200));
-				}
-			}
-
-			// Fast path: attach to an existing bridge daemon if one is already listening.
-			try {
-				attachProxy(await connectProxy(onProxyClose));
-				notifyListeners();
-				return;
-			} catch {
-				// Nothing listening yet — spawn a detached bridge daemon so Studio survives client restarts.
-			}
-			try {
-				await spawnBridgeDaemon();
-				attachProxy(await waitForProxy(onProxyClose));
-				notifyListeners();
-				return;
-			} catch (daemonErr) {
-				log("couldn't reach detached bridge daemon, falling back to in-process bridge:", (daemonErr as Error).message);
-			}
-		}
-
-		try {
+	const link = new BridgeLink((attempt) =>
+		attachToBridge(attempt, async () => {
 			await startBridge(registry, local);
-			backend = local;
-		} catch (err) {
-			if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE") throw err;
-			try {
-				attachProxy(await connectProxy(onProxyClose));
-			} catch (proxyErr) {
-				log("couldn't reach the primary:", (proxyErr as Error).message);
-				setTimeout(settle, RETRY_MS);
-				return;
-			}
-		}
-		notifyListeners();
-	};
-
-	// Start settling before opening stdio so the first tools/list returns the real connected
-	// toolset instead of a stub followed by a cache-busting tools/list_changed notification.
-	const initialSettle = settle().finally(() => {
-		settledOnce = true;
-	});
-	await startMcp(facade);
-	await initialSettle;
+			return local;
+		}),
+	);
+	await startMcp(link);
+	await link.ready();
 	log(`token at ${config.tokenPath}, cached tools at ${config.manifestPath}`);
 
 	const shutdown = () => process.exit(0);

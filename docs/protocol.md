@@ -102,8 +102,10 @@ Must be your **first** message, within 5 seconds of connecting, or the socket cl
 The server replies:
 
 ```json
-{ "jsonrpc": "2.0", "id": 1, "result": { "ok": true, "protocolVersion": 3 } }
+{ "jsonrpc": "2.0", "id": 1, "result": { "ok": true, "protocolVersion": 3, "maxMessageBytes": 8388608 } }
 ```
+
+`maxMessageBytes` is the largest single message this server takes. An older server leaves it out.
 
 **`protocolVersion` is required and must be `3`.** A mismatch is refused at the handshake
 with an error naming both versions (`plugin speaks v2, this server speaks v3`) rather than

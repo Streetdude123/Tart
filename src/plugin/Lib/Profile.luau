@@ -33,8 +33,16 @@ local DEFAULT_SECONDS = 2
 local DEFAULT_WARMUP = 5
 local DEFAULT_FRAME_LIMIT = 128
 local RESULT_NAME = "__GIZMO_ProfileResult"
--- Base64 of the capture has to fit one socket message (GIZMO_MAX_MESSAGE_MB, 8 by default).
-local MAX_DUMP_BYTES = 4_500_000
+local DUMP_ENVELOPE_BYTES = 4_096
+
+-- Base64 turns 3 bytes into 4, and all of it has to fit one message to the server.
+local function maxDumpBytes(): number
+	return (Bridge.Connection().maxMessageBytes - DUMP_ENVELOPE_BYTES) // 4 * 3
+end
+
+local function tooBig(size: number): string
+	return `(capture is {size // 1024} KB, over the {maxDumpBytes() // 1024} KB one message holds -- lower frameLimit, or raise GIZMO_MAX_MESSAGE_MB on the server)`
+end
 
 Profile.LastBuffer = nil :: buffer?
 -- How many of LastBuffer's newest frames belong to its window; older ones are an earlier window's.
@@ -752,11 +760,8 @@ function Profile.Hammer(targets: { Target }, options: HammerOptions?): (string, 
 
 		if settings.dump ~= false then
 			local size = buffer.len(buf)
-			if size > MAX_DUMP_BYTES then
-				table.insert(
-					header,
-					`(capture is {math.floor(size / 1024)} KB, too big to ship as one message -- lower frameLimit, or raise GIZMO_MAX_MESSAGE_MB)`
-				)
+			if size > maxDumpBytes() then
+				table.insert(header, tooBig(size))
 			else
 				local posted, written = Bridge.Post({
 					kind = "gprx",
@@ -885,7 +890,7 @@ function Profile.Observe(seconds: number?, options: ObserveOptions?): (string, R
 	local text = `== observed {string.format("%.1f", hold)}s of the game as it runs ==\n` .. Profile.Summarise(report)
 	if settings.dump then
 		local size = buffer.len(buf)
-		if size <= MAX_DUMP_BYTES then
+		if size <= maxDumpBytes() then
 			local posted, outcome = Bridge.Post({
 				kind = "gprx",
 				name = `{safeName(settings.name or os.date("%Y%m%d-%H%M%S"))}-observe`,
@@ -893,7 +898,7 @@ function Profile.Observe(seconds: number?, options: ObserveOptions?): (string, R
 			})
 			text ..= "\n" .. (if posted then outcome else `dump failed: {outcome}`)
 		else
-			text ..= `\n(capture is {math.floor(size / 1024)} KB, too big to ship -- lower frameLimit)`
+			text ..= "\n" .. tooBig(size)
 		end
 	end
 	return text, report

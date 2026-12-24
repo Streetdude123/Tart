@@ -39,6 +39,8 @@ local BACKOFF_MAX = 30
 -- that without needing the close code we can't read.
 local FLAP_WINDOW = 10
 local FLAP_LIMIT = 4
+-- What a server that doesn't say so accepts.
+local DEFAULT_MAX_MESSAGE_BYTES = 8 * 1024 * 1024
 
 local Bridge = {}
 local contextValues: { [string]: any } = {}
@@ -66,6 +68,7 @@ local state = {
 	alsoClient = false,
 	-- Assigned by the server: 0 for a test server, 1+ for each test client.
 	peerIndex = nil :: number?,
+	maxMessageBytes = DEFAULT_MAX_MESSAGE_BYTES,
 	onUpdates = nil :: ((state: any) -> ())?,
 	toolFolder = nil :: Instance?,
 	getPlaceGuid = nil :: (() -> string)?,
@@ -248,6 +251,7 @@ function handleRawMessage(raw: string)
 		state.backoff = BACKOFF_START
 		state.flaps = 0
 		state.peerIndex = if message.result then message.result.peerIndex else nil
+		state.maxMessageBytes = message.result and message.result.maxMessageBytes or DEFAULT_MAX_MESSAGE_BYTES
 		local count = #Registry.definitions
 		report("Live", "connected", `{count} tool{if count == 1 then "" else "s"} registered.`)
 		return
@@ -575,13 +579,14 @@ function Bridge.Disconnect()
 	report("Idle", "not connected", "Disconnected.")
 end
 
-function Bridge.Connection(): { port: string?, token: string?, sessionId: string, role: string, peerIndex: number? }
+function Bridge.Connection(): { port: string?, token: string?, sessionId: string, role: string, peerIndex: number?, maxMessageBytes: number }
 	return {
 		port = state.port,
 		token = state.token,
 		sessionId = state.sessionId,
 		role = state.role,
 		peerIndex = state.peerIndex,
+		maxMessageBytes = state.maxMessageBytes,
 	}
 end
 

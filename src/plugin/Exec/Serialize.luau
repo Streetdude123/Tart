@@ -385,11 +385,9 @@ local function render(value: any, depth: number, open: { [any]: boolean }, legen
 	local lines = {}
 	local pad = string.rep(INDENT, depth + 1)
 	local arrayLength = #value
-	local truncated = false
 
 	for index = 1, arrayLength do
 		if #lines >= MAX_ELEMENTS then
-			truncated = true
 			break
 		end
 		table.insert(lines, `{pad}{render(value[index], depth + 1, open, legend)},`)
@@ -399,7 +397,6 @@ local function render(value: any, depth: number, open: { [any]: boolean }, legen
 			continue
 		end
 		if #lines >= MAX_ELEMENTS then
-			truncated = true
 			break
 		end
 		local name = if isIdentifier(key) then key else `[{render(key, depth + 1, open, legend)}]`
@@ -410,8 +407,10 @@ local function render(value: any, depth: number, open: { [any]: boolean }, legen
 	if #lines == 0 then
 		return "{}"
 	end
-	if truncated then
-		table.insert(lines, `{pad}-- more entries not shown`)
+	local total = 0
+	for _ in value do total += 1 end
+	if total > #lines then
+		table.insert(lines, `{pad}-- {total - #lines} more entries not shown`)
 	end
 	return "{\n" .. table.concat(lines, "\n") .. "\n" .. string.rep(INDENT, depth) .. "}"
 end

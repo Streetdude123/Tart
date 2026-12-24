@@ -1,6 +1,6 @@
 import { stripTypeScriptTypes } from "node:module";
 import {
-	getQuickJS,
+	newQuickJSWASMModule,
 	type QuickJSContext,
 	type QuickJSDeferredPromise,
 	type QuickJSHandle,
@@ -10,7 +10,7 @@ import {
 import { CLEANUP_MS, type CallLimits } from "../limits.js";
 import { markCleanup } from "./cleanup.js";
 import type { Deadline } from "./deadline.js";
-import { printReturn } from "./render.js";
+import { renderLogged, printReturn } from "./render.js";
 import { PACK_JS, unpack } from "./wire.js";
 
 /** What a tool call hands the script. The kind is how the printer later knows a reply from data that looks like one. */
@@ -46,20 +46,18 @@ export interface CodeExecutor {
 }
 
 const MEMORY_LIMIT = 64 * 1024 * 1024; // 64 MiB per isolate
-const STACK_LIMIT = 1024 * 1024; // 1 MiB call stack
+/** Node's own stack runs out at about 320 KiB of this one, and what a script does then can't be caught or cleaned up after. */
+const STACK_LIMIT = 256 * 1024;
+/** More at once is a loop that forgot to await, and enough of them would hold up everything else the server does. */
+const MAX_WAITING_CALLS = 5_000;
 /** What the console may take of memory. How much of it is shown is for the caller to say. */
 const MAX_LOG_CHARS = 1_000_000;
 const MAX_LOG_ARG_CHARS = 100_000;
 /** What a script gets once its time is over to reach its `finally`: this much computing, and this many calls refused. */
 const UNWIND_MS = 250;
+/** How long a script may compute in one go. Until it awaits something, this process reads nothing, not even a cancel. */
+const MAX_STRETCH_MS = 10_000;
 const MAX_REFUSALS = 20;
-
-let quickJsPromise: Promise<QuickJSWASMModule> | undefined;
-
-function loadQuickJs(): Promise<QuickJSWASMModule> {
-	if (!quickJsPromise) quickJsPromise = getQuickJS();
-	return quickJsPromise;
-}
 
 function wrapScript(code: string): string {
 	return `(async function (__nothing__, __cleanup__) {\n${code}\n;return __nothing__;\n})`;
@@ -76,7 +74,7 @@ function stripTsFallback(wrapped: string): string | undefined {
 }
 
 function renderLogArg(arg: unknown): string {
-	if (typeof arg === "string") return arg;
+	if (typeof arg === "string") return renderLogged(arg);
 	const { text, left, sections } = printReturn(arg, MAX_LOG_ARG_CHARS);
 	return text + (left ? `\n…[${left}]` : "") + (sections ? `\n${sections}` : "");
 }
@@ -190,30 +188,32 @@ return async (main) => {
 type Outcome = Awaited<ReturnType<QuickJSContext["resolvePromise"]>>;
 
 /**
- * One isolate, set up before it is needed and thrown away after one script. Setting it up costs more
- * than everything else Gizmo does for a call, so it happens between calls instead of during one.
+ * One isolate in a WebAssembly instance of its own, set up before it is needed and thrown away after one script, so
+ * nothing a script breaks or fills outlives it. Setting it up costs more than everything else Gizmo does for a call,
+ * so it happens between calls instead of during one.
  */
 class Sandbox {
 	private readonly runtime: QuickJSRuntime;
 	private readonly vm: QuickJSContext;
 	/** What the script waits for: tool calls and sleeps. */
 	private readonly deferreds = new Set<QuickJSDeferredPromise>();
-	private readonly unanswered: QuickJSDeferredPromise[] = [];
 	private readonly sleeps = new Map<NodeJS.Timeout, () => void>();
 	private readonly logs: string[] = [];
 	private logChars = 0;
 	private unkept = { calls: 0, chars: 0 };
 	private options: ExecutionOptions | undefined;
 	private outcome: Outcome | undefined;
+	/** What broke the instance itself. Nothing in it may run after that. */
+	private broken: string | undefined;
 	private callsRunning = 0;
 	private refusals = 0;
 	/** How many `finally` blocks the script is in. */
 	private cleaning = 0;
 	private unwindingMs = 0;
-	private enteredAt = 0;
+	private enteredAt = Number.POSITIVE_INFINITY;
 	private wake: () => void = () => {};
 	private readonly runMain: QuickJSHandle;
-	private disposed = false;
+	private over = false;
 
 	constructor(quickJs: QuickJSWASMModule) {
 		this.runtime = quickJs.newRuntime();
@@ -221,8 +221,6 @@ class Sandbox {
 		this.runtime.setMaxStackSize(STACK_LIMIT);
 		this.runtime.setInterruptHandler(() => this.shouldInterrupt());
 		this.vm = this.runtime.newContext();
-		// If the heap grows during a job, quickjs-emscripten 0.32 loses the job's context, makes another and never frees it, and disposing then aborts.
-		this.runtime.newContext = () => this.vm;
 		const hosts = [
 			this.vm.newFunction("call", (name, args, place) => this.callTool(this.vm.getString(name), this.vm.getString(args), this.vm.getString(place))),
 			this.vm.newFunction("log", (level, args) => this.log(this.vm.getString(level), unpack(this.vm.getString(args)).value as unknown[])),
@@ -231,7 +229,6 @@ class Sandbox {
 		];
 		const bootstrap = this.vm.unwrapResult(this.vm.evalCode(BOOTSTRAP_JS, "gizmo-bootstrap.js"));
 		this.runMain = this.vm.unwrapResult(this.vm.callFunction(bootstrap, this.vm.undefined, ...hosts));
-		for (const handle of [bootstrap, ...hosts]) handle.dispose();
 	}
 
 	async run(code: string, options: ExecutionOptions): Promise<ExecutionResult> {
@@ -257,31 +254,21 @@ class Sandbox {
 
 		try {
 			limits.signal.throwIfAborted();
-			this.enteredAt = Date.now();
 			if (options.luau !== undefined) this.setGlobal("luau", `Object.freeze(${JSON.stringify(options.luau)})`);
 
 			const main = this.compile(code);
 			if (typeof main === "string") return fail(main);
-			const started = main.consume((handle) => vm.callFunction(this.runMain, vm.undefined, handle));
-			if (started.error) {
-				const message = formatQuickJsError(vm, started.error);
-				started.error.dispose();
-				return fail(message);
+			const started = this.enter(() => vm.callFunction(this.runMain, vm.undefined, main));
+			if (started?.error) return fail(formatQuickJsError(vm, started.error));
+			if (started) {
+				void vm.resolvePromise(started.value).then((outcome) => {
+					this.outcome = outcome;
+					this.wake();
+				});
+				this.enter(() => this.runJobs());
 			}
-			void vm.resolvePromise(started.value).then((outcome) => {
-				this.outcome = outcome;
-				this.wake();
-			});
-			started.value.dispose();
-			let broken: string | undefined;
-			try {
-				this.pump();
-			} catch (err) {
-				broken = (err as Error).message;
-			}
-
-			await this.settled(broken !== undefined);
-			if (broken !== undefined || this.outcome === undefined || limits.signal.aborted) return fail(broken ?? "");
+			await this.settled();
+			if (this.broken !== undefined || this.outcome === undefined || limits.signal.aborted) return fail(this.broken ?? "");
 			if (this.outcome.error) return fail(formatQuickJsError(vm, this.outcome.error));
 			const packed = vm.getString(this.outcome.value);
 			if (packed === "") return { value: undefined, returned: false, images: [], chars: 0, logs: this.keptLogs() };
@@ -295,31 +282,20 @@ class Sandbox {
 		}
 	}
 
-	dispose(): void {
-		if (this.disposed) return;
-		this.disposed = true;
+	/** Nothing in it is freed one by one: the whole instance goes when the last reference to it does. */
+	end(): void {
+		this.over = true;
 		for (const timer of this.sleeps.keys()) clearTimeout(timer);
-		for (const deferred of [...this.deferreds, ...this.unanswered]) {
-			try {
-				deferred.dispose();
-			} catch {
-				// already disposed
-			}
-		}
-		if (this.outcome) (this.outcome.error ?? this.outcome.value).dispose();
-		this.runMain.dispose();
-		this.vm.dispose();
-		this.runtime.dispose();
 	}
 
 	/**
 	 * Waits for the script and every call it made, awaited or not, so nothing of it is left running once its result is
 	 * out. Once time is over it only waits for what the script still does to clean up.
 	 */
-	private async settled(broken: boolean): Promise<void> {
+	private async settled(): Promise<void> {
 		const { limits, cleanup } = this.options!.deadline;
 		while (!cleanup.signal.aborted) {
-			const scriptDone = broken || this.outcome !== undefined || (limits.signal.aborted && this.deferreds.size === 0);
+			const scriptDone = this.broken !== undefined || this.outcome !== undefined || (limits.signal.aborted && this.deferreds.size === 0);
 			if (scriptDone && this.callsRunning === 0) return;
 			await new Promise<void>((resolve) => {
 				this.wake = resolve;
@@ -329,27 +305,28 @@ class Sandbox {
 
 	/** The script as a function, or what is wrong with it. */
 	private compile(code: string): QuickJSHandle | string {
-		let problem: string | undefined;
-		// The marked script comes first. If marking broke it, it still runs, only without cleanup after a cancel.
-		for (const source of new Set([markCleanup(code), code])) {
-			// Raw JS first; Node's type stripper only runs when QuickJS rejects the syntax.
-			const wrapped = wrapScript(source);
-			for (const attempt of [() => wrapped, () => stripTsFallback(wrapped)]) {
-				const script = attempt();
-				if (script === undefined) continue;
-				const evaluated = this.vm.evalCode(script, "gizmo-script.js");
-				if (!evaluated.error) return evaluated.value;
-				const message = formatQuickJsError(this.vm, evaluated.error);
-				evaluated.error.dispose();
-				if (!message.startsWith("SyntaxError:")) return message;
-				problem ??= message;
-			}
-		}
-		return problem!;
+		// Raw JS first; Node's type stripper only runs when QuickJS rejects the syntax.
+		let source: string | undefined = wrapScript(code);
+		const problem = this.check(source);
+		if (problem !== undefined) source = stripTsFallback(source);
+		if (problem !== undefined && (source === undefined || this.check(source) !== undefined)) return problem;
+		return this.vm.unwrapResult(this.vm.evalCode(markCleanup(source!, (changed) => this.check(changed)), "gizmo-script.js"));
+	}
+
+	/** What the parser has against `source`, which is a lone function expression, so evaluating it runs nothing. */
+	private check(source: string): string | undefined {
+		const evaluated = this.vm.evalCode(source, "gizmo-script.js");
+		if (evaluated.error) return formatQuickJsError(this.vm, evaluated.error);
+		evaluated.value.dispose();
+		return undefined;
 	}
 
 	/** Over time, code gets a moment to reach its `finally`, and there as long as the cleanup may take. */
 	private shouldInterrupt(): boolean {
+		if (Date.now() - this.enteredAt > MAX_STRETCH_MS) {
+			this.broken = `The script computed for ${MAX_STRETCH_MS / 1000}s without awaiting anything, so it was stopped where it was, without reaching its \`finally\``;
+			return true;
+		}
 		const overMs = this.options?.deadline.overrunMs ?? -1;
 		if (overMs <= 0) return false;
 		if (this.cleaning > 0) return overMs > CLEANUP_MS;
@@ -383,18 +360,14 @@ class Sandbox {
 		const deferred = this.vm.newPromise();
 		if (limits.signal.aborted && ++this.refusals > MAX_REFUSALS) {
 			// It keeps asking, so it isn't on its way out. Without an answer it stops here.
-			this.unanswered.push(deferred);
 			return deferred.handle;
 		}
+		if (this.callsRunning >= MAX_WAITING_CALLS) throw new Error(`${MAX_WAITING_CALLS} gizmo calls are still waiting for their answers. Await them as you go`);
 		this.deferreds.add(deferred);
 		this.callsRunning += 1;
 		const finish = (reply: InvokeResult | { error: string }) => {
 			this.callsRunning -= 1;
-			if (!this.disposed) {
-				this.vm.newString(JSON.stringify(reply)).consume((handle) => deferred.resolve(handle));
-				this.release(deferred);
-			}
-			this.wake();
+			this.release(deferred, () => this.vm.newString(JSON.stringify(reply)));
 		};
 		const work = limits.signal.aborted
 			? Promise.reject(limits.signal.reason as Error)
@@ -413,9 +386,7 @@ class Sandbox {
 		const wakeUp = () => {
 			clearTimeout(timer);
 			this.sleeps.delete(timer);
-			deferred.resolve(this.vm.undefined);
-			this.release(deferred);
-			this.wake();
+			this.release(deferred, () => this.vm.undefined);
 		};
 		const timer = setTimeout(wakeUp, delayMs);
 		// Woken early when time is over: whatever the script does next then tells it so. Cleanup sleeps on.
@@ -423,19 +394,25 @@ class Sandbox {
 		return deferred.handle;
 	}
 
-	private release(deferred: QuickJSDeferredPromise): void {
+	private release(deferred: QuickJSDeferredPromise, answer: () => QuickJSHandle): void {
 		this.deferreds.delete(deferred);
-		try {
-			this.pump();
-		} catch {
-			// the script's own promise carries the rejection
+		if (!this.over && this.broken === undefined) {
+			this.enter(() => {
+				deferred.resolve(answer());
+				this.runJobs();
+			});
 		}
+		this.wake();
 	}
 
-	private pump(): void {
+	/** Runs code of the script's, which can use up Node's own stack and leave the instance broken. */
+	private enter<T>(work: () => T): T | undefined {
 		this.enteredAt = Date.now();
 		try {
-			this.runJobs();
+			return work();
+		} catch (err) {
+			this.broken ??= `The script stopped where it was, without reaching its \`finally\`: ${(err as Error).message}`;
+			return undefined;
 		} finally {
 			const { deadline } = this.options!;
 			if (this.cleaning === 0) this.unwindingMs += Math.max(0, Math.min(deadline.overrunMs, Date.now() - this.enteredAt));
@@ -444,12 +421,9 @@ class Sandbox {
 	}
 
 	private runJobs(): void {
-		while (!this.disposed && this.runtime.hasPendingJob()) {
+		while (!this.over && this.runtime.hasPendingJob()) {
 			const job = this.runtime.executePendingJobs(1);
-			if (!job.error) continue;
-			const err = this.vm.dump(job.error) as unknown;
-			job.error.dispose();
-			throw new Error(typeof err === "object" && err && "message" in err ? String(err.message) : String(err));
+			if (job.error) throw new Error(formatQuickJsError(this.vm, job.error));
 		}
 	}
 }
@@ -459,22 +433,19 @@ export class QuickJsExecutor implements CodeExecutor {
 
 	/** Readies the next isolate once the event loop is free, so it never delays a reply. */
 	prepare(): void {
-		setImmediate(() => {
-			void loadQuickJs().then((quickJs) => {
-				this.spare ??= new Sandbox(quickJs);
-			});
+		setImmediate(async () => {
+			const quickJs = await newQuickJSWASMModule().catch(() => undefined);
+			if (quickJs) this.spare ??= new Sandbox(quickJs);
 		});
 	}
 
 	async execute(code: string, options: ExecutionOptions): Promise<ExecutionResult> {
-		// Awaited first: a spare that turned up during the wait would otherwise be dropped undisposed.
-		const quickJs = await loadQuickJs();
-		const sandbox = this.spare ?? new Sandbox(quickJs);
+		const sandbox = this.spare ?? new Sandbox(await newQuickJSWASMModule());
 		this.spare = undefined;
 		try {
 			return await sandbox.run(code, options);
 		} finally {
-			setImmediate(() => sandbox.dispose());
+			sandbox.end();
 			this.prepare();
 		}
 	}

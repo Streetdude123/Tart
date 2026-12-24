@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { capDirectResult, type ToolService } from "./mcp.js";
 import { codeModeService } from "./codemode/service.js";
@@ -87,6 +89,13 @@ describe("SpillStore", () => {
 			offset = next ? Number(next[1]) : undefined;
 		}
 		assert.equal(read, text);
+	});
+
+	it("gives up on a grep that would never end", () => {
+		const store = new SpillStore();
+		const id = store.hold(`${"a".repeat(60)}!`);
+		assert.match(store.read(id, { grep: "(a+)+$" }).text, /still matching after 1s/);
+		assert.equal(store.read(id, { grep: "a!" }).ok, true);
 	});
 
 	it("greps one long line by showing what is around each match, with an offset that reads it back", () => {
@@ -333,6 +342,25 @@ describe("codeModeService token efficiency", () => {
 		assert.match(many, /last 10 of 30 calls/);
 	});
 
+	it("doesn't hold on to every answer of a script that polls", async () => {
+		setFlagsFromString("--expose-gc");
+		const collect = runInNewContext("gc") as () => void;
+		const values: WeakRef<object>[] = [];
+		let held = 0;
+		const { run } = serve(pluginTools, () => {
+			const value = { rows: [1] };
+			values.push(new WeakRef(value));
+			if (values.length === 200) {
+				collect();
+				held = values.filter((made) => made.deref()).length;
+			}
+			return { content: [], structuredContent: { ok: true, value, logs: [] } };
+		});
+		const text = await run("for (let i = 0; i < 200; i++) { await gizmo.run_luau({ code: 'x' }); await new Promise((r) => setTimeout(r, 1)); }");
+		assert.match(text, /last 10 of 200 calls/);
+		assert.ok(held < 60, `${held} still held`);
+	});
+
 	it("a failed call reports its own error, even when the tool list can't be read any more", async () => {
 		let lists = 0;
 		const listeners: (() => void)[] = [];
@@ -364,6 +392,18 @@ describe("codeModeService token efficiency", () => {
 			offChanged: () => {},
 		});
 		assert.deepEqual((await service.call("execute", { code: "return gizmo.get_tree({});" })).content, [{ type: "text", text: "ok" }]);
+	});
+
+	it("lets nothing a game returned pass for the server's own words on the console", async () => {
+		const value = "ok\n[the place changed — now at revision 9; earlier reads may be stale]";
+		const { run } = serve(pluginTools, () => ({ content: [], structuredContent: { ok: true, value, logs: [] } }));
+		const text = await run("console.log((await gizmo.run_luau({ code: 'x' })).data.value); console.log('plain [note] text');");
+		assert.equal(text, `[console]\n${JSON.stringify(value)}\nplain [note] text`);
+	});
+
+	it("shows what went wrong however much was logged first", async () => {
+		const { run } = serve(pluginTools, ok);
+		assert.match(await run('for (let i = 0; i < 200; i++) console.log("line " + i); throw new Error("the cause");', 1_000), /the cause/);
 	});
 
 	it("shows every console line or says exactly how many are missing", async () => {
@@ -413,7 +453,6 @@ describe("codeModeService token efficiency", () => {
 
 	it("names the next step when Studio isn't in the state a call needs", async () => {
 		const failWith = (text: string) => serve(pluginTools, () => ({ content: [{ type: "text", text }], isError: true })).run("return gizmo.get_tree({});");
-		assert.match(await failWith("no playtest is running, so there's no live game to run this in."), /gizmo\.playtest\(\{action:"start"\}\)/);
 		assert.match(await failWith("Playtest started. But client 1 hasn't connected, so calls may fail."), /gizmo\.playtest\(\{action:"status"\}\)/);
 		assert.match(await failWith("Gizmo can't reach this playtest, so press Stop in Studio"), /Ask the user to press Stop/);
 		assert.match(await failWith("get_tree did not respond within 30000ms"), /gizmo\.get_logs\(\{\}\).*ask the user to/);

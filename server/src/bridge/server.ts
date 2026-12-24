@@ -108,14 +108,23 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		let msg: IncomingMessage;
 		try {
 			msg = JSON.parse(whole.toString());
+			if (typeof msg !== "object" || msg === null) throw new Error("not a message");
 		} catch {
 			reject(socket, "message was not valid JSON");
 			return;
 		}
+		// Every window and session shares this process, so what goes wrong with one message ends with that message.
+		receive(msg).catch((err: Error) => {
+			log(`a message failed: ${err.stack}`);
+			replyError(socket, msg, GizmoErrorCode.InternalError, err.message);
+		});
+	});
 
+	/** Handles a message in the turn it arrives in, so messages keep their order. */
+	const receive = async (msg: IncomingMessage): Promise<void> => {
 		if (proxied) {
 			if (!isResponse(msg) && msg.method === "bridge/stop") handleStop(socket, msg, registry);
-			else handleProxy(socket, msg, service);
+			else await handleProxy(socket, msg, service);
 			return;
 		}
 
@@ -126,7 +135,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 				return;
 			}
 			greeted = true;
-			void handleHello(socket, msg, registry, dropped, origin, (accepted, test) => {
+			await handleHello(socket, msg, registry, dropped, origin, (accepted, test) => {
 				if (accepted === "proxy") {
 					proxied = true;
 					attachProxy(socket, service);
@@ -189,7 +198,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		}
 
 		if (msg.method.startsWith("test/")) {
-			void handleTest(socket, msg, session, registry);
+			await handleTest(socket, msg, session, registry);
 			return;
 		}
 
@@ -199,7 +208,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		}
 
 		if (msg.method === "updates/check") {
-			void updatesState().then((state) => replyOk(socket, msg, state));
+			replyOk(socket, msg, await updatesState());
 			return;
 		}
 
@@ -240,13 +249,13 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 				replyError(socket, msg, GizmoErrorCode.InvalidParams, "post/process needs a directive");
 				return;
 			}
-			void runPostProcess(directive).then((outcome) => replyOk(socket, msg, { outcome }));
+			replyOk(socket, msg, { outcome: await runPostProcess(directive) });
 			return;
 		}
 
 		if (msg.method === "tool/invoke") {
 			// A notification would have nowhere to put the answer, and the answer is the point.
-			if ("id" in msg) void invokeTool(socket, msg as JsonRpcRequest, session, registry);
+			if ("id" in msg) await invokeTool(socket, msg as JsonRpcRequest, session, registry);
 			return;
 		}
 
@@ -265,11 +274,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 			const scripts = ((msg.params as { scripts?: ScriptHash[] })?.scripts ?? []).filter(
 				(entry) => typeof entry?.path === "string" && typeof entry?.hash === "number",
 			);
-			try {
-				replyOk(socket, msg, { projectPath: map.projectPath, drift: map.compare(scripts) });
-			} catch (err) {
-				replyError(socket, msg, GizmoErrorCode.InternalError, (err as Error).message);
-			}
+			replyOk(socket, msg, { projectPath: map.projectPath, drift: map.compare(scripts) });
 			return;
 		}
 
@@ -292,14 +297,10 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 				replyError(socket, msg, GizmoErrorCode.InvalidRequest, `Rojo has no file for ${params.path}; it only exists in Studio`);
 				return;
 			}
-			try {
-				const previous = readFileSync(file, "utf8");
-				writeFileSync(file, params.source);
-				log(`wrote ${file}`);
-				replyOk(socket, msg, { file, previous });
-			} catch (err) {
-				replyError(socket, msg, GizmoErrorCode.InternalError, (err as Error).message);
-			}
+			const previous = readFileSync(file, "utf8");
+			writeFileSync(file, params.source);
+			log(`wrote ${file}`);
+			replyOk(socket, msg, { file, previous });
 			return;
 		}
 
@@ -307,26 +308,22 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 			const owner = ownerOf(session, (id) => registry.get(id));
 			const placeId = owner?.placeId ?? session.placeId;
 			const params = (msg.params ?? {}) as { key?: unknown; entry?: unknown };
-			try {
-				if (msg.method === "ledger/read") {
-					replyOk(socket, msg, { placeId, entries: readLedger(placeId) });
-					return;
-				}
-				if (typeof params.key !== "string") {
-					replyError(socket, msg, GizmoErrorCode.InvalidParams, "ledger/write needs a key");
-					return;
-				}
-				// Luau can't put a JSON null in a table, so "no entry" is the delete.
-				const entry = params.entry;
-				const record = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : null;
-				if (entry !== null && entry !== undefined && record === null) {
-					replyError(socket, msg, GizmoErrorCode.InvalidParams, "ledger/write entry must be an object, or absent to clear");
-					return;
-				}
-				replyOk(socket, msg, { placeId, ...writeLedger(placeId, params.key, record) });
-			} catch (err) {
-				replyError(socket, msg, GizmoErrorCode.InternalError, (err as Error).message);
+			if (msg.method === "ledger/read") {
+				replyOk(socket, msg, { placeId, entries: readLedger(placeId) });
+				return;
 			}
+			if (typeof params.key !== "string") {
+				replyError(socket, msg, GizmoErrorCode.InvalidParams, "ledger/write needs a key");
+				return;
+			}
+			// Luau can't put a JSON null in a table, so "no entry" is the delete.
+			const entry = params.entry;
+			const record = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : null;
+			if (entry !== null && entry !== undefined && record === null) {
+				replyError(socket, msg, GizmoErrorCode.InvalidParams, "ledger/write entry must be an object, or absent to clear");
+				return;
+			}
+			replyOk(socket, msg, { placeId, ...writeLedger(placeId, params.key, record) });
 			return;
 		}
 
@@ -336,7 +333,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		}
 
 		replyError(socket, msg, GizmoErrorCode.MethodNotFound, `unknown method "${msg.method}"`);
-	});
+	};
 
 	const teardown = (reason: string) => {
 		clearTimeout(handshakeTimer);
@@ -460,12 +457,11 @@ async function handleHello(
 
 	// Report, never install: the panel shows what's available and the person decides. The same
 	// state answers `updates/check` whenever the panel asks again.
-	void updatesState().then((state) => {
-		if (socket.readyState !== socket.OPEN) return;
-		if (state.server) log(`upstream is ${state.server.commits} commit(s) ahead; reported to ${session.placeName}`);
-		if (state.plugin) log(`a different plugin build is bundled (${state.plugin.sha256.slice(0, 12)}); reported to ${session.placeName}`);
-		socket.send(JSON.stringify({ jsonrpc: "2.0", method: "updates/state", params: state }));
-	});
+	const state = await updatesState();
+	if (socket.readyState !== socket.OPEN) return;
+	if (state.server) log(`upstream is ${state.server.commits} commit(s) ahead; reported to ${session.placeName}`);
+	if (state.plugin) log(`a different plugin build is bundled (${state.plugin.sha256.slice(0, 12)}); reported to ${session.placeName}`);
+	socket.send(JSON.stringify({ jsonrpc: "2.0", method: "updates/state", params: state }));
 }
 
 // The plugin can't see this process's settings, so it is told how much one message may hold.
@@ -712,9 +708,9 @@ async function invokeTool(
 		// gets the PNG written whichever side asked for the tool.
 		const reply = await whileAsked(socket, msg.id, params.remainingMs, (limits) =>
 			callWithLibs(owner, target, name, { ...args, __depth: depth + 1 }, undefined, limits));
-		const result = await settle(reply);
-		replyOk(socket, msg, { result });
+		replyOk(socket, msg, { result: await settle(reply) });
 	} catch (err) {
+		// A call that ends without an answer is ordinary, unlike what the connection's own catch is for.
 		replyError(socket, msg, GizmoErrorCode.InternalError, (err as Error).message);
 	}
 }
@@ -794,7 +790,7 @@ function replyOk(socket: WebSocket, msg: IncomingMessage, extra: Record<string, 
 
 function replyError(socket: WebSocket, msg: IncomingMessage, code: GizmoErrorCode, message: string): void {
 	const id = (msg as JsonRpcRequest).id;
-	if (id === undefined) return;
+	if (id === undefined || isResponse(msg)) return;
 	socket.send(JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } }));
 }
 

@@ -47,7 +47,7 @@ export function currentToken(): string {
 export function isValidToken(candidate: unknown): boolean {
 	if (typeof candidate !== "string") return false;
 	// a token pasted into the panel often brings its trailing newline along
-	const trimmed = candidate.trim();
-	if (trimmed.length !== token.length) return false;
-	return timingSafeEqual(Buffer.from(trimmed), Buffer.from(token));
+	const given = Buffer.from(candidate.trim());
+	const own = Buffer.from(token);
+	return given.length === own.length && timingSafeEqual(given, own);
 }

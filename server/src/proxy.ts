@@ -3,6 +3,7 @@ import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { config, log } from "./config.js";
 import { currentToken } from "./auth.js";
 import { PROTOCOL_VERSION, type JsonRpcResponse } from "./protocol.js";
+import { NotSentError } from "./bridge-link.js";
 import type { ToolService } from "./mcp.js";
 import type { ProgressUpdate } from "./bridge/session.js";
 
@@ -14,8 +15,7 @@ interface Pending {
 
 /**
  * A ToolService that forwards everything to the primary Gizmo over its bridge socket. Resolves
- * once the primary has accepted the hello; `onClose` fires when the primary goes away, which is
- * the caller's cue to try becoming primary itself.
+ * once the primary has accepted the hello; `onClose` fires once, when the primary goes away.
  */
 export function connectProxy(onClose: () => void): Promise<ToolService> {
 	return new Promise((resolve, reject) => {
@@ -24,12 +24,21 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 		const listeners = new Set<() => void>();
 		let nextId = 1;
 		let ready = false;
+		let dropped = false;
 
 		const request = (method: string, params: unknown, onProgress?: (update: ProgressUpdate) => void) =>
 			new Promise<unknown>((resolveCall, rejectCall) => {
+				// ws discards what is sent on a closing socket without saying so.
+				if (socket.readyState !== WebSocket.OPEN) {
+					drop("connection closed");
+					rejectCall(new NotSentError("the bridge connection is closed"));
+					return;
+				}
 				const id = nextId++;
 				pending.set(id, { resolve: resolveCall, reject: rejectCall, onProgress });
-				socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+				socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }), (err) => {
+					if (err) drop(err.message);
+				});
 			});
 
 		socket.on("open", () => {
@@ -68,7 +77,10 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 		});
 
 		const drop = (reason: string) => {
-			for (const waiter of pending.values()) waiter.reject(new Error(`the primary Gizmo went away: ${reason}`));
+			if (dropped) return;
+			dropped = true;
+			const message = `The connection to Gizmo's bridge was lost before this call answered (${reason}), so it may or may not have run. Check before repeating it.`;
+			for (const waiter of pending.values()) waiter.reject(new Error(message));
 			pending.clear();
 			if (ready) onClose();
 			else reject(new Error(reason));

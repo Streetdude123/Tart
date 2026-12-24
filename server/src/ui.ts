@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { decodePng, Surface } from "./image.js";
+import { decodePng, pixelsWithin, Surface } from "./image.js";
 import { readAssets } from "./upload.js";
 import { GLYPH_HEIGHT, label, textWidth } from "./font.js";
 
@@ -141,10 +141,10 @@ function edgeDistance(box: Box, px: number, py: number): { d: number; lx: number
 	return { d, lx, ly };
 }
 
-function bounds(box: Box, pad: number): Rect {
+function bounds(surface: Surface, box: Box, pad: number): ReturnType<typeof pixelsWithin> {
 	const ex = Math.abs(box.cos) * box.hw + Math.abs(box.sin) * box.hh + pad;
 	const ey = Math.abs(box.sin) * box.hw + Math.abs(box.cos) * box.hh + pad;
-	return { x: Math.floor(box.cx - ex), y: Math.floor(box.cy - ey), w: Math.ceil(ex * 2) + 1, h: Math.ceil(ey * 2) + 1 };
+	return pixelsWithin(surface, box.cx - ex, box.cy - ey, box.cx + ex, box.cy + ey);
 }
 
 function scaledClip(clip: Rect | undefined, s: number): Rect | undefined {
@@ -156,14 +156,14 @@ function fillBox(surface: Surface, node: UiNode, box: Box, s: number): void {
 	if (alpha <= 0) return;
 	const base = rgb(node.bg);
 	const clip = scaledClip(node.clip, s);
-	const area = bounds(box, 1);
+	const area = bounds(surface, box, 1);
 	const grad = node.grad;
 	const gAngle = grad ? (grad.rot * Math.PI) / 180 : 0;
 	const gCos = Math.cos(gAngle);
 	const gSin = Math.sin(gAngle);
 
-	for (let y = area.y; y < area.y + area.h; y++) {
-		for (let x = area.x; x < area.x + area.w; x++) {
+	for (let y = area.top; y < area.bottom; y++) {
+		for (let x = area.left; x < area.right; x++) {
 			if (!inClip(clip, x, y)) continue;
 			const { d, lx, ly } = edgeDistance(box, x, y);
 			if (d > 0) continue;
@@ -190,10 +190,10 @@ function strokeBox(surface: Surface, node: UiNode, box: Box, s: number): void {
 	if (alpha <= 0) return;
 	const color = rgb(stroke.color);
 	const clip = scaledClip(node.clip, s);
-	const area = bounds(box, t + 1);
+	const area = bounds(surface, box, t + 1);
 	// UIStroke sits centred on the edge: half in, half out.
-	for (let y = area.y; y < area.y + area.h; y++) {
-		for (let x = area.x; x < area.x + area.w; x++) {
+	for (let y = area.top; y < area.bottom; y++) {
+		for (let x = area.left; x < area.right; x++) {
 			if (!inClip(clip, x, y)) continue;
 			const { d } = edgeDistance(box, x, y);
 			if (d > -t / 2 && d <= t / 2) surface.blend(x, y, color[0], color[1], color[2], alpha);
@@ -276,7 +276,7 @@ function drawImage(surface: Surface, node: UiNode, box: Box, s: number): void {
 	if (alpha <= 0) return;
 	const tint = rgb(image.color);
 	const clip = scaledClip(node.clip, s);
-	const area = bounds(box, 0);
+	const area = bounds(surface, box, 0);
 
 	const source = sourcePixels(image);
 	if (source) {
@@ -297,8 +297,8 @@ function drawImage(surface: Surface, node: UiNode, box: Box, s: number): void {
 		// reads the way the engine's mipmaps make it look, not as one sampled pixel.
 		const stepX = Math.max(1, Math.floor(pw / Math.max(tileW, 1)));
 		const stepY = Math.max(1, Math.floor(ph / Math.max(tileH, 1)));
-		for (let y = area.y; y < area.y + area.h; y++) {
-			for (let x = area.x; x < area.x + area.w; x++) {
+		for (let y = area.top; y < area.bottom; y++) {
+			for (let x = area.left; x < area.right; x++) {
 				if (!inClip(clip, x, y)) continue;
 				const { d, lx, ly } = edgeDistance(box, x, y);
 				if (d > 0) continue;
@@ -335,8 +335,8 @@ function drawImage(surface: Surface, node: UiNode, box: Box, s: number): void {
 	// An asset the server can't fetch: a tinted frame with a diagonal, so it reads as "image here".
 	// A tiled one is a texture overlay (scanlines, noise), so it gets the faint fill alone.
 	const overlay = image.tile !== undefined;
-	for (let y = area.y; y < area.y + area.h; y++) {
-		for (let x = area.x; x < area.x + area.w; x++) {
+	for (let y = area.top; y < area.bottom; y++) {
+		for (let x = area.left; x < area.right; x++) {
 			if (!inClip(clip, x, y)) continue;
 			const { d, lx, ly } = edgeDistance(box, x, y);
 			if (d > 0) continue;

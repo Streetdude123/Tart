@@ -115,23 +115,32 @@ local function start(replacements: { Replacement }, players: number): (string?, 
 	if left then return left, restarted end
 	local restore = Scope.Owe(putBack)
 
-	for _, replacement in replacements do
-		local instance: any = replacement.instance
+	-- Before anything is written.
+	local texts: { string } = {}
+	for index, replacement in replacements do
+		local instance = replacement.instance
 		local current, why = Swap.ReadSource(instance)
 		local isUnsaved = current ~= nil and hasUnsavedEdits(instance, current)
-		local carried = if current and not isUnsaved then Original.Attach(replacement.source, current) else nil
+		local carried: string? = nil
+		local excess: string? = nil
+		if current and not isUnsaved then carried, excess = Original.Attach(replacement.source, current) end
 		if isUnsaved then
 			why = `{instance:GetFullName()} has edits in the script editor that aren't in its Source, so it wasn't touched. Ask the user to commit or discard them`
 		elseif current and not carried then
-			why = `{instance:GetFullName()} and its replacement don't fit in one script together, so it couldn't be put back safely`
+			why = `{instance:GetFullName()} can't be replaced and safely put back: {excess}. Nothing was changed`
 		end
-		local written = carried ~= nil and pcall(function()
+		if not carried then return restore() or why, restarted end
+		texts[index] = carried
+	end
+	for index, replacement in replacements do
+		local instance: any = replacement.instance
+		local written = pcall(function()
 			CollectionService:AddTag(instance, TAG)
-			instance.Source = carried
+			instance.Source = texts[index]
 		end)
 		if not written then
 			left = restore()
-			return left or why or `couldn't write {instance:GetFullName()}`, restarted
+			return left or `couldn't write {instance:GetFullName()}`, restarted
 		end
 	end
 

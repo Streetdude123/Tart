@@ -10,7 +10,8 @@ const tool = (name, args, rounds) => ({ rounds, code: `return await studio.${nam
 // Enough of each for a p95 that isn't just the slowest one.
 const ROUNDS = 40;
 const ENOUGH_FOR_P95 = 20;
-const SLOWER = { p50: { share: 1.1, ms: 1 }, p95: { share: 1.25, ms: 3 } };
+// By how much a number may grow before it counts as worse.
+const WORSE = { p50: { share: 1.1, by: 1 }, p95: { share: 1.25, by: 3 }, chars: { share: 1.05, by: 20 } };
 
 /** The calls every context answers, so edit, server and client can be compared too. */
 function everywhere(side, where) {
@@ -91,12 +92,12 @@ export async function bench(studio, say, rounds = ROUNDS) {
 	return rows;
 }
 
-/** What got slower from `before` to `after` by more than chance does, as "p50 +20%". */
-function slower(before, after) {
+/** What got slower or longer from `before` to `after` by more than chance does, as "p50 +20%". */
+function worsened(before, after) {
 	if (!before || before.problem) return [];
 	if (after.problem) return ["now fails"];
-	return Object.entries(SLOWER)
-		.filter(([at, by]) => after[at] > before[at] * by.share && after[at] - before[at] > by.ms)
+	return Object.entries(WORSE)
+		.filter(([at, more]) => after[at] > before[at] * more.share && after[at] - before[at] > more.by)
 		.map(([at]) => `${at} +${Math.round((after[at] / before[at] - 1) * 100)}%`);
 }
 
@@ -107,15 +108,15 @@ bench.print = (results, say) => {
 		return `${row.p50.toFixed(1)}${p95} ms${row.chars === undefined ? "" : `, ${row.chars} ch`}`.padStart(28);
 	};
 	const names = [...new Set(results.flatMap(([, rows]) => Object.keys(rows)))];
-	const marks = new Map(names.map((name) => [name, results.length < 2 ? [] : slower(results[0][1][name], results.at(-1)[1][name] ?? { problem: "wasn't timed" })]));
+	const marks = new Map(names.map((name) => [name, results.length < 2 ? [] : worsened(results[0][1][name], results.at(-1)[1][name] ?? { problem: "wasn't timed" })]));
 	say(`\n${"p50 / p95, reply characters".padEnd(30)}${results.map(([label]) => label.padStart(28)).join("")}`);
 	for (const name of names) {
 		const mark = marks.get(name);
-		say(`${name.padEnd(30)}${results.map(([, rows]) => cell(rows[name])).join("")}${mark.length ? `  SLOWER: ${mark.join(", ")}` : ""}`);
+		say(`${name.padEnd(30)}${results.map(([, rows]) => cell(rows[name])).join("")}${mark.length ? `  WORSE: ${mark.join(", ")}` : ""}`);
 	}
 	if (results.length > 1) {
 		const worse = names.filter((name) => marks.get(name).length > 0);
-		say(worse.length ? `\n${worse.length} of ${names.length} got slower: ${worse.join("; ")}` : `\nnone of ${names.length} got slower`);
+		say(worse.length ? `\n${worse.length} of ${names.length} got worse: ${worse.join("; ")}` : `\nnone of ${names.length} got worse`);
 	}
 	for (const [label, rows] of results) {
 		for (const [name, { problem }] of Object.entries(rows)) if (problem) say(`${label}, ${name}: ${problem}`);

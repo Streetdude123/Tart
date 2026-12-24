@@ -1,7 +1,9 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, renameSync, utimesSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { log } from "./config.js";
@@ -10,6 +12,9 @@ const run = promisify(execFile);
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const isClone = () => existsSync(join(ROOT, ".git"));
 const GIT_TIMEOUT_MS = 15_000;
+// The panel waits five minutes for the whole update.
+const BUILD_TIMEOUT_MS = 270_000;
+const RENAME_TRIES = 30;
 
 // An MCP client can spawn this process with a bare PATH, so "git" alone often isn't found even
 // though it's installed. TART_GIT wins; otherwise the usual Windows installs are tried.
@@ -71,6 +76,11 @@ async function git(...args: string[]): Promise<string> {
 	return stdout.trim();
 }
 
+/** For what writes files: stopped halfway, it would leave a half-written checkout. */
+async function gitUntimed(...args: string[]): Promise<void> {
+	await run(await gitBinary(), args, { cwd: ROOT, windowsHide: true });
+}
+
 /**
  * Whether the checkout this server runs from is behind its upstream. Nothing is fetched into the
  * working tree here -- `git fetch` only updates remote-tracking refs -- and nothing is ever applied
@@ -91,30 +101,109 @@ export async function pendingServerUpdate(): Promise<ServerUpdate | undefined> {
 	}
 }
 
-let applying = false;
+let applying: { commit: string; done: Promise<string> } | undefined;
 
 export function isApplyingServerUpdate(): boolean {
-	return applying;
+	return applying !== undefined;
 }
 
-/** Fast-forwards to the commit that was offered, and only that commit, then rebuilds. */
-export async function applyServerUpdate(approved: string): Promise<string> {
+/** Moves the checkout to the commit that was offered, and only that commit. A click during an update joins it. */
+export function applyServerUpdate(approved: string): Promise<string> {
+	if (applying) return applying.commit === approved ? applying.done : Promise.reject(new Error("another update is still being applied"));
+	const done = update(approved).finally(() => (applying = undefined));
+	applying = { commit: approved, done };
+	return done;
+}
+
+/** Builds the new version in a worktree of its own, so whatever stops it before the swap costs nothing. */
+async function update(approved: string): Promise<string> {
 	const pending = await pendingServerUpdate();
-	if (!pending) throw new Error("nothing to update -- this checkout already matches upstream");
+	if (!pending) throw new Error("nothing to update -- this checkout already matches upstream, or upstream can't be reached");
 	if (pending.to !== approved) {
 		throw new Error("upstream moved since the update was offered; reconnect and approve the new one");
 	}
-	applying = true;
+	await requireUntouched(approved);
+
+	// Inside .git it is on the checkout's own drive, which a rename needs, and git never lists it.
+	const staging = resolve(ROOT, await git("rev-parse", "--git-path", "tart-update"));
+	await discard(staging);
+	mkdirSync(staging, { recursive: true });
+	const attempt = mkdtempSync(join(staging, "v-"));
+	const stage = join(attempt, "new");
 	try {
-		await git("merge", "--ff-only", approved);
-		// Root `prepare` builds the server and the plugin; --ignore-scripts would skip it.
-		// Same bare PATH problem as git above: npm sits beside this node, and rojo is usually Rokit's.
-		const PATH = [dirname(process.execPath), process.env.PATH, join(homedir(), ".rokit", "bin")].filter(Boolean).join(delimiter);
-		const env = process.platform === "win32" ? process.env : { ...process.env, PATH };
-		await run("npm", ["ci", "--no-audit", "--no-fund"], { cwd: ROOT, env, timeout: 300_000, shell: process.platform === "win32", windowsHide: true });
+		try {
+			await gitUntimed("worktree", "add", "--quiet", "--detach", stage, approved);
+			await buildIn(stage);
+		} catch (err) {
+			const { stderr, message } = err as Error & { stderr?: string };
+			throw new Error(`the new version didn't build, so nothing changed: ${(stderr?.trim() || message).slice(-600)}`);
+		}
+		await requireUntouched(approved);
+		const made = await run(await gitBinary(), ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], { cwd: stage, windowsHide: true });
+		await swapIn(stage, join(attempt, "old"), outermost(made.stdout.split("\0").filter(Boolean)), () => gitUntimed("merge", "--quiet", "--ff-only", approved));
 	} finally {
-		applying = false;
+		await discard(staging);
 	}
+	// The merge wrote the sources after the build was made from them, which would make the build look outdated.
+	utimesSync(join(ROOT, "server", "dist", "index.js"), new Date(), new Date());
 	log(`updated the server checkout to ${approved.slice(0, 8)} on request from Studio`);
 	return `now at ${approved.slice(0, 8)}; the Tart bridge restarts itself onto it, and open chats need a new session`;
+}
+
+async function requireUntouched(approved: string): Promise<void> {
+	const edited = await git("status", "--porcelain", "--untracked-files=no");
+	if (edited) throw new Error(`this checkout has local edits, so it was left alone: ${edited.split("\n").map((line) => line.trim().replace(/^\S+\s+/, "")).slice(0, 5).join(", ")}`);
+	const [head, shared] = await Promise.all([git("rev-parse", "HEAD"), git("merge-base", "HEAD", approved)]);
+	if (head !== shared) throw new Error("this checkout has commits of its own, so it was left alone; merge upstream by hand");
+}
+
+async function buildIn(stage: string): Promise<void> {
+	// Root `prepare` builds the server and the plugin; --ignore-scripts would skip it.
+	// Same bare PATH problem as git above: npm sits beside this node, and rojo is usually Rokit's.
+	const PATH = [dirname(process.execPath), process.env.PATH, join(homedir(), ".rokit", "bin")].filter(Boolean).join(delimiter);
+	const env = process.platform === "win32" ? process.env : { ...process.env, PATH };
+	await run("npm", ["ci", "--no-audit", "--no-fund"], { cwd: stage, env, timeout: BUILD_TIMEOUT_MS, shell: process.platform === "win32", windowsHide: true });
+	if (!existsSync(join(stage, "server", "dist", "index.js"))) throw new Error("npm ci made no server/dist/index.js");
+}
+
+/** Git lists a folder with nothing but ignored files in it as well as those files. */
+const outermost = (paths: string[]) => paths.filter((path) => !paths.some((other) => other !== path && path.startsWith(other)));
+
+/** Puts what the build made in place, then runs `commit`, which goes last: until HEAD moves, the update stays on offer. */
+async function swapIn(stage: string, aside: string, made: string[], commit: () => Promise<unknown>): Promise<void> {
+	const undo: (() => Promise<void>)[] = [];
+	const move = async (from: string, to: string) => {
+		mkdirSync(dirname(to), { recursive: true });
+		await rename(from, to);
+		undo.unshift(() => rename(to, from));
+	};
+	try {
+		for (const path of made) {
+			const live = join(ROOT, path);
+			if (existsSync(live)) await move(live, join(aside, path));
+			await move(join(stage, path), live);
+		}
+		await commit();
+	} catch (err) {
+		for (const back of undo) await back();
+		throw new Error(`the new version couldn't be put in place, so the old one is back: ${(err as Error).message}`);
+	}
+}
+
+/** Windows refuses to move a folder while a virus scanner or another program has a file in it open. */
+async function rename(from: string, to: string): Promise<void> {
+	for (let tries = 1; ; tries++) {
+		try {
+			return renameSync(from, to);
+		} catch (err) {
+			if (tries === RENAME_TRIES || !["EPERM", "EBUSY", "EACCES"].includes((err as NodeJS.ErrnoException).code ?? "")) throw err;
+			await sleep(100);
+		}
+	}
+}
+
+/** What can't be deleted yet, the next update deletes. */
+async function discard(staging: string): Promise<void> {
+	await rm(staging, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch((err: Error) => log(`left ${staging} behind: ${err.message}`));
+	await git("worktree", "prune").catch(() => undefined);
 }

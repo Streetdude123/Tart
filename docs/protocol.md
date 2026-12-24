@@ -530,7 +530,7 @@ and a write adds `existed`: whether the key was there before.
 After it accepts an edit session's hello, and whenever the plugin sends `updates/check {}`, the
 server *reports* `updates/state { server, plugin, running, head, git }`: whether its git checkout
 is behind upstream (`server: { from, to, commits }`, applied by `server/update-apply { commit }`,
-which fast-forwards and rebuilds), whether the `Tart.rbxmx` bundled next to it differs from the
+which builds that commit aside and then swaps it in), whether the `Tart.rbxmx` bundled next to it differs from the
 installed one (`plugin`, below), and the commit it's running vs. the one on disk:
 
 ```json

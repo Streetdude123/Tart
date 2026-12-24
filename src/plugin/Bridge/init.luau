@@ -413,7 +413,7 @@ end
 function Bridge.ApplyUpdate(kind: "server" | "plugin", id: string): (boolean, string)
 	local ok, payload
 	if kind == "server" then
-		-- git merge + npm ci on the other side; give it minutes, not seconds.
+		-- npm ci on the other side; give it minutes, not seconds.
 		ok, payload = Bridge.Request("server/update-apply", { commit = id }, 300)
 	else
 		ok, payload = Bridge.Request("plugin/update-apply", { sha256 = id }, 15)

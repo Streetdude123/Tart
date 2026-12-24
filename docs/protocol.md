@@ -473,6 +473,13 @@ The server re-reads the bundled file and writes it only if its sha still matches
 nothing is pending, or the request didn't come from the edit session. See
 [`plugin-updates.md`](plugin-updates.md).
 
+## 9d. `bridge/ping` — an empty round trip
+
+`bridge/ping {}` is answered with `{ "ok": true }` and does nothing else. `LogService.MessageOut` fires
+only after the printing thread yields, and one round trip is usually shorter than the frame `task.wait()`
+takes, so the plugin uses it to wait for a snippet's last output. An older server answers with `-32601`,
+and a playtest server's HTTP connection doesn't ask; both wait one frame instead.
+
 ## 10. `postProcess` — asking the server to finish a result
 
 A tool result can carry a `postProcess` object alongside `content` for rendering, local files,

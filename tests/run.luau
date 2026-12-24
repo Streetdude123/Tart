@@ -14,6 +14,7 @@ local SPECS: { [string]: Spec } = {
 	ReadTools = require("./ReadTools.spec"),
 	SceneLint = require("./SceneLint.spec"),
 	Serialize = require("./Serialize.spec"),
+	Settle = require("./Settle.spec"),
 	ToolSnapshot = require("./ToolSnapshot.spec"),
 	Tools = require("./Tools.spec"),
 }

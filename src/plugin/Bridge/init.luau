@@ -12,6 +12,7 @@
 -- Bridge.CheckUpdates()              asks again; same state comes back
 -- Bridge.ApplyUpdate(kind, id)       the person clicked Update; applies only the commit / sha named
 -- Bridge.Invoke(name, arguments)      call another tool, in any context, through the server
+-- Bridge.Ping()                       one empty round trip; false when it didn't complete
 -- Bridge.Ctx*                         the timeline's shared context, which the server holds
 --
 -- One Studio window runs several of these. The plugin loads into the edit DataModel and, while a
@@ -510,6 +511,11 @@ function Bridge.Request(method: string, params: { [string]: any }, timeout: numb
 	end)
 
 	return coroutine.yield()
+end
+
+-- Not asked over HTTP: whether that answers within a frame hasn't been measured.
+function Bridge.Ping(): boolean
+	return not state.httpMode and (Bridge.Request("bridge/ping", {}, 1))
 end
 
 function Bridge.Init(toolFolder: Instance, settings: { GetPlaceGuid: () -> string })

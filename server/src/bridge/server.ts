@@ -141,6 +141,11 @@ function attach(socket: WebSocket, request: HttpRequest, registry: SessionRegist
 			return;
 		}
 
+		if (msg.method === "bridge/ping") {
+			replyOk(socket, msg);
+			return;
+		}
+
 		if (msg.method === "updates/check") {
 			void updatesState().then((state) => replyOk(socket, msg, state));
 			return;

@@ -7,11 +7,9 @@
 local HttpService = game:GetService("HttpService")
 
 local Bridge = require(script.Parent.Parent.Bridge)
+local Reply = require(script.Parent.Parent.Exec.Reply)
 
-type Result = {
-	content: { { type: "text", text: string } },
-	isError: boolean?,
-}
+type Result = Reply.Result
 
 local Tool = {}
 
@@ -40,10 +38,6 @@ Tool.Definition = {
 	},
 	tags = { title = "Optimization Ledger", idempotent = true },
 }
-
-local function text(body: string, isError: boolean?): Result
-	return { content = { { type = "text", text = body } }, isError = isError }
-end
 
 local function fieldText(value: any): string
 	if type(value) ~= "table" then return tostring(value) end
@@ -84,20 +78,20 @@ function Tool.Run(arguments: { action: string?, script: string?, entry: { [strin
 	if action == "read" then
 		local ok, payload = Bridge.Request("ledger/read", {}, 10)
 		if not ok then
-			return text(tostring(payload), true)
+			return Reply.Fail(tostring(payload))
 		end
-		return text(render(payload.entries or {}))
+		return Reply.Text(render(payload.entries or {}))
 	end
 
 	if type(arguments.script) ~= "string" or arguments.script == "" then
-		return text(`{tostring(action)} needs a script path`, true)
+		return Reply.Fail(`{tostring(action)} needs a script path`)
 	end
 	if action == "write" then
 		if type(arguments.entry) ~= "table" then
-			return text("write needs an entry object", true)
+			return Reply.Fail("write needs an entry object")
 		end
 	elseif action ~= "clear" then
-		return text(`action must be read, write or clear -- got "{tostring(action)}"`, true)
+		return Reply.Fail(`action must be read, write or clear -- got "{tostring(action)}"`)
 	end
 
 	local ok, payload = Bridge.Request("ledger/write", {
@@ -106,13 +100,13 @@ function Tool.Run(arguments: { action: string?, script: string?, entry: { [strin
 		entry = if action == "clear" then nil else arguments.entry,
 	}, 10)
 	if not ok then
-		return text(tostring(payload), true)
+		return Reply.Fail(tostring(payload))
 	end
 	local entry: { [string]: any }? = (payload.entries or {})[arguments.script]
 	if entry then
-		return text(renderEntry(arguments.script :: string, entry))
+		return Reply.Text(renderEntry(arguments.script :: string, entry))
 	end
-	return text(if payload.existed then `cleared {arguments.script}` else `the ledger has no {arguments.script}`)
+	return Reply.Text(if payload.existed then `cleared {arguments.script}` else `the ledger has no {arguments.script}`)
 end
 
 return Tool

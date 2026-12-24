@@ -13,6 +13,7 @@ local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local excerpt = require(script.Parent.Parent.Log.Excerpt)
 local GameVm = require(script.Parent.Parent.Exec.GameVm)
 local Libs = require(script.Parent.Parent.Exec.Libs)
+local Reply = require(script.Parent.Parent.Exec.Reply)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 local Settle = require(script.Parent.Parent.Log.Settle)
 local Snippet = require(script.Parent.Parent.Exec.Snippet)
@@ -21,11 +22,7 @@ require(script.Parent.Parent.Env)
 
 local MAX_TIMEOUT = 60
 
-type Result = {
-	content: { { type: "text", text: string } },
-	structuredContent: { [string]: any }?,
-	isError: boolean?,
-}
+type Result = Reply.Result
 
 local Tool = {}
 
@@ -114,7 +111,7 @@ local function run(arguments: Arguments): Result
 	if type(defineLib) == "table" and type(defineLib.name) == "string" and type(defineLib.source) == "string" then
 		local okDef, exportsOrErr = Libs.Define(defineLib.name, tostring(defineLib.hash or ""), defineLib.source, deadline)
 		if not okDef then
-			return { content = { { type = "text", text = tostring(exportsOrErr) } }, isError = true }
+			return Reply.Fail(tostring(exportsOrErr))
 		end
 		local payload = { ok = true, value = { name = defineLib.name, exports = exportsOrErr }, logs = {} }
 		return {
@@ -125,12 +122,12 @@ local function run(arguments: Arguments): Result
 
 	local code = arguments.code
 	if type(code) ~= "string" or code == "" then
-		return { content = { { type = "text", text = "code must be a non-empty string" } }, isError = true }
+		return Reply.Fail("code must be a non-empty string")
 	end
 
 	local waitUntil: string? = arguments.waitUntil
 	if waitUntil ~= nil and (type(waitUntil) ~= "string" or waitUntil == "") then
-		return { content = { { type = "text", text = "waitUntil needs a Luau body" } }, isError = true }
+		return Reply.Fail("waitUntil needs a Luau body")
 	end
 
 	local wantsJson: boolean = arguments.format == "json"

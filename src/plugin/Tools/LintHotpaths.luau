@@ -3,16 +3,14 @@
 local Lint = require(script.Parent.Parent.Lib.Lint)
 local Path = require(script.Parent.Parent.Path)
 local Query = require(script.Parent.Parent.Lib.Query)
+local Reply = require(script.Parent.Parent.Exec.Reply)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 
 local DEFAULT_MAX_RESULTS = 60
 local HARD_MAX_RESULTS = 400
 local EXCLUDE_TAG = "excludeLOC"
 
-type Result = {
-	content: { { type: "text", text: string } },
-	isError: boolean?,
-}
+type Result = Reply.Result
 
 local Tool = {}
 
@@ -104,7 +102,7 @@ function Tool.Run(arguments: { root: string?, minSeverity: string?, maxResults: 
 	if type(arguments.root) == "string" and arguments.root ~= "" then
 		local found, why = Path.Resolve(arguments.root :: string)
 		if not found then
-			return { content = { { type = "text", text = why :: string } }, isError = true }
+			return Reply.Fail(why :: string)
 		end
 		root = found
 	end
@@ -192,7 +190,7 @@ function Tool.Run(arguments: { root: string?, minSeverity: string?, maxResults: 
 	if unreadable > 0 then
 		table.insert(out, `-- {unreadable} script(s) couldn't be read (allow script injection for Gizmo)`)
 	end
-	return { content = { { type = "text", text = table.concat(out, "\n") } } }
+	return Reply.Text(table.concat(out, "\n"))
 end
 
 return Tool

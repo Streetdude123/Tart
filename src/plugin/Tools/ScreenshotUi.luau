@@ -10,6 +10,7 @@
 
 local Bridge = require(script.Parent.Parent.Bridge)
 local Canvas = require(script.Parent.Parent.Lib.Canvas)
+local Reply = require(script.Parent.Parent.Exec.Reply)
 local Style = require(script.Parent.Parent.Lib.Style)
 local Path = require(script.Parent.Parent.Path)
 
@@ -19,10 +20,7 @@ local MAX_NODES = 4000
 local MAX_IMAGE_SIDE = 128
 local DEFAULT_MAX_SIDE = 1024
 
-type Result = {
-	content: { { type: "text", text: string } },
-	isError: boolean?,
-}
+type Result = Reply.Result
 
 type Rect = { x: number, y: number, w: number, h: number }
 
@@ -286,7 +284,7 @@ function Tool.Run(arguments: { root: string?, scale: number?, name: string? }): 
 	if type(arguments.root) == "string" and arguments.root ~= "" then
 		local found, problem = Path.Resolve(arguments.root)
 		if not found then
-			return { content = { { type = "text", text = problem :: string } }, isError = true }
+			return Reply.Fail(problem :: string)
 		end
 		root = found
 	else
@@ -325,19 +323,13 @@ function Tool.Run(arguments: { root: string?, scale: number?, name: string? }): 
 		end
 	end
 	if not reference then
-		return {
-			content = { { type = "text", text = `{root:GetFullName()} has no ScreenGui or GuiObject to draw` } },
-			isError = true,
-		}
+		return Reply.Fail(`{root:GetFullName()} has no ScreenGui or GuiObject to draw`)
 	end
 
 	local origin = reference.AbsolutePosition
 	local size = reference.AbsoluteSize
 	if size.X < 1 or size.Y < 1 then
-		return {
-			content = { { type = "text", text = `{reference:GetFullName()} has no size yet -- nothing is laid out` } },
-			isError = true,
-		}
+		return Reply.Fail(`{reference:GetFullName()} has no size yet -- nothing is laid out`)
 	end
 
 	local scale = arguments.scale or math.min(1, DEFAULT_MAX_SIDE / math.max(size.X, size.Y))
@@ -345,7 +337,7 @@ function Tool.Run(arguments: { root: string?, scale: number?, name: string? }): 
 	local job: { [string]: any } = { name = arguments.name, width = size.X, height = size.Y, scale = scale }
 	job.rbxm = modelOf(root)
 	if job.rbxm then
-		return { content = { { type = "text", text = described } } }, job
+		return Reply.Text(described), job
 	end
 
 	table.clear(pixelCache)
@@ -387,9 +379,7 @@ function Tool.Run(arguments: { root: string?, scale: number?, name: string? }): 
 
 	job.nodes = state.nodes
 	local note = if state.skipped > 0 then `, stopped after {MAX_NODES} elements` else ""
-	return {
-		content = { { type = "text", text = `{state.count} element(s) under {described}{note}` } },
-	}, job
+	return Reply.Text(`{state.count} element(s) under {described}{note}`), job
 end
 
 return Tool

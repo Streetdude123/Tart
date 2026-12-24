@@ -10,6 +10,7 @@ local Bridge = require(script.Parent.Parent.Bridge)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local GameVm = require(script.Parent.Parent.Exec.GameVm)
 local Libs = require(script.Parent.Parent.Exec.Libs)
+local Reply = require(script.Parent.Parent.Exec.Reply)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 local Settle = require(script.Parent.Parent.Log.Settle)
 local Wire = require(script.Parent.Parent.Exec.Wire)
@@ -19,11 +20,7 @@ local MAX_LOG_LINES = 60
 -- For everything before the first event: reaching the game and loading libraries.
 local PREPARE_SECONDS = 10
 
-type Result = {
-	content: { { type: "text", text: string } },
-	structuredContent: { [string]: any }?,
-	isError: boolean?,
-}
+type Result = Reply.Result
 
 local Tool = {}
 
@@ -74,7 +71,7 @@ type Arguments = { events: any, duration: number?, origin: string? }
 local function runEvents(arguments: Arguments): Result
 	local events = arguments.events
 	if type(events) ~= "table" then
-		return { content = { { type = "text", text = "events must be an array" } }, isError = true }
+		return Reply.Fail("events must be an array")
 	end
 
 	local prepare = Deadline.Within(Scope.Deadline(), PREPARE_SECONDS)
@@ -107,7 +104,7 @@ local function runEvents(arguments: Arguments): Result
 		note(`[{entry.severity}] {entry.text}`)
 	end
 
-	return { content = { { type = "text", text = outcome.report } }, isError = not outcome.succeeded }
+	return Reply.Text(outcome.report, not outcome.succeeded)
 end
 
 function Tool.Run(arguments: Arguments & Libs.Shipped): Result

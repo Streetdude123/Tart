@@ -2,16 +2,14 @@
 
 local Path = require(script.Parent.Parent.Path)
 local Query = require(script.Parent.Parent.Lib.Query)
+local Reply = require(script.Parent.Parent.Exec.Reply)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 
 local DEFAULT_MAX_RESULTS = 50
 local HARD_MAX_RESULTS = 500
 local EXCLUDE_TAG = "excludeLOC"
 
-type Result = {
-	content: { { type: "text", text: string } },
-	isError: boolean?,
-}
+type Result = Reply.Result
 
 local Tool = {}
 
@@ -99,7 +97,7 @@ function Tool.Run(arguments: { root: string?, maxResults: number?, minLines: num
 	if type(arguments.root) == "string" and arguments.root ~= "" then
 		local found, why = Path.Resolve(arguments.root :: string)
 		if not found then
-			return { content = { { type = "text", text = why :: string } }, isError = true }
+			return Reply.Fail(why :: string)
 		end
 		root = found
 	end
@@ -176,7 +174,7 @@ function Tool.Run(arguments: { root: string?, maxResults: number?, minLines: num
 		)
 	end
 
-	return { content = { { type = "text", text = table.concat(out, "\n") } } }
+	return Reply.Text(table.concat(out, "\n"))
 end
 
 return Tool

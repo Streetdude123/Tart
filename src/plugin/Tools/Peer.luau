@@ -6,10 +6,9 @@
 -- "stop" is how a playtest ends: EndTest only works from inside the test server, which the edit
 -- session isn't.
 
-type Result = {
-	content: { { type: "text", text: string } },
-	isError: boolean?,
-}
+local Reply = require(script.Parent.Parent.Exec.Reply)
+
+type Result = Reply.Result
 
 local Tool = {}
 
@@ -32,9 +31,9 @@ function Tool.Run(): Result
 		(game:GetService("StudioTestService") :: any):EndTest("stopped by Gizmo")
 	end)
 	if not ok then
-		return { content = { { type = "text", text = `couldn't end the test: {failure}` } }, isError = true }
+		return Reply.Fail(`couldn't end the test: {failure}`)
 	end
-	return { content = { { type = "text", text = "ended the playtest" } } }
+	return Reply.Text("ended the playtest")
 end
 
 return Tool

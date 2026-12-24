@@ -6,14 +6,12 @@
 -- Strokes, corners, gradients and shadows mostly come from rules as `::` phantoms, which aren't children but which
 -- GetStyled reads by their selector.
 
+local Reply = require(script.Parent.Parent.Exec.Reply)
 local Style = require(script.Parent.Parent.Lib.Style)
 local Path = require(script.Parent.Parent.Path)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 
-type Result = {
-	content: { { type: "text", text: string } },
-	isError: boolean?,
-}
+type Result = Reply.Result
 
 type Surface = {
 	instance: GuiObject,
@@ -287,21 +285,17 @@ local function nameOffenders(root: Instance, offenders: { GuiObject }): string
 	return table.concat(shown, ", ")
 end
 
-local function fail(text: string): Result
-	return { content = { { type = "text", text = text } }, isError = true }
-end
-
 function Tool.Run(arguments: { root: string?, limits: { [string]: number }? }): Result
 	local rootPath = arguments.root or DEFAULT_ROOT
 	local found, problem = Path.Resolve(rootPath)
 	if not found then
-		return fail(problem :: string)
+		return Reply.Fail(problem :: string)
 	end
 	local limits = table.clone(DEFAULT_LIMITS)
 	local overrides: { [string]: number } = arguments.limits or {}
 	for checkName, limit in overrides do
 		if limits[checkName] == nil then
-			return fail(`unknown check "{checkName}"`)
+			return Reply.Fail(`unknown check "{checkName}"`)
 		end
 		limits[checkName] = limit
 	end
@@ -320,7 +314,7 @@ function Tool.Run(arguments: { root: string?, limits: { [string]: number }? }): 
 	local lines = { `{#failures} of {#checks} checks failed in {rootPath}: {counted}` }
 	table.move(failures, 1, #failures, 2, lines)
 	if #passes > 0 then table.insert(lines, `passed (value/limit): {table.concat(passes, ", ")}`) end
-	return { content = { { type = "text", text = table.concat(lines, "\n") } } }
+	return Reply.Text(table.concat(lines, "\n"))
 end
 
 return Tool

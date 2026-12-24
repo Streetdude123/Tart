@@ -1,13 +1,11 @@
 --!strict
 
+local Reply = require(script.Parent.Parent.Exec.Reply)
 local Session = require(script.Parent.Parent.Playtest.Session)
 
 local MAX_PLAYERS = 8
 
-type Result = {
-	content: { { type: "text", text: string } },
-	isError: boolean?,
-}
+type Result = Reply.Result
 
 local Tool = {}
 
@@ -41,44 +39,40 @@ Tool.Definition = {
 	timeoutMs = 120000,
 }
 
-local function text(body: string, isError: boolean?): Result
-	return { content = { { type = "text", text = body } }, isError = isError }
-end
-
 function Tool.Run(arguments: { action: string?, players: number? }): Result
 	local action = arguments.action
 
 	if action == "status" then
 		local running, problem = Session.Running()
-		if problem then return text(problem, true) end
-		return text(if running then `Running: {running}.` else "No playtest is attached to this window.")
+		if problem then return Reply.Fail(problem) end
+		return Reply.Text(if running then `Running: {running}.` else "No playtest is attached to this window.")
 	end
 
 	if action == "stop" then
 		local running, problem = Session.Running()
-		if problem then return text(problem, true) end
-		if not running then return text("No playtest is attached to this window.") end
+		if problem then return Reply.Fail(problem) end
+		if not running then return Reply.Text("No playtest is attached to this window.") end
 		local stopFailure: string? = Session.Stop()
-		if stopFailure then return text(stopFailure, true) end
-		return text("Playtest stopped. Studio is back in Edit mode.")
+		if stopFailure then return Reply.Fail(stopFailure) end
+		return Reply.Text("Playtest stopped. Studio is back in Edit mode.")
 	end
 
 	if action ~= "start" then
-		return text(`action must be start, stop or status -- got "{tostring(action)}"`, true)
+		return Reply.Fail(`action must be start, stop or status -- got "{tostring(action)}"`)
 	end
 
 	local players = math.clamp(arguments.players or 1, 1, MAX_PLAYERS)
 	local failure = Session.Start(players)
 	if failure then
-		return text(failure, true)
+		return Reply.Fail(failure)
 	end
 
 	local missing = Session.Await(players)
 	if missing then
 		Session.EndIfCancelled()
-		return text(`Playtest started, but {missing}. Studio's Output has any [Gizmo] warnings.`, true)
+		return Reply.Fail(`Playtest started, but {missing}. Studio's Output has any [Gizmo] warnings.`)
 	end
-	return text(`Playtest started. Server and {players} client(s) are connected.`)
+	return Reply.Text(`Playtest started. Server and {players} client(s) are connected.`)
 end
 
 return Tool

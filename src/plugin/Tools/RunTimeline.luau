@@ -4,6 +4,7 @@ local Bridge = require(script.Parent.Parent.Bridge)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Dispatch = require(script.Parent.Parent.Bridge.Dispatch)
 local Inject = require(script.Parent.Parent.Exec.Inject)
+local Reply = require(script.Parent.Parent.Exec.Reply)
 local Runner = require(script.Parent.Parent.Exec.Runner)
 local Runtime = require(script.Parent.Parent.Timeline.Runtime)
 local Session = require(script.Parent.Parent.Playtest.Session)
@@ -15,10 +16,7 @@ local MAX_PLAYERS = 8
 local MAX_DURATION = 60
 local MAX_EVENTS = 200
 
-type Result = {
-	content: { { type: "text", text: string } },
-	isError: boolean?,
-}
+type Result = Reply.Result
 
 local Tool = {}
 
@@ -93,10 +91,6 @@ Tool.Definition = {
 	tags = { title = "Run Timeline", destructive = true },
 	timeoutMs = 300000,
 }
-
-local function text(body: string, isError: boolean?): Result
-	return { content = { { type = "text", text = body } }, isError = isError }
-end
 
 local function validate(events: any): (number, string?)
 	if type(events) ~= "table" or #events == 0 then
@@ -182,7 +176,7 @@ function Tool.Run(arguments: {
 }, call: Dispatch.Call): Result
 	local longest, problem = validate(arguments.events)
 	if problem then
-		return text(problem, true)
+		return Reply.Fail(problem)
 	end
 
 	local needsGame = false
@@ -206,7 +200,7 @@ function Tool.Run(arguments: {
 		else
 			local failure = Session.Start(math.clamp(math.max(arguments.players or 1, table.unpack(named)), 1, MAX_PLAYERS))
 			if failure then
-				return text(failure, true)
+				return Reply.Fail(failure)
 			end
 			weStarted = true
 		end
@@ -227,19 +221,19 @@ function Tool.Run(arguments: {
 	if needsGame then
 		local shortfall, player = Session.Await(clients, named)
 		if shortfall and reused then
-			return text(
+			return Reply.Text(
 				`the open playtest hasn't got what this timeline needs: {shortfall}. `
 					.. `It is {reused}. Stop it and run this again to get a fresh one.`,
 				true
 			)
 		elseif shortfall then
-			return finish(text(`the playtest never came up: {shortfall}`, true))
+			return finish(Reply.Fail(`the playtest never came up: {shortfall}`))
 		end
 		default = player or 1
 	end
 	local parts = split(arguments.events, default)
 
-	if not Bridge.CtxClear() then return finish(text("could not reset timeline context", true)) end
+	if not Bridge.CtxClear() then return finish(Reply.Fail("could not reset timeline context")) end
 	-- The tail runs past the last event, so the two add up rather than the payload having to state
 	-- a duration longer than its own schedule.
 	local duration = longest + math.clamp(arguments.duration or 1, 0, MAX_DURATION)
@@ -275,13 +269,13 @@ function Tool.Run(arguments: {
 	-- Each invoke has its own limit, so this always ends.
 	while running > 0 do
 		if Deadline.Passed(call.deadline) then
-			return finish(text("the timeline was cancelled, or out of time, before every context finished", true))
+			return finish(Reply.Fail("the timeline was cancelled, or out of time, before every context finished"))
 		end
 		task.wait()
 	end
 
 	local snapshot = Bridge.CtxSnapshot()
-	if not snapshot then return finish(text("could not read timeline context", true)) end
+	if not snapshot then return finish(Reply.Fail("could not read timeline context")) end
 	for _, failure in failures do
 		table.insert(snapshot.notes, failure)
 	end
@@ -293,7 +287,7 @@ function Tool.Run(arguments: {
 		passed, verdict = runAssertion(arguments.assertion, snapshot.values)
 	end
 
-	return finish(text(Report.Render(passed, verdict, snapshot, reused, Serialize.Render), not passed))
+	return finish(Reply.Text(Report.Render(passed, verdict, snapshot, reused, Serialize.Render), not passed))
 end
 
 return Tool

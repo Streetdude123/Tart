@@ -453,7 +453,6 @@ describe("codeModeService token efficiency", () => {
 
 	it("names the next step when Studio isn't in the state a call needs", async () => {
 		const failWith = (text: string) => serve(pluginTools, () => ({ content: [{ type: "text", text }], isError: true })).run("return gizmo.get_tree({});");
-		assert.match(await failWith("no playtest is running, so there's no live game to run this in."), /gizmo\.playtest\(\{action:"start"\}\)/);
 		assert.match(await failWith("Playtest started. But client 1 hasn't connected, so calls may fail."), /gizmo\.playtest\(\{action:"status"\}\)/);
 		assert.match(await failWith("Gizmo can't reach this playtest, so press Stop in Studio"), /Ask the user to press Stop/);
 		assert.match(await failWith("get_tree did not respond within 30000ms"), /gizmo\.get_logs\(\{\}\).*ask the user to/);

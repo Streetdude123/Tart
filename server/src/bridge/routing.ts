@@ -13,9 +13,7 @@ export interface Routed {
 	problem?: string;
 }
 
-const NO_PLAYTEST =
-	"no playtest is running, so there's no live game to run this in. Start one with the playtest " +
-	"tool, or use run_timeline, which starts and stops its own.";
+const NO_PLAYTEST = 'no playtest is running. Start one with playtest({action:"start"}), or use run_timeline, which starts and stops its own.';
 
 export function routeFor(plugin: Session, args: Record<string, unknown>): Routed {
 	const context = args.context;

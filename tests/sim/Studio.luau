@@ -62,6 +62,7 @@ local function transport(life: Life): (options: any) -> any
 		}
 		local socket: any = nil
 		function client.Send(_: any, data: string)
+			if broken("the server can't cancel") and string.find(data, '"tool/cancel"', 1, true) then return end
 			task.spawn(pcall, socket.send, socket, data)
 		end
 		socketCount += 1
@@ -96,7 +97,6 @@ local function transport(life: Life): (options: any) -> any
 					socket:close()
 					break
 				end
-				if broken("the server can't cancel") then message = string.gsub(message, '"cancelInvoke":true', '"cancelInvoke":false') end
 				if not life.dead then
 					client.MessageReceived.Fire(message)
 				end

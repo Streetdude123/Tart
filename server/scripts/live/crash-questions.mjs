@@ -32,6 +32,7 @@ const change = (what) => `CHANGE: ${what}`;
 
 /** The number Studio keeps for what its menu says about breaking on errors: 0 is never. */
 export function savedMode() {
+	if (process.platform !== "win32") return undefined;
 	const out = execFileSync("reg", ["query", "HKCU\\Software\\Roblox\\RobloxStudio", "/v", "BreakOnErrorMode"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
 	return parseInt(/0x([0-9a-f]+)/i.exec(out)[1], 16);
 }
@@ -48,7 +49,11 @@ async function localsIn(studio, places) {
 }
 
 const isRight = ({ locals, leaks }) => !leaks && /\bitem = "swrod"/.test(locals ?? "") && /price = nil/.test(locals ?? "") && /coins = 120/.test(locals ?? "");
-const told = (lines) => lines.map(({ where, locals }) => `${where}: ${locals ?? "nothing"}`).join("; ");
+
+export async function errorVariables(studio) {
+	const lines = await localsIn(studio, [SERVER, client(1)]);
+	return { ok: lines.every(isRight), told: lines.map(({ where, locals }) => `${where}: ${locals ?? "nothing"}`).join("; ") };
+}
 
 async function raw(studio, args) {
 	const { events, problem } = await studio.probe("crash_raw", { args, ...SERVER });
@@ -83,8 +88,8 @@ export const parts = [
 			{
 				name: "variables arrive",
 				async ask(studio) {
-					const lines = await localsIn(studio, [SERVER, client(1)]);
-					return [told(lines), lines.every(isRight) ? AS_BUILT : change("see the raw answers below for why")];
+					const { ok, told } = await errorVariables(studio);
+					return [told, ok ? AS_BUILT : change("see the raw answers below for why")];
 				},
 			},
 			{

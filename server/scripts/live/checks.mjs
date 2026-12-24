@@ -12,6 +12,7 @@ import { otherTart } from "./neighbour.mjs";
 import { measurePicture } from "./pictures.mjs";
 import { IN_PLUGIN_VM, SERVER, client, firstLine, median, ms, sleep } from "./studio.mjs";
 import { runErrors } from "./run-errors.mjs";
+import { errorVariables, savedMode } from "./crash-questions.mjs";
 import { styles } from "./styles.mjs";
 import { undo } from "./undo.mjs";
 
@@ -234,6 +235,15 @@ const solo = [
 		},
 	},
 	{
+		name: "error-variables",
+		proves: "an unhandled error on either side is logged with its variables and no secret, and the person's break setting stays as it was",
+		async run({ studio }) {
+			if (savedMode() !== 0) return { skip: "only read where Studio is set to never break on errors" };
+			const { ok, told } = await errorVariables(studio);
+			return { ok: ok && savedMode() === 0, value: `${told}; saved setting ${savedMode()}` };
+		},
+	},
+	{
 		name: "captured-arguments",
 		proves: "a remote hands a buffer, an Instance, a nil hole and a 500-item table back to a client unchanged",
 		async run({ studio }) {
@@ -396,14 +406,14 @@ async function picture(run, name, args) {
 
 const NOT_DRAWING = "Studio isn't drawing (is the display off?)";
 
-/** Input goes nowhere either while Studio draws nothing, which only a picture tells. */
-function needsDrawing(check) {
+/** While Studio draws nothing, which only a picture tells, input goes nowhere and no style is worked out. */
+function needsDrawing(check, where = { context: "client" }) {
 	return {
 		...check,
 		async run(run) {
 			const result = await check.run(run);
 			if (result.ok) return result;
-			const seen = await run.studio.tool("capture_view", { context: "client" }).catch((err) => err.message);
+			const seen = await run.studio.tool("capture_view", where).catch((err) => err.message);
 			return typeof seen === "string" && seen.includes(NOT_DRAWING) ? { skip: NOT_DRAWING } : result;
 		},
 	};
@@ -743,7 +753,7 @@ async function startWith(run, players, start = () => run.studio.start(players > 
 }
 
 export const phases = [
-	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherTart, ...edit, editView, ...styles, ...editConnections] },
+	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherTart, ...edit, editView, ...styles.map((check) => needsDrawing(check, {})), ...editConnections] },
 	{
 		name: "solo",
 		opens: "Play Solo in the fixture window, started and stopped once per --starts",

@@ -54,8 +54,9 @@ export async function sandbox() {
 }
 
 /** Spawns one server process and speaks MCP to it over stdio. */
-export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {} } = {}) {
+export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {}, cwd } = {}) {
 	const child = spawn(process.execPath, [join(dist, "index.js")], {
+		cwd,
 		env: { ...box.env, ...env },
 		stdio: ["pipe", "pipe", "pipe"],
 	});

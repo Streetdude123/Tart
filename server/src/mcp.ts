@@ -17,6 +17,7 @@ import { config, log } from "./config.js";
 import { callWithLibs } from "./lib-ship.js";
 import { unsure, type AskedCall } from "./bridge/calls.js";
 import { RequestLimits, type CallLimits } from "./limits.js";
+import { luauFiles } from "./luau-files.js";
 import { LIB_NAME_RE, defaultLibStore, hashSource } from "./libs.js";
 import { RETRY_KEY, type ToolDefinition, type ToolResult } from "./protocol.js";
 import { settle } from "./postprocess.js";
@@ -250,7 +251,13 @@ const HYBRID_MODE_INSTRUCTIONS =
 export function enhancedService(service: ToolService): ToolService {
 	return {
 		list: async () => withServerTools(await service.list()),
-		call: async (name, args, onProgress, limits) => {
+		call: async (name, given, onProgress, limits) => {
+			let args: Record<string, unknown>;
+			try {
+				args = luauFiles.fill(name.replace(/^.*__/, ""), given);
+			} catch (err) {
+				return errorResult((err as Error).message);
+			}
 			if (/(^|__)playtest$/.test(name) && args.action === "run") {
 				return runPlaytestOnce(service, name, args, onProgress, limits);
 			}

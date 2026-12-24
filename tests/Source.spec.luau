@@ -39,26 +39,34 @@ local function compiler(studio: Studio): (code: string) -> string?
 	local Host = loadPlugin("Exec/Host", { modules = { Source = Source }, globals = globals })
 	Host.Scratch = function() return nil end
 	local ran: string? = nil
+	local name: string? = nil
 	local Inject = loadPlugin("Exec/Inject", { modules = { Host = Host }, globals = {
 		pcall = function(run: any, target: any, ...: any): ...any
 			-- What require would be given.
 			if type(target) == "table" and target.fields then
-				ran = target.fields.Source
+				ran, name = target.fields.Source, target.Name or target.fields.Name
 				return true, function() end
 			end
 			return pcall(run, target, ...)
 		end,
 	} })
-	return function(code: string): string?
+	return function(code: string): (string?, string?)
 		ran = nil
 		local _, problem = Inject.Compile(code)
 		assert((ran == nil) == (problem ~= nil), "it ran and failed, or did neither")
 		assert(not ran or string.find(ran, code, 1, true), "other code ran")
-		return problem
+		return problem, name
 	end
 end
 
 local long = `return "{string.rep("x", 300_000)}"`
+
+Spec["code the server read from a file runs under that file's name"] = function()
+	local _, name = compiler({})("--[[@src/my dir/Kit.luau]]return 1")
+	assert(name == "src/my dir/Kit.luau", name)
+	local _, other = compiler({})("--[[not a file]]return 1")
+	assert(string.find(other :: string, "^chunk%d+$"), other)
+end
 
 Spec["code longer than Source takes runs through the script editor's own way"] = function()
 	assert(compiler({ update = function(given) return given end })(long) == nil)

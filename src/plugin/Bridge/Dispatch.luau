@@ -8,6 +8,7 @@
 -- It also remembers the last calls and what they answered. Only the side that ran a call knows whether it
 -- ran, so after a dropped connection the hello lists them, and one asked for again gets its first answer.
 
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Registry = require(script.Parent.Registry)
 
 local Dispatch = {}
@@ -16,7 +17,11 @@ local Dispatch = {}
 -- take it. `lost` hears of one that failed on its way.
 type Send = (message: { [string]: any }, lost: ((reason: string) -> ...any)?) -> (boolean, string?, number?)
 
-type Known = { name: string, state: "running" | "finished" | "unkept", result: any? }
+-- What a tool gets beside its arguments. When the call is cancelled the deadline is moved to now, so whatever
+-- keeps to it stops by itself and still cleans up.
+export type Call = { deadline: Deadline.Deadline }
+
+type Known = { name: string, state: "running" | "finished" | "unkept", result: any?, deadline: Deadline.Deadline }
 
 local REMEMBERED = 50
 -- Together with REMEMBERED, the most memory this takes is a few MB.
@@ -41,8 +46,8 @@ end
 local known: { [string]: Known } = {}
 local order: { string } = {}
 
-local function remember(id: any, name: string): Known
-	local call: Known = { name = name, state = "running" }
+local function remember(id: any, name: string, deadline: Deadline.Deadline): Known
+	local call: Known = { name = name, state = "running", deadline = deadline }
 	-- An older server counts from 1 on every connection, so its numbers don't name a call.
 	if type(id) ~= "string" then return call end
 	known[id] = call
@@ -93,13 +98,17 @@ local function runTool(send: Send, id: any, call: Known, name: string, arguments
 		then arguments.__depth
 		else 0
 
+	if Deadline.Passed(call.deadline) then
+		answer(send, id, call, name, textResult(`{name} was cancelled, or out of time, before it started. Code did not run.`, true))
+		return
+	end
 	local tool = Registry.byName[name]
 	if not tool then
 		answer(send, id, call, name, textResult(`no tool named "{name}"`, true))
 		return
 	end
 
-	local ok, returned = pcall(tool.Run, arguments or {})
+	local ok, returned = pcall(tool.Run, arguments or {}, { deadline = call.deadline } :: Call)
 	if not ok then
 		answer(send, id, call, name, textResult(`{name} errored: {returned}`, true))
 		return
@@ -124,13 +133,23 @@ local function start(send: Send, id: any, params: any)
 		send({ jsonrpc = "2.0", id = id, result = textResult(`{params.name} ran to its end, but its answer is no longer kept`, true) })
 		return
 	end
-	local call = remember(id, params.name)
+	local remaining = params.remainingMs
+	local call = remember(id, params.name, Deadline.In(if type(remaining) == "number" then remaining / 1000 else nil))
+	-- Deferred, so a cancel that arrived right behind it is heard first.
 	task.defer(runTool, send, id, call, params.name, params.arguments)
 end
 
 function Dispatch.Handle(send: Send, message: { [string]: any })
 	if message.method == "tool/call" then
 		start(send, message.id, message.params or {})
+		return
+	end
+
+	if message.method == "tool/cancel" then
+		local call: Known? = known[(message.params or {}).id]
+		if call then
+			call.deadline.endsAt = os.clock()
+		end
 		return
 	end
 

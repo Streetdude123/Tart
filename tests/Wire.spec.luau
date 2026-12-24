@@ -3,6 +3,7 @@
 -- What the Bridge does with a message its transport can't carry as it is.
 
 local serde = require("@lune/serde")
+local Deadline = require("../src/plugin/Exec/Deadline")
 local Serialize = require("../src/plugin/Exec/Serialize")
 local loadBridge = require("./loadBridge")
 local loadPlugin = require("./loadPlugin")
@@ -92,7 +93,7 @@ local function connect(server: any): Session
 		defer = function(...: any) table.insert(session.deferred, table.pack(...)) end,
 	}
 	local registry = { definitions = {}, Collect = function() end, byName = {} }
-	local dispatch = loadPlugin("Bridge/Dispatch", { modules = { Registry = registry }, globals = { task = task } })
+	local dispatch = loadPlugin("Bridge/Dispatch", { modules = { Deadline = Deadline, Registry = registry }, globals = { task = task } })
 	local loaded = loadBridge({
 		ContextStore = loadPlugin("Bridge/ContextStore", {}),
 		Dispatch = dispatch,
@@ -164,7 +165,7 @@ local function dispatcher(run: (arguments: any, call: any) -> any)
 	local held: { any } = {}
 	local open: boolean = true
 	local dispatch = loadPlugin("Bridge/Dispatch", {
-		modules = { Registry = { byName = { tool = { Run = run } } } },
+		modules = { Deadline = Deadline, Registry = { byName = { tool = { Run = run } } } },
 		globals = { task = { defer = function(...: any) table.insert(held, table.pack(...)) end } },
 	})
 	local function send(message: any): (boolean, string?, number?)
@@ -238,6 +239,29 @@ Spec["it remembers a bounded number of calls, only small answers, and no older s
 	end
 	assert(count == 50 and known["a-11"] == nil and known["a-12"] == "finished", `{count} kept`)
 	assert(known["a-61"] == "unkept" and #plugin.sent == 121)
+end
+
+Spec["a call cancelled before it starts never runs, and one that's running is out of time"] = function()
+	local deadlines: { any } = {}
+	local plugin = dispatcher(function(_: any, call: any): string
+		table.insert(deadlines, call.deadline)
+		return coroutine.yield()
+	end)
+	plugin.call("a-1", { remainingMs = 5000 })
+	plugin.cancel("a-1")
+	plugin.runHeld()
+	assert(#deadlines == 0 and string.find(plugin.sent[1].result.content[1].text, "Code did not run", 1, true))
+
+	plugin.call("a-2", { remainingMs = 5000 })
+	plugin.runHeld()
+	assert(deadlines[1].limit == 5 and not Deadline.Passed(deadlines[1]))
+	plugin.cancel("a-2")
+	assert(Deadline.Passed(deadlines[1]))
+
+	-- An older server sends no time, which is no limit.
+	plugin.call("a-3")
+	plugin.runHeld()
+	assert(deadlines[2].limit == math.huge)
 end
 
 return Spec

@@ -18,7 +18,7 @@ local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Path = require(script.Parent.Parent.Path)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 local Session = require(script.Parent.Parent.Playtest.Session)
-local Drawn = require(script.Parent.Parent.Capture.Drawn)
+local Drawn = require(script.Parent.Parent.Exec.Drawn)
 local View = require(script.Parent.Parent.Capture.View)
 
 local DEFAULT_ANGLES: { string } = { "iso", "front", "left", "back" }

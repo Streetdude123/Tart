@@ -1,6 +1,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { ProgressUpdate } from "./bridge/session.js";
 import { log } from "./config.js";
+import type { CallLimits } from "./limits.js";
 import type { ToolService } from "./mcp.js";
 
 const RETRY_MS = 1_000;
@@ -56,8 +57,11 @@ export class BridgeLink implements ToolService {
 		return this.whenAttached((backend) => backend.list());
 	}
 
-	call(name: string, args: Record<string, unknown>, onProgress?: (update: ProgressUpdate) => void): Promise<CallToolResult> {
-		return this.whenAttached((backend) => backend.call(name, args, onProgress));
+	call(name: string, args: Record<string, unknown>, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits): Promise<CallToolResult> {
+		return this.whenAttached((backend) => {
+			limits?.signal.throwIfAborted();
+			return backend.call(name, args, onProgress, limits);
+		});
 	}
 
 	onChanged(listener: () => void): void {

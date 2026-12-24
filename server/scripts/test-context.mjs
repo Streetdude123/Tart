@@ -10,7 +10,7 @@ import { loadOrCreateToken } from "../dist/auth.js";
 import { Session } from "../dist/bridge/session.js";
 import { SessionRegistry } from "../dist/bridge/registry.js";
 import { startBridge } from "../dist/bridge/server.js";
-import { localService } from "../dist/mcp.js";
+import { classicTools, localService } from "../dist/mcp.js";
 import { PROTOCOL_VERSION } from "../dist/protocol.js";
 
 function editSession(id, messages) {
@@ -49,17 +49,15 @@ test("the listing keeps its bytes while a remembered place disconnects and retur
 	};
 	const registry = new SessionRegistry(manifest);
 	const service = localService(registry);
+	const listing = async () => JSON.stringify(classicTools(await service.list()));
 	const first = editSession("place", []);
 	registry.add(first);
-	const online = JSON.stringify(await service.list());
-	let changes = 0;
-	registry.on("changed", () => changes++);
+	const online = await listing();
 
 	registry.remove(first);
-	assert.equal(JSON.stringify(await service.list()), online);
+	assert.equal(await listing(), online);
 	registry.add(editSession("place", []));
-	assert.equal(JSON.stringify(await service.list()), online);
-	assert.equal(changes, 0);
+	assert.equal(await listing(), online);
 });
 
 /** A bridge holding the named edit sessions. `connect` adds a Play Solo peer to the one called "edit". */

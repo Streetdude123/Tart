@@ -226,8 +226,11 @@ failure still retries for real.
 
 ```json
 { "jsonrpc": "2.0", "id": 42, "method": "tool/call",
-  "params": { "name": "insert_part", "arguments": { "position": [0, 5, 0] } } }
+  "params": { "name": "insert_part", "arguments": { "position": [0, 5, 0] }, "remainingMs": 899000 } }
 ```
+
+`remainingMs` is how long the caller can still wait for it, whatever progress it reports. Don't start a call,
+or a further step of one, once that has passed. An older server doesn't send it.
 
 Reply with the **same `id`**:
 
@@ -285,6 +288,18 @@ set to the **tool/call id** you're working on:
 
 `total` and `message` are optional. Progress for a call that already finished or timed out
 is ignored.
+
+A call can't be kept alive for ever: past `remainingMs` from its start it ends, progress or not.
+
+### `tool/cancel` — the caller has stopped waiting
+
+```json
+{ "jsonrpc": "2.0", "method": "tool/cancel", "params": { "id": "9f2c41aa-7" } }
+```
+
+A notification, sent when the caller cancels or the call times out, before the caller hears of it. Don't start
+the call if it hasn't begun, stop it if you can, and undo what it leaves open. A reply is ignored. A call that
+hasn't begun when its connection closes shouldn't start either, since no cancel can reach you.
 
 ## 5. `place/revision` — flag that the place moved
 
@@ -676,6 +691,16 @@ Only places that are actually connected count, so opening one place at a time ke
 names. (With `GIZMO_LIST_OFFLINE=1`, remembered places count too.)
 
 Your side never deals with any of this. You always send and receive the bare name.
+
+In Code Mode and hybrid mode Claude names a window by its handle instead (`My_Game_a3f1`), which comes
+from the `sessionId`, so it means the same window whatever else is open. For 3.5 seconds after a window's
+socket drops, calls meant for it wait for the same `sessionId` to say hello again.
+
+## Libraries that come with a call
+
+A call to `run_luau` or `timeline_part` can carry `_libs` (`{ Name = { hash, source } }`) and `_libsDeleted`
+(a list of names). Store them before doing anything else, and put `libsSynced = true` at the top level of
+the result, next to `content`, even when the call then fails. Until a reply says so they are sent again.
 
 ## Driving your plugin without Claude
 

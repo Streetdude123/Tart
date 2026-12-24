@@ -104,6 +104,8 @@ export type ToolResult = {
 	isError?: boolean;
 	/** Work the plugin can't do itself and is asking this side to finish. See postprocess.ts. */
 	postProcess?: Record<string, unknown>;
+	/** The plugin stored the `_libs` and `_libsDeleted` that came with this call, whether or not the call then failed. */
+	libsSynced?: boolean;
 };
 
 /** JSON-RPC error codes. -32000 and below are ours. */
@@ -299,6 +301,7 @@ export function coerceToolResult(value: unknown): ToolResult {
 				if (structured) result.structuredContent = structured;
 				if (candidate.isError) result.isError = true;
 				if (directive) result.postProcess = directive;
+				if (candidate.libsSynced === true) result.libsSynced = true;
 				return result;
 			}
 		}
@@ -310,6 +313,7 @@ export function coerceToolResult(value: unknown): ToolResult {
 				structuredContent: structured,
 			};
 			if (candidate.isError) result.isError = true;
+			if (candidate.libsSynced === true) result.libsSynced = true;
 			return result;
 		}
 	}

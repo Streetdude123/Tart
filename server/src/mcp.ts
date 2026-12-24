@@ -1,5 +1,6 @@
-import { queryCall, queryTool } from "./query.js";
-import { extendPlaytestTool, runPlaytestOnce } from "./playtest-run.js";
+import { queryCall } from "./query.js";
+import { runPlaytestOnce } from "./playtest-run.js";
+import { withServerTools } from "./codemode/plugin-tools.js";
 import { codeModeService } from "./codemode/service.js";
 import { createHash } from "node:crypto";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -13,6 +14,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { config, log } from "./config.js";
 import { callWithLibs } from "./lib-ship.js";
+import { RequestLimits, type CallLimits } from "./limits.js";
 import { LIB_NAME_RE, defaultLibStore, hashSource } from "./libs.js";
 import { RETRY_KEY, type ToolDefinition, type ToolResult } from "./protocol.js";
 import { settle } from "./postprocess.js";
@@ -20,39 +22,38 @@ import { RetryCache } from "./retry-cache.js";
 import { DEFAULT_MAX_RETURN_CHARS, defaultSpillStore } from "./spill.js";
 import type { ExposedTool, SessionRegistry } from "./bridge/registry.js";
 import { routeFor } from "./bridge/routing.js";
+import { findWindows, listedName, windowsIn, withWindows, withoutWindows, type Windows } from "./bridge/windows.js";
 import type { ProgressUpdate, Session } from "./bridge/session.js";
 
 const EAGER_TOOLS = new Set(["run_luau", "playtest"]);
 
-const mode = process.env.GIZMO_QUERY_MODE ?? "query";
-const useQuery = mode === "query" || mode === "defer";
+const queryMode = process.env.GIZMO_QUERY_MODE ?? "query";
+const listsQuery = queryMode === "query" || queryMode === "defer";
 const helperHint = "Prefer gizmo.Find, gizmo.Rows, gizmo.Count and gizmo.Grep over loops in run_luau. Return plain tables. ";
 
-export function clientTools(tools: Tool[]): Tool[] {
-	return tools.flatMap((tool): Tool[] => {
-		if (/(^|__)playtest$/.test(tool.name)) {
-			return [extendPlaytestTool(tool)];
-		}
-		if (!useQuery && mode !== "helpers") return [tool];
-		if (!/(^|__)run_luau$/.test(tool.name) || !tool.description?.includes("gizmo.Rows")) return [tool];
-		const luau = { ...tool, description: helperHint + tool.description };
-		if (!useQuery) return [luau];
-		const name = tool.name.replace(/run_luau$/, "query");
-		if (tools.some(other => other.name === name)) return [luau];
-		if (mode === "defer") {
-			luau._meta = { ...luau._meta };
-			delete luau._meta["anthropic/alwaysLoad"];
-		}
-		return [queryTool(name), luau];
-	});
+/** How classic mode shows the tools. GIZMO_QUERY_MODE only changes this: the other modes describe their tools themselves. */
+export function classicTools(tools: readonly Tool[]): Tool[] {
+	const own = new Set(tools.map((tool) => tool.name));
+	return withServerTools(withoutWindows(tools))
+		.filter((tool) => listsQuery || own.has(tool.name) || !/(^|__)query$/.test(tool.name))
+		.map((tool) => {
+			const takesHint = (listsQuery || queryMode === "helpers") && /(^|__)run_luau$/.test(tool.name) && tool.description?.includes("gizmo.Rows");
+			if (!takesHint) return tool;
+			const luau: Tool = { ...tool, description: helperHint + tool.description };
+			if (queryMode === "defer" && !own.has(tool.name.replace(/run_luau$/, "query"))) {
+				luau._meta = { ...luau._meta };
+				delete luau._meta["anthropic/alwaysLoad"];
+			}
+			return luau;
+		});
 }
 
 const SERVER_INSTRUCTIONS =
 	"Before calling a tool, group work whose inputs are already known. " +
 	"Use one call when the tool accepts a list. Send independent reads together where the client supports it. " +
 	"Wait when a result determines the next input or when actions share mutable Studio state. " +
-	(useQuery ? "Prefer query for Edit inspection. For custom logic or edits use run_luau. " + helperHint :
-		mode === "helpers" ? helperHint :
+	(listsQuery ? "Prefer query for Edit inspection. For custom logic or edits use run_luau. " + helperHint :
+		queryMode === "helpers" ? helperHint :
 		"For custom counts, filters or property lists, one run_luau read can return the exact result as a plain table, not a JSON string. ") +
 	"For one-shot playtest checks, use playtest with action:'run' (pass server/client Luau and/or logs:true) instead of separate start/get_logs/stop calls. " +
 	"Answer once the results cover the question. " +
@@ -72,7 +73,7 @@ const RETRY_KEY_DESCRIPTION =
  */
 export interface ToolService {
 	list(): Tool[] | Promise<Tool[]>;
-	call(name: string, args: Record<string, unknown>, onProgress?: (update: ProgressUpdate) => void): Promise<CallToolResult>;
+	call(name: string, args: Record<string, unknown>, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits): Promise<CallToolResult>;
 	/** Fires whenever the tool list may have changed. */
 	onChanged(listener: () => void): void;
 	offChanged(listener: () => void): void;
@@ -125,30 +126,21 @@ const LIBS_TOOL: Tool = {
 };
 
 function resolveEditSession(registry: SessionRegistry, place?: string): { session?: Session; error?: string } {
-	const exposed = registry.list();
-	const bySession = new Map<string, Session>();
-	for (const item of exposed) {
-		if (item.session?.isOpen) bySession.set(item.session.sessionId, item.session);
-	}
-	const sessions = [...bySession.values()];
-	if (sessions.length === 0) {
+	const { open } = registry.windows();
+	if (open.length === 0) {
 		return { error: "No Roblox Studio place is connected. Open a place with the Gizmo plugin enabled." };
 	}
-	if (place) {
-		const match = sessions.find((s) => s.placeName === place || s.placeId === place);
-		if (!match) return { error: `No connected place named "${place}". Connected: ${sessions.map((s) => s.placeName).join(", ")}` };
-		return { session: match };
-	}
-	if (sessions.length > 1) {
-		return { error: `Multiple places connected (${sessions.map((s) => s.placeName).join(", ")}). Pass \`place\`.` };
-	}
-	return { session: sessions[0] };
+	const found = place ? findWindows(open, place) : open;
+	if (found.length === 1) return { session: registry.windowNamed(found[0]!.handle) };
+	const handles = (found.length > 0 ? found : open).map((window) => window.handle).join(", ");
+	return { error: found.length > 0 ? `Several places are open: ${handles}. Pass \`place\`.` : `No open place "${place}". Open: ${handles}.` };
 }
 
 async function defineSingleLib(
 	session: Session,
 	name: string,
 	source: string,
+	limits?: CallLimits,
 ): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; error: string }> {
 	if (!LIB_NAME_RE.test(name)) {
 		return { ok: false, error: `Invalid library name "${name}". Must match ${LIB_NAME_RE} (e.g. "Build").` };
@@ -164,7 +156,7 @@ async function defineSingleLib(
 			code: "return nil",
 			format: "json",
 			_defineLib: { name, hash, source },
-		});
+		}, undefined, limits);
 		if (reply.isError) {
 			const text = reply.content.map((c) => (c.type === "text" ? c.text : "")).filter(Boolean).join("\n");
 			return { ok: false, error: text || `Failed to compile library ${name}` };
@@ -183,7 +175,7 @@ async function defineSingleLib(
 	}
 }
 
-async function handleDefine(registry: SessionRegistry, args: Record<string, unknown>): Promise<CallToolResult> {
+async function handleDefine(registry: SessionRegistry, args: Record<string, unknown>, limits?: CallLimits): Promise<CallToolResult> {
 	const place = typeof args.place === "string" ? args.place : undefined;
 	const { session, error } = resolveEditSession(registry, place);
 	if (!session) return errorResult(error ?? "No connected Studio session.");
@@ -198,7 +190,7 @@ async function handleDefine(registry: SessionRegistry, args: Record<string, unkn
 			if (typeof rawSource !== "string") {
 				return errorResult(`Library "${rawName}" source must be a string.`);
 			}
-			const res = await defineSingleLib(session, rawName.trim(), rawSource);
+			const res = await defineSingleLib(session, rawName.trim(), rawSource, limits);
 			if (!res.ok) return errorResult(res.error);
 			results.push(res.data);
 		}
@@ -211,7 +203,7 @@ async function handleDefine(registry: SessionRegistry, args: Record<string, unkn
 	if (source === undefined) {
 		return errorResult("Pass `{name, source}` or `{libs: {Name: source, ...}}`.");
 	}
-	const res = await defineSingleLib(session, name, source);
+	const res = await defineSingleLib(session, name, source, limits);
 	if (!res.ok) return errorResult(res.error);
 	return { content: [{ type: "text", text: JSON.stringify(res.data) }], structuredContent: res.data };
 }
@@ -225,25 +217,7 @@ function handleLibs(registry: SessionRegistry, args: Record<string, unknown>): C
 	return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data };
 }
 
-/** An open Studio window, and what its tools' names start with when several are open. */
-export interface OpenPlace {
-	name: string;
-	placeId: string;
-	/** Empty while this is the only one. */
-	prefix: string;
-}
-
-function openPlaces(registry: SessionRegistry): OpenPlace[] {
-	const bySession = new Map<string, OpenPlace>();
-	for (const { exposedName, placeId, placeName, session, tool } of registry.list()) {
-		if (!session?.isOpen) continue;
-		const prefix = exposedName.slice(0, -tool.name.length).replace(/__$/, "");
-		bySession.set(session.sessionId, { name: placeName, placeId, prefix });
-	}
-	return [...bySession.values()];
-}
-
-/** The text is for whoever asked; `_meta.places` is the same answer for Code Mode to route with. */
+/** `_meta.places` is for sessions from an older build, which can share this bridge and route with it. */
 function statusReport(registry: SessionRegistry): CallToolResult {
 	const lines = [`gizmo pid ${process.pid} on port ${config.port}`, ...registry.describe()];
 	if (!registry.hasSessions()) {
@@ -253,18 +227,18 @@ function statusReport(registry: SessionRegistry): CallToolResult {
 				"'not connected' means Connect wasn't pressed, 'connecting' that never ends means nothing listens on that port.",
 		);
 	}
-	return { content: [{ type: "text", text: lines.join("\n") }], _meta: { places: openPlaces(registry) } };
+	return { content: [{ type: "text", text: lines.join("\n") }], _meta: { places: registry.windows().open } };
 }
 
 export function localService(registry: SessionRegistry): ToolService {
 	const retries = new RetryCache();
 	return {
-		list: () => [STATUS_TOOL, DEFINE_TOOL, LIBS_TOOL, ...registry.list().map(advertise)],
-		call: (name, args, onProgress) => {
+		list: () => [withWindows(STATUS_TOOL, registry.windows()), DEFINE_TOOL, LIBS_TOOL, ...registry.list().map(advertise)],
+		call: (name, args, onProgress, limits) => {
 			if (name === STATUS_TOOL.name) return Promise.resolve(statusReport(registry));
-			if (name === DEFINE_TOOL.name) return handleDefine(registry, args);
+			if (name === DEFINE_TOOL.name) return handleDefine(registry, args, limits);
 			if (name === LIBS_TOOL.name) return Promise.resolve(handleLibs(registry, args));
-			return callLocal(registry, retries, name, args, onProgress);
+			return callLocal(registry, retries, name, args, onProgress, limits);
 		},
 		onChanged: (listener) => void registry.on("changed", listener),
 		offChanged: (listener) => void registry.off("changed", listener),
@@ -277,37 +251,47 @@ const CODE_MODE_INSTRUCTIONS =
 const HYBRID_MODE_INSTRUCTIONS =
 	"Gizmo reads, edits, playtests and captures the open Roblox Studio place. Use `query`, `run_luau` or `playtest` for a single step, and `execute` for anything longer.";
 
-function enhancedService(service: ToolService): ToolService {
-	let pluginQueries: Promise<ReadonlySet<string>> | undefined;
+/** Adds the tools this server builds out of the plugin's own. */
+export function enhancedService(service: ToolService): ToolService {
+	let listing: Promise<{ ownQueries: ReadonlySet<string>; windows: Windows | undefined }> | undefined;
 	service.onChanged(() => {
-		pluginQueries = undefined;
+		listing = undefined;
 	});
-	/** Tools named `query` that a plugin brought itself, which the built-in one never shadows. */
-	const readPluginQueries = () =>
-		(pluginQueries ??= Promise.resolve(service.list()).then(
-			(tools) => new Set(tools.map((tool) => tool.name).filter((name) => /(^|__)query$/.test(name))),
+	const readListing = () =>
+		(listing ??= Promise.resolve(service.list()).then(
+			(tools) => ({
+				ownQueries: new Set(tools.map((tool) => tool.name).filter((name) => /(^|__)query$/.test(name))),
+				windows: windowsIn(tools),
+			}),
 			(err) => {
-				pluginQueries = undefined;
+				listing = undefined;
 				throw err;
 			},
 		));
+	/** A plugin that brought its own `query` keeps it. */
+	const isOwnQuery = async (name: string) => {
+		const { ownQueries, windows } = await readListing();
+		return ownQueries.has(listedName(windows, name));
+	};
 
 	return {
-		list: async () => clientTools(await service.list()),
-		call: async (name, args, onProgress) => {
+		list: async () => withServerTools(await service.list()),
+		call: async (name, args, onProgress, limits) => {
 			if (/(^|__)playtest$/.test(name) && args.action === "run") {
-				return runPlaytestOnce(service, name, args, onProgress);
+				return runPlaytestOnce(service, name, args, onProgress, limits);
 			}
-			if (useQuery && /(^|__)query$/.test(name) && !(await readPluginQueries()).has(name)) {
+			if (/(^|__)query$/.test(name) && !(await isOwnQuery(name))) {
 				try {
-					const result = await service.call(name.replace(/query$/, "run_luau"), queryCall(args), onProgress);
+					const result = await service.call(name.replace(/query$/, "run_luau"), queryCall(args), onProgress, limits);
 					const reply = result.structuredContent as { value?: Record<string, unknown> } | undefined;
-					return result.isError || !reply?.value ? result : { ...result, structuredContent: reply.value };
+					if (result.isError || !reply?.value) return result;
+					const [, ...notices] = result.content;
+					return { ...result, content: [{ type: "text", text: JSON.stringify(reply.value) }, ...notices], structuredContent: reply.value };
 				} catch (err) {
 					return errorResult((err as Error).message);
 				}
 			}
-			return service.call(name, args, onProgress);
+			return service.call(name, args, onProgress, limits);
 		},
 		onChanged: (listener) => service.onChanged(listener),
 		offChanged: (listener) => service.offChanged(listener),
@@ -318,7 +302,7 @@ export async function startMcp(service: ToolService): Promise<Server> {
 	const enhanced = enhancedService(service);
 	const exposed =
 		config.mode === "classic"
-			? enhanced
+			? { ...enhanced, list: async () => classicTools(await service.list()) }
 			: codeModeService(enhanced, { hybrid: config.mode === "hybrid" });
 	const instructions =
 		config.mode === "code"
@@ -332,9 +316,14 @@ export async function startMcp(service: ToolService): Promise<Server> {
 		{ capabilities: { tools: { listChanged: true } }, instructions },
 	);
 
-	server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: await exposed.list() }));
+	let listed: string | undefined;
+	server.setRequestHandler(ListToolsRequestSchema, async () => {
+		const tools = await exposed.list();
+		listed = JSON.stringify(tools);
+		return { tools };
+	});
 
-	server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
+	server.setRequestHandler(CallToolRequestSchema, async (request, { signal }): Promise<CallToolResult> => {
 		const progressToken = request.params._meta?.progressToken;
 		const onProgress =
 			progressToken === undefined
@@ -345,18 +334,24 @@ export async function startMcp(service: ToolService): Promise<Server> {
 							.catch(() => {});
 					};
 		const args = (request.params.arguments ?? {}) as Record<string, unknown>;
-		const result = await exposed.call(request.params.name, args, onProgress);
-		// Cap direct-tool text replies at the MCP boundary (code mode already caps its own `execute` return).
-		if (request.params.name !== "execute" && !result.structuredContent) {
-			return capDirectResult(result);
+		const limits = new RequestLimits(signal);
+		try {
+			const result = await exposed.call(request.params.name, args, onProgress, limits);
+			// `execute` caps its own return.
+			return request.params.name === "execute" ? result : capDirectResult(result);
+		} finally {
+			limits.close();
 		}
-		return result;
 	});
 
-	exposed.onChanged(() => {
-		server.notification({ method: "notifications/tools/list_changed" }).catch(() => {
+	exposed.onChanged(async () => {
+		// A window can come or go without the client's list changing, and fetching the list again would only cost it.
+		try {
+			if (listed === undefined || JSON.stringify(await exposed.list()) === listed) return;
+			await server.notification({ method: "notifications/tools/list_changed" });
+		} catch {
 			// the client may not be connected yet; the next tools/list picks it up
-		});
+		}
 	});
 
 	await server.connect(new StdioServerTransport());
@@ -370,6 +365,7 @@ async function callLocal(
 	name: string,
 	args: Record<string, unknown>,
 	onProgress?: (update: ProgressUpdate) => void,
+	limits?: CallLimits,
 ): Promise<CallToolResult> {
 	const exposed = registry.resolve(name);
 	if (!exposed) return errorResult(`No tool named "${name}" is registered.`);
@@ -396,7 +392,7 @@ async function callLocal(
 	}
 
 	try {
-		const reply = await callWithLibs(session, target, exposed.tool.name, conditional ? readArgs : args, onProgress);
+		const reply = await callWithLibs(session, target, exposed.tool.name, conditional ? readArgs : args, onProgress, limits);
 		const settled = await settle(await awaitPeers(registry, session, reply));
 		const result = withRevisionNotice(
 			conditional ? validateRead(exposed, readArgs, ifRevision, settled) : settled,
@@ -533,12 +529,20 @@ function toAnnotations(tags: ToolDefinition["tags"]): ToolAnnotations | undefine
 	return Object.keys(annotations).length > 0 ? annotations : undefined;
 }
 
-function capDirectResult(result: CallToolResult): CallToolResult {
+export function capDirectResult(result: CallToolResult): CallToolResult {
+	if (result.structuredContent) {
+		const data = JSON.stringify(result.structuredContent);
+		if (data.length <= DEFAULT_MAX_RETURN_CHARS) return result;
+		// Half a data object is no use as data, so an oversized one goes back as clipped text.
+		const { structuredContent: _data, ...rest } = result;
+		const others = (result.content ?? []).filter((block) => block.type !== "text" || block.text !== data);
+		return capDirectResult({ ...rest, content: [{ type: "text", text: data }, ...others] });
+	}
 	let changed = false;
 	const content = (result.content ?? []).map((block) => {
 		if (block.type !== "text" || block.text.length <= DEFAULT_MAX_RETURN_CHARS) return block;
 		changed = true;
-		return { ...block, text: defaultSpillStore.cap(block.text, DEFAULT_MAX_RETURN_CHARS).text };
+		return { ...block, text: defaultSpillStore.cap(block.text) };
 	});
 	return changed ? { ...result, content } : result;
 }

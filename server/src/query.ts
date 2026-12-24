@@ -11,17 +11,23 @@ const properties = {
 	count: { type: "boolean" },
 };
 
-/** Where to read: the server routes on these, they never reach the generated Luau. */
 const ROUTING = {
-	context: { type: "string", enum: ["plugin", "server", "client"], description: "Which DataModel. Defaults to plugin, the edit session." },
-	player: { type: "integer", description: "Which test client, 1-based, with context client." },
+	context: { type: "string", enum: ["plugin", "server", "client"], description: "Defaults to plugin, the edit session." },
+	player: { type: "integer", description: "Test client, 1-based." },
 };
+
+/** What the server itself reads from a call to any tool, so no tool's own arguments need to include them. */
+export const SERVER_PARAMS: ReadonlySet<string> = new Set([...Object.keys(ROUTING), "retryKey", "ifRevision"]);
+
+export function withoutServerParams(args: Record<string, unknown>): Record<string, unknown> {
+	return Object.fromEntries(Object.entries(args).filter(([key]) => !SERVER_PARAMS.has(key)));
+}
 
 export function queryTool(name: string): Tool {
 	return {
 		name,
 		description:
-			"Reads instances without writing Luau. Dotted root or roots, scope defaults to descendants. Filter by class (IsA), exclude subtrees by path. Return fields (properties, path, lines) for up to 60 matches plus total, or count:true for totals by class.",
+			"Reads instances without Luau. Dotted root or roots, scope defaults to descendants. Filter by class (IsA); exclude takes paths. Return fields (properties, path, lines) for up to 60 matches plus total, or count:true for class totals.",
 		inputSchema: { type: "object", properties: { ...properties, ...ROUTING }, additionalProperties: false },
 		annotations: { readOnlyHint: true },
 		_meta: { "anthropic/alwaysLoad": true },
@@ -30,8 +36,8 @@ export function queryTool(name: string): Tool {
 
 /** The run_luau call that answers a query. The generated Luau never logs, hence `_quiet`. */
 export function queryCall(args: Record<string, unknown>): Record<string, unknown> {
-	const { context, player, format, ...query } = args;
-	return { code: queryCode(query), _quiet: true, ...compact({ context, player, format }) };
+	const { context, player, format, ...rest } = args;
+	return { code: queryCode(withoutServerParams(rest)), _quiet: true, ...compact({ context, player, format }) };
 }
 
 function compact(fields: Record<string, unknown>): Record<string, unknown> {

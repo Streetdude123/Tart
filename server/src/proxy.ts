@@ -4,6 +4,7 @@ import { config, log } from "./config.js";
 import { currentToken } from "./auth.js";
 import { GizmoCloseCode, PROTOCOL_VERSION, type JsonRpcResponse } from "./protocol.js";
 import { NotSentError } from "./bridge-link.js";
+import type { CallLimits } from "./limits.js";
 import type { ToolService } from "./mcp.js";
 import type { ProgressUpdate } from "./bridge/session.js";
 
@@ -13,6 +14,7 @@ interface Pending {
 	resolve: (result: unknown) => void;
 	reject: (err: Error) => void;
 	onProgress?: (update: ProgressUpdate) => void;
+	unlisten?: () => void;
 }
 
 /**
@@ -28,7 +30,7 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 		let ready = false;
 		let dropped = false;
 
-		const request = (method: string, params: unknown, onProgress?: (update: ProgressUpdate) => void) =>
+		const request = (method: string, params: unknown, onProgress?: (update: ProgressUpdate) => void, signal?: AbortSignal) =>
 			new Promise<unknown>((resolveCall, rejectCall) => {
 				// ws discards what is sent on a closing socket without saying so.
 				if (socket.readyState !== WebSocket.OPEN) {
@@ -37,7 +39,11 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 					return;
 				}
 				const id = nextId++;
-				pending.set(id, { resolve: resolveCall, reject: rejectCall, onProgress });
+				// The bridge still answers: it knows what the call got done, and lets it clean up first.
+				const cancel = () => socket.send(JSON.stringify({ jsonrpc: "2.0", method: "proxy/cancel", params: { id } }));
+				signal?.addEventListener("abort", cancel, { once: true });
+				const unlisten = () => signal?.removeEventListener("abort", cancel);
+				pending.set(id, { resolve: resolveCall, reject: rejectCall, onProgress, unlisten });
 				socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }), (err) => {
 					if (err) drop(err.message);
 				});
@@ -50,8 +56,10 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 					log(`port ${config.port} is taken — proxying to the primary Gizmo`);
 					resolve({
 						list: async () => (await request("proxy/list", {}) as { tools: Tool[] }).tools,
-						call: async (name, args, onProgress) =>
-							(await request("proxy/call", { name, arguments: args }, onProgress) as { result: CallToolResult }).result,
+						call: async (name, args, onProgress, limits) => {
+							const params = { name, arguments: args, remainingMs: limits && limits.deadline - Date.now() };
+							return (await request("proxy/call", params, onProgress, limits?.signal) as { result: CallToolResult }).result;
+						},
 						onChanged: (listener) => void listeners.add(listener),
 						offChanged: (listener) => void listeners.delete(listener),
 					});
@@ -74,6 +82,7 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 			const waiter = pending.get(msg.id as number);
 			if (!waiter) return;
 			pending.delete(msg.id as number);
+			waiter.unlisten?.();
 			if (msg.error) waiter.reject(new Error(msg.error.message));
 			else waiter.resolve(msg.result);
 		});
@@ -82,7 +91,10 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 			if (dropped) return;
 			dropped = true;
 			const message = `The connection to Gizmo's bridge was lost before this call answered (${reason}), so it may or may not have run. Check before repeating it.`;
-			for (const waiter of pending.values()) waiter.reject(new Error(message));
+			for (const waiter of pending.values()) {
+				waiter.unlisten?.();
+				waiter.reject(new Error(message));
+			}
 			pending.clear();
 			if (ready) onClose();
 			else reject(new Error(reason));

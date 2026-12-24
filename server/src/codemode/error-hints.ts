@@ -51,6 +51,30 @@ const ERROR_HINTS: readonly ErrorHint[] = [
 		hint: "The sandbox has no Node, file or network APIs, only plain JS, console, setTimeout and gizmo.*.",
 	},
 	{
+		pattern: /^no playtest is running/im,
+		hint: 'Call gizmo.playtest({action:"run",server,client}) with the Luau to run, or gizmo.playtest({action:"start"}) and then repeat this call.',
+	},
+	{
+		pattern: /press Stop in Studio/,
+		hint: 'Ask the user to press Stop in Studio, then call gizmo.playtest({action:"start"}).',
+	},
+	{
+		pattern: /hasn't connected/,
+		hint: 'Call gizmo.playtest({action:"status"}). If it still isn\'t ready, call gizmo.playtest({action:"stop"}) and start again.',
+	},
+	{
+		pattern: /did not (?:respond within \d+ms|finish before its deadline)|^Code execution stopped: /,
+		hint: "It may still have run, so check with gizmo.get_logs({}) before repeating it. If that gets no answer either, ask the user to close any dialog open in Studio.",
+	},
+	{
+		pattern: /^the Studio connection (?:closed|errored)/,
+		hint: "The call may have run, so check its effect before repeating it. The next gizmo call waits for the window if it is reconnecting.",
+	},
+	{
+		pattern: /^InternalError: out of memory/,
+		hint: "The data is too large for the script. Filter or count it in the Luau and return less.",
+	},
+	{
 		pattern: /^Code execution timed out after /,
 		hint: "The JS script hit its timeout (possible infinite loop or hanging promise). Break large work into smaller calls, or check for an Event:Wait() / waitUntil that never resolves.",
 	},

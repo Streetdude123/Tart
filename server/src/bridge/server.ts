@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage as HttpRequest } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 import { createHttpPeerHandler } from "./http-peer.js";
 import { config, log } from "../config.js";
+import { RequestLimits } from "../limits.js";
 import { isValidToken } from "../auth.js";
 import {
 	MIN_PROTOCOL_VERSION,
@@ -621,10 +622,18 @@ async function invokeTool(
 	}
 }
 
+/** Each proxy's running calls by request id, to end them when their caller does. */
+const proxyCalls = new WeakMap<WebSocket, Map<JsonRpcRequest["id"], RequestLimits>>();
+
 function attachProxy(socket: WebSocket, service: ToolService): void {
+	const running = new Map<JsonRpcRequest["id"], RequestLimits>();
+	proxyCalls.set(socket, running);
 	const changed = () => socket.send(JSON.stringify({ jsonrpc: "2.0", method: "proxy/changed" }));
 	service.onChanged(changed);
-	socket.on("close", () => service.offChanged(changed));
+	socket.on("close", () => {
+		service.offChanged(changed);
+		for (const limits of running.values()) limits.cancel();
+	});
 	log("a proxy attached");
 }
 
@@ -640,17 +649,29 @@ function handleStop(socket: WebSocket, msg: IncomingMessage, registry: SessionRe
 /** The MCP surface, over the socket, for a proxy. Progress goes back tagged with the request id. */
 async function handleProxy(socket: WebSocket, msg: IncomingMessage, service: ToolService): Promise<void> {
 	if (isResponse(msg)) return;
-	const request = msg as JsonRpcRequest<{ name?: string; arguments?: Record<string, unknown> }>;
+	const request = msg as JsonRpcRequest<{ id?: number; name?: string; arguments?: Record<string, unknown>; remainingMs?: number }>;
+	const running = proxyCalls.get(socket);
 
 	if (request.method === "proxy/list") {
 		replyOk(socket, request, { tools: await service.list() });
 		return;
 	}
+	if (request.method === "proxy/cancel") {
+		if (request.params?.id !== undefined) running?.get(request.params.id)?.cancel();
+		return;
+	}
 	if (request.method === "proxy/call" && request.id !== undefined) {
-		const { name, arguments: args } = request.params ?? {};
+		const { name, arguments: args, remainingMs } = request.params ?? {};
+		const limits = new RequestLimits(undefined, remainingMs);
+		running?.set(request.id, limits);
 		const onProgress = (update: ProgressUpdate) =>
 			socket.send(JSON.stringify({ jsonrpc: "2.0", method: "proxy/progress", params: { id: request.id, ...update } }));
-		replyOk(socket, request, { result: await service.call(String(name), args ?? {}, onProgress) });
+		try {
+			replyOk(socket, request, { result: await service.call(String(name), args ?? {}, onProgress, limits) });
+		} finally {
+			running?.delete(request.id);
+			limits.close();
+		}
 		return;
 	}
 	replyError(socket, msg, GizmoErrorCode.MethodNotFound, `unknown method "${request.method}"`);

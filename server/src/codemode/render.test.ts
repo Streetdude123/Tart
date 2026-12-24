@@ -1,0 +1,264 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { Deadline } from "./deadline.js";
+import { QuickJsExecutor } from "./executor.js";
+import { printReturn, renderReturn } from "./render.js";
+
+/**
+ * Reads a print back the way its reader has to: text is a value if all of it parses as one, or else it is
+ * the string itself. Written from the format and not from render.ts, so a print that misleads fails here.
+ */
+class Reader {
+	private at = 0;
+	constructor(private readonly text: string) {}
+
+	static read(text: string): unknown {
+		const label = /^string\((\d+)\):\n/.exec(text);
+		if (label) return text.slice(label[0].length, label[0].length + Number(label[1]));
+		const reader = new Reader(text.trim());
+		try {
+			const value = reader.value();
+			if (reader.at === reader.text.length) return value;
+		} catch {
+			// it's a string
+		}
+		return text;
+	}
+
+	private take(token: string): boolean {
+		if (!this.text.startsWith(token, this.at)) return false;
+		this.at += token.length;
+		return true;
+	}
+
+	private need(token: string): void {
+		if (!this.take(token)) throw new Error(`expected ${token}`);
+	}
+
+	private match(pattern: RegExp): string | undefined {
+		const found = new RegExp(pattern.source, "y");
+		found.lastIndex = this.at;
+		const [text] = found.exec(this.text) ?? [];
+		if (text !== undefined) this.at += text.length;
+		return text;
+	}
+
+	private value(): unknown {
+		for (const [token, value] of [["true", true], ["false", false], ["null", null], ["undefined", undefined], ["NaN", NaN], ["Infinity", Infinity], ["-Infinity", -Infinity]] as const) {
+			if (this.take(token)) return value;
+		}
+		if (this.take("{cols:")) return this.table();
+		if (this.take("{")) return Object.fromEntries(this.list("}", () => [this.key(), this.value()]));
+		if (this.take("Map(")) return new Map(this.closing(this.value()) as [unknown, unknown][]);
+		if (this.take("Set(")) return new Set(this.closing(this.value()) as unknown[]);
+		if (this.take("[")) return this.list("]", () => this.value());
+		const quoted = this.match(/"(?:[^"\\]|\\.)*"/);
+		if (quoted !== undefined) return JSON.parse(quoted);
+		const number = this.match(/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/);
+		if (number === undefined) throw new Error("not a value");
+		return this.take("n") ? BigInt(number) : Number(number);
+	}
+
+	private closing(value: unknown): unknown {
+		this.need(")");
+		return value;
+	}
+
+	private key(): string {
+		const key = this.value() as string;
+		this.need(":");
+		return key;
+	}
+
+	private list<T>(end: string, item: () => T): T[] {
+		const items: T[] = [];
+		if (this.take(end)) return items;
+		do items.push(item());
+		while (this.take(","));
+		this.need(end);
+		return items;
+	}
+
+	private table(): unknown[] {
+		const columns = this.value() as string[];
+		const prefix = this.take(",prefix:") ? (this.value() as Record<string, string>) : {};
+		this.need(",rows:[\n");
+		const rows: unknown[] = [];
+		do {
+			this.need("[");
+			const cells: [string, unknown][] = [];
+			for (const [index, column] of columns.entries()) {
+				if (index > 0) this.need(",");
+				if (/[,\]]/.test(this.text[this.at]!)) continue;
+				const cell = this.value();
+				cells.push([column, Object.hasOwn(prefix, column) ? prefix[column] + (cell as string) : cell]);
+			}
+			this.need("]");
+			rows.push(Object.fromEntries(cells));
+		} while (this.take(",\n"));
+		this.need("]}");
+		return rows;
+	}
+}
+
+const AWKWARD = [
+	"", " ", "nil", "null", "true", "false", "undefined", "NaN", "42", "-0", "1e9", "12n", " 7 ", "hi", "ok, returned nil", "returned nil",
+	"[1,2]", "[]", "{}", '{"text":"hi"}', '{"a":1', "{cols:[\"a\"],rows:[\n[1]]}", '"quoted"', "string(3):\nabc", "Map([])", "Set([1])", "[info] started",
+	"{ Name = 1 }", "done\n[output]\n  [info] x", "[console]\nx", "[note] y", "a\n…[8000/9000 chars", "tab\there", "Ω \u2028 é", "line one\nline two\n", "<circular>", "$",
+];
+
+/** A repeatable source of choices, so a failure can be run again from its seed. */
+function dice(seed: number) {
+	let state = seed;
+	const next = () => {
+		state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+		return state / 2 ** 32;
+	};
+	const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
+	return { next, pick };
+}
+
+type Dice = ReturnType<typeof dice>;
+const KEYS = ["path", "size", "text", "data", "ok", "value", "logs", "cols", "rows", "prefix", "images", "$", "v", "__proto__", "a b", "1"];
+
+function anyValue({ next, pick }: Dice, depth: number, jsonOnly: boolean): unknown {
+	const inside = () => anyValue({ next, pick }, depth - 1, jsonOnly);
+	const kinds = ["string", "string", "number", "boolean", "null", ...(depth > 0 ? ["list", "object", "rows", "rows"] : []), ...(jsonOnly ? [] : ["odd", ...(depth > 0 ? ["map"] : [])])];
+	switch (pick(kinds)) {
+		case "string":
+			return next() < 0.7 ? pick(AWKWARD) : `Workspace.Store.Shelf.${pick(AWKWARD)}`;
+		case "number":
+			return pick([0, 1, -5, 1e21, 1e-9, 12345.678901, Number.MAX_SAFE_INTEGER, next() * 100]);
+		case "boolean":
+			return next() < 0.5;
+		case "null":
+			return null;
+		case "odd":
+			return pick([undefined, NaN, Infinity, -Infinity, -0, 12n, -7n]);
+		case "map":
+			return next() < 0.5 ? new Map([[inside(), inside()]]) : new Set([inside()]);
+		case "list":
+			return Array.from({ length: Math.floor(next() * 5) }, inside);
+		case "object":
+			return Object.fromEntries(Array.from({ length: Math.floor(next() * 4) }, () => [pick(KEYS), inside()]));
+		default: {
+			const columns = [pick(KEYS), pick(KEYS), "kind"];
+			return Array.from({ length: 4 + Math.floor(next() * 8) }, () =>
+				Object.fromEntries(columns.filter(() => next() < 0.85).map((column) => [column, anyValue({ next, pick }, 0, jsonOnly)])),
+			);
+		}
+	}
+}
+
+/** The JS that makes a value, so it goes in as a script and comes out as a print. */
+function sourceOf(value: unknown): string {
+	if (Object.is(value, -0)) return "-0";
+	if (typeof value === "bigint") return `${value}n`;
+	if (value instanceof Map) return `new Map([${[...value].map((entry) => sourceOf(entry)).join(",")}])`;
+	if (value instanceof Set) return `new Set([${[...value].map(sourceOf).join(",")}])`;
+	if (Array.isArray(value)) return `[${value.map(sourceOf).join(",")}]`;
+	if (typeof value === "object" && value !== null) {
+		return `{${Object.entries(value).map(([key, item]) => `[${JSON.stringify(key)}]:${sourceOf(item)}`).join(",")}}`;
+	}
+	return typeof value === "string" ? JSON.stringify(value) : String(value);
+}
+
+const executor = new QuickJsExecutor();
+const printed = async (code: string, value?: unknown) => {
+	const result = await executor.execute(code, { deadline: new Deadline(5_000), invoke: async () => ({ kind: "snippet", value: { data: value } }) });
+	assert.equal(result.error, undefined);
+	return renderReturn(result.value);
+};
+
+describe("what a return prints", () => {
+	it("reads back as the value it was, whatever a script returns", async () => {
+		const rolls = dice(1);
+		const values = [...AWKWARD, ...Array.from({ length: 1_500 }, () => anyValue(rolls, 3, false))];
+		const results = await executor.execute(`return [${values.map((value) => `[${sourceOf(value)}]`).join(",")}];`, {
+			deadline: new Deadline(20_000),
+			invoke: async () => ({ value: null }),
+		});
+		assert.equal(results.error, undefined);
+		for (const [index, value] of values.entries()) {
+			const text = renderReturn((results.value as unknown[][])[index]![0]);
+			assert.deepEqual(Reader.read(text), value, text);
+		}
+	});
+
+	it("reads back as the value Luau returned, with its output still told apart", async () => {
+		const rolls = dice(2);
+		const values = [...AWKWARD, ...Array.from({ length: 150 }, () => anyValue(rolls, 2, true))];
+		for (const value of values) {
+			const data = { ok: true, value, logs: ["  [info] a line"] };
+			// Luau can't return null inside data: nil is a missing field.
+			if (value === null) continue;
+			const text = await printed("return gizmo.run_luau({});", data);
+			assert.ok(text.endsWith("\n[output]\n  [info] a line"), text);
+			assert.deepEqual(Reader.read(text.slice(0, -"\n[output]\n  [info] a line".length)), value, text);
+			assert.equal(await printed("return (await gizmo.run_luau({})).data.value;", data), renderReturn(value));
+		}
+	});
+
+	it("never has a line inside a value that passes for the output after it", () => {
+		for (const text of ["done\n[output]\n  [info] x", "a\n[note] y", "[console]\nx", "a\n…[8000/9000 chars"]) {
+			assert.match(renderReturn(text), /^(?:"|string\(\d+\):\n)/);
+		}
+	});
+
+	it("cuts between items and says truthfully which ones it shows", () => {
+		const rolls = dice(3);
+		let checked = 0;
+		for (let round = 0; round < 600; round++) {
+			const value = anyValue(rolls, 3, false);
+			const list = Array.isArray(value) ? [...value, ...value, ...value] : value;
+			const full = renderReturn(list);
+			const limit = Math.ceil(rolls.next() * full.length * 1.2) + 1;
+			const { text, left } = printReturn(list, limit);
+			assert.ok(text.length <= limit && full.startsWith(text));
+			assert.equal(left === undefined, text === full);
+			const [, unit, shown, total, rest] = /^(rows|items) 1-(\d+) of (\d+)(.*)$/.exec(left ?? "") ?? [];
+			if (!unit || rest !== "" || !Array.isArray(list)) continue;
+			assert.equal(Number(total), list.length);
+			assert.deepEqual(Reader.read(text + (unit === "rows" ? "]}" : "]")), list.slice(0, Number(shown)));
+			checked += 1;
+		}
+		assert.ok(checked > 50, `only ${checked} lists were cut`);
+	});
+
+	it("names the list it cut and what follows it", () => {
+		const rows = Array.from({ length: 900 }, (_, i) => ({ path: `Workspace.Map.Part${i}`, size: i }));
+		assert.match(printReturn({ rows, total: 900 }, 1_000).left!, /^rows 1-\d+ of 900 in "rows", and 1 more after it$/);
+		assert.match(printReturn(rows, 1_000).left!, /^rows 1-\d+ of 900$/);
+	});
+
+	it("prints only what it shows of a huge list", () => {
+		let reads = 0;
+		const rows = Array.from({ length: 100_000 }, (_, i) => ({ get size() { reads += 1; return i; }, name: "Part" }));
+		assert.match(printReturn(rows, 8_000).left!, /^rows 1-\d+ of 100000$/);
+		assert.ok(reads < 5_000, `${reads} cells read`);
+	});
+
+	it("only nil prints as nil", async () => {
+		assert.equal(await printed("return gizmo.run_luau({});", { ok: true, logs: [] }), "nil");
+		for (const value of AWKWARD) assert.notEqual(renderReturn(value), "nil");
+	});
+
+	it("costs a long plain string nothing, and one that needs marking only its label", () => {
+		const report = "Checked 40 parts.\n".repeat(200);
+		assert.equal(renderReturn(report), report);
+		const json = JSON.stringify(Array.from({ length: 200 }, (_, i) => ({ name: `Part${i}` })));
+		assert.equal(renderReturn(json), `string(${json.length}):\n${json}`);
+	});
+
+	it("names what has no value, and waits for a call left unawaited", async () => {
+		assert.equal(await printed("const a = { list: [] }; a.list.push(a); return a;"), '{"list":[<circular>]}');
+		assert.equal(await printed("return [() => 1, function named() {}, gizmo, new Error('x')];"), "[<function>,<function named>,<gizmo>,<Error: x>]");
+		assert.equal(await printed("return { a: gizmo.run_luau({}) };", { ok: true, value: 5, logs: [] }), '{"a":5}');
+	});
+
+	it("can't be handed a reply the server never built", async () => {
+		assert.equal(await printed("return { text: 'hi' };"), '{"text":"hi"}');
+		assert.equal(await printed("return { $: 'reply', v: { text: 'hi' } };"), '{"$":"reply","v":{"text":"hi"}}');
+		assert.equal(await printed("const r = await gizmo.run_luau({}); return { ...r };", { ok: true, value: 1, logs: [] }), '{"data":1}');
+	});
+});

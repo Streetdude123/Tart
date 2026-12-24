@@ -11,6 +11,9 @@ import WebSocket from "ws";
 
 const SERVER_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CONNECT_TIMEOUT_MS = 10_000;
+/** Studio has one id per machine for every place that was never saved, and its plugin retries after a second. */
+const UNSAVED = { placeId: "00000000-unsaved", placeName: "Unsaved Place" };
+const RETRY_MS = 1_000;
 let nextPlaceId = 1_000;
 
 /** The plugin's own tool definitions, as the snapshot test keeps them. */
@@ -66,12 +69,16 @@ export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {} } 
 		}
 	});
 
-	const request = (method, params = {}) =>
-		new Promise((resolve, reject) => {
-			const id = nextId++;
+	const write = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+	/** The reply, which never comes once `cancel` was called on it. */
+	const request = (method, params = {}) => {
+		const id = nextId++;
+		const reply = new Promise((resolve, reject) => {
 			waiting.set(id, { resolve, reject });
-			child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+			write({ id, method, params });
 		});
+		return Object.assign(reply, { cancel: () => write({ method: "notifications/cancelled", params: { requestId: id } }) });
+	};
 
 	return {
 		notifications,
@@ -82,7 +89,7 @@ export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {} } 
 				capabilities: {},
 				clientInfo: { name: "harness", version: "0" },
 			});
-			child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+			write({ method: "notifications/initialized" });
 			return result;
 		},
 		execute: (args) => request("tools/call", { name: "execute", arguments: args }),
@@ -112,43 +119,66 @@ async function openSocket(box) {
 	}
 }
 
-/** Connects as a Studio window (or, with `role` and `linkId`, one of its playtest peers). `onCall` answers tool calls. */
-export async function connectPlugin(box, { placeName = "Bench Place", tools = pluginTools, onCall, ...hello } = {}) {
-	const socket = await openSocket(box);
+/**
+ * Connects as a Studio window (or, with `role` and `linkId`, one of its playtest peers). Without a
+ * `placeName` it is an unsaved place. `onCall` answers tool calls, after the libraries that came along
+ * are stored, as in RunLuau.luau; `acknowledges: false` is a plugin from before it said so.
+ */
+export async function connectPlugin(box, { placeName, placeId, tools = pluginTools, onCall, acknowledges = true, ...hello } = {}) {
+	const place = placeName === undefined ? UNSAVED : { placeName, placeId: placeId ?? String(nextPlaceId++) };
 	const sessionId = randomUUID();
-	const token = readFileSync(join(box.home, "token"), "utf8").trim();
-	const send = (message) => socket.send(JSON.stringify({ jsonrpc: "2.0", ...message }));
 	const calls = [];
-	socket.on("error", () => {}); // the server is often killed first
+	const cancelled = [];
+	const libs = new Map();
+	let socket;
 
-	const accepted = new Promise((resolve, reject) => {
-		socket.on("message", async (raw) => {
-			const message = JSON.parse(raw.toString());
-			if (message.id === 0 && message.method === undefined) {
-				if (message.error) reject(new Error(message.error.message));
-				else resolve(message.result);
-				return;
-			}
-			if (message.method !== "tool/call") return;
-			calls.push(message.params);
-			const result = (await onCall?.(message.params)) ?? { content: [{ type: "text", text: "ok" }] };
-			send({ id: message.id, result });
+	const connect = async () => {
+		socket = await openSocket(box);
+		const token = readFileSync(join(box.home, "token"), "utf8").trim();
+		const own = socket;
+		const send = (message) => own.send(JSON.stringify({ jsonrpc: "2.0", ...message }));
+		own.on("error", () => {}); // the server is often killed first
+
+		const accepted = new Promise((resolve, reject) => {
+			own.on("message", async (raw) => {
+				const message = JSON.parse(raw.toString());
+				if (message.id === 0 && message.method === undefined) {
+					if (message.error) reject(new Error(message.error.message));
+					else resolve(message.result);
+					return;
+				}
+				if (message.method === "tool/cancel") cancelled.push(message.params.id);
+				if (message.method !== "tool/call") return;
+				const { name, arguments: args } = message.params;
+				calls.push({ id: message.id, ...message.params });
+				const syncs = name === "run_luau" && (args._libs !== undefined || args._libsDeleted !== undefined);
+				for (const [lib, { source }] of Object.entries(args._libs ?? {})) libs.set(lib, source);
+				for (const lib of args._libsDeleted ?? []) libs.delete(lib);
+				if (args._defineLib) libs.set(args._defineLib.name, args._defineLib.source);
+				const result = (await onCall?.(message.params)) ?? { content: [{ type: "text", text: "ok" }] };
+				send({ id: message.id, result: syncs && acknowledges ? { ...result, libsSynced: true } : result });
+			});
 		});
-	});
-	send({
-		id: 0,
-		method: "session/hello",
-		params: { token, protocolVersion: 3, sessionId, placeId: String(nextPlaceId++), placeName, tools, ...hello },
-	});
+		send({ id: 0, method: "session/hello", params: { token, protocolVersion: 3, sessionId, ...place, tools, ...hello } });
+		return accepted;
+	};
+	const close = () =>
+		new Promise((resolve) => {
+			socket.once("close", resolve);
+			socket.close();
+		});
 
 	return {
 		sessionId,
 		calls,
-		welcome: await accepted,
-		close: () =>
-			new Promise((resolve) => {
-				socket.once("close", resolve);
-				socket.close();
-			}),
+		cancelled,
+		libs,
+		welcome: await connect(),
+		close,
+		/** Loses the connection and comes back the way the plugin does: the same session, a second later. */
+		drop: async () => {
+			await close();
+			return { back: new Promise((resolve) => setTimeout(resolve, RETRY_MS)).then(connect) };
+		},
 	};
 }

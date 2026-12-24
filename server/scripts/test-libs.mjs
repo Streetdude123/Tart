@@ -69,7 +69,29 @@ test("a timeline part gets the libraries, which count as sent only once the plug
 	assert.deepEqual(calls.map(call => Object.keys(call.arguments._libs ?? {})), [["Kit"], ["Kit"], []]);
 });
 
-test("run_timeline sends libraries ahead only for an assertion that uses them", async () => {
+// RunLuau.luau stores the libraries before it runs anything, so a snippet that errors has still taken them.
+test("a failing snippet that took its libraries isn't sent them again, and a refused one is", async () => {
+	defaultLibStore.set("fail", "Kit", "return {}");
+	const calls = [];
+	let acknowledges = true;
+	const failed = { content: [{ type: "text", text: "error: nil index" }], isError: true };
+	const registry = new SessionRegistry({ record() {}, all: () => new Map() });
+	registry.add(editSession("fail", calls, ({ arguments: args }) => (acknowledges && args._libs ? { ...failed, libsSynced: true } : failed)));
+	const service = localService(registry);
+	const shipped = async () => {
+		const reply = await service.call("run_luau", { code: "error('x')" });
+		assert.equal(reply.libsSynced, undefined);
+		return calls.splice(0).map(call => Object.keys(call.arguments._libs ?? {}));
+	};
+	assert.deepEqual(await shipped(), [["Kit"]]);
+	assert.deepEqual(await shipped(), [[]]);
+	acknowledges = false;
+	defaultLibStore.set("fail", "Kit", "return { 1 }");
+	assert.deepEqual(await shipped(), [["Kit"]]);
+	assert.deepEqual(await shipped(), [["Kit"]]);
+});
+
+test("run_timeline sends libraries ahead for an assertion once, however the assertion names them", async () => {
 	defaultLibStore.set("assert", "Kit", "return {}");
 	const calls = [];
 	const registry = new SessionRegistry({ record() {}, all: () => new Map() });
@@ -79,8 +101,10 @@ test("run_timeline sends libraries ahead only for an assertion that uses them", 
 
 	await service.call("run_timeline", { events: [] });
 	assert.deepEqual(names(), [["run_timeline", []]]);
-	await service.call("run_timeline", { events: [], assertion: "return gizmo.lib.Kit.ok(ctx)" });
+	await service.call("run_timeline", { events: [], assertion: "local kits = gizmo['l' .. 'ib'] return kits.Kit.ok(ctx)" });
 	assert.deepEqual(names(), [["run_luau", ["Kit"]], ["run_timeline", []]]);
+	await service.call("run_timeline", { events: [], assertion: "return true" });
+	assert.deepEqual(names(), [["run_timeline", []]]);
 	await service.call("run_luau", { code: "return 1" });
 	assert.deepEqual(names(), [["run_luau", []]]);
 });

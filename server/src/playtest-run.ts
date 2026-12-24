@@ -1,11 +1,13 @@
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { ProgressUpdate } from "./bridge/session.js";
+import { RequestLimits, cleanupLimits, type CallLimits } from "./limits.js";
 
 export interface ToolCaller {
 	call(
 		name: string,
 		args: Record<string, unknown>,
 		onProgress?: (update: ProgressUpdate) => void,
+		limits?: CallLimits,
 	): Promise<CallToolResult>;
 }
 
@@ -62,6 +64,7 @@ export async function runPlaytestOnce(
 	playtestName: string,
 	args: Record<string, unknown>,
 	onProgress?: (update: ProgressUpdate) => void,
+	limits: CallLimits = new RequestLimits(),
 ): Promise<CallToolResult> {
 	const { server, client, waitUntil, logs, players, timeoutSeconds = DEFAULT_RUN_TIMEOUT_SECONDS } = args;
 	if (server !== undefined && (typeof server !== "string" || !server)) {
@@ -85,11 +88,12 @@ export async function runPlaytestOnce(
 	const startArgs: Record<string, unknown> = { action: "start" };
 	if (players !== undefined) startArgs.players = players;
 
-	const startResult = await service.call(playtestName, startArgs, onProgress);
+	const cleanup = cleanupLimits(limits);
+	const startResult = await service.call(playtestName, startArgs, onProgress, limits);
 	const startText = textOf(startResult);
-	// Checked before isError: this start left a test open, while any other failed start opened none.
-	if (startText.includes("hasn't connected")) {
-		const stopAfterFail = await service.call(playtestName, { action: "stop" }, onProgress);
+	// Checked before isError: these starts can leave a test open, while any other failed start opened none.
+	if (startText.includes("hasn't connected") || limits.signal.aborted) {
+		const stopAfterFail = await service.call(playtestName, { action: "stop" }, onProgress, cleanup);
 		return {
 			content: [{ type: "text", text: `${startText}\n\n${textOf(stopAfterFail)}` }],
 			isError: true,
@@ -109,7 +113,7 @@ export async function runPlaytestOnce(
 		if (typeof server === "string") {
 			const callArgs: Record<string, unknown> = { code: server, context: "server", timeoutSeconds };
 			if (typeof waitUntil === "string") callArgs.waitUntil = waitUntil;
-			const res = await service.call(prefix + "run_luau", callArgs, onProgress);
+			const res = await service.call(prefix + "run_luau", callArgs, onProgress, limits);
 			if (res.isError) hadError = true;
 			sections.push(`server:\n${textOf(res)}`);
 			reportStep("server done");
@@ -117,22 +121,22 @@ export async function runPlaytestOnce(
 		if (typeof client === "string") {
 			const callArgs: Record<string, unknown> = { code: client, context: "client", player: 1, timeoutSeconds };
 			if (typeof waitUntil === "string" && typeof server !== "string") callArgs.waitUntil = waitUntil;
-			const res = await service.call(prefix + "run_luau", callArgs, onProgress);
+			const res = await service.call(prefix + "run_luau", callArgs, onProgress, limits);
 			if (res.isError) hadError = true;
 			sections.push(`client:\n${textOf(res)}`);
 			reportStep("client done");
 		}
 		if (logs) {
 			const [serverLogs, clientLogs] = await Promise.all([
-				service.call(prefix + "get_logs", { context: "server" }, onProgress),
-				service.call(prefix + "get_logs", { context: "client", player: 1 }, onProgress),
+				service.call(prefix + "get_logs", { context: "server" }, onProgress, limits),
+				service.call(prefix + "get_logs", { context: "client", player: 1 }, onProgress, limits),
 			]);
 			if (serverLogs.isError || clientLogs.isError) hadError = true;
 			sections.push(`server_logs:\n${textOf(serverLogs)}`);
 			sections.push(`client_logs:\n${textOf(clientLogs)}`);
 		}
 	} finally {
-		stopResult = await service.call(playtestName, { action: "stop" }, onProgress);
+		stopResult = await service.call(playtestName, { action: "stop" }, onProgress, cleanup);
 	}
 
 	if (stopResult.isError) hadError = true;

@@ -1,12 +1,17 @@
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { config } from "../config.js";
-import type { OpenPlace, ToolService } from "../mcp.js";
+import { findWindows, windowsIn, type OpenWindow, type Windows } from "../bridge/windows.js";
+import type { ToolService } from "../mcp.js";
 import type { ProgressUpdate } from "../bridge/session.js";
-import { QuickJsExecutor, type CodeExecutor } from "./executor.js";
+import { RequestLimits, untilAborted, type CallLimits } from "../limits.js";
+import { withoutServerParams } from "../query.js";
+import { Deadline } from "./deadline.js";
+import { QuickJsExecutor, type CodeExecutor, type InvokeResult } from "./executor.js";
 import { findClosestToolName, withErrorHint } from "./error-hints.js";
 import { LuauHistory, type LuauEdit, type LuauPayload } from "./luau-history.js";
-import { isPluginTool, pluginTools } from "./plugin-tools.js";
-import { renderReturn } from "./render.js";
+import { isPluginTool, limitOf, pluginTools } from "./plugin-tools.js";
+import { printReturn, renderReturn } from "./render.js";
+import { Envelope } from "./wire.js";
 import { baseNameOf, buildDeclaration, findArgumentProblem, parseCatalog, searchCatalog, signatureOf, type Catalog } from "./schema-to-ts.js";
 import {
 	DEFAULT_MAX_RETURN_CHARS,
@@ -20,18 +25,27 @@ const REVISION_NOTICE_RE = /^\[the place changed — now at revision \d+; earlie
 const USAGE = `Drives Roblox Studio from async JS. Do a whole job in ONE call (check, change, playtest, verify, clean up in \`finally\`) and \`return\` only the answer. Luau goes in \`luau\`, never in JS strings; one-off Luau needs no types, comments or indentation. Before building a scene or model, read gizmo.help("build").
 
 `;
-const HYBRID_USAGE = "For jobs of two or more steps; the direct tools suit a single one. ";
+const HYBRID_USAGE = "For two or more steps; direct tools suit one. ";
 
 const HYBRID_DIRECT_TOOLS = new Set(["run_luau", "query", "playtest"]);
 /** Served by the Gizmo server itself, so they are listed even while no Studio is connected. */
 const SERVER_TOOLS = new Set(["gizmo_status", "define", "libs"]);
-/** The server routes these for any tool, so a tool's own schema needn't name them. */
-const ROUTING_PARAMS = new Set(["context", "player", "retryKey", "ifRevision"]);
-
 const ANSWERS_AS_DATA = new Set(["run_luau", "query"]);
 
-// A plugin that lost its server retries after 1s, then 2s. Outlasting that costs less than a failed turn.
-const RECONNECT_GRACE_MS = 3_500;
+/** Replies shown when a script forgets to return, each cut to an equal share. */
+const MAX_UNRETURNED = 10;
+const MIN_UNRETURNED_CHARS = 256;
+const MAX_CONSOLE_CHARS = 4_000;
+
+/** Session.call's answer when the window was already gone, so the call never left and can be sent again. */
+const NOT_SENT_RE = /^session for .* is closed$/;
+const RESEND_MS = 250;
+class NotSentError extends Error {}
+
+function throwIfNotSent(result: CallToolResult): void {
+	const [block] = result.content ?? [];
+	if (result.isError && block?.type === "text" && NOT_SENT_RE.test(block.text)) throw new NotSentError(block.text);
+}
 
 interface CollectedImage {
 	type: "image";
@@ -47,13 +61,41 @@ export interface CodeModeOptions {
 	hybrid?: boolean;
 	/** Optional spill store for testing; defaults to `defaultSpillStore`. */
 	spillStore?: SpillStore;
-	/** How long a call waits for Studio to come back when none is connected. */
-	reconnectGraceMs?: number;
 }
 
-/** What an agent passes to `gizmo.place()`. */
-function handleOf(place: OpenPlace): string {
-	return place.prefix || place.name;
+interface Live extends Catalog {
+	windows: Windows;
+}
+
+/** A window to call, with the tools it has under their bare names. */
+interface Target {
+	window: OpenWindow;
+	toolNamed(base: string): Tool | undefined;
+}
+
+function unknownTool(base: string, known: readonly string[]): Error {
+	const suggestion = findClosestToolName(base, known);
+	const didYouMean = suggestion ? ` Did you mean gizmo.${suggestion}(...)?` : "";
+	return new Error(`Unknown Gizmo tool "${base}".${didYouMean} Available: ${known.join(", ")}.`);
+}
+
+type Ask = (handle: string) => string;
+
+function handlesOf(windows: readonly OpenWindow[]): string {
+	return windows.map((window) => window.handle).join(", ");
+}
+
+/** A bridge from before windows were listed names them only in its tools' prefixes, and takes only those names. */
+function windowsFromNames({ baseTools, places }: Catalog): Windows {
+	const names = places.length > 0 ? places : baseTools.some((tool) => !SERVER_TOOLS.has(tool.name)) ? [""] : [];
+	return { open: names.map((name) => ({ handle: name, name, placeId: name, prefix: name })), returning: [], settlesAt: 0 };
+}
+
+/** An answer the script never handled, in the form it would have had if returned. */
+function asReturned({ kind, value }: InvokeResult): unknown {
+	if (!kind) return value;
+	const fields = value as Record<string, unknown>;
+	return new Envelope("reply", kind === "snippet" ? { ...fields, data: new Envelope("snippet", fields.data as Record<string, unknown>) } : fields);
 }
 
 function errorResult(text: string): CallToolResult {
@@ -78,30 +120,6 @@ function tryParseJson(text: string): unknown {
 	}
 }
 
-/** Collects image indices referenced in a returned JS value so unreturned images aren't attached. */
-function collectReferencedImageIndices(value: unknown, maxIndex: number, out = new Set<number>()): Set<number> {
-	if (!value || typeof value !== "object") return out;
-	if (Array.isArray(value)) {
-		for (const item of value) collectReferencedImageIndices(item, maxIndex, out);
-		return out;
-	}
-	const rec = value as Record<string, unknown>;
-	if (
-		typeof rec.index === "number" &&
-		Number.isInteger(rec.index) &&
-		rec.index >= 0 &&
-		rec.index < maxIndex &&
-		typeof rec.mimeType === "string" &&
-		typeof rec.bytes === "number"
-	) {
-		out.add(rec.index);
-	}
-	for (const val of Object.values(rec)) {
-		collectReferencedImageIndices(val, maxIndex, out);
-	}
-	return out;
-}
-
 const EXECUTE_SCHEMA: Tool["inputSchema"] = {
 	type: "object",
 	properties: {
@@ -119,6 +137,10 @@ const EXECUTE_SCHEMA: Tool["inputSchema"] = {
 	},
 };
 
+function withPlace(tool: Tool): Tool {
+	return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, place: { type: "string" } } } };
+}
+
 /** Everything an MCP client loads. Fixed for the life of the process: see plugin-tools.ts. */
 function metaTools(hybrid: boolean, disabled: ReadonlySet<string>): Tool[] {
 	const execute: Tool = {
@@ -130,14 +152,13 @@ function metaTools(hybrid: boolean, disabled: ReadonlySet<string>): Tool[] {
 	};
 	if (!hybrid) return [execute];
 	const direct = pluginTools.filter((tool) => HYBRID_DIRECT_TOOLS.has(tool.name) && !disabled.has(tool.name));
-	return [execute, ...direct];
+	return [execute, ...direct.map(withPlace)];
 }
 
 export function codeModeService(inner: ToolService, options: CodeModeOptions = {}): ToolService {
 	const disabled = options.disabledTools ?? config.disabledTools;
 	const timeoutMs = options.timeoutMs ?? config.codeTimeoutMs;
 	const hybrid = options.hybrid ?? config.mode === "hybrid";
-	const reconnectGraceMs = options.reconnectGraceMs ?? RECONNECT_GRACE_MS;
 	const history = new LuauHistory();
 	const spill = options.spillStore ?? defaultSpillStore;
 	let executor = options.executor;
@@ -148,106 +169,122 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 	}
 
 	const listed = metaTools(hybrid, disabled);
-	let catalog: Catalog | undefined;
-	let changeEpoch = 0;
-	let gaveUpWaiting = false;
-	const reconnectWaiters = new Set<() => void>();
+	let live: Promise<Live> | undefined;
+	const wakers = new Set<() => void>();
 
 	inner.onChanged(() => {
-		changeEpoch += 1;
-		catalog = undefined;
-		for (const wake of [...reconnectWaiters]) wake();
+		live = undefined;
+		for (const wake of [...wakers]) wake();
 	});
 
-	const readCatalog = async (): Promise<Catalog> => {
-		if (catalog) return catalog;
-		const epoch = changeEpoch;
-		const next = parseCatalog((await inner.list()).filter((tool) => !disabled.has(baseNameOf(tool.name))));
-		if (epoch === changeEpoch) catalog = next;
+	const fetchLive = async (): Promise<Live> => {
+		const list = () => Promise.resolve(inner.list());
+		// Listing changes nothing, so losing the bridge halfway through is no reason to fail the script.
+		const tools = await list().catch(list);
+		const catalog = parseCatalog(tools.filter((tool) => !disabled.has(baseNameOf(tool.name))));
+		return { ...catalog, windows: windowsIn(tools) ?? windowsFromNames(catalog) };
+	};
+	const readLive = (): Promise<Live> => {
+		if (live) return live;
+		const next = fetchLive();
+		live = next;
+		next.catch(() => {
+			if (live === next) live = undefined;
+		});
 		return next;
 	};
 
-	const hasStudio = (current: Catalog) => current.baseTools.some((tool) => !SERVER_TOOLS.has(tool.name));
+	const changed = (withinMs: number, signal: AbortSignal) =>
+		new Promise<void>((resolve) => {
+			const wake = () => {
+				clearTimeout(timer);
+				signal.removeEventListener("abort", wake);
+				wakers.delete(wake);
+				resolve();
+			};
+			const timer = setTimeout(wake, withinMs);
+			wakers.add(wake);
+			signal.addEventListener("abort", wake);
+		});
 
-	/** The live tools, after giving a Studio that is just reconnecting a moment to show up. */
-	const readConnectedCatalog = async (): Promise<Catalog> => {
-		const giveUpAt = Date.now() + reconnectGraceMs;
+	/** The window a call means. Waits only while one it could mean is known to be reconnecting, so a drop never sends a call to another window. */
+	const findTarget = async (asked: string | undefined, hint: Ask, limits: CallLimits): Promise<Target> => {
 		for (;;) {
-			const current = await readCatalog();
-			if (hasStudio(current)) {
-				gaveUpWaiting = false;
-				return current;
+			limits.signal.throwIfAborted();
+			const current = await readLive();
+			const { open, returning, settlesAt } = current.windows;
+			const back = returning.filter(({ until }) => until > Date.now());
+			const matches = asked === undefined ? [...open, ...back] : findWindows<OpenWindow>([...open, ...back], asked);
+			const awaited = back.filter((window) => matches.includes(window));
+			const until = matches.length === 0 ? settlesAt : Math.min(...awaited.map((window) => window.until));
+			const waitMs = Math.min(until, limits.deadline) - Date.now();
+			if (Number.isFinite(until) && waitMs > 0) {
+				await changed(waitMs, limits.signal);
+				continue;
 			}
-			const remaining = giveUpAt - Date.now();
-			if (gaveUpWaiting || remaining <= 0) {
-				gaveUpWaiting = true;
-				return current;
+
+			const [window, ...others] = matches;
+			if (window && others.length === 0) {
+				const toolNamed = (base: string) => current.byName.get(window.prefix ? `${window.prefix}__${base}` : base);
+				return { window, toolNamed };
 			}
-			await new Promise<void>((resolve) => {
-				const wake = () => {
-					clearTimeout(timer);
-					reconnectWaiters.delete(wake);
-					resolve();
-				};
-				const timer = setTimeout(wake, remaining);
-				reconnectWaiters.add(wake);
-			});
-		}
-	};
-
-	const readOpenPlaces = async (): Promise<OpenPlace[]> => {
-		const status = await inner.call("gizmo_status", {});
-		return (status._meta?.places as OpenPlace[] | undefined) ?? [];
-	};
-
-	const findPlace = async (asked: string): Promise<OpenPlace> => {
-		const open = await readOpenPlaces();
-		const matches = open.filter((place) => [place.prefix, place.name, place.placeId].includes(asked));
-		if (matches.length === 1) return matches[0]!;
-		const names = (matches.length > 0 ? matches : open).map(handleOf).join(", ") || "none";
-		throw new Error(matches.length > 0 ? `"${asked}" is several open places: ${names}.` : `No open place "${asked}". Open: ${names}.`);
-	};
-
-	/** The live name of `base`, or a throw that says what the agent can do about it. */
-	const resolveTool = (current: Catalog, base: string, prefix: string): string => {
-		const name = prefix ? `${prefix}__${base}` : base;
-		if (current.byName.has(name)) return name;
-
-		const available = current.baseTools.map((tool) => tool.name);
-		const inPlugin = isPluginTool(base);
-		if (inPlugin && !hasStudio(current)) {
+			if (window) throw new Error(`Several places are open: ${handlesOf(matches)}. Use ${hint(window.handle)}.`);
+			if (open.length > 0) throw new Error(`No open place "${asked}". Open: ${handlesOf(open)}.`);
 			throw new Error(
-				"No Roblox Studio place is connected. Open the place in Studio and press Connect in the Gizmo panel (Plugins tab); gizmo.status() shows what the server sees.",
+				"No Roblox Studio place is connected. Ask the user to open the place in Studio and press Connect in the Gizmo panel (Plugins tab), then repeat this call. gizmo.status() shows what the server sees.",
 			);
 		}
-		if (current.places.length > 1 && !prefix && available.includes(base)) {
-			throw new Error(`Several places are open: ${current.places.join(", ")}. Use gizmo.place("${current.places[0]}").${base}(...).`);
-		}
-		if (inPlugin) throw new Error(`The Gizmo plugin in this Studio is too old to have ${base}. Update it from the Gizmo panel, then reconnect.`);
-
-		const known = hasStudio(current) ? available : [...available, ...pluginTools.map((tool) => tool.name)];
-		const suggestion = findClosestToolName(base, known);
-		const didYouMean = suggestion ? ` Did you mean gizmo.${suggestion}(...)?` : "";
-		throw new Error(`Unknown Gizmo tool "${base}".${didYouMean} Available: ${known.join(", ")}.`);
 	};
+
+	/** Knows the tool, or throws what the agent can do about it. */
+	const resolveTool = ({ toolNamed }: Target, base: string, current: Live): Tool => {
+		const tool = toolNamed(base);
+		if (tool) return tool;
+		if (isPluginTool(base)) throw new Error(`The Gizmo plugin in this Studio is too old to have ${base}. Ask the user to update it from the Gizmo panel, then repeat this call.`);
+
+		throw unknownTool(base, current.baseTools.map((candidate) => candidate.name));
+	};
+
+	/** What a script's value prints as within `limit`, with the rest kept for `gizmo.out`. */
+	const show = (value: unknown, limit: number, chars: () => number): string => {
+		const printed = printReturn(value, limit);
+		const marker = printed.left === undefined ? "" : spill.marker(printed, () => renderReturn(value), chars());
+		const sections = printed.sections && `\n${spill.cap(printed.sections, Math.max(limit / 2, limit - printed.text.length))}`;
+		return printed.text + marker + sections;
+	};
+
+	/** Calls the window meant, and looks for it again if it turns out to have just gone. */
+	const reach = async <T>(asked: string | undefined, hint: Ask, limits: CallLimits, call: (target: Target) => Promise<T>): Promise<T> => {
+		for (;;) {
+			try {
+				return await call(await findTarget(asked, hint, limits));
+			} catch (err) {
+				if (!(err instanceof NotSentError)) throw err;
+				await changed(RESEND_MS, limits.signal);
+			}
+		}
+	};
+
+	const nameIn = ({ window }: Target, base: string) => (window.handle ? `${window.handle}__${base}` : base);
 
 	const runExecute = async (
 		code: string,
 		luau: LuauPayload | undefined,
 		maxReturnChars: number,
+		limits: CallLimits,
 		onProgress?: (update: ProgressUpdate) => void,
 	): Promise<CallToolResult> => {
 		const collectedImages: CollectedImage[] = [];
+		const given: { tool: string; reply: InvokeResult }[] = [];
+		const deadline = new Deadline(timeoutMs, limits);
 		let latestRevisionNotice: string | undefined;
-		let resetDeadline: (() => void) | undefined;
-		let lastReply: { tool: string; value: unknown } | undefined;
 
-		const invoke = async (base: string, args: Record<string, unknown>, place?: string): Promise<unknown> => {
+		const route = async (base: string, args: Record<string, unknown>, limits: CallLimits, place?: string): Promise<InvokeResult> => {
 			if (base === "gizmo_help") {
-				const current = await readCatalog();
-				const live = hasStudio(current) ? current.baseTools : [...current.baseTools, ...pluginTools.filter((tool) => !disabled.has(tool.name))];
+				const current = await readLive();
+				const shown = current.windows.open.length > 0 ? current.baseTools : [...current.baseTools, ...pluginTools.filter((tool) => !disabled.has(tool.name))];
 				const asked = typeof args.tool === "string" ? args.tool : typeof args.query === "string" ? args.query : undefined;
-				return { text: searchCatalog(live, asked, args.full === true) };
+				return { kind: "reply", value: { text: searchCatalog(shown, asked, args.full === true) } };
 			}
 			if (base === "gizmo_out") {
 				const read = spill.read(typeof args.id === "string" ? args.id : "", {
@@ -256,99 +293,114 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 					grep: typeof args.grep === "string" ? args.grep : undefined,
 				});
 				if (!read.ok) throw new Error(read.text);
-				return { text: read.text };
+				return { kind: "reply", value: { text: read.text } };
 			}
-			if (base === "gizmo_places") return (await readOpenPlaces()).map(handleOf);
+			if (base === "gizmo_places") return { value: (await readLive()).windows.open.map((window) => window.handle) };
 			if (disabled.has(base)) throw new Error(`Tool "${base}" is disabled.`);
+			if (base === "gizmo_status") return callTool(base, base, args, limits);
 
-			if (SERVER_TOOLS.has(base)) {
-				const placed = place !== undefined && base !== "gizmo_status";
-				return callTool(base, base, placed ? { ...args, place: (await findPlace(place)).placeId } : args);
-			}
+			// Said before looking for a window: no plugin, however new, names a tool almost like one of these.
+			const known = pluginTools.map((tool) => tool.name);
+			if (!isPluginTool(base) && !SERVER_TOOLS.has(base) && findClosestToolName(base, known)) throw unknownTool(base, known);
 
-			const current = await readConnectedCatalog();
-			const isPrefix = place === undefined || current.places.includes(place) || !hasStudio(current);
-			const name = resolveTool(current, base, isPrefix ? (place ?? "") : (await findPlace(place)).prefix);
-			const tool = current.byName.get(name)!;
-			const own = Object.fromEntries(Object.entries(args).filter(([key]) => !ROUTING_PARAMS.has(key)));
-			const problem = findArgumentProblem(tool, own);
-			if (problem) throw new Error(`gizmo.${base} ${problem}. Use ${signatureOf({ ...tool, name: base })}`);
-			// JSON by default, so the script can filter and count before it returns.
-			const asData = ANSWERS_AS_DATA.has(base) && args.format === undefined;
-			return callTool(name, base, asData ? { ...args, format: "json" } : args);
+			const asked = place ?? (SERVER_TOOLS.has(base) && typeof args.place === "string" ? args.place : undefined);
+			return reach(asked, (handle) => `gizmo.place("${handle}").${base}(...)`, limits, async (target) => {
+				if (SERVER_TOOLS.has(base)) return callTool(base, base, { ...args, place: target.window.handle }, limits);
+
+				const tool = resolveTool(target, base, await readLive());
+				const problem = findArgumentProblem(tool, withoutServerParams(args));
+				const signature = signatureOf({ ...tool, name: base });
+				if (problem) throw new Error(`gizmo.${base} ${problem}. Use ${signature}`);
+				// JSON by default, so the script can filter and count before it returns.
+				const asData = ANSWERS_AS_DATA.has(base) && args.format === undefined;
+				return callTool(nameIn(target, base), base, asData ? { ...args, format: "json" } : args, limits, signature);
+			});
 		};
 
-		const callTool = async (name: string, base: string, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
+		const callTool = async (name: string, base: string, args: Record<string, unknown>, limits: CallLimits, signature?: string): Promise<InvokeResult> => {
+			limits.signal.throwIfAborted();
+			const running = deadline.startTool(limitOf(base));
 			const forwardProgress = (update: ProgressUpdate) => {
-				resetDeadline?.();
+				running.progress();
 				onProgress?.({ ...update, message: update.message ? `[${base}] ${update.message}` : `[${base}]` });
 			};
-			const result = await inner.call(name, args, forwardProgress);
-			resetDeadline?.();
+			let result: CallToolResult;
+			try {
+				// Told to stop, a tool may still clean up, so it gets as long as the script does for that.
+				result = await untilAborted(inner.call(name, args, forwardProgress, limits), deadline.cleanup.signal);
+			} finally {
+				running.end();
+			}
+
+			throwIfNotSent(result);
 
 			const textParts: string[] = [];
-			const imageRefs: { index: number; mimeType: string; bytes: number }[] = [];
+			const images: { type: "image"; data: string; mimeType: string }[] = [];
 			for (const block of result.content ?? []) {
-				if (block.type === "text") {
-					if (REVISION_NOTICE_RE.test(block.text)) latestRevisionNotice = block.text;
-					else textParts.push(block.text);
-				} else if (block.type === "image") {
-					const index = collectedImages.length;
-					collectedImages.push({ type: "image", data: block.data, mimeType: block.mimeType });
-					imageRefs.push({ index, mimeType: block.mimeType, bytes: Math.floor((block.data.length * 3) / 4) });
-				}
+				if (block.type === "image") images.push(block);
+				else if (block.type === "text" && REVISION_NOTICE_RE.test(block.text)) latestRevisionNotice = block.text;
+				else if (block.type === "text") textParts.push(block.text);
 			}
-
 			const text = textParts.join("\n");
-			if (result.isError) {
-				const tool = (await readCatalog()).baseTools.find((candidate) => candidate.name === base);
-				throw new Error(withErrorHint(text || `${base} failed`, { toolName: base, signature: tool && signatureOf(tool) }));
-			}
+			if (result.isError) throw new Error(withErrorHint(text || `${base} failed`, { toolName: base, signature }));
 
-			// Structured data replaces the text that repeats it.
-			const data = result.structuredContent ?? tryParseJson(text);
+			// Structured data replaces the text that repeats it. Text that was asked for stays text, even if it would parse.
+			const data = result.structuredContent ?? (args.format === "text" ? undefined : tryParseJson(text));
 			const reply: Record<string, unknown> = data !== undefined ? { data } : { text };
-			if (imageRefs.length > 0) reply.images = imageRefs;
-			lastReply = { tool: base, value: reply };
-			return reply;
+			if (images.length > 0) {
+				reply.images = images.map((image) => ({
+					index: collectedImages.push(image) - 1,
+					mimeType: image.mimeType,
+					bytes: Math.floor((image.data.length * 3) / 4),
+				}));
+			}
+			return { kind: base === "run_luau" && result.structuredContent ? "snippet" : "reply", value: reply };
+		};
+
+		/** Every answer under its own name, so a script that forgot to return costs no second turn and no clean-up step passes for the result. */
+		const renderUnreturned = (): string => {
+			if (given.length === 0) return "(finished without a `return`)";
+			const shown = given.slice(-MAX_UNRETURNED);
+			const share = Math.max(MIN_UNRETURNED_CHARS, Math.floor(maxReturnChars / shown.length));
+			const answers = shown.map(({ tool, reply }) => {
+				const images = (reply.value as { images?: unknown[] } | null)?.images?.length ?? 0;
+				const unseen = images > 0 ? `\n(${images} image${images > 1 ? "s" : ""} not shown: return the reply to see ${images > 1 ? "them" : "it"})` : "";
+				return `${tool}: ${show(asReturned(reply), share, () => JSON.stringify(reply.value).length)}${unseen}`;
+			});
+			const skipped = given.length > shown.length ? `, last ${shown.length} of ${given.length} calls` : "";
+			return [`(no \`return\`; what each call gave${skipped})`, ...answers].join("\n");
 		};
 
 		const execResult = await executor.execute(code, {
-			timeoutMs,
+			deadline,
 			luau,
-			invoke,
-			onResetDeadline: (reset) => {
-				resetDeadline = reset;
+			invoke: async (base, args, limits, place) => {
+				const reply = await route(base, args, limits, place);
+				given.push({ tool: base.replace(/^gizmo_/, ""), reply });
+				return reply;
 			},
 		});
 
 		const sections: string[] = [];
-		if (execResult.logs.length > 0) sections.push(`[console]\n${execResult.logs.join("\n")}`);
+		if (execResult.logs.length > 0) sections.push(`[console]\n${spill.cap(execResult.logs.join("\n"), MAX_CONSOLE_CHARS)}`);
 
 		if (execResult.error) {
-			const tools = (catalog?.baseTools ?? pluginTools).map((tool) => tool.name);
-			sections.push(withErrorHint(execResult.error, { code, tools }));
+			sections.push(withErrorHint(execResult.error, { code, tools: pluginTools.map((tool) => tool.name) }));
 			if (latestRevisionNotice) sections.push(latestRevisionNotice);
 			// Images from a failed run are never attached: they'd cost vision tokens for nothing.
-			return errorResult(spill.cap(sections.join("\n\n"), maxReturnChars).text);
+			return errorResult(spill.cap(sections.join("\n\n"), maxReturnChars));
 		}
 
-		let { value } = execResult;
-		if (value === undefined && sections.length === 0) {
-			sections.push(lastReply ? `(no \`return\`; the last call, ${lastReply.tool}, gave this)` : "(finished without a `return`)");
-			value = lastReply?.value;
-		}
-		// Only attach images whose `{index, mimeType, bytes}` ref was actually returned by the script.
-		const images = [...collectReferencedImageIndices(value, collectedImages.length)].map((index) => collectedImages[index]!);
-		if (value !== undefined) sections.push(spill.cap(renderReturn(value), maxReturnChars).text);
+		if (execResult.returned) sections.push(show(execResult.value, maxReturnChars, () => execResult.chars));
+		else if (sections.length === 0) sections.push(renderUnreturned());
 		if (latestRevisionNotice) sections.push(latestRevisionNotice);
-		const text = sections.filter(Boolean).join("\n\n");
-		return { content: [...(text || images.length === 0 ? [{ type: "text" as const, text: text || "(empty)" }] : []), ...images] };
+		const images = execResult.images.map((index) => collectedImages[index]!);
+		return { content: [{ type: "text", text: sections.join("\n\n") }, ...images] };
 	};
 
 	return {
 		list: () => listed,
-		call: async (name, args, onProgress): Promise<CallToolResult> => {
+		call: async (name, args, onProgress, limits = new RequestLimits()): Promise<CallToolResult> => {
 			if (name === "execute") {
 				const rawLuau = args.luau;
 				let luau: LuauPayload | undefined;
@@ -408,11 +460,17 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 						? Math.max(256, Math.min(Math.floor(args.maxReturnChars), MAX_ALLOWED_RETURN_CHARS))
 						: DEFAULT_MAX_RETURN_CHARS;
 
-				return runExecute(code, luau, maxReturnChars, onProgress);
+				return runExecute(code, luau, maxReturnChars, limits, onProgress);
 			}
 			if (hybrid && HYBRID_DIRECT_TOOLS.has(name) && !disabled.has(name)) {
 				try {
-					return await inner.call(resolveTool(await readConnectedCatalog(), name, ""), args, onProgress);
+					const { place, ...own } = args;
+					return await reach(typeof place === "string" ? place : undefined, (handle) => `place: "${handle}"`, limits, async (target) => {
+						resolveTool(target, name, await readLive());
+						const result = await inner.call(nameIn(target, name), own, onProgress, limits);
+						throwIfNotSent(result);
+						return result;
+					});
 				} catch (err) {
 					return errorResult((err as Error).message);
 				}

@@ -1,5 +1,5 @@
 // The live runner end to end: its own process and server, against a simulated Studio playing the fixture.
-import test from "node:test";
+import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -63,6 +63,7 @@ async function live(t, args, { name = "GizmoLiveFixture.rbxl", onLine, broken } 
 
 const statuses = (results) => Object.fromEntries(Object.entries(results).map(([name, { status }]) => [name, status]));
 
+describe("the live runner", { concurrency: 4 }, () => {
 test("the live runner checks edit and a solo test, starts it as often as asked, and leaves nothing running", { skip }, async (t) => {
 	const only = "nested-prints,list-5000,log-bad-byte,message-context,both-answer,module-state,game-errors,remote-functions,"
 		+ "profile-counts,candidate-swap,captured-arguments,big-string,shared-ctx,timeout,cancel-story,settle-in-test,cancel-plugin-vm,cancel-game-vm,cancel-by-agent,paused,player-view,stop-is-true,boot-order-server,boot-order-client";
@@ -229,4 +230,5 @@ test("the simulated Studio answers as the real one did", { skip }, async (t) => 
 	}
 	console.log(`sim contract: ${SIM_STANDS_FOR.length - unknown.length} facts match Studio; not recorded, so unproven: ${unknown.join(", ") || "none"}`);
 	if (unknown.length > 0) t.diagnostic(`simulated answers: ${unknown.map((name) => `${name}=${simulated[name].answer}`).join("; ")}`);
+});
 });

@@ -27,30 +27,22 @@ async function withOwnerAndSession(t, plugin = {}) {
 	return { owner, session, studio };
 }
 
-test("a call made just after the bridge went away is answered by the next one", async (t) => {
-	const { owner, session, studio } = await withOwnerAndSession(t);
-	await owner.stop();
-	const answer = session.execute(run("next"));
-	await studio.back();
-	assert.equal(textOf(await answer), "ended next");
-	assert.equal(studio.calls.length, 1);
-});
-
-test("a call that was running when the bridge went away runs once, and its answer comes through the next one", async (t) => {
+test("calls running when the bridge goes away run once and are answered through the next one, as is one made just after", async (t) => {
 	const ends = {};
 	const onCall = ({ arguments: { code } }) =>
 		new Promise((resolve) => {
 			const end = () => resolve(ok(code));
-			if (code === "0") end();
+			if (code === "0" || code === "just after") end();
 			else ends[code] = end;
 		});
 	const { owner, session, studio } = await withOwnerAndSession(t, { onCall });
 	const answers = [session.execute(run("while away")), session.execute(run("once back"))];
 	while (studio.calls.length < 2) await wait(5);
 	await owner.stop();
+	answers.push(session.execute(run("just after")));
 	ends["while away"]();
-	await studio.back(3_000);
+	await studio.back();
 	ends["once back"]();
-	assert.deepEqual((await Promise.all(answers)).map(textOf), ["ended while away", "ended once back"]);
-	assert.equal(studio.calls.length, 2);
+	assert.deepEqual((await Promise.all(answers)).map(textOf), ["ended while away", "ended once back", "ended just after"]);
+	assert.equal(studio.calls.length, 3);
 });

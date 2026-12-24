@@ -129,7 +129,7 @@ function Snippets.Tools(window: any, role: string, life: any, load: (path: strin
 						socket = opened
 						return
 					end
-					client.Error.Fire(0, if broken("errors name the URL") then `can't connect to {options.Url}` else "ConnectFail")
+					client.Error.Fire(0, "ConnectFail")
 					client.Closed.Fire()
 				end)
 				return client

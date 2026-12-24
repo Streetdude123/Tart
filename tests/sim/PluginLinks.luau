@@ -9,6 +9,7 @@
 -- https://create.roblox.com/docs/reference/engine/classes/PluginConnection
 --
 -- Measured in Studio 0.751: 16-18 ms there and back, and links lost 0.4-0.9 s after a test ends, one after another.
+-- Here that is hurried, and still over before a multiplayer test started right after links anything, as in Studio.
 -- A guess, the harshest one: sending on a lost link errors.
 
 local task = require("@lune/task")
@@ -16,7 +17,7 @@ local task = require("@lune/task")
 local PluginLinks = {}
 
 PluginLinks.ONE_WAY = 0.008
-PluginLinks.LOST_AFTER = { first = 0.4, last = 0.9 }
+PluginLinks.LOST_AFTER = { first = 0.1, last = 0.21 }
 
 local targets = 0
 

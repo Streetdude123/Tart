@@ -32,16 +32,20 @@ type Config = {
 
 local config: Config = serde.decode("json", process.args[1])
 -- When Studio links a test's DataModels after it starts, as measured, but this much sooner.
-local HURRY = 0.05
+local HURRY = 0.04
 local LINKED_AT = {
 	solo = { server = 0.35, clients = 2.4, each = 0 },
 	multiplayer = { server = 6.4, clients = 16.1, each = 1 },
 }
 -- How long after that the plugin in it runs. Not measured, except that it isn't there yet.
 local LOADS_AFTER = 0.05
+-- The bridge's only delay is before it dials again, here after a quarter of a second instead of a whole one.
+local DIALS_SOON = setmetatable({
+	delay = function(seconds: number, ...: any): any
+		return (DataModel.task :: any).delay(seconds / 4, ...)
+	end,
+}, { __index = DataModel.task })
 local TOOLS = { "Peer", "Playtest", "RunTimeline", "TimelinePart", "TryScripts" }
--- The largest frame Studio takes when it is broken like this.
-local LARGEST_FRAME = if broken("drops on 4 MB") then 3 * 1024 * 1024 elseif broken("drops on 9 MB") then 8 * 1024 * 1024 else math.huge
 
 local socketCount = 0
 
@@ -62,7 +66,6 @@ local function transport(life: Life): (options: any) -> any
 		}
 		local socket: any = nil
 		function client.Send(_: any, data: string)
-			if broken("the server can't cancel") and string.find(data, '"tool/cancel"', 1, true) then return end
 			task.spawn(pcall, socket.send, socket, data)
 		end
 		socketCount += 1
@@ -91,10 +94,6 @@ local function transport(life: Life): (options: any) -> any
 			while true do
 				local message = socket:next()
 				if message == nil then
-					break
-				end
-				if #message > LARGEST_FRAME then
-					socket:close()
 					break
 				end
 				if not life.dead then
@@ -149,7 +148,7 @@ local function attributes(): any
 end
 
 local function boot(window: any, role: string, test: any?, extraTools: { any }, links: any, number: number?): any
-	local life: Life = { dead = false, edit = role == "edit", close = nil, lastOpen = os.clock(), opens = 0, streams = { open = if role == "edit" and broken("streams are taken") then 3 else 0 } }
+	local life: Life = { dead = false, edit = role == "edit", close = nil, lastOpen = os.clock(), opens = 0, streams = { open = 0 } }
 	local world = World.new(window, role, test, number, life)
 	-- What Snippets.Tools gives snippets, once it has been called.
 	local forSnippets: { [string]: any } = { task = task }
@@ -180,6 +179,8 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 		streams = life.streams,
 		services = services,
 		globals = world.game.G,
+		tasks = { Bridge = DIALS_SOON },
+		age = 5,
 		overrides = {
 			["Exec/Inject"] = compiler(forSnippets),
 			["Env"] = { Proxy = { state = kept } },
@@ -233,20 +234,6 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 			return { content = { { type = "text", text = arguments.says or "logged" } } }
 		end,
 	})
-	if broken("runs a call again") then
-		local Dispatch = load("Bridge/Dispatch")
-		local handle = Dispatch.Handle
-		function Dispatch.Handle(send: any, message: any)
-			if message.method ~= "tool/call" or not message.params.again then return handle(send, message) end
-			local id = message.id
-			message.params.again = nil
-			message.id = `again-{id}`
-			handle(function(reply: any): ...any
-				if reply.id == message.id then reply.id = id end
-				return send(reply)
-			end, message)
-		end
-	end
 	local Bridge = load("Bridge")
 	Bridge.Init({}, { GetPlaceGuid = function() return "machine-guid" end })
 	return { life = life, load = load, Bridge = Bridge }

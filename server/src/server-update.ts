@@ -10,7 +10,8 @@ import { log } from "./config.js";
 
 const run = promisify(execFile);
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const isClone = () => existsSync(join(ROOT, ".git"));
+const isOff = process.env.TART_GIT === "off";
+const isClone = () => !isOff && existsSync(join(ROOT, ".git"));
 const GIT_TIMEOUT_MS = 15_000;
 // The panel waits five minutes for the whole update.
 const BUILD_TIMEOUT_MS = 270_000;
@@ -46,6 +47,7 @@ const gitBinary = (): Promise<string> => (found ??= findGit());
 
 /** Why git can't be used here, or undefined when it can. Shown in the panel instead of a silent "not a checkout". */
 export async function gitProblem(): Promise<string | undefined> {
+	if (isOff) return "TART_GIT is off";
 	if (!isClone()) {
 		return `${ROOT} isn't a git clone (an npx cache?) -- install from a clone, see docs/plugin-updates.md`;
 	}

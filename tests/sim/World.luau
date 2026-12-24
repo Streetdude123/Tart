@@ -12,7 +12,6 @@ local Debugger = require("./Debugger")
 local History = require("./History")
 local PluginLinks = require("./PluginLinks")
 local Scripts = require("./Scripts")
-local broken = require("./broken")
 
 local World = {}
 
@@ -87,7 +86,7 @@ local function touchInput(own: any): any
 	end
 	local function press(at: any)
 		Scripts.each(own.PlayerGui, function(gui)
-			if gui.ClassName ~= "TextButton" or broken("taps press nothing") then return end
+			if gui.ClassName ~= "TextButton" then return end
 			local from, size = gui.Position, gui.Size
 			local x, y = at.X - from.X.Offset, at.Y - from.Y.Offset
 			if x >= 0 and y >= 0 and x <= size.X.Offset and y <= size.Y.Offset then gui.Activated.fire() end
@@ -199,7 +198,7 @@ function World.new(window: any, role: string, test: any?, number: number?, life:
 
 	-- Starts the game's own scripts, before any plugin is there.
 	function world.start(base: { [string]: any })
-		if role ~= "client" or not broken("clients get no logpoints") then Scripts.carryPoints(place) end
+		Scripts.carryPoints(place)
 		if place.ReplicatedStorage:FindFirstChild("Remotes") then
 			for _, remote in rawget(place.ReplicatedStorage.Remotes, "children") do
 				Scripts.link(remote, (test :: any).handlers, own or "server")

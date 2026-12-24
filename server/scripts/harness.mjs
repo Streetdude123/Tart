@@ -15,9 +15,10 @@ import { PROTOCOL_VERSION } from "../dist/protocol.js";
 
 const SERVER_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CONNECT_TIMEOUT_MS = 10_000;
-/** Studio has one id per machine for every place that was never saved, and its plugin retries after a second. */
+/** Studio has one id per machine for every place that was never saved. */
 const UNSAVED = { placeId: "00000000-unsaved", placeName: "Unsaved Place" };
-const RETRY_MS = 1_000;
+/** Studio's plugin takes a second, and then two more. Nothing here depends on how long it is, only that a window is gone for a while. */
+const RETRY_MS = 250;
 let nextPlaceId = 1_000;
 
 export const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -41,6 +42,7 @@ export async function freePort() {
 	}
 }
 
+// With git on, every window that connects makes the server fetch from GitHub.
 /** A state folder and port nothing else uses, so a run never meets the person's own Tart. */
 export async function sandbox() {
 	const home = mkdtempSync(join(tmpdir(), "tart-harness-"));
@@ -48,7 +50,7 @@ export async function sandbox() {
 	return {
 		home,
 		port,
-		env: { ...process.env, TART_HOME: home, TART_PORT: String(port), TART_NO_DAEMON: "1", TART_MODE: "" },
+		env: { ...process.env, TART_HOME: home, TART_PORT: String(port), TART_NO_DAEMON: "1", TART_MODE: "", TART_GIT: "off" },
 		remove: () => rmSync(home, { recursive: true, force: true, maxRetries: 5 }),
 	};
 }
@@ -125,6 +127,41 @@ export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {}, c
 				child.kill();
 			}),
 	};
+}
+
+/** An agent on `service` in this process, without a client's stdio. */
+export async function agentOf(service, options = {}) {
+	const [{ codeModeService }, { enhancedService }, { RequestLimits }] = await Promise.all(["codemode/service", "mcp", "limits"].map((name) => import(`../dist/${name}.js`)));
+	const tools = codeModeService(enhancedService(service), options);
+	const call = async (name, args) => {
+		const limits = new RequestLimits();
+		try {
+			return await tools.call(name, args, undefined, limits);
+		} finally {
+			limits.close();
+		}
+	};
+	return { call, execute: (args) => call("execute", args) };
+}
+
+/**
+ * A server in this process, for whatever doesn't need one to start, die or speak MCP: starting one takes half a second.
+ * TART_HOME has to be set before anything of dist/ is imported, this file included, or it would use the person's own.
+ */
+export async function serveHere(t, options) {
+	const names = ["config", "auth", "bridge/registry", "mcp", "bridge/server"];
+	const [{ config }, { loadOrCreateToken }, { SessionRegistry }, { localService }, { startBridge }] = await Promise.all(names.map((name) => import(`../dist/${name}.js`)));
+	if (config.stateDir !== process.env.TART_HOME) throw new Error("TART_HOME was set too late");
+	config.port = 0;
+	loadOrCreateToken();
+	const registry = new SessionRegistry({ record() {}, all: () => new Map() });
+	const service = localService(registry);
+	const bridge = await startBridge(registry, service);
+	t.after(() => {
+		for (const client of bridge.clients) client.terminate();
+		bridge.close();
+	});
+	return { box: { home: config.stateDir, port: bridge.address().port }, ...(await agentOf(service, options)) };
 }
 
 async function openSocket(box) {
@@ -256,9 +293,9 @@ async function connectSession(open, hello, onCall, takes = () => false) {
 			own.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
 			return Object.assign(reply, { cancel: () => own.send(JSON.stringify({ jsonrpc: "2.0", method: "tool/cancel", params: { id } })) });
 		},
-		/** Comes back after the bridge itself went away. The plugin tries a second later, and then after two more. */
+		/** Comes back after the bridge itself went away. */
 		back: (ms = RETRY_MS) => wait(ms).then(connect),
-		/** Loses the connection and comes back the way the plugin does: the same session, a second later. */
+		/** Loses the connection and comes back the way the plugin does: the same session, a moment later. */
 		drop: async () => {
 			await close();
 			return { back: wait(RETRY_MS).then(connect) };

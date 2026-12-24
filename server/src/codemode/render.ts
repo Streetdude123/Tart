@@ -75,10 +75,9 @@ function tableOf(rows: readonly Fields[]): Table | undefined {
 function countStrings(value: unknown, into: number[]): void {
 	if (into.length > MAX_COUNTED_STRINGS) return;
 	if (typeof value === "string") into.push(value.length);
-	else if (value instanceof Map || value instanceof Set) for (const item of value) countStrings(item, into);
-	else if (Array.isArray(value)) for (const item of value) countStrings(item, into);
+	else if (value instanceof Map || value instanceof Set || Array.isArray(value)) for (const item of value) countStrings(item, into);
 	else if (value instanceof Envelope) countStrings(value.fields, into);
-	else if (isFields(value)) for (const key of Object.keys(value)) countStrings(value[key], into);
+	else if (isFields(value)) for (const item of Object.values(value)) countStrings(item, into);
 }
 
 /** The most one string may take, so a single huge one doesn't push out all the others. No limit when that wouldn't help. */

@@ -814,14 +814,11 @@ function Profile.Hammer(targets: { Target }, options: HammerOptions?): (string, 
 		if report then
 			outcome.report = report
 			table.insert(header, Profile.Summarise(report))
+			if settings.dump ~= false then table.insert(header, postDump(buf, `{prefix}-{safeName(target.label)}`)) end
 		else
 			local text, sampled = withoutCapture(analyzeProblem)
 			table.insert(header, text)
 			failed = failed or not sampled
-		end
-
-		if report and settings.dump ~= false then
-			table.insert(header, postDump(buf, `{prefix}-{safeName(target.label)}`))
 		end
 
 		table.insert(parts, table.concat(header, "\n"))

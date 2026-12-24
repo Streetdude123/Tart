@@ -126,9 +126,9 @@ local function dial(whoIs: () -> string, handlers: Transport.Handlers): (Transpo
 			elseif text == "down" then
 				leave()
 			elseif text == "moved" then
-				local waiting: { string }? = early
+				local waiting: { string } = early or {}
 				early = nil
-				for _, raw in waiting or {} do
+				for _, raw in waiting do
 					handlers.received(raw)
 				end
 			elseif carrying == "link" or early then

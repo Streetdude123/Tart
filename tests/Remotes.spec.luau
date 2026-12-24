@@ -76,7 +76,16 @@ local function add(root: any, className: string, path: string): any
 	return remote
 end
 
-local function load(invokes: any?, onClient: boolean?): any
+local place: any = { GetDescendants = function()
+	error("lacking capability RobloxScript")
+end }
+
+local function load(invokes: any?, onClient: boolean?, services: { any }?): any
+	place.GetService = function(): any
+		return { IsServer = function(): boolean
+			return not onClient
+		end }
+	end
 	local handover = loadPlugin("Lib/Handover", { globals = { game = { GetService = function() end } } })
 	handover.Offer = function(args: any): any
 		return { offered = args }
@@ -86,16 +95,15 @@ local function load(invokes: any?, onClient: boolean?): any
 			Failure = { Text = tostring },
 			Handover = handover,
 			Invokes = invokes or loadPlugin("Lib/Invokes", { globals = { _G = {} } }),
+			Query = { Services = function(): { any }
+				return services or {}
+			end },
 			Path = { Resolve = function(): any
 				return nil
 			end },
 			Serialize = Serialize,
 		},
-		globals = { game = { GetService = function(): any
-			return { IsServer = function(): boolean
-				return not onClient
-			end }
-		end } },
+		globals = { game = place },
 	})
 end
 
@@ -123,6 +131,14 @@ Spec["watching again adds no listeners, and Stop and Destroy take them all away"
 	assert(root.DescendantAdded.Count() == 0 and root.Destroying.Count() == 0)
 	remotes.WatchAll(root)
 	assert(buy.OnServerEvent.Count() == 1, "it can't watch again after Stop")
+end
+
+Spec["watching the whole place keeps to its own services, some of Studio's being out of reach"] = function()
+	local storage, workspace = folder(), folder()
+	local remotes = load(nil, false, { storage, workspace })
+	add(storage, "RemoteEvent", "A.Buy")
+	add(workspace, "RemoteEvent", "B.Hit")
+	assert(remotes.WatchAll(place) == 2)
 end
 
 Spec["a remote added later is watched, once the code that made it has connected"] = function()

@@ -353,9 +353,9 @@ local function waits(seconds: number, times: number, refused: boolean?): { numbe
 	return waited
 end
 
-Spec["a window never stops dialling, and slows down only while its connections don't last"] = function()
+Spec["a window never stops dialling, every 3 s at most, and slows down further only while accepted connections don't last"] = function()
 	same(waits(1, 8) :: any, { 1, 2, 4, 8, 16, 30, 30, 30 } :: any)
-	same(waits(1, 7, true) :: any, { 1, 2, 4, 8, 16, 30, 30 } :: any)
+	same(waits(1, 5, true) :: any, { 1, 2, 3, 3, 3 } :: any)
 	same(waits(60, 5) :: any, { 1, 1, 1, 1, 1 } :: any)
 end
 

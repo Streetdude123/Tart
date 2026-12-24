@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 import { bench } from "./bench.mjs";
 import { Bridge } from "./bridge.mjs";
 import { FIXTURE_FILE, ORIGINAL, OUT, REPO, prepare, preparedBuild } from "./build.mjs";
-import { phases } from "./checks.mjs";
+import { phases, studioWindows } from "./checks.mjs";
 import { FACTS_FILE, Facts } from "./facts.mjs";
 import { Refused, Studio } from "./studio.mjs";
 import { Summary, estimate, spoken } from "./summary.mjs";
@@ -83,7 +83,9 @@ async function runChecks(studio, chosen, build, bridge) {
 	};
 	try {
 		for (const phase of chosen) {
-			const run = { studio, out, facts, starts: Number(options.starts), rounds, pluginSource: build.plugin, wants, tap: bridge.tap, killBridge: () => bridge.kill(), tell: (line) => say(`>>    ${line}`) };
+			// A window behind a server of someone's own needn't be a process here, and others may be.
+			const windows = options.port ? () => undefined : studioWindows;
+			const run = { studio, studioWindows: windows, out, facts, starts: Number(options.starts), rounds, pluginSource: build.plugin, wants, tap: bridge.tap, killBridge: () => bridge.kill(), tell: (line) => say(`>>    ${line}`) };
 			const startedAt = performance.now();
 			say(`\n${phase.name}: ${phase.opens}`);
 			let blocked;
@@ -171,9 +173,9 @@ async function main() {
 	}
 	if (options.bench) {
 		const builds = options.port ? [chosenBuild()] : [chosenBuild("original"), chosenBuild("this")];
-		const results = [];
-		for (const build of builds) results.push([build.label, await withStudio(build, (studio) => bench(studio, say, rounds))]);
-		bench.print(results, say);
+		const together = (left, studios) =>
+			left.length === 0 ? bench(studios, say, rounds) : withStudio(left[0], (studio) => together(left.slice(1), [...studios, [left[0].label, studio]]));
+		bench.print(await together(builds, []), say);
 		return;
 	}
 	const chosen = selectedPhases();

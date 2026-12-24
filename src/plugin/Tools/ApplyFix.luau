@@ -80,8 +80,8 @@ local function waitForSync(instance: Instance, wanted: string): boolean
 	return false
 end
 
-local function writeFile(path: string, className: string, source: string): (boolean, any)
-	return Bridge.Request("source/write", { path = path, className = className, source = source }, 15)
+local function writeFile(instance: Instance, source: string): (boolean, any)
+	return Bridge.Request("source/write", { path = Path.Names(instance), className = instance.ClassName, source = source }, 15)
 end
 
 function Tool.Run(arguments: { script: string?, source: string?, check: string?, players: number? }): Result
@@ -97,7 +97,7 @@ function Tool.Run(arguments: { script: string?, source: string?, check: string?,
 		return text(unreadable :: string, true)
 	end
 
-	local written, reply = writeFile(instance:GetFullName(), instance.ClassName, arguments.source :: string)
+	local written, reply = writeFile(instance, arguments.source :: string)
 	if not written then
 		return text(`couldn't write the file: {tostring(reply)}`, true)
 	end
@@ -106,7 +106,7 @@ function Tool.Run(arguments: { script: string?, source: string?, check: string?,
 
 	local restartedAt: number? = nil
 	local function putBack(): string
-		local restored, failure = writeFile(instance:GetFullName(), instance.ClassName, previousOnDisk)
+		local restored, failure = writeFile(instance, previousOnDisk)
 		local note = if restored
 			then `{file} is back to what it was`
 			else `AND the revert failed ({tostring(failure)}) -- {file} holds the candidate, restore it by hand`

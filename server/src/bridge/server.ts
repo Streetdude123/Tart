@@ -19,7 +19,8 @@ import {
 	type ToolsChangedParams,
 } from "../protocol.js";
 import { refusal, runPostProcess, settle } from "../postprocess.js";
-import { rojoMap, type ScriptHash } from "../rojo.js";
+import { drawsModels } from "../rur.js";
+import { isNames, rojoMap, type ScriptHash } from "../rojo.js";
 import { readLedger, writeLedger } from "../ledger.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { callWithLibs } from "../lib-ship.js";
@@ -241,6 +242,11 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 			return;
 		}
 
+		if (msg.method === "ui/renderer") {
+			replyOk(socket, msg, { drawsModels: drawsModels() });
+			return;
+		}
+
 		if (msg.method === "source/drift") {
 			const map = rojoMap();
 			if (!map || map.isEmpty) {
@@ -253,10 +259,11 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 				);
 				return;
 			}
-			const scripts = ((msg.params as { scripts?: ScriptHash[] })?.scripts ?? []).filter(
-				(entry) => typeof entry?.path === "string" && typeof entry?.hash === "number",
+			const asked = (msg.params ?? {}) as { scripts?: ScriptHash[]; root?: unknown };
+			const scripts = (asked.scripts ?? []).filter(
+				(entry) => isNames(entry?.path) && typeof entry?.hash === "number",
 			);
-			replyOk(socket, msg, { projectPath: map.projectPath, drift: map.compare(scripts) });
+			replyOk(socket, msg, { projectPath: map.projectPath, drift: map.compare(scripts, isNames(asked.root) ? asked.root : []) });
 			return;
 		}
 
@@ -270,13 +277,13 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 				return;
 			}
 			const params = (msg.params ?? {}) as { path?: unknown; className?: unknown; source?: unknown };
-			if (typeof params.path !== "string" || typeof params.className !== "string" || typeof params.source !== "string") {
+			if (!isNames(params.path) || typeof params.className !== "string" || typeof params.source !== "string") {
 				replyError(socket, msg, GizmoErrorCode.InvalidParams, "source/write needs path, className and source");
 				return;
 			}
 			const file = map.fileFor(params.path, params.className);
 			if (!file) {
-				replyError(socket, msg, GizmoErrorCode.InvalidRequest, `Rojo has no file for ${params.path}; it only exists in Studio`);
+				replyError(socket, msg, GizmoErrorCode.InvalidRequest, `Rojo has no file for ${params.path.join(".")}; it only exists in Studio`);
 				return;
 			}
 			const previous = readFileSync(file, "utf8");

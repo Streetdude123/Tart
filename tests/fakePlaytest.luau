@@ -2,9 +2,9 @@
 
 -- A stand-in playtest DataModel holding the real plugin's modules. What it copies from Studio:
 -- - each VM has its own require cache (https://create.roblox.com/docs/reference/engine/globals/LuaGlobals)
--- - scripts start after the code that parented them, Scripts on the server and LocalScripts on a client
+-- - a script starts as it is parented, Scripts on the server and LocalScripts on a client
 -- - OnInvoke runs on a thread of its own, so cancelling the caller doesn't stop it
--- - tables cross a BindableFunction as copies, and only plain arrays or string-keyed ones survive
+-- - tables cross a BindableFunction as copies, and one with a list part loses its named keys
 --   (https://create.roblox.com/docs/scripting/events/bindable#argument-limitations)
 -- - writing Source needs a plugin
 -- - a function's environment holds the script it came from, and any script of the same VM may read it
@@ -85,7 +85,7 @@ return function(options: Options?): any
 					end
 				end
 				if key == "Parent" and value and className == (if isServer then "Script" else "LocalScript") then
-					task.defer(execute, self, running)
+					task.spawn(execute, self, running)
 				end
 			end,
 		})
@@ -145,13 +145,13 @@ return function(options: Options?): any
 		assert(type(value) ~= "function", "a function can't cross a BindableFunction")
 		if type(value) ~= "table" or rawget(value, "fields") then return value end
 		assert(getmetatable(value) == nil, "a metatable can't cross a BindableFunction")
-		local copy: any, keys: number = {}, 0
+		local copy: any = {}
 		for key, item in value do
-			keys += 1
+			local isListed = type(key) == "number"
+			if #value > 0 and not isListed then continue end
+			assert(not isListed or key <= #value, "a sparse table can't cross a BindableFunction")
 			copy[key] = cross(item)
-			assert(type(key) == (if #value > 0 then "number" else "string"), "a mixed table can't cross a BindableFunction")
 		end
-		assert(#value == 0 or #value == keys, "a sparse table can't cross a BindableFunction")
 		return copy
 	end
 	function methods.Invoke(self: any, ...: any): ...any
@@ -192,7 +192,7 @@ return function(options: Options?): any
 				return `guid-{math.random(1, 1e9)}`
 			end,
 			JSONEncode = function(_: any, value: any): string
-				return serde.encode("json", value)
+				return DataModel.JSONEncode(value)
 			end,
 			JSONDecode = function(_: any, text: string): any
 				return serde.decode("json", text)

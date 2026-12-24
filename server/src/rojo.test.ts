@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+process.env.GIZMO_HOME = mkdtempSync(join(tmpdir(), "gizmo-rojo-home-"));
+const { RojoMap } = await import("./rojo.js");
+
+function project() {
+	const dir = mkdtempSync(join(tmpdir(), "gizmo-rojo-"));
+	for (const folder of ["src/Card", "vendor"]) mkdirSync(join(dir, folder), { recursive: true });
+	writeFileSync(join(dir, "src/Card/Card.story.luau"), "return 1");
+	writeFileSync(join(dir, "src/Shop.luau"), "return 1");
+	writeFileSync(join(dir, "vendor/Lib.luau"), "return 1");
+	writeFileSync(join(dir, "outside.luau"), "return 1");
+	const tree = { ReplicatedStorage: { $path: "src", Packages: { $path: "vendor" } } };
+	writeFileSync(join(dir, "default.project.json"), JSON.stringify({ tree }));
+	return { dir, map: new RojoMap(join(dir, "default.project.json")) };
+}
+
+test("a script whose name holds a dot has its file, and so does one in a mount inside a mount", () => {
+	const { dir, map } = project();
+	assert.equal(map.fileFor(["ReplicatedStorage", "Card", "Card.story"], "ModuleScript"), join(dir, "src/Card/Card.story.luau"));
+	assert.equal(map.fileFor(["ReplicatedStorage", "Packages", "Lib"], "ModuleScript"), join(dir, "vendor/Lib.luau"));
+});
+
+test("no name leads to a file outside the project", () => {
+	const { map } = project();
+	for (const names of [["..", "outside"], ["../outside"], ["..\\outside"]]) {
+		assert.equal(map.fileFor(["ReplicatedStorage", ...names], "ModuleScript"), undefined);
+	}
+});
+
+test("a look at one folder doesn't miss the files that belong elsewhere", () => {
+	const { map } = project();
+	assert.deepEqual(map.compare([], ["ReplicatedStorage", "Card"]).map(({ path, problem }) => `${problem}: ${path}`), ["not in studio: ReplicatedStorage.Card.Card.story"]);
+	assert.equal(map.compare([]).length, 3);
+});

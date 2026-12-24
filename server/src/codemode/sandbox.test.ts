@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { Worker } from "node:worker_threads";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { RequestLimits } from "../limits.js";
 import { runPlaytestOnce } from "../playtest-run.js";
 import { withErrorHint } from "./error-hints.js";
 import { Deadline } from "./deadline.js";
@@ -70,8 +72,10 @@ describe("the deadline", () => {
 	const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 	it("counts the script's own time, not the time its tools are allowed", async () => {
+		const executor = new QuickJsExecutor();
+		await executor.execute("return 1;", { deadline: new Deadline(5_000), invoke: async () => ({ value: null }) });
 		const deadline = new Deadline(150);
-		const result = await new QuickJsExecutor().execute("await gizmo.slow(); return 'done';", {
+		const result = await executor.execute("await gizmo.slow(); return 'done';", {
 			deadline,
 			invoke: async () => {
 				const running = deadline.startTool(1_000);
@@ -99,28 +103,24 @@ describe("the deadline", () => {
 });
 
 describe("a script that goes wrong", () => {
-	const broken = /stopped where it was, without reaching its `finally`/;
-
-	it("can recurse without end, before or after a call, and still clean up", async () => {
-		for (const first of ["", "await gizmo.status(); "]) {
-			const result = await run(`${first}const f = (list) => list.map(() => f(list)); try { f([1]); } finally { await gizmo.status(); console.log("tidied"); }`);
+	it("can recurse without end, in its own code or a built-in's, and still clean up", async () => {
+		const deep = "let a = []; for (let i = 0; i < 300000; i++) a = [a]; JSON.stringify(a);";
+		for (const code of ["f([1]);", "await gizmo.status(); f([1]);", deep, `await gizmo.status(); ${deep}`]) {
+			const result = await run(`const f = (list) => list.map(() => f(list)); try { ${code} } finally { await gizmo.status(); console.log("tidied"); }`);
 			assert.deepEqual([result.error, result.logs], ["InternalError: stack overflow", ["tidied"]]);
 		}
 	});
 
-	it("ends alone when it uses up Node's own stack or all its memory", async () => {
+	it("ends alone when it uses up all its memory", async () => {
 		const executor = new QuickJsExecutor();
 		const execute = (code: string) => executor.execute(code, { deadline: new Deadline(5_000), invoke: async () => ({ value: {} }) });
 		const other = execute("await new Promise((r) => setTimeout(r, 300)); return 'fine';");
-		const deep = "let a = []; for (let i = 0; i < 300000; i++) a = [a]; JSON.stringify(a);";
-		assert.match((await execute(deep)).error!, broken);
-		assert.match((await execute(`await gizmo.status(); ${deep}`)).error!, broken);
 		assert.match((await execute("const a = []; for (;;) a.push([a.length]);")).error!, /out of memory/);
 		assert.equal((await execute("return 1;")).value, 1);
 		assert.equal((await other).value, "fine");
 	});
 
-	it("can't hold the server up for as long as its tools may take", async () => {
+	it("isn't given as long as its tools may take to wait for them without awaiting", async () => {
 		const deadline = new Deadline(60_000);
 		const startedAt = Date.now();
 		const result = await new QuickJsExecutor().execute("while (!gizmo.status().text) {}", {
@@ -137,6 +137,109 @@ describe("a script that goes wrong", () => {
 	it("is told when it forgets to await in a loop", async () => {
 		const result = await run("const calls = []; for (let i = 0; i < 6000; i++) calls.push(gizmo.status()); return (await Promise.all(calls)).length;", 20_000);
 		assert.match(result.error!, /5000 gizmo calls are still waiting/);
+	});
+});
+
+describe("a script stuck in a built-in that never yields", () => {
+	const STUCK = [
+		'for (;;) "x".repeat(1e7);',
+		"Array.prototype.indexOf.call({ length: 2 ** 53 - 1 }, 1);",
+		'("a".repeat(5e6) + "b").indexOf("a".repeat(2.5e6) + "c");',
+		"const a = Array.from({ length: 1e6 }, (_, i) => i); for (;;) JSON.stringify(a);",
+		"Array(2 ** 32 - 1).join('');",
+	];
+
+	it("is stopped, says what it leaves behind, and holds up no other", { timeout: 30_000 }, async () => {
+		const executor = new QuickJsExecutor();
+		const stuck = STUCK.map(async (code) => {
+			const caller = new AbortController();
+			const limits = new RequestLimits(caller.signal);
+			let cancelledAt = 0;
+			const result = await executor.execute(`await gizmo.playtest({ action: "start" }); console.log("before"); try { ${code} } finally { await gizmo.tidy(); }`, {
+				deadline: new Deadline(60_000, limits),
+				invoke: async (name) => {
+					assert.equal(name, "playtest");
+					setTimeout(() => {
+						cancelledAt = Date.now();
+						caller.abort();
+					}, 300);
+					return { value: null };
+				},
+			});
+			assert.match(result.error!, /^The call was cancelled\. .*`finally` may not have run.*: playtest start$/, code);
+			assert.deepEqual(result.logs, ["before"]);
+			assert.ok(cancelledAt > 0 && Date.now() - cancelledAt < 4_000, `${Date.now() - cancelledAt}ms: ${code}`);
+		});
+		await new Promise((resolve) => setTimeout(resolve, 600));
+		const startedAt = Date.now();
+		const other = await executor.execute("return (await gizmo.status()).n;", { deadline: new Deadline(5_000), invoke: async () => ({ kind: "reply", value: { n: 7 } }) });
+		assert.equal(other.value, 7);
+		assert.ok(Date.now() - startedAt < 1_500, `${Date.now() - startedAt}ms`);
+		await Promise.all(stuck);
+	});
+
+	it("still cleans up when the built-in ends by itself", async () => {
+		const caller = new AbortController();
+		const called: string[] = [];
+		const result = await new QuickJsExecutor().execute('try { await gizmo.a(); "x".repeat(5e6).split("").reverse(); await gizmo.b(); } finally { await gizmo.tidy(); }', {
+			deadline: new Deadline(60_000, new RequestLimits(caller.signal)),
+			invoke: async (name) => {
+				called.push(name);
+				if (name === "a") setTimeout(() => caller.abort(), 20);
+				return { value: null };
+			},
+		});
+		assert.equal(result.error, "The call was cancelled");
+		assert.deepEqual(called, ["a", "tidy"]);
+	});
+});
+
+describe("the sandbox's thread", () => {
+	it("can die without taking more than its script along", async (t) => {
+		const threads: Worker[] = [];
+		const post = Worker.prototype.postMessage;
+		t.mock.method(Worker.prototype, "postMessage", function (this: Worker, message: unknown) {
+			threads.push(this);
+			post.call(this, message);
+		});
+		const executor = new QuickJsExecutor();
+		let told = false;
+		const result = await executor.execute("await gizmo.upload_image(); return 1;", {
+			deadline: new Deadline(60_000),
+			invoke: async (_name, _args, { signal }) => {
+				void threads[0]!.terminate();
+				await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
+				told = true;
+				return { value: null };
+			},
+		});
+		assert.match(result.error!, /^The sandbox died: .*may not have run.*: upload_image$/);
+		assert.ok(told, "the call it was waiting for still ran");
+		assert.equal((await executor.execute("return 2;", { deadline: new Deadline(5_000), invoke: async () => ({ value: null }) })).value, 2);
+	});
+
+	it("is kept for the next script, but only two of them", async (t) => {
+		const ended = t.mock.method(Worker.prototype, "terminate");
+		const executor = new QuickJsExecutor();
+		const run = (n: number) => executor.execute(`return ${n};`, { deadline: new Deadline(20_000), invoke: async () => ({ value: null }) });
+		assert.deepEqual((await Promise.all([1, 2, 3, 4].map(run))).map(({ value }) => value), [1, 2, 3, 4]);
+		assert.equal((await run(5)).value, 5);
+		assert.equal(ended.mock.callCount(), 2);
+	});
+});
+
+describe("a reply the script never looked into", () => {
+	it("is the same to it as any other", async () => {
+		const reply = { kind: "reply" as const, value: { data: { a: [1, { $: "odd" }] }, images: [{ index: 0, bytes: 3 }] } };
+		const results = async (body: string) => {
+			const { value, images, error, logs } = await new QuickJsExecutor().execute(`const r = await gizmo.x(); ${body}`, { deadline: new Deadline(5_000), invoke: async () => reply });
+			return { value, images, error, logs };
+		};
+		for (const body of ["return r;", "return { r, again: [r] };", "return { ...r };", "return Object.freeze(r);", "delete r.images; return r;", "r.note = 1; return r;", "r.data.a.push(3); return r;", "r.data = 5; return r;", "delete r.images; r.other = 2; return [r, Object.keys(r), JSON.stringify(r)];", "console.log(r); return r.data.a[1];"]) {
+			assert.deepEqual(await results(body), await results(`r.data; ${body}`), body);
+		}
+		assert.deepEqual((await results("return r;")).images, [0]);
+		assert.deepEqual((await results("gizmo.x().then(() => r.data); return r;")).value, (await results("return r;")).value);
 	});
 });
 

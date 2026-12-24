@@ -1,21 +1,13 @@
 // Stands between Studio and the server, so a run can see which sockets are open and cut any of them, as a bad network would.
 
-import { createServer } from "node:net";
 import WebSocket, { WebSocketServer } from "ws";
+import { freePort } from "../harness.mjs";
 import { sleep } from "./studio.mjs";
 
 const OFFER = /^peer (\d+) socket (ws:\/\/127\.0\.0\.1):\d+(\/playtest\/\S+)$/;
 const CALL = '"method":"tool/call"';
 /** No offer or first message is longer. */
 const HEAD_BYTES = 200;
-
-async function freePort() {
-	const probe = createServer();
-	await new Promise((resolve) => probe.listen(0, "127.0.0.1", resolve));
-	const { port } = probe.address();
-	await new Promise((resolve) => probe.close(resolve));
-	return port;
-}
 
 /** One connection of Studio's: the edit window's, or a playtest DataModel's own. */
 class Tapped {

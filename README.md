@@ -18,7 +18,7 @@ Most Studio bridges either dump 20+ massive tool schemas into every prompt or fo
 ## Why Gizmo is fast and cheap on tokens
 
 **One tool in context instead of twenty.**
-In Code Mode (the default), Gizmo only exposes a single `execute` tool backed by an in-process QuickJS WASM sandbox. You don't burn thousands of input tokens on tool schemas the model isn't using, and the tool list is a fixed text built from a snapshot of the plugin's tools (`server/plugin-tools.json`), so opening or closing a Studio window never busts your prompt cache. Whenever the agent needs parameter docs for a specific tool, it calls `gizmo.help("playtest")` inside the sandbox.
+In Code Mode (the default), Gizmo only exposes a single `execute` tool backed by a QuickJS WASM sandbox on a thread of its own. You don't burn thousands of input tokens on tool schemas the model isn't using, and the tool list is a fixed text built from a snapshot of the plugin's tools (`server/plugin-tools.json`), so opening or closing a Studio window never busts your prompt cache. Whenever the agent needs parameter docs for a specific tool, it calls `gizmo.help("playtest")` inside the sandbox.
 
 **One round-trip instead of five.**
 Instead of ping-ponging between the LLM and Studio for every tiny step, the agent writes a short async JS/TS snippet using `gizmo.*` bindings — chaining setup, `Promise.all` reads, `playtest({ action: "run" })`, assertions, and cleanup in a single call. Intermediate payloads stay inside the sandbox; only the final `return` value enters the conversation.
@@ -272,7 +272,7 @@ Every tool is callable as `await gizmo.<name>(args)` in Code Mode (or directly i
 | `export_rbxm` | Saves instances to `~/.gizmo/files/<name>.rbxm` for use outside Studio, like headless runs. |
 | **UI** · `gizmo-ui`, `gizmo-styling`, `gizmo-visual-loop`, `gizmo-polish`, `gizmo-icons` | |
 | `mount_story` | Mounts a UI Labs `*.story` into `StarterGui.GizmoStory`, with optional audit and screenshot. |
-| `screenshot_ui` | Renders a `ScreenGui` or `GuiObject` to PNG (`rur-native` when installed, built-in rasterizer fallback). |
+| `screenshot_ui` | Renders a `ScreenGui` or `GuiObject` to PNG (with `rur-native` when installed, else the built-in rasterizer). |
 | `audit_ui` | Checks a mounted UI tree against spacing, stroke, corner, typography, and alignment rules. |
 | `inspect_style` | Explains which `StyleSheet` rules matched (or missed) an instance. |
 | `upload_image` | Uploads a PNG to Roblox via Open Cloud and returns its `rbxassetid://`. |

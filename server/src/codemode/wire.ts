@@ -3,6 +3,8 @@
  * which objects are replies this server built, so those travel as `{"$": kind, ...}`.
  */
 
+import type { Reply } from "./thread.js";
+
 /** A reply the server built. `reply` is what a gizmo.* call resolves to; `snippet` is what run_luau says about its Luau. */
 export class Envelope {
 	constructor(
@@ -20,8 +22,8 @@ export interface Unpacked {
 	value: unknown;
 	/** Indices of the images the value holds, in the order they appear. */
 	images: number[];
-	/** How long it was on the way out. */
-	chars: number;
+	/** The replies in it that the script never looked into, by the ids they have in the text. */
+	replies: Map<number, Reply>;
 }
 
 /**
@@ -32,6 +34,8 @@ export const PACK_JS = `
 const envelopes = new WeakMap();
 const handles = new WeakSet();
 const settled = new Map();
+/** Gives a reply's id while the script hasn't looked into it. */
+const unopened = new WeakMap();
 const IMAGE = Symbol("image");
 const label = (text) => ({ $: "unprintable", v: text });
 
@@ -66,6 +70,8 @@ function pack(value, waiting, parents = []) {
 		waiting.push(value);
 		return label("promise, not awaited");
 	}
+	const id = unopened.get(value)?.();
+	if (id !== undefined) return { $: "unopened", v: id };
 	if (value instanceof Error) return label(String(value));
 	if (typeof value.toJSON === "function") return pack(value.toJSON(), waiting, [...parents, value]);
 	if (value instanceof Map) return { $: "map", v: packItems([...value], waiting, [...parents, value]) };
@@ -88,11 +94,17 @@ function pack(value, waiting, parents = []) {
 
 type Tagged = { $: string; v?: unknown; index?: number };
 
-export function unpack(json: string): Unpacked {
+/** A reply in the form it has when a script returns it. */
+export function asReply(kind: "reply" | "snippet", fields: Record<string, unknown>): Envelope {
+	return new Envelope("reply", kind === "snippet" ? { ...fields, data: new Envelope("snippet", fields.data as Record<string, unknown>) } : fields);
+}
+
+export function unpack(json: string, unopened: ReadonlyMap<number, Reply>): Unpacked {
 	const images = new Set<number>();
+	const replies = new Map<number, Reply>();
 	const wire = JSON.parse(json) as unknown;
 	// Nearly every value is plain JSON already.
-	if (!json.includes('"$":')) return { value: wire, images: [], chars: json.length };
+	if (!json.includes('"$":')) return { value: wire, images: [], replies };
 
 	// In place, because the tree was parsed just now and belongs to nobody else.
 	const mapItems = (items: unknown[]) => {
@@ -126,6 +138,13 @@ export function unpack(json: string): Unpacked {
 			case "reply":
 			case "snippet":
 				return new Envelope(kind, mapFields(v as object));
+			case "unopened": {
+				const reply = unopened.get(v as number)!;
+				replies.set(v as number, reply);
+				const fields = JSON.parse(reply.json) as Record<string, unknown>;
+				for (const image of (fields.images as { index: number }[] | undefined) ?? []) images.add(image.index);
+				return asReply(reply.kind === "snippet" ? "snippet" : "reply", fields);
+			}
 			case "image":
 				images.add(index!);
 				return mapFields(v as object);
@@ -136,5 +155,5 @@ export function unpack(json: string): Unpacked {
 		}
 	};
 	const value = revive(wire);
-	return { value, images: [...images], chars: json.length };
+	return { value, images: [...images], replies };
 }

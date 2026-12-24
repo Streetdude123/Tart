@@ -6,12 +6,12 @@ import type { ProgressUpdate } from "../bridge/session.js";
 import { RequestLimits, untilAborted, type CallLimits } from "../limits.js";
 import { withoutServerParams } from "../query.js";
 import { Deadline } from "./deadline.js";
-import { QuickJsExecutor, type CodeExecutor, type InvokeResult } from "./executor.js";
+import { QuickJsExecutor, type CodeExecutor, type InvokeResult, type Returned } from "./executor.js";
 import { findClosestToolName, withErrorHint } from "./error-hints.js";
 import { LuauHistory, type LuauEdit, type LuauPayload } from "./luau-history.js";
 import { isPluginTool, limitOf, pluginTools } from "./plugin-tools.js";
 import { printReturn, renderReturn } from "./render.js";
-import { Envelope } from "./wire.js";
+import { asReply } from "./wire.js";
 import { baseNameOf, buildDeclaration, findArgumentProblem, parseCatalog, searchCatalog, signatureOf, type Catalog } from "./schema-to-ts.js";
 import {
 	DEFAULT_MAX_RETURN_CHARS,
@@ -75,13 +75,6 @@ const NO_WINDOWS: Windows = { open: [], returning: [], settlesAt: 0 };
 
 function handlesOf(windows: readonly OpenWindow[]): string {
 	return windows.map((window) => window.handle).join(", ");
-}
-
-/** An answer the script never handled, in the form it would have had if returned. */
-function asReturned({ kind, value }: InvokeResult): unknown {
-	if (!kind) return value;
-	const fields = value as Record<string, unknown>;
-	return new Envelope("reply", kind === "snippet" ? { ...fields, data: new Envelope("snippet", fields.data as Record<string, unknown>) } : fields);
 }
 
 function errorResult(text: string): CallToolResult {
@@ -231,10 +224,9 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		throw unknownTool(base, current.baseTools.map((candidate) => candidate.name));
 	};
 
-	/** What a script's value prints as within `limit`, with the rest kept for `gizmo.out`. */
-	const show = (value: unknown, limit: number, chars: () => number): string => {
-		const printed = printReturn(value, limit);
-		const marker = printed.left === undefined ? "" : spill.marker(printed, () => renderReturn(value), chars());
+	/** A value as printed within `limit`, with the rest kept for `gizmo.out`. */
+	const show = ({ printed, whole }: Pick<Returned, "printed" | "whole">, limit: number, chars: () => number): string => {
+		const marker = printed.left === undefined ? "" : spill.marker(printed, whole, chars());
 		const sections = printed.sections && `\n${spill.cap(printed.sections, Math.max(limit / 2, limit - printed.text.length))}`;
 		return printed.text + marker + sections;
 	};
@@ -337,7 +329,8 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			const answers = given.map(({ tool, reply }) => {
 				const images = (reply.value as { images?: unknown[] } | null)?.images?.length ?? 0;
 				const unseen = images > 0 ? `\n(${images} image${images > 1 ? "s" : ""} not shown: return the reply to see ${images > 1 ? "them" : "it"})` : "";
-				return `${tool}: ${show(asReturned(reply), share, () => JSON.stringify(reply.value).length)}${unseen}`;
+				const value = reply.kind ? asReply(reply.kind, reply.value as Record<string, unknown>) : reply.value;
+				return `${tool}: ${show({ printed: printReturn(value, share), whole: () => renderReturn(value) }, share, () => JSON.stringify(reply.value).length)}${unseen}`;
 			});
 			const skipped = answered > given.length ? `, last ${given.length} of ${answered} calls` : "";
 			return [`(no \`return\`; what each call gave${skipped})`, ...answers].join("\n");
@@ -346,6 +339,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		const execResult = await executor.execute(code, {
 			deadline,
 			luau,
+			limit: maxReturnChars,
 			invoke: async (base, args, limits, place) => {
 				const reply = await route(base, args, limits, place);
 				answered += 1;
@@ -364,7 +358,8 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			return errorResult(spill.cap(sections.join("\n\n"), maxReturnChars));
 		}
 
-		if (execResult.returned) sections.push(show(execResult.value, maxReturnChars, () => execResult.chars));
+		const { returned } = execResult;
+		if (returned) sections.push(show(returned, maxReturnChars, () => returned.chars));
 		else if (sections.length === 0) sections.push(renderUnreturned());
 		if (latestRevisionNotice) sections.push(latestRevisionNotice);
 		const images = execResult.images.map((index) => collectedImages[index]!);

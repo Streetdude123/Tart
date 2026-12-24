@@ -100,13 +100,13 @@ local function checkDrift(root: Instance): Result
 			continue
 		end
 		table.insert(scripts, {
-			path = instance:GetFullName(),
+			path = Path.Names(instance),
 			className = instance.ClassName,
 			hash = fingerprint(source),
 		})
 	end
 
-	local ok, payload = Bridge.Request("source/drift", { scripts = scripts }, 30)
+	local ok, payload = Bridge.Request("source/drift", { scripts = scripts, root = Path.Names(root) }, 30)
 	if not ok then
 		return { content = { { type = "text", text = tostring(payload) } }, isError = true }
 	end

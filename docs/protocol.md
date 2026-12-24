@@ -495,12 +495,16 @@ disagreements.
   "id": 7,
   "method": "source/drift",
   "params": {
+    "root": ["ReplicatedStorage"],
     "scripts": [
-      { "path": "ReplicatedStorage.Shared.Hello", "className": "ModuleScript", "hash": 1709500481 }
+      { "path": ["ReplicatedStorage", "Shared", "Hello"], "className": "ModuleScript", "hash": 1709500481 }
     ]
   }
 }
 ```
+
+`path` and `root` are lists of names, because a name can hold a dot. `root` is what the plugin looked
+under, empty for the whole place, so files that belong elsewhere aren't reported missing.
 
 `hash` is FNV-1a 32-bit over the source with CRLF normalised to LF and trailing whitespace stripped.
 The server hashes the file the same way, so the two only differ when the content really does.
@@ -532,7 +536,7 @@ in the repo. Refused when the server can't see a Rojo project or Rojo has no fil
 
 ```json
 { "jsonrpc": "2.0", "id": 9, "method": "source/write",
-  "params": { "path": "ServerScriptService.Combat", "className": "ModuleScript", "source": "..." } }
+  "params": { "path": ["ServerScriptService", "Combat"], "className": "ModuleScript", "source": "..." } }
 ```
 
 The reply is `{ "file": "<absolute path>", "previous": "<what the file held before>" }`, so the
@@ -592,6 +596,10 @@ A tool in `src/plugin/Tools` hands over work as the second value of its `Run`. I
 What is done with it depends on the tool the server called, not on the message (`TOOL_JOBS` in
 `server/src/postprocess.ts`). A job from any other tool is ignored. The server adds a line saying what happened, and
 the picture if there is one.
+
+`screenshot_ui` and `mount_story` leave a GUI as `rbxm`, which `rur-native` draws, or as `nodes` for the built-in
+rasterizer, never both. The plugin asks `ui/renderer {}` first: `{ drawsModels }` is false without `rur-native`, and once
+it has failed.
 
 ### `post/process`
 
@@ -685,10 +693,10 @@ A bad token, version or tool list is also refused with an error reply to your `s
 that reply:
 
 - **Refused by a reply** — a configuration problem. Stop, say why, and make the user act. Retrying won't start working.
-- **Closed without one** — the server stopped, restarted or isn't there yet. Retry with backoff, and don't give up.
+- **Closed without one** — the server stopped, restarted or isn't there yet. Retry every few seconds, and don't give up.
 
 A supersede (`4000`) arrives after a good handshake, so two Studio windows sharing a `sessionId` take it from each other
-again and again. Let the backoff keep growing while connections drop within a few seconds, and start it over only after
+again and again. Wait longer each time while connections drop within a few seconds, and start it over only after
 one has lasted.
 
 Generate the `sessionId` per window and never persist it and this stays theoretical — it's only

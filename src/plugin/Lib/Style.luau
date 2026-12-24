@@ -185,6 +185,27 @@ function Style.Rules(sheets: { StyleSheet }): { Selected }
 	return out
 end
 
+-- A property each class always has, to ask for when the question is whether there is one.
+local PROBES: { [string]: string } = { UICorner = "CornerRadius" }
+
+-- The modifiers of one class that are at work on an instance, each as a function that reads a property of it: those
+-- that are its children, then the one rules make. Studio raises for a phantom that isn't there.
+function Style.Modifiers(instance: Instance, className: string): { (property: string) -> any }
+	local found: { (property: string) -> any } = {}
+	local function add(target: any, phantom: string?)
+		local function read(property: string): any
+			return target:GetStyled(property, phantom)
+		end
+		local isThere, value = pcall(read, PROBES[className] or "Enabled")
+		if isThere and value ~= false then table.insert(found, read) end
+	end
+	for _, child in instance:GetChildren() do
+		if child:IsA(className) then add(child, nil) end
+	end
+	add(instance, `::{className}`)
+	return found
+end
+
 -- Whether the instance has the class, tags and name a selector asks for. What it says about ancestors isn't checked.
 function Style.Fits(compound: Compound, instance: Instance): boolean
 	if compound.className and not instance:IsA(compound.className) then return false end

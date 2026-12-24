@@ -15,7 +15,6 @@ export class Deadline {
 	readonly cleanup: CallLimits;
 	private readonly ending = new AbortController();
 	private at: number;
-	private endedAt: number | undefined;
 	private scriptLeft: number;
 	private running = 0;
 	private timer: NodeJS.Timeout | undefined;
@@ -31,20 +30,15 @@ export class Deadline {
 		this.arm();
 	}
 
-	/** How long it has been over, even if synchronous code has kept the timer from saying so. Negative while it isn't. */
-	get overrunMs(): number {
-		return Date.now() - (this.endedAt ?? this.at);
-	}
-
 	/** Ends it now if its time has passed. The timer can't while code blocks, and what waited behind that code runs before the timer. */
 	check(): void {
-		if (this.overrunMs > 0) this.end(new Error(this.expiryReason));
+		if (Date.now() > this.at) this.stop(new Error(this.expiryReason));
 	}
 
 	/** Why it is over, or nothing while it isn't. */
 	get reason(): string | undefined {
 		this.check();
-		return this.endedAt === undefined ? undefined : (this.limits.signal.reason as Error).message;
+		return this.ended ? (this.limits.signal.reason as Error).message : undefined;
 	}
 
 	startTool(limitMs: number): { progress: () => void; end: () => void } {
@@ -66,21 +60,24 @@ export class Deadline {
 		this.caller.signal.removeEventListener("abort", this.callerEnded);
 	}
 
+	private get ended(): boolean {
+		return this.ending.signal.aborted;
+	}
+
 	private get expiryReason(): string {
 		return this.running > 0 ? "Code execution stopped: a tool gave no answer within its own limit" : `Code execution timed out after ${this.budgetMs}ms`;
 	}
 
-	private readonly callerEnded = (): void => this.end(this.caller.signal.reason as Error);
+	private readonly callerEnded = (): void => this.stop(this.caller.signal.reason as Error);
 
-	private end(reason: Error): void {
-		if (this.endedAt !== undefined) return;
-		this.endedAt = Date.now();
+	stop(reason: Error): void {
+		if (this.ended) return;
 		clearTimeout(this.timer);
 		this.ending.abort(reason);
 	}
 
 	private moveTo(at: number): void {
-		if (this.endedAt !== undefined) return;
+		if (this.ended) return;
 		this.at = at;
 		// Every tool call moves it later and back, so a timer that wakes too early is left to look again.
 		if (at < this.wakesAt) this.arm();
@@ -88,7 +85,7 @@ export class Deadline {
 
 	private arm(): void {
 		clearTimeout(this.timer);
-		if (this.endedAt !== undefined) return;
+		if (this.ended) return;
 		this.wakesAt = this.at;
 		const wake = () => {
 			this.check();

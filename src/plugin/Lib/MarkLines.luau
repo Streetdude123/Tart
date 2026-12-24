@@ -15,6 +15,8 @@ export type Entry = {
 	last: number?,
 	-- Why there's no line to mark.
 	why: string?,
+	-- Luau only inlines these.
+	isLocal: boolean?,
 }
 
 export type Range = {
@@ -23,11 +25,21 @@ export type Range = {
 	-- The last line the end may slide to: a block's own `end` often compiles to nothing.
 	stopLast: number,
 	returnsAt: number?,
+	-- The local function it's in, which Luau may have inlined. A copy has no `end` or `return` to stop at.
+	inlines: string?,
+	-- Where such a range ends then: the lines right after each call. Empty when some call has no such line.
+	afterCalls: { number },
 }
 
 local BRANCHES = { ["if"] = true, ["for"] = true, ["while"] = true, ["repeat"] = true, ["function"] = true, ["do"] = true }
 -- Their line starts again on every pass.
 local REPEATS = { ["while"] = true, ["repeat"] = true }
+
+-- What can stand before the `=` when a call is all that an assignment runs.
+local ASSIGNED = { ["local"] = true, [","] = true, ["."] = true, [":"] = true }
+-- Blocks whose `end` leads on to the next statement.
+local SETTLES = { ["if"] = true, ["do"] = true }
+local CARRIES_ON = { ["and"] = true, ["or"] = true, ["then"] = true, ["do"] = true, ["end"] = true, ["until"] = true, ["else"] = true, ["elseif"] = true }
 
 local MarkLines = {}
 
@@ -51,6 +63,10 @@ local function displayName(block: LuauScan.Block): string
 	return if block.connect then `({block.connect} handler)` else "(anonymous)"
 end
 
+local function localName(block: LuauScan.Block): string?
+	return if block.name then string.match(block.name, "^local (.+)$") else nil
+end
+
 local function scanned(source: string): LuauScan.Scan
 	local scan, why = LuauScan.Scan(source)
 	if not scan then error(`its source can't be read: {why}`, 0) end
@@ -64,7 +80,7 @@ function MarkLines.Functions(source: string): { Entry }
 	local entries: { Entry } = {}
 	for _, block in scan.blocks do
 		if block.kind ~= "function" or not block.body or not block.close then continue end
-		local entry: Entry = { name = displayName(block), line = tokens[block.open].line }
+		local entry: Entry = { name = displayName(block), line = tokens[block.open].line, isLocal = localName(block) ~= nil }
 		table.insert(entries, entry)
 		local first = tokens[block.body]
 		if first.line == tokens[block.body - 1].line or full[first.line] then
@@ -83,6 +99,42 @@ function MarkLines.Functions(source: string): { Entry }
 		end
 	end
 	return entries
+end
+
+-- The lines that run next after each call to `name`, or none when a call isn't a whole statement with one after it.
+local function linesAfterCalls(scan: LuauScan.Scan, name: string, definition: number, closes: { [number]: LuauScan.Block }, full: { [number]: boolean }): { number }
+	local tokens = scan.tokens
+	local lines: { number } = {}
+	for index, token in tokens do
+		if token.text ~= name or token.kind ~= "name" or index == definition then continue end
+		if not tokens[index + 1] or tokens[index + 1].text ~= "(" then return {} end
+		local first = index
+		if tokens[index - 1].text == "=" then
+			repeat
+				first -= 1
+			until not tokens[first - 1] or tokens[first - 1].lastLine < token.line
+			for at = first, index - 2 do
+				if tokens[at].kind ~= "name" and not ASSIGNED[tokens[at].text] then return {} end
+			end
+		end
+		local depth, after = 0, index + 1
+		repeat
+			local text = tokens[after].text
+			depth += if text == "(" then 1 elseif text == ")" then -1 else 0
+			after += 1
+		until depth == 0 or not tokens[after]
+		if tokens[after] and tokens[after].text == ";" then after += 1 end
+		while closes[after] and SETTLES[closes[after].kind] do
+			after += 1
+		end
+		local following = tokens[after]
+		local startsStatement = following and (following.kind == "name" or following.kind == "keyword" and not CARRIES_ON[following.text])
+		if first > 1 and tokens[first - 1].lastLine == token.line or not startsStatement or following.line == tokens[after - 1].lastLine or full[following.line] then
+			return {}
+		end
+		table.insert(lines, following.line)
+	end
+	return lines
 end
 
 -- Returns the lines that start and end the range, or why it can't be timed.
@@ -129,12 +181,17 @@ function MarkLines.Section(source: string, fromLine: number, toLine: number): (R
 	while closes[settled] and closes[settled].kind ~= "function" and tokens[settled + 1] do
 		settled += 1
 	end
-	local range: Range = { from = tokens[first].line, stop = tokens[after].line, stopLast = tokens[settled].line }
+	local range: Range = { from = tokens[first].line, stop = tokens[after].line, stopLast = tokens[settled].line, afterCalls = {} }
 	for index = first, after - 1 do
 		if tokens[index].text == "return" and tokens[index].kind == "keyword" and functionAt(scan, index) == owner then
 			range.returnsAt = tokens[index].line
 			break
 		end
+	end
+	range.inlines = if owner then localName(owner) else nil
+	local isLast = owner and (closes[after] == owner or tokens[after].text == "return")
+	if owner and range.inlines and isLast and not range.returnsAt then
+		range.afterCalls = linesAfterCalls(scan, range.inlines, owner.open + 1, closes, full)
 	end
 	return range, nil
 end

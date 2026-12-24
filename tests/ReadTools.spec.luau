@@ -49,6 +49,7 @@ local function loadTool(name: string, place: any, modules: { [string]: any }?): 
 	local stubs: { [string]: any } = modules or {}
 	stubs.Bridge = stubs.Bridge or {}
 	stubs.Path = {
+		Names = function(instance: any): any return string.split(instance:GetFullName(), ".") end,
 		Resolve = function(path: string): any
 			return place.game:FindFirstChild(path, true)
 		end,
@@ -181,7 +182,7 @@ Spec["every tool means the same thing by the whole place"] = function()
 	local bridge = {
 		Request = function(_: string, params: any): (boolean, any)
 			for _, script in params.scripts do
-				table.insert(drifted, script.path)
+				table.insert(drifted, table.concat(script.path, "."))
 			end
 			return true, { drift = {} }
 		end,

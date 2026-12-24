@@ -4,7 +4,6 @@
 
 local Deadline = require(script.Parent.Deadline)
 local Failure = require(script.Parent.Failure)
-local Serialize = require(script.Parent.Serialize)
 local Snippet = require(script.Parent.Snippet)
 
 local GameVm = { Snippet = Snippet.Run }
@@ -56,7 +55,8 @@ function GameVm.Require(path: string, field: string?): (boolean, string, any)
 	if not ok then
 		return false, Failure.Text(value), nil
 	end
-	return true, Serialize.Render(value), Serialize.ToJsonValue(value)
+	local outcome = Snippet.Answer(value)
+	return outcome.ok, outcome.text or "", outcome.data
 end
 
 return GameVm

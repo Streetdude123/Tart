@@ -124,7 +124,8 @@ local function forget(remote: Instance)
 end
 
 local function forgetRoot(root: Instance)
-	for _, connection in roots[root] or ({} :: { RBXScriptConnection }) do
+	local connections: { RBXScriptConnection } = roots[root] or {}
+	for _, connection in connections do
 		connection:Disconnect()
 	end
 	roots[root] = nil

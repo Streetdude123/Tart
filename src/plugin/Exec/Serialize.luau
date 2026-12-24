@@ -416,8 +416,12 @@ local function render(value: any, depth: number, open: { [any]: boolean }, legen
 	return "{\n" .. table.concat(lines, "\n") .. "\n" .. string.rep(INDENT, depth) .. "}"
 end
 
-local JSON_MAX_DEPTH = 6
-local JSON_MAX_ELEMENTS = 200
+-- Data is for a script to compute on, so it is whole or refused. These only stop a value that would hang Studio:
+-- how much text fits in a message is the bridge's to say.
+local JSON_MAX_DEPTH = 100
+local JSON_MAX_ENTRIES = 1_000_000
+
+type Budget = { entries: number }
 
 local function jsonNumber(value: number): any
 	if value ~= value then return "NaN" end
@@ -440,7 +444,7 @@ local function freeKey(taken: { [any]: any }, key: any): string
 	return name
 end
 
-local function toJson(value: any, depth: number, open: { [any]: boolean }): any
+local function toJson(value: any, depth: number, open: { [any]: boolean }, budget: Budget): any
 	local kind: string = typeof(value)
 	if kind == "nil" or kind == "boolean" then
 		return value
@@ -485,7 +489,7 @@ local function toJson(value: any, depth: number, open: { [any]: boolean }): any
 		return "<cycle>"
 	end
 	if depth >= JSON_MAX_DEPTH then
-		return "<depth>"
+		error(`the returned value nests more than {JSON_MAX_DEPTH} tables deep; return a flatter one`, 0)
 	end
 	open[value] = true
 
@@ -502,26 +506,14 @@ local function toJson(value: any, depth: number, open: { [any]: boolean }): any
 	if totalKeys ~= arrayLen then
 		isPureArray = false
 	end
+	budget.entries -= totalKeys
+	if budget.entries < 0 then
+		error(`the returned value holds more than {JSON_MAX_ENTRIES} entries; filter it in the snippet and return fewer`, 0)
+	end
 
-	local out: { [any]: any } = {}
-	if isPureArray then
-		local limit: number = math.min(arrayLen, JSON_MAX_ELEMENTS)
-		for index: number = 1, limit do
-			out[index] = toJson(value[index], depth + 1, open)
-		end
-		if arrayLen > JSON_MAX_ELEMENTS then
-			out[limit + 1] = `…(+{arrayLen - JSON_MAX_ELEMENTS} more)`
-		end
-	else
-		local count: number = 0
-		for key: any, item: any in value do
-			count += 1
-			if count > JSON_MAX_ELEMENTS then
-				out.__truncated = `+{totalKeys - JSON_MAX_ELEMENTS} more keys`
-				break
-			end
-			out[freeKey(out, key)] = toJson(item, depth + 1, open)
-		end
+	local out: { [any]: any } = if isPureArray then table.create(arrayLen) else {}
+	for key: any, item: any in value do
+		out[if isPureArray then key else freeKey(out, key)] = toJson(item, depth + 1, open, budget)
 	end
 
 	open[value] = nil
@@ -529,9 +521,9 @@ local function toJson(value: any, depth: number, open: { [any]: boolean }): any
 end
 
 -- Converts any Luau value into a JSON-safe tree (Instances -> {path, ClassName}, datatypes -> arrays,
--- NaN/inf -> strings, cycles -> "<cycle>", depth > 6 -> "<depth>") for structured code-mode returns.
+-- NaN/inf -> strings, cycles -> "<cycle>") for structured code-mode returns. Throws for a value too big to convert.
 function Serialize.ToJsonValue(value: any): any
-	return toJson(value, 0, {})
+	return toJson(value, 0, {}, { entries = JSON_MAX_ENTRIES })
 end
 
 function Serialize.Render(value: any): string

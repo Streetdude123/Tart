@@ -37,6 +37,18 @@ local function failed(problem: any): Outcome
 	return { ok = false, text = Failure.Text(problem) }
 end
 
+-- What a value the code produced looks like to the caller.
+function Snippet.Answer(produced: any, format: string?): Outcome
+	local outcome: Outcome = { ok = true }
+	if format ~= "text" then
+		local ok: boolean, data: any = pcall(Serialize.ToJsonValue, produced)
+		if not ok then return failed(`the code ran, but {data}`) end
+		outcome.data = data
+	end
+	if format ~= "json" then outcome.text = Serialize.Render(produced) end
+	return outcome
+end
+
 function Snippet.Run(request: Request): Outcome
 	local chunk, problem = Inject.Compile(request.code)
 	if not chunk then return failed(problem) end
@@ -63,10 +75,7 @@ function Snippet.Run(request: Request): Outcome
 		}
 	end
 
-	local outcome: Outcome = { ok = true }
-	if request.format ~= "json" then outcome.text = Serialize.Render(produced) end
-	if request.format ~= "text" then outcome.data = Serialize.ToJsonValue(produced) end
-	return outcome
+	return Snippet.Answer(produced, request.format)
 end
 
 return Snippet

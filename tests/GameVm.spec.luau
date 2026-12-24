@@ -300,4 +300,64 @@ Spec["Hammer returns the load's own numbers and leaves nothing in the game"] = f
 	assert(#world.replicated.children == 1, "a result was left in ReplicatedStorage")
 end
 
+Spec["a big or deep value comes back from the game whole, and one past the limit says the code ran"] = function()
+	local world = fakePlaytest()
+	local list = run(world, "local t = {} for i = 1, 5000 do t[i] = { id = i } end return t").value
+	assert(#list == 5000 and list[5000].id == 5000)
+	local depth, at = 0, run(world, "local t = {} for _ = 1, 90 do t = { t } end return t").value
+	while at[1] do
+		depth, at = depth + 1, at[1]
+	end
+	assert(depth == 90, tostring(depth))
+
+	local deep = "local t = {} for _ = 1, 200 do t = { t } end"
+	for _, vm in { "game", "plugin" } do
+		local reply = run(world, `{deep} return t`, { vm = vm })
+		assert(not reply.ok)
+		expectContains(reply.value, "the code ran, but the returned value nests more than")
+	end
+	timeline(world, { { at = 0, blocking = true, code = `{deep} ctx.deep = t` } })
+	expectContains(world.notes[1], "couldn't set ctx.deep: the returned value nests more than")
+	timeline(world, { { at = 0, blocking = true, code = "local t = {} for i = 1, 5000 do t[i] = i end ctx.list = t" } })
+	assert(#world.ctx.list == 5000)
+end
+
+Spec["a module too big to read back fails with the reason"] = function()
+	local world = fakePlaytest()
+	world.module("Deep", "local t = {} for _ = 1, 200 do t = { t } end return t")
+	local ok, text = world.plugin("Exec/GameVm").Require("ServerScriptService.Deep")
+	assert(not ok)
+	expectContains(text, "nests more than")
+end
+
+Spec["older news doesn't undo a write the plugin hasn't heard of yet"] = function()
+	local world = fakePlaytest()
+	world.beforeWrite = function()
+		task.wait(0.2)
+	end
+	task.delay(0.1, world.hear, "door", "theirs")
+	timeline(world, {
+		{ at = 0.05, blocking = true, code = "ctx.door = 'mine'" },
+		{ at = 0.15, blocking = true, code = "ctx.seen = ctx.door" },
+	})
+	assert(world.ctx.seen == "mine", tostring(world.ctx.seen))
+end
+
+Spec["Await in the game wakes for another context's write, and gives up on time"] = function()
+	local world = fakePlaytest()
+	task.delay(0.1, world.hear, "door", "open")
+	timeline(world, { { at = 0, blocking = true, code = "ctx.seen = `{ctx:Await('door', 2)} {ctx.door}` ctx:Await('never', 0.05)" } })
+	assert(world.ctx.seen == "open open", tostring(world.ctx.seen))
+	expectContains(table.concat(world.notes, " "), 'Await("never") gave up')
+end
+
+Spec["a context cleared mid-run is empty in the game too"] = function()
+	local world = fakePlaytest()
+	world.tool("TimelinePart", { events = {} })
+	world.hear("door", "open")
+	task.delay(0.05, world.hearClear)
+	timeline(world, { { at = 0, blocking = true, code = "ctx.before = ctx.door" }, { at = 0.15, blocking = true, code = "ctx.after = tostring(ctx.door)" } })
+	assert(world.ctx.after == "nil", world.ctx.after)
+end
+
 return Spec

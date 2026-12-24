@@ -86,7 +86,7 @@ local function readSource(script: LuaSourceContainer): string
 	error(`{script:GetFullName()} has no readable source`)
 end
 
-local function countLines(source: string): number
+function Query.CountLines(source: string): number
 	if source == "" then return 0 end
 	local _, newlineCount: number = string.gsub(source, "\n", "")
 	local endsWithNewline: boolean = string.sub(source, -1) == "\n"
@@ -99,7 +99,7 @@ local COMPUTED_FIELDS: { [string]: FieldReader } = {
 	end;
 	lines = function(instance: Instance): any
 		if not instance:IsA("LuaSourceContainer") then return nil end
-		return countLines(readSource(instance :: LuaSourceContainer))
+		return Query.CountLines(readSource(instance :: LuaSourceContainer))
 	end;
 }
 
@@ -127,11 +127,6 @@ function Query.UnknownServices(): { Instance }
 	return selectServices(function(className: string, service: Instance): boolean
 		return not PLACE[className] and not STUDIO_OWN[className] and #service:GetChildren() > 0
 	end)
-end
-
-local function resolveRoots(roots: (Instance | { Instance })?): { Instance }
-	if typeof(roots) == "Instance" then return { roots :: Instance } end
-	return if roots then roots :: { Instance } else Query.Services()
 end
 
 local function matchesFilter(instance: Instance, filter: Filter?): boolean
@@ -166,11 +161,14 @@ local function buildFields(fields: { [any]: any }?): { Field }
 	return built
 end
 
--- Descendants of each root, filtered by IsA or a predicate. Without roots, the place's services and all they hold.
+-- Descendants of each root, filtered by IsA or a predicate. Without roots, or for game, the place's services and all
+-- they hold.
 function Query.Find(roots: (Instance | { Instance })?, filter: Filter?): { Instance }
 	local matches: { Instance } = {}
-	for _, root: Instance in resolveRoots(roots) do
-		if roots == nil and matchesFilter(root, filter) then table.insert(matches, root) end
+	local isPlace: boolean = roots == nil or roots == game
+	local within: any = if isPlace then Query.Services() elseif typeof(roots) == "Instance" then { roots } else roots
+	for _, root: Instance in within do
+		if isPlace and matchesFilter(root, filter) then table.insert(matches, root) end
 		for _, descendant: Instance in root:GetDescendants() do
 			if not matchesFilter(descendant, filter) then continue end
 			table.insert(matches, descendant)

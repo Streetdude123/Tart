@@ -199,4 +199,24 @@ Spec["bytes that aren't UTF-8 don't stop a value from being encoded"] = function
 	assert(value.raw == "<2 bytes, not UTF-8>" and value.fine == "caf\u{e9}", value.raw)
 end
 
+Spec["tables that all refer to each other print in part, and say so"] = function()
+	local nodes: { any } = {}
+	for index = 1, 14 do
+		nodes[index] = {}
+	end
+	for _, node in nodes do
+		for index, other in nodes do
+			node[`n{index}`] = other
+		end
+	end
+	local text = Serialize.Render(nodes)
+	assert(#text < 2e6, `{#text} characters`)
+	assert(string.find(text, "%d+ more entries not shown"), "it doesn't say what it left out")
+end
+
+Spec["a buffer is its size, as text and as data"] = function()
+	assert(Serialize.Render(buffer.create(3)) == "<buffer, 3 bytes>")
+	assert(Serialize.ToJsonValue(buffer.create(3)) == "<buffer, 3 bytes>")
+end
+
 return Spec

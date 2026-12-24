@@ -167,6 +167,13 @@ Spec["search_scripts reads the place's own scripts and clips a minified line aro
 	assert(#lines[3] < 300 and string.find(lines[3], "x,price,y", 1, true), lines[3])
 end
 
+Spec["count_lines counts a per-frame connection once, and lines as tart.Rows does"] = function()
+	local place = makePlace()
+	place.shop.Source = "local Run = game:GetService('RunService')\nRun.RenderStepped:Connect(print)\n"
+	local text: string = textOf(loadTool("CountLines", place).Run({}))
+	assert(string.find(text, `2 2 Script {place.shop:GetFullName()} [1 per-frame, 1 connect]`, 1, true), text)
+end
+
 Spec["count_lines names its columns once"] = function()
 	local place = makePlace()
 	place.shop.Source = "-- why\nlocal a = 1\ngame.Changed:Connect(print)"

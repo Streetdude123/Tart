@@ -123,11 +123,9 @@ function Tool.Run(arguments: {
 		if not job.allowSmall then
 			return Reply.Fail(`{found:GetFullName()} is {image.Size.X}x{image.Size.Y}, and assets should be 4096px on the long side: upload a file, or pass allowSmall = true`)
 		end
-		local pixels = Canvas.Base64Pixels(image)
+		local pixels, why = Canvas.Base64Pixels(image)
 		if not pixels then
-			return Reply.Fail(
-				`{found:GetFullName()} is too big to send ({image.Size.X}x{image.Size.Y}); render it with tart.Render first and upload the file`
-			)
+			return Reply.Fail(`{found:GetFullName()} can't be uploaded: {why}`)
 		end
 		job.width = image.Size.X
 		job.height = image.Size.Y

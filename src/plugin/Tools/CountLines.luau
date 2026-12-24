@@ -58,7 +58,7 @@ type Entry = {
 -- Cheap signals that a script does per-frame work, which ranks better than length does.
 local PER_FRAME_PATTERNS = {
 	"Heartbeat:Connect",
-	"RenderStepped:Connect",
+	-- RenderStepped's too.
 	"Stepped:Connect",
 	"PreSimulation:Connect",
 	"PostSimulation:Connect",
@@ -78,18 +78,17 @@ local function countHot(source: string): (number, number, number)
 	return perFrame, polling, connects
 end
 
--- Total lines and lines that aren't blank or a bare comment, so a script that's half header
+-- Lines that aren't blank or a bare comment, so a script that's half header
 -- comments doesn't outrank one that's all logic.
-local function measure(source: string): (number, number)
-	local lines, code = 0, 0
+local function countCode(source: string): number
+	local code = 0
 	for line in string.gmatch(source .. "\n", "([^\n]*)\n") do
-		lines += 1
 		local trimmed = string.match(line, "^%s*(.-)%s*$") :: string
 		if trimmed ~= "" and string.sub(trimmed, 1, 2) ~= "--" then
 			code += 1
 		end
 	end
-	return lines, code
+	return code
 end
 
 function Tool.Run(arguments: { root: string?, maxResults: number?, minLines: number? }): Result
@@ -116,7 +115,7 @@ function Tool.Run(arguments: { root: string?, maxResults: number?, minLines: num
 			unreadable += 1
 			continue
 		end
-		local lines, code = measure(source)
+		local lines, code = Query.CountLines(source), countCode(source)
 		local perFrame, polling, connects = countHot(source)
 		totalLines += lines
 		totalCode += code

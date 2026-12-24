@@ -18,6 +18,7 @@ local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Path = require(script.Parent.Parent.Path)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 local Session = require(script.Parent.Parent.Playtest.Session)
+local Drawn = require(script.Parent.Parent.Capture.Drawn)
 local View = require(script.Parent.Parent.Capture.View)
 
 local DEFAULT_ANGLES: { string } = { "iso", "front", "left", "back" }
@@ -45,8 +46,6 @@ local FILE_TRIES = 6
 local DEFAULT_MAX_SIDE = 1568
 local DEFAULT_MAX_SIDE_THREE_COLUMNS = 2048
 local AS_SEEN = "player"
-local VIEW_FROZEN = "Studio isn't drawing (is the display off?), so there is nothing to capture, and clicks and touches reach nothing. Retrying won't "
-	.. "help: ask the user to wake the screen or click inside the 3D view, or to save and restart Studio if it stays so. run_luau still works."
 local ALLOW_FIRST = "Studio needs the user's OK before Tart may take screenshots. Ask them to allow it in Studio, then call again."
 local PLAYTEST_HAS_VIEW = "A playtest is running, so Studio isn't drawing the edit view; use context client."
 
@@ -130,20 +129,6 @@ local function computeBounds(target: Instance): (Vector3, Vector3)
 	return (minV + maxV) * 0.5, maxV - minV
 end
 
--- RenderStepped never fires while the view is frozen, so the deadline runs on Heartbeat, which does.
-local function framesDrawn(count: number): boolean
-	local drawn: number = 0
-	local connection: RBXScriptConnection = RunService.RenderStepped:Connect(function(): ()
-		drawn += 1
-	end)
-	local deadline = Deadline.Within(Scope.Deadline(), FRAME_TIMEOUT)
-	while drawn < count and not Deadline.Passed(deadline) do
-		RunService.Heartbeat:Wait()
-	end
-	connection:Disconnect()
-	return drawn >= count
-end
-
 local function waitUntil(seconds: number, ready: () -> boolean): boolean
 	local deadline = Deadline.Within(Scope.Deadline(), seconds)
 	while not ready() and not Deadline.Passed(deadline) do
@@ -192,7 +177,7 @@ local function finished(capture: any): any
 	if capture.BufferStatus == status.Error then
 		error(table.concat(capture:GetErrors(), "; "), 0)
 	elseif capture.BufferStatus ~= status.Ready then
-		error(VIEW_FROZEN, 0)
+		error(Drawn.FROZEN, 0)
 	end
 	return capture
 end
@@ -225,7 +210,7 @@ local function shootToFile(batchId: string, name: string, withUi: boolean): stri
 			return result ~= nil
 		end)
 		if not result then
-			error(VIEW_FROZEN, 0)
+			error(Drawn.FROZEN, 0)
 		elseif result ~= Enum.ScreenshotCaptureResult.Success then
 			return `Studio couldn't take the picture: {result.Name}`
 		end
@@ -391,8 +376,8 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 	if not shots then
 		return problem(subject)
 	end
-	if not framesDrawn(1) then
-		return problem(if not RunService:IsRunning() and Session.IsRunning() then PLAYTEST_HAS_VIEW else VIEW_FROZEN)
+	if not Drawn.Frames(1) then
+		return problem(if not RunService:IsRunning() and Session.IsRunning() then PLAYTEST_HAS_VIEW else Drawn.FROZEN)
 	end
 
 	local okMethod, method: string = Bridge.Post({ kind = "capture_method" })
@@ -430,8 +415,8 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 		for index, shot: ShotPlan in shots do
 			if shot.pos and shot.lookAt then
 				aim(shot.pos, shot.lookAt, shot.fov)
-				if not framesDrawn(2) then
-					error(VIEW_FROZEN, 0)
+				if not Drawn.Frames(2) then
+					error(Drawn.FROZEN, 0)
 				end
 			end
 			if workspace.CurrentCamera ~= camera then

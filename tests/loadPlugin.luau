@@ -20,11 +20,18 @@ local NO_STEPS = {
 	end,
 }
 
+local DRAWS = {
+	FROZEN = "Studio isn't drawing",
+	Frames = function(): boolean return true end,
+}
+
 export type StandIns = {
 	modules: { [string]: any }?,
 	globals: { [string]: any }?,
 	-- The undo steps, for a test that looks at them.
 	steps: any?,
+	-- What waits for Studio to draw, for a test that counts frames.
+	drawn: any?,
 }
 
 local function node(name: string): any
@@ -66,6 +73,7 @@ function load(path: string, standIns: StandIns?): any
 			end
 			if found == nil then found = SHARED[target.name] end
 			if found == nil and target.name == "Steps" then found = given.steps or NO_STEPS end
+			if found == nil and target.name == "Drawn" then found = given.drawn or DRAWS end
 			assert(found ~= nil, `{path} requires {target.name}, which the test doesn't stand in for`)
 			return found
 		end,

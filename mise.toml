@@ -10,11 +10,13 @@ depends = ["plugin", "test:*"]
 [tasks.build]
 description = "The server, into server/dist"
 sources = ["server/src/**/*.ts", "server/tsconfig.json", "package-lock.json"]
+outputs = ["server/dist/index.js"]
 run = ["npx tsc -p server", "node server/scripts/prune-dist.mjs"]
 
 [tasks.plugin]
 description = "The Studio plugin, Tart.rbxmx"
 sources = ["src/plugin/**/*", "plugin.project.json"]
+outputs = ["Tart.rbxmx"]
 run = "rojo build plugin.project.json -o Tart.rbxmx"
 
 [tasks."test:plugin"]

@@ -13,6 +13,7 @@ local Failure = require(script.Parent.Parent.Exec.Failure)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 local Runner = require(script.Parent.Parent.Exec.Runner)
 local Scope = require(script.Parent.Parent.Exec.Scope)
+local Steps = require(script.Parent.Parent.Exec.Steps)
 local Path = require(script.Parent.Parent.Path)
 local ScreenshotUi = require(script.Parent.ScreenshotUi)
 local AuditUi = require(script.Parent.AuditUi)
@@ -230,6 +231,8 @@ function Tool.Run(arguments: {
 	audit: boolean?,
 	screenshot: boolean?,
 }): (Result, { [string]: any }?)
+	-- Ends with the call, after the preview is gone, so no Ctrl+Z brings one back.
+	Steps.Whole(`mount_story {arguments.story}`)
 	teardown()
 
 	local container, problem = Path.Resolve(arguments.story)

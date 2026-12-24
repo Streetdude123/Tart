@@ -85,6 +85,15 @@ function History.new(place: any): any
 		play(last.changes, false)
 		table.insert(undo, last)
 	end
+	function service.SetWaypoint(_: any, name: string)
+		if #stream > 0 then service.person(name) end
+	end
+	-- What a person does with Studio's own tools, which don't wait for a plugin's recording.
+	function service.person(name: string)
+		table.insert(undo, { name = name, changes = stream })
+		stream = {}
+		table.clear(redo)
+	end
 	-- Every step's name, for the specs.
 	function service.names(): { string }
 		local names: { string } = {}

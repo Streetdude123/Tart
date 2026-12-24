@@ -7,6 +7,17 @@ local loadPlugin = require("./loadPlugin")
 
 local Spec = {}
 
+-- The undo steps, noting what `look` sees as each begins and ends, by its call or with it.
+local function stepsOver(look: () -> any): (any, { any })
+	local seen: { any } = {}
+	return { Whole = function(name: string): () -> ()
+		table.insert(seen, { name = name, began = look() })
+		return loadPlugin("Exec/Scope").Owe(function()
+			seen[#seen].ended = look()
+		end)
+	end }, seen
+end
+
 local Original = loadPlugin("Playtest/Original", { modules = { Source = loadPlugin("Exec/Source") } })
 local Deadline = loadPlugin("Exec/Deadline")
 local Scope = loadPlugin("Exec/Scope")
@@ -33,7 +44,7 @@ end
 local function newWorld(links: boolean): any
 	local tagged: { [any]: boolean } = {}
 	local listeners: { any } = {}
-	local fields: any = { Source = "return 'old'" }
+	local fields: any = { Name = "Shop", Source = "return 'old'" }
 	local state: any = { atStart = nil, atLink = nil, writable = true, starts = 0, writes = 0, listening = 0, tagged = tagged }
 	local instance = setmetatable({}, {
 		__index = function(_: any, key: string): any
@@ -85,7 +96,10 @@ local function newWorld(links: boolean): any
 			state.ended = state.ended or Deadline.Cancelled(Scope.Deadline())
 		end,
 	}
+	local steps, seen = stepsOver(function(): string return fields.Source end)
+	state.steps = seen
 	state.Swap = loadPlugin("Playtest/Swap", {
+		steps = steps,
 		modules = { Original = Original, Session = Session },
 		globals = {
 			Enum = { PluginConnectionTargetType = { Test = "Test" } },
@@ -147,6 +161,24 @@ Spec["the test starts on the replacement, and Studio has the original back befor
 	assert(state.atServer == "return 'old'", "the restore waited for the server")
 	assert(state.fields.Source == "return 'old'" and next(state.tagged) == nil)
 	assert(state.listening == 0, "it still listens for tests")
+end
+
+Spec["the swap is one undo step from original to original, however it ends"] = function()
+	for _, ends in { "started", "never starts", "cancelled", "unloaded" } do
+		local state = newWorld(ends == "started")
+		task.spawn(function()
+			local call = Scope.Root(Deadline.In(nil), 0)
+			Scope.Adopt(call)
+			if ends == "cancelled" then task.delay(0.05, Deadline.Cancel, call.deadline) end
+			start(state)
+			Scope.Clean(call)
+		end)
+		if ends == "unloaded" then Scope.CleanAll() end
+		task.wait(0.5)
+		local step = state.steps[1]
+		assert(#state.steps == 1 and step.name == "try_scripts Shop", ends)
+		assert(step.began == "return 'old'" and step.ended == "return 'old'", `{ends}: {step.began} to {step.ended}`)
+	end
 end
 
 Spec["a test that never starts leaves the original"] = function()
@@ -236,7 +268,9 @@ end
 local function fixer(syncs: boolean?, onInvoke: (() -> ())?, answers: { [string]: any }?): any
 	local source, stops = "return 1\n-- \"old\"", 0
 	local calls: { any }, written: { string } = {}, {}
+	local steps, seen = stepsOver(function(): string return source end)
 	local ApplyFix = loadPlugin("Tools/ApplyFix", {
+		steps = steps,
 		modules = {
 			Path = {
 				Names = function(): any return { "Shop" } end,
@@ -283,10 +317,18 @@ local function fixer(syncs: boolean?, onInvoke: (() -> ())?, answers: { [string]
 	return {
 		tool = ApplyFix,
 		calls = calls,
+		steps = seen,
 		source = function(): string return source end,
 		written = written,
 		stops = function(): number return stops end,
 	}
+end
+
+Spec["apply_fix is one undo step, from the write until Studio has it"] = function()
+	local fix = fixer()
+	fix.tool.Run({ script = "Shop", source = "return 2" })
+	local step = fix.steps[1]
+	assert(#fix.steps == 1 and step.name == "apply_fix Shop" and step.began == "return 1\n-- \"old\"" and step.ended == "return 2")
 end
 
 Spec["apply_fix cancelled while it waits or checks writes the old file back"] = function()

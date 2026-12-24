@@ -214,4 +214,77 @@ Spec["tart.Undo takes back an agent's last step from inside a run, and never the
 	studio.steps({ "Move" })
 end
 
+Spec["what puts an edit back is in the same step, whatever else runs in between"] = function()
+	local studio = open()
+	local Scope = loadPlugin("Exec/Scope")
+	-- A property the history tracks, in place of the Source that try_scripts writes.
+	local shop = studio.part("Original")
+	studio.history:FinishRecording(studio.history:TryBeginRecording("Person"), "Commit")
+	local function swap(seconds: number)
+		task.spawn(function()
+			Scope.Adopt(Scope.Root(loadPlugin("Exec/Deadline").In(nil), 0))
+			local finish = studio.Steps.Whole("try_scripts Shop")
+			local name = shop.Name
+			shop.Name = "Replacement"
+			task.wait(seconds)
+			shop.Name = name
+			finish()
+		end)
+	end
+	swap(0.08)
+	local _, _, note = studio.run("fails", function()
+		studio.part("Failed")
+		error("broken")
+	end)
+	expectContains(note, 'in the undo step "Tart 1: try_scripts Shop"')
+	local undone = pcall(studio.Steps.Undo)
+	assert(not undone and shop.Name == "Replacement", "it was undone half-way")
+	studio.run("read", function() end)
+	task.wait(0.15)
+	studio.steps({ "Person", "Tart 1: try_scripts Shop" })
+	studio.history:Undo()
+	assert(shop.Name == "Original" and not studio.has("Failed"))
+	studio.history:Redo()
+	assert(shop.Name == "Original")
+end
+
+Spec["what a call leaves running joins its step, and never buries the person's"] = function()
+	local studio = open()
+	local Scope = loadPlugin("Exec/Scope")
+	studio.run("later", function()
+		studio.part("Now")
+		Scope.Task.delay(0.02, function()
+			studio.part("Delayed")
+			Scope.Task.wait(0.02)
+			studio.part("Waited")
+		end)
+	end)
+	task.wait(0.1)
+	studio.steps({ "Tart 1: later" })
+	assert(studio.Steps.Undo() and not studio.has("Now") and not studio.has("Delayed") and not studio.has("Waited"))
+
+	local isOver = false
+	studio.run("forever", function()
+		Scope.Task.spawn(function()
+			while not isOver do
+				Scope.Task.wait()
+				studio.part("Again")
+			end
+		end)
+	end)
+	for index = 1, 6 do
+		task.wait(0.03)
+		studio.history.person(`Person {index}`)
+	end
+	isOver = true
+	task.wait(0.03)
+	local names = studio.history.names()
+	local own = 0
+	for _, name in names do
+		if string.find(name, "forever", 1, true) then own += 1 end
+	end
+	assert(own >= 1 and own <= 6 and names[#names] == "Person 6", table.concat(names, " | "))
+	assert(not studio.history:IsRecordingInProgress())
+end
+
 return Spec

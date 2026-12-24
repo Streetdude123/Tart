@@ -16,6 +16,8 @@ local SHARED: { [string]: any } = {
 export type StandIns = {
 	modules: { [string]: any }?,
 	globals: { [string]: any }?,
+	-- The undo steps, for a test that looks at them.
+	steps: any?,
 }
 
 local function node(name: string): any
@@ -56,6 +58,7 @@ function load(path: string, standIns: StandIns?): any
 				found = ofRun(target.name, scheduler)
 			end
 			if found == nil then found = SHARED[target.name] end
+			if found == nil and target.name == "Steps" then found = given.steps or { Whole = function() return function() end end } end
 			assert(found ~= nil, `{path} requires {target.name}, which the test doesn't stand in for`)
 			return found
 		end,

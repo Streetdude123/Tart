@@ -145,6 +145,14 @@ ask("emptyAppendKeepsStep", function()
 	record(nothing, APPEND)
 	return top() == first
 end)
+ask("unarchivableTracked", function()
+	local name = record(function()
+		local part = Instance.new("Part")
+		part.Archivable = false
+		part.Parent = home
+	end)
+	return top() == name
+end)
 local startedAt = os.clock()
 for _ = 1, EMPTY_ROUNDS do
 	record(nothing)

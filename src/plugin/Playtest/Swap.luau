@@ -12,6 +12,7 @@ local CollectionService = game:GetService("CollectionService")
 local Original = require(script.Parent.Original)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 local Session = require(script.Parent.Session)
+local Steps = require(script.Parent.Parent.Exec.Steps)
 
 local TAG = "TartReplaced"
 
@@ -120,6 +121,9 @@ local function start(replacements: { Replacement }, players: number): (string?, 
 	-- Whatever an earlier crash left is the wrong text to keep as an original.
 	local left = putBack()
 	if left then return left, restarted end
+	-- One step for the replacement and the original's return, so no Ctrl+Z stops in between. Begun first, it ends last.
+	local first: Replacement? = replacements[1]
+	local endStep = if first then Steps.Whole(`try_scripts {first.instance.Name}`) else nil
 	local restore = Scope.Owe(putBack)
 
 	-- Before anything is written.
@@ -154,6 +158,7 @@ local function start(replacements: { Replacement }, players: number): (string?, 
 	local failure = Session.Start(math.clamp(players, 1, 8))
 	if not failure and #replacements > 0 then failure = untilCopied() end
 	left = restore()
+	if endStep then endStep() end
 	Session.EndIfCancelled()
 	if left or failure then return left or failure, restarted end
 

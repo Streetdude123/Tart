@@ -32,12 +32,18 @@ type Open = {
 	-- Whether it has a step in the history.
 	left: boolean,
 	refused: boolean,
+	-- A tool's own edits, which are only safe to undo together: a replacement and what put the original back.
+	isWhole: boolean,
+	-- The whole step its changes went into.
+	joined: string?,
 }
 
 local TITLE_LENGTH = 40
 local ROLLED_BACK = "Its changes were rolled back, except anything Destroy()ed and script Source."
 local LEFT = "Its changes are still there: it waited, so others may have edited meanwhile. tart.Undo() takes back the last step, theirs included."
 local NOT_UNDONE = "Its changes are still there; Studio didn't undo them."
+-- What a call leaves running can edit for ever, and a person must get past it with Ctrl+Z.
+local LATE_STEPS = 3
 local UNRECORDED = "Any changes it made are still there, and Studio didn't record them for undo."
 
 local count = 0
@@ -82,6 +88,15 @@ local function record(step: Open)
 	if id then recording = { id = id, step = step } end
 end
 
+-- Whether a recording is open that another run may not cut in two.
+local function isHeld(): boolean
+	if not recording then return false end
+	for _, step in running do
+		if step.isWhole then return true end
+	end
+	return false
+end
+
 local function resume()
 	local latest = running[#running]
 	if latest and not recording then record(latest) end
@@ -102,8 +117,28 @@ local function isInside(scope: any): boolean
 	return false
 end
 
--- Begins a step for `code`, or returns nil inside code that already has one.
-function Steps.Begin(code: string): Step?
+-- For threads a call left behind. Each stretch until the thread next waits is recorded by itself, as part of the
+-- call's step while that is on top.
+local function recordLate(open: Open): () -> ()
+	local more = 0
+	return function()
+		if recording or open.isOwn then return end
+		if more >= LATE_STEPS and top() ~= open.name then return end
+		separate(open.name)
+		local isNew: boolean = top() ~= open.name
+		if isNew and more >= LATE_STEPS then return end
+		record(open)
+		-- Runs as soon as this thread waits or ends.
+		task.defer(function()
+			if not recording or recording.step ~= open then return end
+			close()
+			if isNew and top() == open.name then more += 1 end
+			resume()
+		end)
+	end
+end
+
+local function begin(code: string, isWhole: boolean): Step?
 	local scope: any = Scope.Current()
 	if isInside(scope) then return nil end
 
@@ -117,15 +152,21 @@ function Steps.Begin(code: string): Step?
 		ok = false,
 		left = false,
 		refused = false,
+		isWhole = isWhole,
 	}
 	-- Another run is only mid-way when it's waiting.
 	for _, other in running do
 		other.waited = true
 	end
-	if not close() and not open.isOwn and #running == 0 then separate(open.name) end
+	local held: boolean = isHeld()
+	if held then
+		open.joined = (recording :: any).step.name
+	elseif not close() and not open.isOwn and #running == 0 then
+		separate(open.name)
+	end
 	table.insert(running, open)
 	if scope then inScope[scope] = (inScope[scope] or 0) + 1 end
-	record(open)
+	if not held then record(open) end
 
 	local step: Step = { note = nil } :: any
 	local isOver = false
@@ -133,11 +174,19 @@ function Steps.Begin(code: string): Step?
 		if isOver then return end
 		isOver = true
 		table.remove(running, table.find(running, open))
-		if scope then inScope[scope] -= 1 end
-		close()
-		resume()
+		if scope then
+			inScope[scope] -= 1
+			scope.onLate = recordLate(open)
+		end
+		if not isHeld() then
+			close()
+			resume()
+		end
 		if open.ok or step.note or open.isOwn then return end
-		step.note = if open.left then LEFT elseif open.refused then UNRECORDED else nil
+		step.note = if open.left then LEFT
+			elseif open.joined then `Any changes it made are still there, in the undo step "{open.joined}".`
+			elseif open.refused then UNRECORDED
+			else nil
 	end
 	local callOff = Scope.Cleanup(finish)
 	function step.Finish()
@@ -167,9 +216,21 @@ function Steps.Begin(code: string): Step?
 	return step
 end
 
+-- Begins a step for `code`, or returns nil inside code that already has one.
+function Steps.Begin(code: string): Step?
+	return begin(code, false)
+end
+
+-- For a tool that edits the place itself: everything until the returned function is called, or the run ends, is one step.
+function Steps.Whole(name: string): () -> ()
+	local step: Step? = if History then begin(name, true) else nil
+	return if step then step.Finish else function() end
+end
+
 -- What code sees as `tart.Undo`: takes back the last step in the history if it's an agent's, and returns its name.
 function Steps.Undo(): string
 	if not History then error("only the edit session has undo steps", 2) end
+	if isHeld() then error(`"{(recording :: any).step.name}" is still going; undo once it's done`, 2) end
 	close()
 	local name: string? = top()
 	if not name or not string.find(name, "^Tart %d+:") then

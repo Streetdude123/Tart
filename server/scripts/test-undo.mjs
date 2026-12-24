@@ -11,13 +11,16 @@ import { sandbox } from "./harness.mjs";
 const root = fileURLToPath(new URL("../..", import.meta.url)).replace(/\\/g, "/").replace(/\/$/, "");
 const skip = spawnSync("lune", ["--version"]).status === 0 ? false : "lune isn't installed";
 
+// The sim can't mount a story.
+const CHECKS = ["facts", "step", "read", "rollback", "waited", "overlap", "late", "try-scripts", "cost"];
+
 async function undoChecks(t, broken) {
 	const box = await sandbox();
 	const token = randomBytes(32).toString("hex");
 	writeFileSync(join(box.home, "token"), token);
 	const setup = { root, port: String(box.port), token, sockets: true, patience: 20, broken, windows: [{ name: "TartLiveFixture.rbxl", placeId: 0 }] };
 	const studio = spawn("lune", ["run", "tests/sim/Studio", JSON.stringify(setup)], { cwd: root });
-	const checks = spawn(process.execPath, [join(root, "server/scripts/live/undo.mjs"), "--port", String(box.port), "--home", box.home]);
+	const checks = spawn(process.execPath, [join(root, "server/scripts/live/undo.mjs"), "--port", String(box.port), "--home", box.home, "--only", CHECKS.map((name) => `undo-${name}`).join(",")]);
 	t.after(() => {
 		studio.kill();
 		checks.kill();
@@ -26,17 +29,17 @@ async function undoChecks(t, broken) {
 	let output = "";
 	for (const stream of [checks.stdout, checks.stderr, studio.stderr]) stream.on("data", (chunk) => (output += chunk));
 	await new Promise((resolve) => checks.once("close", resolve));
-	return { output, results: Object.fromEntries([...output.matchAll(/^(pass|FAIL) {2}(undo-\w+)/gm)].map(([, status, name]) => [name, status])) };
+	return { output, results: Object.fromEntries([...output.matchAll(/^(pass|FAIL) {2}(undo-[\w-]+)/gm)].map(([, status, name]) => [name, status])) };
 }
 
 test("the undo checks pass where the history works as documented", { skip }, async (t) => {
 	const { output, results } = await undoChecks(t);
-	const names = ["facts", "step", "read", "rollback", "waited", "overlap", "cost"];
-	assert.deepEqual(results, Object.fromEntries(names.map((name) => [`undo-${name}`, "pass"])), output);
+	assert.deepEqual(results, Object.fromEntries(CHECKS.map((name) => [`undo-${name}`, "pass"])), output);
 });
 
 test("the undo checks notice a history that keeps a step for a read", { skip }, async (t) => {
 	const { output, results } = await undoChecks(t, ["empty recordings leave a step"]);
 	assert.equal(results["undo-facts"], "FAIL", output);
+	assert.match(output, /CHANGE +emptyLeavesStep: true, not false -> reads would fill/);
 	assert.equal(results["undo-read"], "FAIL", output);
 });

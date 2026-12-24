@@ -12,6 +12,7 @@ local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Path = require(script.Parent.Parent.Path)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 local Scope = require(script.Parent.Parent.Exec.Scope)
+local Steps = require(script.Parent.Parent.Exec.Steps)
 local Session = require(script.Parent.Parent.Playtest.Session)
 local Swap = require(script.Parent.Parent.Playtest.Swap)
 
@@ -91,6 +92,8 @@ function Tool.Run(arguments: { script: string?, source: string?, check: string?,
 		return Reply.Fail(unreadable :: string)
 	end
 
+	-- Rojo makes the edit, while this waits for it.
+	local endStep = Steps.Whole(`apply_fix {instance.Name}`)
 	local written, reply = writeFile(instance, arguments.source :: string)
 	if not written then
 		return Reply.Fail(`couldn't write the file: {tostring(reply)}`)
@@ -119,6 +122,7 @@ function Tool.Run(arguments: { script: string?, source: string?, check: string?,
 	end
 
 	local synced = waitForSync(instance, arguments.source :: string)
+	endStep()
 	if Deadline.Cancelled(Scope.Deadline()) then return revert("the call was cancelled") end
 	if not synced then
 		return revert(

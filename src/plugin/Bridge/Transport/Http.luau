@@ -10,7 +10,7 @@ local Transport = require(script.Parent)
 -- Keeps one request well short of any limit HttpService puts on a body.
 local MAX_BATCH_BYTES = 512 * 1024
 
-type Queued = { frame: string, lost: ((reason: string) -> ())? }
+type Queued = { frame: string, lost: ((reason: string) -> ...any)? }
 
 local Http = { kind = "http", returns = false }
 
@@ -128,7 +128,7 @@ function Http.Dial(address: Transport.Address, handlers: Transport.Handlers): (T
 		sending = false
 	end
 
-	function connection.send(frames: { string }, lost: ((reason: string) -> ())?): (boolean, string?)
+	function connection.send(frames: { string }, lost: ((reason: string) -> ...any)?): (boolean, string?)
 		for _, frame in frames do
 			table.insert(outbox, { frame = frame, lost = lost })
 		end

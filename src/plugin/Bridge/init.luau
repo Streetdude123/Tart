@@ -127,7 +127,7 @@ end
 
 -- A silent failure means Claude waits out the whole timeout for a reply that never comes, so the
 -- reason goes back to the caller, or to `lost` when the message only fails on its way.
-local function send(message: { [string]: any }, lost: ((reason: string) -> ())?): (boolean, string?)
+local function send(message: { [string]: any }, lost: ((reason: string) -> ...any)?): (boolean, string?, number?)
 	local ok, encoded = encode(message)
 	if not ok then
 		return false, encoded
@@ -138,9 +138,10 @@ local function send(message: { [string]: any }, lost: ((reason: string) -> ())?)
 	end
 	local connection = state.connection
 	if not connection then
-		return false, "socket is closed"
+		return false, "socket is closed", #encoded
 	end
-	return connection.send(frames, lost)
+	local sent, failure = connection.send(frames, lost)
+	return sent, failure, #encoded
 end
 
 -- Everything that ends with the connection, whoever ended it.
@@ -280,6 +281,7 @@ local function buildHello(): { [string]: any }?
 				alsoClient = as.alsoClient,
 				player = if as.player then as.player() else nil,
 				uptime = time(),
+				calls = Dispatch.Known(),
 			},
 		}
 	end
@@ -301,6 +303,7 @@ local function buildHello(): { [string]: any }?
 			testId = if link then link.testId else state.testId,
 			uptime = if as then time() else nil,
 			alsoClient = as ~= nil and as.alsoClient == true,
+			calls = Dispatch.Known(),
 		},
 	}
 end

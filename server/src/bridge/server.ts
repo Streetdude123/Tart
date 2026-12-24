@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage as HttpRequest } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
+import { DroppedCalls } from "./calls.js";
 import { createHttpPeerHandler } from "./http-peer.js";
 import { config, log } from "../config.js";
 import { isValidToken } from "../auth.js";
@@ -39,7 +40,9 @@ const ROBLOX_ORIGIN = /^https:\/\/([a-z0-9-]+\.)*roblox\.com$/i;
 /** Resolves once listening; rejects with the bind error (EADDRINUSE when another Gizmo owns the port). */
 export function startBridge(registry: SessionRegistry, service: ToolService): Promise<WebSocketServer> {
 	return new Promise((resolve, reject) => {
-		const httpPeers = createHttpPeerHandler((socket, request) => attach(socket, request, registry, service));
+		const dropped = new DroppedCalls();
+		const connect = (socket: WebSocket, request: HttpRequest) => attach(socket, request, registry, service, dropped);
+		const httpPeers = createHttpPeerHandler(connect);
 		const httpServer = createServer(httpPeers.handle);
 		const wss = new WebSocketServer({
 			server: httpServer,
@@ -55,7 +58,7 @@ export function startBridge(registry: SessionRegistry, service: ToolService): Pr
 			},
 		});
 
-		wss.on("connection", (socket, request) => attach(socket, request, registry, service));
+		wss.on("connection", connect);
 		wss.on("close", () => {
 			httpPeers.closeAll();
 			httpServer.close();
@@ -82,7 +85,7 @@ export function startBridge(registry: SessionRegistry, service: ToolService): Pr
 /** Where a connection comes from: a request to this server, or a window relaying for one of its playtest's DataModels. */
 type Origin = HttpRequest | LinkedSocket;
 
-function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, service: ToolService): void {
+function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, service: ToolService, dropped: DroppedCalls): void {
 	let session: Session | undefined;
 	let playtest: Playtest | undefined;
 	let proxied = false;
@@ -118,7 +121,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 				return;
 			}
 			greeted = true;
-			void handleHello(socket, msg, registry, origin, (accepted, test) => {
+			void handleHello(socket, msg, registry, dropped, origin, (accepted, test) => {
 				if (accepted === "proxy") {
 					proxied = true;
 					attachProxy(socket, service);
@@ -131,7 +134,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 						accepted,
 						socket,
 						() => registry.openTest(accepted),
-						(linked) => attach(linked as unknown as WebSocket, linked, registry, service),
+						(linked) => attach(linked as unknown as WebSocket, linked, registry, service, dropped),
 					);
 				}
 			});
@@ -322,7 +325,9 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 	const teardown = (reason: string) => {
 		clearTimeout(handshakeTimer);
 		if (!session) return;
-		session.dispose(reason);
+		// A DataModel that is gone answers nothing, but one that only lost its connection may be back in a moment.
+		if (origin instanceof LinkedSocket && origin.lost) session.dispose("the playtest DataModel it ran in closed");
+		else dropped.hold(session, reason);
 		if (session.role !== "plugin") {
 			playtest?.leave(session);
 			return;
@@ -342,6 +347,7 @@ async function handleHello(
 	socket: WebSocket,
 	msg: IncomingMessage,
 	registry: SessionRegistry,
+	dropped: DroppedCalls,
 	origin: Origin,
 	accept: (as: Session | "proxy", test?: Playtest) => void,
 ): Promise<void> {
@@ -350,9 +356,9 @@ async function handleHello(
 		return;
 	}
 
-	const params = (msg.params ?? {}) as HelloParams;
+	const params = (msg.params ?? {}) as HelloParams & { calls?: unknown };
 	if (origin instanceof LinkedSocket) {
-		handleLinkedHello(origin, msg, params, registry, accept);
+		handleLinkedHello(origin, msg, params, registry, dropped, accept);
 		return;
 	}
 	if (!isValidToken(params.token)) {
@@ -417,14 +423,19 @@ async function handleHello(
 		session.alsoClient = params.alsoClient === true;
 		session.role = params.role;
 		session.linkId = params.linkId;
-		welcomePeer(socket, msg, session, await registry.attachPeer(session, uptimeOf(params)), accept);
+		welcomePeer(socket, msg, session, await registry.attachPeer(session, uptimeOf(params)), accept, () =>
+			dropped.giveBack(session, params.calls));
 		return;
 	}
 
 	accept(session);
+	// Its last connection can still look alive here, and then those calls are this one's to settle.
+	const last = registry.get(session.sessionId);
+	if (last) dropped.hold(last, "the Studio connection was replaced");
 	registry.add(session);
 	replyOk(socket, msg, { ...welcome(), relay: true });
 	catchUp(session, session);
+	dropped.giveBack(session, params.calls);
 
 	// Report, never install: the panel shows what's available and the person decides. The same
 	// state answers `updates/check` whenever the panel asks again.
@@ -449,6 +460,7 @@ function welcomePeer(
 	session: Session,
 	attached: Attached,
 	accept: (as: Session, test: Playtest) => void,
+	greeted: () => void,
 ): void {
 	if ("problem" in attached) {
 		// NoSession is the refusal a peer retries, since its window may still be reconnecting.
@@ -469,6 +481,7 @@ function welcomePeer(
 		batch: true,
 	});
 	catchUp(session, attached.owner);
+	greeted();
 }
 
 /** A DataModel its window vouches for: the token, the place and the tools are the window's, and so is the playtest. */
@@ -477,6 +490,7 @@ function handleLinkedHello(
 	msg: IncomingMessage,
 	params: LinkedHello,
 	registry: SessionRegistry,
+	dropped: DroppedCalls,
 	accept: (as: Session, test: Playtest) => void,
 ): void {
 	const socket = link as unknown as WebSocket;
@@ -491,7 +505,8 @@ function handleLinkedHello(
 	session.alsoClient = params.alsoClient === true;
 	session.linkId = window.sessionId;
 	session.seat = typeof params.player === "number" ? params.player : link.number;
-	welcomePeer(socket, msg, session, registry.attachLinked(session, link, uptimeOf(params)), accept);
+	welcomePeer(socket, msg, session, registry.attachLinked(session, link, uptimeOf(params)), accept, () =>
+		dropped.giveBack(session, params.calls));
 }
 
 /**

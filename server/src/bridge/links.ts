@@ -12,6 +12,8 @@ const GONE = "-";
 export type LinkedHello = Pick<HelloParams, "sessionId" | "role" | "alsoClient" | "uptime"> & {
 	/** Which of a multiplayer test's players a client is, when Studio numbered them. */
 	player?: number;
+	/** What became of the calls it remembers, by id. See calls.ts. */
+	calls?: unknown;
 };
 
 /**

@@ -158,4 +158,86 @@ Spec["bytes that aren't UTF-8 are escaped where a message is encoded, and nothin
 	assert(params.note == "caf\u{e9}" and params.raw == "a\\255b" and params.list[1] == "\\254", session.sent[2])
 end
 
+-- Dispatch alone, with every message that reached the connection. `held` runs what it deferred.
+local function dispatcher(run: (arguments: any, call: any) -> any)
+	local sent: { any } = {}
+	local held: { any } = {}
+	local open: boolean = true
+	local dispatch = loadPlugin("Bridge/Dispatch", {
+		modules = { Registry = { byName = { tool = { Run = run } } } },
+		globals = { task = { defer = function(...: any) table.insert(held, table.pack(...)) end } },
+	})
+	local function send(message: any): (boolean, string?, number?)
+		local size: number = #serde.encode("json", message)
+		if not open then return false, "socket is closed", size end
+		table.insert(sent, message)
+		return true, nil, size
+	end
+	return {
+		sent = sent,
+		dispatch = dispatch,
+		open = function(value: boolean) open = value end,
+		call = function(id: any, params: any?)
+			local full: any = table.clone(params or {})
+			full.name = "tool"
+			dispatch.Handle(send, { id = id, method = "tool/call", params = full })
+		end,
+		cancel = function(id: any) dispatch.Handle(send, { method = "tool/cancel", params = { id = id } }) end,
+		runHeld = function()
+			while #held > 0 do
+				resume(table.unpack(table.remove(held, 1) :: any))
+			end
+		end,
+	}
+end
+
+Spec["a call asked for twice runs once, and the second gets the first answer"] = function()
+	local runs: number = 0
+	local waiting: thread? = nil
+	local plugin = dispatcher(function(): string
+		runs += 1
+		waiting = coroutine.running()
+		return coroutine.yield()
+	end)
+	plugin.call("a-1")
+	plugin.runHeld()
+	assert(plugin.dispatch.Known()["a-1"] == "running")
+	plugin.call("a-1")
+	plugin.runHeld()
+
+	-- It finishes while there's no connection, so the answer waits to be asked for.
+	plugin.open(false)
+	resume(waiting, "first")
+	assert(#plugin.sent == 0 and plugin.dispatch.Known()["a-1"] == "finished")
+	plugin.open(true)
+	plugin.call("a-1", { again = true })
+	plugin.runHeld()
+	assert(runs == 1 and #plugin.sent == 1 and plugin.sent[1].result.content[1].text == "first")
+
+	plugin.call("a-0", { again = true })
+	plugin.runHeld()
+	assert(runs == 1 and string.find(plugin.sent[2].result.content[1].text, "no longer kept", 1, true))
+end
+
+Spec["it remembers a bounded number of calls, only small answers, and no older server's numbers"] = function()
+	local size: number = 10
+	local plugin = dispatcher(function(): string return string.rep("a", size) end)
+	for index = 1, 60 do
+		plugin.call(`a-{index}`)
+		plugin.call(index)
+		plugin.runHeld()
+	end
+	size = 100 * 1024
+	plugin.call("a-61")
+	plugin.runHeld()
+	local known: { [string]: string } = plugin.dispatch.Known()
+	local count: number = 0
+	for id in known do
+		assert(type(id) == "string")
+		count += 1
+	end
+	assert(count == 50 and known["a-11"] == nil and known["a-12"] == "finished", `{count} kept`)
+	assert(known["a-61"] == "unkept" and #plugin.sent == 121)
+end
+
 return Spec

@@ -278,15 +278,20 @@ describe("only with plugin links", together, () => {
 		assert.equal(answered, false);
 	});
 
-	it("a test a person started comes back with the window, and can still be stopped", async (t) => {
+	it("a test a person started comes back with the window, and so do the calls it was running", async (t) => {
 		const { registry, sessions, call, dropEdit } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
 		await call(0, "hands", { press: "multiplayer", players: 2 });
 		await until("the test to attach", () => attached(sessions[0]) === 3);
-		const { sessionId } = sessions[0];
+		const { sessionId, peers } = sessions[0];
+		// One finishes while nothing is connected, one after it is again.
+		const asked = [[peers.server, 0.5], [peers.clients[0], 0.5], [peers.clients[1], 3], [sessions[0], 0.5]];
+		const answers = asked.map(([session, wait]) => session.call("reply", { wait }).then((reply) => reply.content[0].text, String));
+		await pause(200);
 		dropEdit();
 		const back = () => (registry.get(sessionId) === sessions[0] ? undefined : registry.get(sessionId));
 		await until("it to come back", () => back() && attached(back()) === 3);
 		const window = back();
+		assert.deepEqual(await Promise.all(answers), ["player 0", "player 1", "player 2", "player 0"]);
 		assert.equal((await window.peers.clients[0].call("reply", {})).content[0].text, "player 1");
 		assert.equal((await window.call("playtest", { action: "stop" })).isError, undefined);
 		assert.equal(window.test.live, false);

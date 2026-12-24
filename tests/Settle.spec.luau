@@ -208,7 +208,7 @@ local function connectedBridge(role: string, answer: any): (any, { string })
 	}
 	local loaded = loadBridge({
 		ContextStore = {},
-		Dispatch = {},
+		Dispatch = { Known = function(): any return {} end },
 		PlaceIdentity = {
 			For = function(): (string, string)
 				return "1", "Place"

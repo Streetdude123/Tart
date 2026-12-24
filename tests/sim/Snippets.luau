@@ -1,7 +1,7 @@
 --!strict
 
 -- run_luau and get_logs for the simulated Studio, playing the fixture in server/scripts/live: enough engine for that
--- runner's own checks, and no more. What it copies: MessageOut fires after the print and hands on a structured
+-- runner's own checks, and no more. What it copies: MessageOut fires, and the history grows, a frame after the print; it hands on a structured
 -- log's context (LogService docs), and links to a test outlive it for a while (`linkLinger`, 0.4-0.9 s measured on 0.751).
 
 local fs = require("@lune/fs")
@@ -60,8 +60,8 @@ function Snippets.Tools(window: any, role: string, life: any): { any }
 	end
 
 	local function log(severity: string, text: string, context: any?)
-		-- After the thread that printed has yielded, never during it.
-		task.defer(function()
+		-- Studio says it after the frame's Heartbeat, so not even deferred work hears it first.
+		task.delay(0, function()
 			table.insert(logs, { severity = severity, text = text })
 			for _, fn in table.clone(messageOut) do
 				fn(text, severity, context)
@@ -111,12 +111,23 @@ function Snippets.Tools(window: any, role: string, life: any): { any }
 					return { Disconnect = function() table.remove(messageOut, table.find(messageOut, fn) :: number) end }
 				end,
 			},
+			GetLogHistory = function(): { any }
+				local history = {}
+				for _, line in logs do
+					table.insert(history, { message = line.text })
+				end
+				return history
+			end,
 			Output = function(_: any, text: string, context: any)
 				log("print", (string.gsub(text, "{(%w+)}", context)), context)
 			end,
 		},
 		StudioCaptureService = { CanCaptureScreenshot = function() return false end },
 		HttpService = DataModel.HttpService({
+			isServer = role ~= "client",
+			openSocket = function(): any
+				return { Closed = DataModel.Event(), Close = function() end }
+			end,
 			request = function(options: any): any
 				return net.request({ url = options.Url, method = options.Method, body = options.Body })
 			end,

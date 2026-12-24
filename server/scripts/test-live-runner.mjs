@@ -146,9 +146,9 @@ test("the test plugin only wakes in the fixture, and keeps its own server and se
 
 // Kept to what the sim models; tests/Contract.spec.luau holds the other stand-in to the rest.
 const SIM_STANDS_FOR = [
-	"bootOrder", "deferOrder", "deferSelf", "editModeDuringSolo", "editModeDuringTwoClients", "eventOrder", "httpBody1024KB",
+	"bootOrder", "clientRequest", "deferOrder", "deferSelf", "editModeDuringSolo", "editModeDuringTwoClients", "eventOrder", "httpBody1024KB",
 	"httpBodyOver1024KB", "jsonGap", "jsonInfinity", "jsonMixedTable", "linkArrival", "linkCountSolo", "linkCountTwoClients", "linkLoss",
-	"printAfterTwoFrames", "printBeforeYield",
+	"logHistoryAtOnce", "printAfterDefer", "printAfterTwoFrames", "printBeforeYield", "printOrder", "streamClients",
 ];
 
 test("the simulated Studio answers as the real one did", { skip }, async (t) => {

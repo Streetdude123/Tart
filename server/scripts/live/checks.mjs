@@ -99,7 +99,7 @@ const edit = [
 ];
 
 // Asked elsewhere: they need a playtest.
-const NEEDS_TEST = ["scriptStart", "gameWritesSource"];
+const NEEDS_TEST = ["scriptStart", "gameWritesSource", "clientRequest", "streamClients"];
 
 edit.push({
 	name: "facts-edit",
@@ -344,13 +344,14 @@ const factsSolo = {
 		const { studio, facts } = run;
 		if (!studio.mayBeRunning) await run.start();
 		const marks = [await studio.probe("boot_order", { context: "server", ...IN_PLUGIN_VM }), await studio.probe("boot_order", { ...PLAYER, ...IN_PLUGIN_VM })];
-		const inServer = (only, vm) => studio.probe("facts", { args: { only }, context: "server", vm });
+		const ask = (only, where) => withSink((url) => studio.probe("facts", { args: { only, url }, timeoutSeconds: 30, ...where }));
 		const answers = {
 			linkCountSolo: String(await studio.links()),
 			linkArrival: howLinksArrived(run.arrivals),
 			editModeDuringSolo: await editMode(studio),
-			...(await inServer(["scriptStart"], "plugin")),
-			...(await inServer(["gameWritesSource"], "game")),
+			...(await ask(["scriptStart", "streamClients"], { context: "server", ...IN_PLUGIN_VM })),
+			...(await ask(["clientRequest"], { ...PLAYER, ...IN_PLUGIN_VM })),
+			...(await ask(["gameWritesSource"], { context: "server", vm: "game" })),
 		};
 		if (marks.every((mark) => mark.plugin)) {
 			answers.bootOrder = marks.some((mark) => mark.sawPlugin) ? "the plugin can start before the game's scripts" : "the game's scripts start before the plugin";

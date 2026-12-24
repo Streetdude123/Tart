@@ -132,10 +132,17 @@ function InvokeWatch.Playtest(players: number?): string
 		local points = Breakpoints.new()
 		Scope.Cleanup(points.Clear)
 		-- Shares its deadline, so a cancel still ends the wait.
-		if scope then Scope.Adopt(scope) end
+		local inner: Scope.Scope? = nil
+		if scope then
+			Scope.Adopt(scope)
+			-- What the caller does next isn't about this playtest.
+			inner = Scope.Inner(scope.deadline)
+			Scope.Adopt(inner :: Scope.Scope)
+		end
 		ok, answer = pcall(start, points, math.clamp(players or 1, 1, 8), function()
 			Scope.Clean(own)
 		end)
+		if inner then Scope.Clean(inner) end
 		if not ok then Scope.Clean(own) end
 		done = true
 	end)

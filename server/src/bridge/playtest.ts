@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { GameErrors } from "./game-errors.js";
 import type { LinkedSocket } from "./links.js";
 import { Session } from "./session.js";
@@ -29,8 +28,8 @@ async function nameOf(client: Session): Promise<string> {
 }
 
 /**
- * One playtest, from start to end. A Studio window runs at most one, and everything that asks about it
- * (status, waiting, stopping, routing, a timeline deciding whether to reuse it) asks this.
+ * One playtest, from start to end. Everything that asks about it (status, waiting, stopping, routing, a timeline
+ * deciding whether to reuse it) asks this.
  *
  * It is over when Studio has unlinked the last of its DataModels, however it was ended. One that Tart
  * started also waits for Studio's own call to return, because until then Studio won't start another.
@@ -43,8 +42,6 @@ export class Playtest {
 	readonly errors = new GameErrors();
 	/** Set once it's over, to what ended it. */
 	ended?: string;
-	/** Its server's place in the order Studio linked them, which outlasts any connection. */
-	serverNumber?: number;
 	private readonly links = new Set<LinkedSocket>();
 	/** Its server is gone or Studio says it's done, so nothing new joins it and the rest will follow. */
 	private closingSince?: number;
@@ -66,7 +63,8 @@ export class Playtest {
 
 	constructor(
 		readonly byTart: boolean,
-		readonly id: string = randomUUID(),
+		/** Unknown until a DataModel of one that a person started has said it. */
+		public id?: string,
 	) {}
 
 	get live(): boolean {
@@ -82,31 +80,25 @@ export class Playtest {
 		return this.live && this.closingSince !== undefined;
 	}
 
-	/** Studio has linked one of its DataModels, whose plugin may not be running yet, or one turned out not to be the last test's. */
+	/** Whether Studio would refuse to start another beside it. A person's says nothing when it's done, so once it closes Studio is asked. */
+	get holdsStudio(): boolean {
+		return this.live && (this.byTart ? this.reported === undefined : !this.closing);
+	}
+
+	/** Studio has linked one of its DataModels, whose plugin may not be running yet, or one has just said that it is this test's. */
 	link(socket: LinkedSocket): void {
-		const { test, peer } = socket;
+		const before = socket.test;
 		socket.test = this;
 		this.links.add(socket);
-		if (test !== this) {
-			test.links.delete(socket);
-			if (peer && test.clients.includes(peer)) {
-				test.clients.splice(test.clients.indexOf(peer), 1);
-				this.join(peer, 0);
-			}
-		}
+		if (before !== this) before.unlink(socket);
 		this.upBy = Math.max(this.upBy, Date.now() + REJOIN_MS);
 		this.changed();
 	}
 
 	unlink(socket: LinkedSocket): void {
 		if (!this.links.delete(socket)) return;
-		if (socket.lost && socket.number === this.serverNumber) this.closingSince ??= Date.now();
+		if (socket.lost && socket.peer?.role === "server") this.closingSince ??= Date.now();
 		this.settle();
-	}
-
-	/** `socket` and whatever Studio linked after it. */
-	linkedFrom(socket: LinkedSocket): LinkedSocket[] {
-		return [...this.links].filter(({ number }) => number >= socket.number);
 	}
 
 	/** Its window is back, and names what it has linked before it says `linked`. */
@@ -199,13 +191,13 @@ export class Playtest {
 	private mayCome(player?: number): boolean {
 		if (!this.live || this.closing || Date.now() >= this.upBy) return false;
 		if (player !== undefined && this.left.has(player)) return false;
-		if (this.linking || !this.hadServer || this.silent.length > 0) return true;
+		if (this.linking || !this.hadServer || this.silent > 0) return true;
 		return this.launching !== undefined && this.used.size < this.launching && (player ?? 1) <= this.launching;
 	}
 
 	/** Linked DataModels whose plugin hasn't said hello. */
-	get silent(): LinkedSocket[] {
-		return [...this.links].filter((socket) => !socket.peer);
+	private get silent(): number {
+		return [...this.links].filter((socket) => !socket.peer).length;
 	}
 
 	private absence(player?: number): string {
@@ -213,7 +205,7 @@ export class Playtest {
 		const open = this.clients.map((client) => client.player);
 		const others = open.length > 0 ? `open: client ${open.join(", ")}` : "no client is open";
 		if (!this.used.has(player)) return `this playtest has no client ${player}; ${others}`;
-		const isGone = this.left.has(player) || this.silent.length === 0;
+		const isGone = this.left.has(player) || this.silent === 0;
 		return `client ${player} ${isGone ? "left this playtest" : "hasn't come back"}; ${others}`;
 	}
 
@@ -235,7 +227,7 @@ export class Playtest {
 		const numbers = this.clients.map((client) => client.player);
 		const inOrder = numbers.every((player, index) => player === index + 1);
 		const clients = `${numbers.length} client${numbers.length === 1 ? "" : "s"}${inOrder ? "" : ` (${numbers.join(", ")})`}`;
-		const silent = this.silent.length;
+		const { silent } = this;
 		return [
 			`${Math.floor((Date.now() - this.startedAt) / 1000)}s old`,
 			clients,

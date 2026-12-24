@@ -12,6 +12,7 @@ local task = require("@lune/task")
 local luau = require("@lune/luau")
 
 local DataModel = require("./DataModel")
+local Attributes = require("./Attributes")
 local PluginLinks = require("./PluginLinks")
 local Snippets = require("./Snippets")
 local World = require("./World")
@@ -134,18 +135,6 @@ local function replyTool(number: number): any
 	}
 end
 
-local function attributes(): any
-	local values: { [string]: any } = {}
-	return {
-		GetAttribute = function(_: any, name: string): any
-			return values[name]
-		end,
-		SetAttribute = function(_: any, name: string, value: any)
-			values[name] = value
-		end,
-	}
-end
-
 local function boot(window: any, role: string, test: any?, extraTools: { any }, links: any, number: number?): any
 	local life: Life = { dead = false, edit = role == "edit", close = nil, lastOpen = os.clock(), opens = 0, streams = { open = 0 } }
 	local world = World.new(window, role, test, number, life)
@@ -154,6 +143,7 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 	local kept: { [string]: any } = {}
 	local studio = {
 		EditModeActive = role == "edit",
+		GetTestArgs = function(): any return test and test.args end,
 		EndTest = function()
 			(test :: any).endTest()
 		end,
@@ -166,7 +156,8 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 	life.explained, life.debugger = explained, world.debugger
 	if role == "edit" then window.life = life end
 	services.PluginConnectionService = links
-	services.CoreGui = attributes()
+	services.CoreGui = Attributes({})
+	services.TestService = if test then test.marks else Attributes({})
 	local load: (path: string) -> any
 	load = DataModel.new({
 		root = config.root,
@@ -238,12 +229,16 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 	return { life = life, load = load, Bridge = Bridge }
 end
 
-local function runTest(window: any, players: number, multiplayer: boolean): ()
+local function runTest(window: any, players: number, multiplayer: boolean, args: any): ()
 	local members: { any } = {}
 	window.members = members
+	local linked: { any } = {}
+	window.linked = linked
 	local done = false
 	local thread = coroutine.running()
 	local test = World.test(window, players, multiplayer)
+	-- Studio copies what the server puts on a service to its clients.
+	test.args, test.marks = args, Attributes({})
 	window.test = test
 	-- `lost` is when its first and its last link go, in seconds.
 	function test.finish(lost: { first: number, last: number }?)
@@ -258,13 +253,13 @@ local function runTest(window: any, players: number, multiplayer: boolean): ()
 			end
 		end
 		-- The links outlast the test, one longer than the other.
-		for index, link in window.linked do
+		for index, link in linked do
 			link.toEdit.frozen, link.toEdit.mute = true, true
-			local late = if #window.linked > 1 then (index - 1) / (#window.linked - 1) else 1
+			local late = if #linked > 1 then (index - 1) / (#linked - 1) else 1
 			local span = lost or PluginLinks.LOST_AFTER
 			task.delay(span.first + (span.last - span.first) * late, link.lose)
 		end
-		window.linked = {}
+		if window.linked == linked then window.linked = {} end
 		task.spawn(thread)
 	end
 	function test.endTest()
@@ -280,7 +275,7 @@ local function runTest(window: any, players: number, multiplayer: boolean): ()
 			end
 			local service, link = PluginLinks.Spawn(window.links)
 			link.number = number
-			table.insert(window.linked, link)
+			table.insert(linked, link)
 			task.wait(if role == "server" then window.serverLoads or LOADS_AFTER else LOADS_AFTER)
 			if done then
 				return
@@ -309,18 +304,18 @@ for _, spec in config.windows do
 	window.place = World.place(config.root, window.isFixture)
 	window.testService = {
 		EditModeActive = true,
-		ExecutePlayModeAsync = function(self: any)
+		ExecutePlayModeAsync = function(self: any, args: any)
 			self.EditModeActive = false
-			runTest(window, 1, false)
+			runTest(window, 1, false, args)
 			task.wait(0.05)
 			self.EditModeActive = true
 		end,
 		-- Edit mode stays active through a multiplayer test, as it does in Studio.
-		ExecuteMultiplayerTestAsync = function(_: any, players: number)
+		ExecuteMultiplayerTestAsync = function(_: any, players: number, args: any)
 			if window.refuses then
 				error("a test is already running")
 			end
-			runTest(window, players, true)
+			runTest(window, players, true, args)
 		end,
 	}
 

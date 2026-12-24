@@ -23,6 +23,7 @@ end
 -- Describes the running playtest, or returns nil when there isn't one, and why when that can't be known.
 function Session.Running(): (string?, string?)
 	local status, problem = Bridge.Test("status")
+	if status and status.running then Scope.SetTest(status.id) end
 	return if status then status.running else nil, problem
 end
 
@@ -71,13 +72,16 @@ function Session.Start(players: number, over: (() -> ())?, variables: boolean?):
 	local failure: string? = nil
 	current = {}
 	Bridge.SetTest(test.id)
+	Scope.SetTest(test.id)
 	task.spawn(function()
 		local studio = service()
+		-- The test's server finds it with GetTestArgs. See Attach.luau.
+		local args = { tart = test.id }
 		local ok, problem
 		if players <= 1 then
-			ok, problem = pcall(studio.ExecutePlayModeAsync, studio, {})
+			ok, problem = pcall(studio.ExecutePlayModeAsync, studio, args)
 		else
-			ok, problem = pcall(studio.ExecuteMultiplayerTestAsync, studio, players, {})
+			ok, problem = pcall(studio.ExecuteMultiplayerTestAsync, studio, players, args)
 		end
 		if ok then
 			while not studio.EditModeActive do

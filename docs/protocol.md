@@ -355,19 +355,26 @@ session. `context: "plugin"`, or no context at all, stays with the edit session.
 
 ### The playtest
 
-The server keeps each window's playtest as one object with an id, a start time, its peers and, once
-it's over, why it ended (`bridge/playtest.ts`). Everything about a playtest is a question to it. The
-edit session drives it:
+The server keeps each playtest as one object with an id, a start time, its peers and, once
+it's over, why it ended (`bridge/playtest.ts`). Everything about a playtest is a question to it.
+
+A window can have several (`bridge/playtests.ts`). Studio links the next one's server while the last one's game still
+shuts down, which a slow `BindToClose` can stretch to seconds, and it can run a solo and a multiplayer test at once.
+Calls and questions are about the *current* one: Tart's own before a person's, then the latest, and one that is closing
+only when there is no other. That is where a call starts, and it doesn't change under it: once a call has started a
+playtest or looked at the open one, the plugin sends its id as `test` with every `test/*` and `tool/invoke` it still makes, and a
+playtest's own DataModel always means the one it is in. Naming one that is over reaches nothing, never the next one.
+Stopping "the current one" at the end of a timeline could otherwise end a person's game. The edit session drives it:
 
 | method | params | result |
 |---|---|---|
-| `test/start` | `players`, `variables?`: errors are to come with their variables | `id`, or an error describing the one already running |
-| `test/ended` | `id`, `reason?` | `ok`. The call that started the test has returned |
-| `test/status` | — | `running`: its age and clients as text, absent when there isn't one |
+| `test/start` | `players`, `variables?`: errors are to come with their variables | `id`, or an error describing the one Studio would refuse it for. A person's that is still closing after a few seconds isn't one: Studio is asked |
+| `test/ended` | `id`, `reason?` | `ok`. The call that started that test has returned, whether or not it is the current one |
+| `test/status` | — | `running`: its age and clients as text, and how many other playtests are open. Absent when there isn't one. `id`: which one that is |
 | `test/await` | `clients`: how many, `named?`: which numbers | `ready`, `reason` when it isn't, and `player`, the client that a call naming none reaches. The playtest knows how long its DataModels may take |
 | `test/breakMode` | nothing | `mode`: `never` or `other`, what the person has Studio do on errors, and nothing when that can't be told. An error's variables are only read for `never` |
 | `test/noteBreakMode` | `ours`: whether Tart has changed that | nothing. While it is noted, the next window that connects is asked to put it back |
-| `test/stop` | — | once it's over: `problem` when it couldn't be ended |
+| `test/stop` | — | once the current one is over: `problem` when it couldn't be ended. Others stay open |
 
 A playtest's own DataModels send one of these, `test/errors`, as a notification: `total`, how many errors the game's
 scripts have thrown since the DataModel started, and `list`, up to 20 texts with `count`, `at` when the text doesn't say
@@ -375,19 +382,20 @@ where, and `locals`. It goes out as errors happen and before the DataModel ends 
 errors. The server adds one line on them to replies of `playtest` and `run_timeline`, leaving out what a reply has shown.
 
 A playtest is over when the last of its DataModels is gone. One that Tart started also waits for `test/ended`, because
-Studio won't start another before then. From the moment its server is gone it is *closing*: nothing joins it, and
-`test/*` first waits for the rest to go. So a `test/stop` that succeeds has left nothing behind, and a new test can start.
+Studio won't start another before then. From the moment its server is gone it is *closing*: a new DataModel is no longer
+guessed to be part of it, and when it is the current one, `test/*` other than `test/ended` first waits for the rest to go.
+So a `test/stop` that succeeds has left nothing of that test behind.
 
 ### How a playtest DataModel gets here
 
 Studio links every playtest DataModel to the window that spawned it, over
 [`PluginConnectionService`](https://create.roblox.com/docs/reference/engine/classes/PluginConnectionService). That link
-says who the DataModel is and when it's gone. Over its own socket, the edit session passes on what crosses it, unread:
+says which window the DataModel belongs to and when it's gone, but not which playtest. Over its own socket, the edit session passes on what crosses it, unread:
 
 | frame | direction | meaning |
 |---|---|---|
 | `peer <number> +` | to the server | Studio linked a DataModel. Its plugin may not be running yet |
-| `peer <number> ready [<client>]` | to the server | its plugin is running, and which client of the playtest it is, if it is one |
+| `peer <number> ready <test> [<client>]` | to the server | its plugin is running, the id of the playtest it is part of, and which client of that one it is, if it is one |
 | `peer <number> socket <url>` | to the plugin | where the DataModel may open a socket of its own. It works once, until the DataModel says `stay` |
 | `peer <number> moved` | both | the last frame from that side over the link: the rest goes over the DataModel's own socket |
 | `peer <number> stay` | to the server | the DataModel gave up on that address and stays on the link |
@@ -398,11 +406,21 @@ says who the DataModel is and when it's gone. Over its own socket, the edit sess
 (`bridge/links.ts`), and belongs to its window because it came through it. Its hello needs only `sessionId`, `role`,
 `alsoClient?` and `uptime?`: the token, place and tools are the window's.
 
-A client's number is its own for the whole test. The window gives it, because the window outlives every connection and
+The DataModel names its playtest itself, because neither the link nor the order of links tells two overlapping ones apart.
+Tart passes `{ tart = <id> }` as the test's start arguments, which the test's server reads with
+`StudioTestService:GetTestArgs()`. For a test that a person started, the server makes up a GUID. It puts the id on
+`TestService` as the attribute `TartTest`, which every client has from its first frame, and keeps it in `CoreGui` for when
+its plugin reloads. `CoreGui` is the copy it trusts: a place file saved from inside a test can hold the attribute of an old one.
+
+Until `ready` the server only guesses: it counts the DataModel with the current playtest, or with a new one when that is over
+or closing, so that waiting calls know something is coming. `ready` moves it if the guess was wrong.
+
+A client's number is its own for the whole test, and each playtest counts its own. The window gives it, because the window outlives every connection and
 the server: the number Studio gave its player, or, when another client has had that one, one above the highest ever used.
 It goes with `ready`. The address goes out before that, at `peer <number> +`, so a hello there waits for the number, and its reply passes it on as `player`.
-The window's own hello lists every number given (`players`), so a server that is new can still tell a client that left
-from one that never was. A call for a number reaches that client or nobody: it waits while the client may still
+The window's own hello has every number given, by playtest id (`players`, `{ "<test>": [1, 2] }`), so a server that is new
+can still tell a client that left from one that never was. Luau sends an empty table as `[]`, and an older plugin sends one
+plain list, so the server takes any list as "DataModels are linked, their playtests not known yet". A call for a number reaches that client or nobody: it waits while the client may still
 come, then says that it left and which ones are open. A call that names none reaches the lowest open number.
 
 The conversation starts over the link, hello included, and moves to the DataModel's own socket once that is open. That
@@ -414,7 +432,9 @@ link and stays there. Its session keeps its calls and its
 place in the playtest meanwhile, because those end with the link and not with the socket.
 
 Between the two plugins, the edit session sends `up <greeting>` when it has a server and `down` when it doesn't. The
-test side returns the greeting before its hello, so anything it sent to an earlier connection is told apart and dropped.
+test side answers `<greeting> <test>` before its hello, so anything it sent to an earlier connection is told apart and
+dropped. A client adds ` <own> <studio>`: the number it already has, for a window whose plugin was reloaded, and the one
+Studio gave its player, each 0 when there is none.
 
 When the edit session disconnects its DataModels stay linked, and they all say hello again once it's back.
 An edit session that reconnects mid-test sends the `testId` it was given and the `players` above, then each `peer <number> +`,
@@ -443,7 +463,8 @@ takes `tool/cancel { "id": 9 }` from the plugin, a notification naming the reque
 out of time: it then cancels the tool it called.
 
 The server resolves the name against the **edit** session's tools (a peer's calls through its window), routes on `arguments.context` exactly as an MCP call would, and replies with
-`{ "ok": true, "result": <tool result> }`. `depth` counts how deep the chain is; past 4 it's
+`{ "ok": true, "result": <tool result> }`. `test` is the playtest it is for (see
+"The playtest"), and the tool called gets it as `__test`, beside `__depth`. `depth` counts how deep the chain is; past 4 it's
 refused as a loop. `fromGame: true` marks a call that code in the running game's VM made. The game's own scripts run in
 that VM, so such a call may only read (tools tagged `readOnly`) or run code in a game's VM. A call whose caller's connection drops is cancelled too. Internal tools — anything tagged
 `internal` — are reachable here and never advertised to the MCP client.
@@ -457,7 +478,7 @@ that VM, so such a call may only read (tools tagged `readOnly`) or run code in a
 | `ctx/clear` | — | `ok` |
 | `ctx/snapshot` | — | `values`, `writes`, `notes` |
 
-A write is broadcast to every session but its writer, whose reply carries its `seq` instead. `seq` only grows,
+A write is broadcast to every session of the window, whichever playtest it is in, but its writer, whose reply carries its `seq` instead. `seq` only grows,
 and says which of two writes is newer, because a writer can hear another's while its own is on the way. Values cross as JSON. The plugin sends `ctx/set` before its event's reply on the same connection, and
 `ctx/note` as a notification, so neither holds an event up. The server records writes in arrival order. A
 `ctx/clear` is broadcast to every session, whoever asked for it.

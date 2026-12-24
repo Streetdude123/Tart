@@ -11,7 +11,8 @@ import { Session } from "../dist/bridge/session.js";
 import { SessionRegistry } from "../dist/bridge/registry.js";
 import { startBridge } from "../dist/bridge/server.js";
 import { classicTools, localService } from "../dist/mcp.js";
-import { openAsPeer } from "./harness.mjs";
+import { PLAYTEST, openAsPeer, until } from "./harness.mjs";
+import { PROTOCOL_VERSION } from "../dist/protocol.js";
 
 function editSession(id, messages) {
 	const socket = { readyState: 1, OPEN: 1, send: raw => messages.push(JSON.parse(raw)) };
@@ -75,7 +76,7 @@ async function openBridge(t, sessions) {
 	for (const [id, messages] of Object.entries(sessions)) registry.add(editSession(id, messages));
 	const server = await startBridge(registry, localService(registry));
 	t.after(() => server.close());
-	return { registry, connect: async () => {
+	return { registry, port: server.address().port, connect: async () => {
 		const solo = await connectSolo(t, await openAsPeer(registry, "edit", server.address().port));
 		sessions.edit.length = 0;
 		return solo;
@@ -131,4 +132,26 @@ test("a session that connects late hears what it missed, in the order the writes
 		["ctx/set", { key: "b", value: 2, seq: second }],
 	]);
 	assert.ok(cleared < first && first < second);
+});
+
+test("a window that is back before its old connection has gone keeps its playtest", async t => {
+	const { registry, port } = await openBridge(t, {});
+	const token = loadOrCreateToken();
+	const connect = async players => {
+		const before = registry.get("window");
+		const socket = new WebSocket(`ws://127.0.0.1:${port}`);
+		t.after(() => socket.terminate());
+		await once(socket, "open");
+		const params = { token, protocolVersion: PROTOCOL_VERSION, sessionId: "window", placeId: "1", placeName: "W", tools: [], players };
+		socket.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "session/hello", params }));
+		await until(() => ![undefined, before].includes(registry.get("window")), "its hello");
+		for (const said of ["+", `ready ${PLAYTEST}`]) socket.send(`peer 1 ${said}`);
+		await until(() => registry.get("window").tests.get(PLAYTEST), "its playtest");
+		return socket;
+	};
+	const old = await connect();
+	const gone = once(old, "close");
+	await connect({ [PLAYTEST]: [1] });
+	await gone;
+	assert.ok(registry.get("window").tests.get(PLAYTEST), "it ended with the old connection");
 });

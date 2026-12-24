@@ -3,9 +3,10 @@ import { config, log } from "../config.js";
 import { withinOwnTime, type CallLimits } from "../limits.js";
 import { TartError, OpenCall, OpenCalls, nextCallId, settleCall, type AskedCall } from "./calls.js";
 import { SharedContext } from "./context.js";
-import type { LinkedPeers } from "./links.js";
+import type { LinkedPeers, LinkedSocket } from "./links.js";
 import { sendInFrames } from "./parts.js";
 import type { Playtest } from "./playtest.js";
+import { Playtests } from "./playtests.js";
 import {
 	TartCloseCode,
 	TartErrorCode,
@@ -37,8 +38,10 @@ export class Session {
 	testId?: string;
 	/** Play Solo is one DataModel wearing both hats, so it answers to server and client alike. */
 	alsoClient = false;
-	/** Set on an edit session: its latest playtest, running or over. */
-	test?: Playtest;
+	/** Only the edit session's are ever used. */
+	tests = new Playtests();
+	/** Set on a playtest's DataModel: how it got here, which knows the playtest. */
+	link?: LinkedSocket;
 	/** Set on an edit session that relays for its playtest's DataModels. */
 	links?: LinkedPeers;
 	/** Set on a test client: its number, for as long as the playtest lasts. */
@@ -55,6 +58,11 @@ export class Session {
 		public placeName: string,
 		public tools: ToolDefinition[],
 	) {}
+
+	/** The playtest that calls are about, running or over. */
+	get test(): Playtest | undefined {
+		return this.tests.current;
+	}
 
 	/** The live playtest's DataModels. */
 	get peers(): { server?: Session; clients: Session[] } {

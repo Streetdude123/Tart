@@ -22,6 +22,9 @@ const DEFER_MS = 5;
 
 const FORGOTTEN = "Studio no longer knows that call, so it may or may not have run";
 
+/** What the playtest is called. */
+const TEST = "0".repeat(36);
+
 /** The same seed always gives the same run, so a failure can be replayed on its own. */
 function random(seed: number): () => number {
 	let state = seed;
@@ -215,11 +218,11 @@ class Studio {
 		this.relay = relay;
 		this.own.clear();
 		const window = this.open(0, relay, "window");
-		const test = new Playtest(true);
-		this.test = window.test = test;
+		const test = window.tests.start(TEST);
+		this.test = test;
 		if (this.memories.size > 1) test.resume(this.used);
 		const { dropped } = this;
-		this.links = new LinkedPeers(window, relay as unknown as WebSocket, 1, () => test, (link: LinkedSocket) => {
+		this.links = new LinkedPeers(window, relay as unknown as WebSocket, 1, (link: LinkedSocket) => {
 			link.once("message", () => this.greet(link, link));
 			// As attach() in server.ts: a DataModel's calls stay with it until its link goes.
 			link.on("close", () => {
@@ -253,7 +256,7 @@ class Studio {
 				assert.ok(!this.used.includes(memory.player), "a number was given twice");
 				this.used.push(memory.player);
 			}
-			this.cross(() => this.links!.take(Buffer.from(`peer ${number} ready ${memory.player}`)));
+			this.cross(() => this.links!.take(Buffer.from(`peer ${number} ready ${TEST} ${memory.player}`)));
 			this.answered.add(number);
 			const path = this.offers.get(number);
 			if (path) this.dial(number, path);
@@ -593,7 +596,7 @@ test("a replaced connection that closes later doesn't lose the calls it left", a
 });
 
 test("a player that is neither a number nor a name is refused, rather than run the code in another one", async () => {
-	const window = { isOpen: true, test: { live: true, peer: async () => ({}) } } as unknown as Session;
+	const window = { isOpen: true, tests: { about: () => ({ live: true, peer: async () => ({}) }) } } as unknown as Session;
 	for (const player of [1.5, true, [2]]) {
 		const { target, problem } = await routeFor(window, { context: "client", player });
 		assert.equal(target, undefined);

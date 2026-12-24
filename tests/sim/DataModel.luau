@@ -82,7 +82,7 @@ function DataModel.HttpService(options: Options): any
 	return {
 		GenerateGUID = function(_: any, _braces: boolean?): string
 			guidCount += 1
-			return string.format("%08d-sim-%04d", math.random(1, 99999999), guidCount)
+			return string.format("%08d-0000-4000-8000-%012d", math.random(1, 99999999), guidCount)
 		end,
 		JSONEncode = function(_: any, value: any): string
 			return DataModel.JSONEncode(value)

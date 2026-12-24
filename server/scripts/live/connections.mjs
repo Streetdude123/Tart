@@ -110,8 +110,8 @@ export const soloConnections = [
 		name: "cancel-nested",
 		seconds: 2.5,
 		proves: "cancelling a snippet that waits in tart.Tool stops the tool it called, in another DataModel",
-		async run({ studio }) {
-			const mark = (wanted) => untilMark(studio, wanted);
+		async run({ studio, tap }) {
+			const mark = (wanted) => untilMark(studio, tap, wanted);
 			const nested = `local marks = game:GetService("RunService") tart.OnEnd(function() marks:SetAttribute("LiveNested", "cleaned up") end)
 				marks:SetAttribute("LiveNested", "waiting") task.wait(${NESTED_SECONDS}) marks:SetAttribute("LiveNested", "went on") task.wait(1)`;
 			const luau = `tart.Tool("run_luau", { context = "client", player = 1, timeoutSeconds = 20, code = ${JSON.stringify(nested).replaceAll("\\n", " ").replaceAll("\\t", " ")} })`;
@@ -169,13 +169,9 @@ export const soloConnections = [
 
 const readNested = (studio) => studio.luau('return game:GetService("RunService"):GetAttribute("LiveNested")', { ...client(1), ...IN_PLUGIN_VM });
 
-async function untilMark(studio, wanted) {
+async function untilMark(studio, tap, wanted) {
 	const startedAt = performance.now();
-	while ((await readNested(studio)) !== wanted) {
-		if (performance.now() - startedAt > 10_000) return undefined;
-		await sleep(50);
-	}
-	return performance.now() - startedAt;
+	return (await tap.until(async () => (await readNested(studio)) === wanted)) && performance.now() - startedAt;
 }
 
 const whoIs = (studio, player) => studio.probe("where", client(player)).then(({ player: name }) => name, problem);
@@ -185,19 +181,16 @@ const AGAIN = [2, 1];
 const SLOW_END_SECONDS = 4;
 
 /** `ask`'s answer once it's `wanted`, or the last thing it said. */
-async function untilSays(wanted, ask) {
+async function untilSays(tap, wanted, ask) {
 	let said;
-	for (const deadline = Date.now() + 15_000; Date.now() < deadline; await sleep(20)) {
-		said = await ask().catch(problem);
-		if (said === wanted) break;
-	}
+	await tap.until(async () => (said = await ask().catch(problem)) === wanted, 15_000);
 	return said;
 }
 
 export const playAgain = {
 	name: "play-again",
 	seconds: 30,
-	proves: "a playtest started while the last one's server is still shutting down has its own server and clients, numbered from 1, and Studio links the server first",
+	proves: "a playtest started while the last one's server is still shutting down has its own server and clients, numbered from 1",
 	async run({ studio, tap }) {
 		const from = tap.linked.length;
 		const wrong = [];
@@ -205,11 +198,11 @@ export const playAgain = {
 		await studio.probe("play_again", { args: { players: AGAIN }, ...IN_PLUGIN_VM });
 		for (const [index, players] of AGAIN.entries()) {
 			const round = index + 1;
-			const server = await untilSays(round, () => studio.luau('return game:GetService("StudioTestService"):GetTestArgs().round', { ...SERVER, ...IN_PLUGIN_VM }));
+			const server = await untilSays(tap, round, () => studio.luau('return game:GetService("StudioTestService"):GetTestArgs().round', { ...SERVER, ...IN_PLUGIN_VM }));
 			if (server !== round) return { ok: false, value: `test ${round}'s server never answered: ${server}` };
 			await studio.luau(`workspace:SetAttribute("LiveRound", ${round})`, SERVER);
 			for (let player = 1; player <= players; player++) {
-				const its = await untilSays(round, () => studio.luau('return workspace:GetAttribute("LiveRound")', client(player)));
+				const its = await untilSays(tap, round, () => studio.luau('return workspace:GetAttribute("LiveRound")', client(player)));
 				if (its !== round) wrong.push(`client ${player} of test ${round} said ${its}`);
 			}
 			const { text } = await studio.tool("playtest", { action: "status" });
@@ -221,24 +214,14 @@ export const playAgain = {
 		const { clean, detail } = await studio.cleanUp();
 		if (!clean) wrong.push(detail);
 		const linked = tap.linked.slice(from);
-		const order = linked.map(({ role }) => role).join(" ");
-		if (order !== AGAIN.map((players) => `server${" client".repeat(players)}`).join(" ")) wrong.push(`Studio linked ${order}`);
-		const overlap = linked[0].wentAt - linked[1 + AGAIN[0]]?.cameAt;
+		const servers = linked.filter(({ role }) => role === "server");
+		const overlap = servers[0]?.wentAt - servers[1]?.cameAt;
 		if (!(overlap > 0)) wrong.push("the first test was gone before the next one came, so this proves nothing");
 		return { ok: wrong.length === 0, value: [...wrong, `the first test's server went ${ms(overlap)} after the next one's came`].join("; ") };
 	},
 };
 
 export const twoConnections = [
-	{
-		name: "two-server-first",
-		seconds: 0.1,
-		proves: "Studio links a multiplayer test's server before its clients, which is how Tart tells two tests apart",
-		run({ tap }) {
-			const roles = tap.linked.filter(({ window, wentAt }) => window === tap.window() && !wentAt).map(({ role }) => role);
-			return { ok: roles.join(" ") === "server client client", value: roles.join(", ") };
-		},
-	},
 	{
 		name: "two-sockets",
 		seconds: 1,

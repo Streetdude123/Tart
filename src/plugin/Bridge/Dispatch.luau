@@ -111,6 +111,7 @@ local function runTool(send: Send, id: any, call: Known, name: string, arguments
 	local depth = if type(arguments) == "table" and type(arguments.__depth) == "number" then arguments.__depth else 0
 	local scope = Scope.Root(call.deadline, depth)
 	Scope.Adopt(scope)
+	Scope.SetTest(if type(arguments) == "table" and type(arguments.__test) == "string" then arguments.__test else nil)
 	-- Work for the server comes apart from the result, which may hold anything the game or a snippet returned.
 	local ok: boolean, result: any, job: any = (pcall :: any)(function(): (any, any)
 		local caveat: string? = if tool.Before then tool.Before() else nil

@@ -14,7 +14,7 @@ import WebSocket, { WebSocketServer } from "ws";
 
 process.env.TART_HOME = mkdtempSync(join(tmpdir(), "tart-faults-"));
 
-const { agentOf, connectPlugin, pluginTools, sandbox, startClient, textOf, until, wait } = await import("./harness.mjs");
+const { PLAYTEST, agentOf, connectPlugin, pluginTools, sandbox, startClient, textOf, until, wait } = await import("./harness.mjs");
 const { loadOrCreateToken } = await import("../dist/auth.js");
 const { BridgeLink, RefusedError } = await import("../dist/bridge-link.js");
 const { config } = await import("../dist/config.js");
@@ -187,7 +187,7 @@ describe("one bridge", { concurrency: true }, () => {
 	});
 
 	/** An edit window with one playtest DataModel linked, as the frames on its socket. */
-	async function linkedWindow(t, word = "ready") {
+	async function linkedWindow(t, word = `ready ${PLAYTEST}`) {
 		const open = async (url) => {
 			const socket = new WebSocket(url);
 			const heard = [];
@@ -241,7 +241,7 @@ describe("one bridge", { concurrency: true }, () => {
 		own.socket.send(JSON.stringify({ id: 1, method: "session/hello", params: { sessionId: "p", role: "client" } }));
 		await wait(100);
 		assert.deepEqual(own.heard, []);
-		window.socket.send("peer 1 ready 3");
+		window.socket.send(`peer 1 ready ${PLAYTEST} 3`);
 		await own.next("welcome", /"ok":true.*"player":3/);
 	});
 
@@ -255,8 +255,8 @@ describe("one bridge", { concurrency: true }, () => {
 		assert.deepEqual(own.heard, []);
 	});
 
-	test("a second server means the window's first playtest is over, though its links are still there", async (t) => {
-		const { window, hello } = await linkedWindow(t);
+	test("from a plugin that names no playtest, a second server means the first one is over, though its links are still there", async (t) => {
+		const { window, hello } = await linkedWindow(t, "ready");
 		window.socket.send(`peer 1 ${hello}`);
 		await window.next("welcome", /^peer 1 .*"ok":true/);
 		for (const said of ["+", "ready", hello.replace('"p"', '"next"')]) window.socket.send(`peer 2 ${said}`);

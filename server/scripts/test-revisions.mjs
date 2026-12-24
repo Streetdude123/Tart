@@ -11,7 +11,7 @@ function fixture() {
 	};
 	const state = { text: "source".repeat(200), error: false, reads: 0 };
 	const session = {
-		isOpen: true, sessionId: "first",
+		isOpen: true, sessionId: "first", tests: {},
 		async call(name, args) {
 			assert.equal(name, tool.name);
 			assert.ok(!("ifRevision" in args));

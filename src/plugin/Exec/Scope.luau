@@ -15,6 +15,8 @@ export type Scope = {
 	depth: number,
 	-- The plugin's number for this run when it is in the game's VM.
 	call: string?,
+	-- The playtest it is about, once it has started one or looked at the one that is open.
+	test: string?,
 	parent: Scope?,
 	children: { [Scope]: boolean },
 	threads: { [thread]: boolean },
@@ -65,6 +67,21 @@ end
 function Scope.Depth(): number
 	local current = Scope.Current()
 	return if current then current.depth else 0
+end
+
+-- The playtest that whatever is running here is about. Nothing when that is whichever is open.
+function Scope.Test(): string?
+	local scope = Scope.Current()
+	while scope and not scope.test do
+		scope = scope.parent
+	end
+	return if scope then scope.test else nil
+end
+
+-- Another one may be open too, or come after it, so what this run asks from now on names the one it means.
+function Scope.SetTest(test: string?)
+	local scope = Scope.Current()
+	if scope then scope.test = test end
 end
 
 -- For a call that came from outside this VM.
@@ -227,6 +244,7 @@ function Scope.Clean(scope: Scope)
 	if #cleanups == 0 then return end
 
 	local own = create(Deadline.In(CLEANUP_SECONDS), scope.depth)
+	own.test, own.parent = scope.test, scope.parent
 	for index = #cleanups, 1, -1 do
 		local finished = Deadline.Gate()
 		Scope.Spawn(own, function()

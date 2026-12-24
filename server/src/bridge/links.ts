@@ -8,8 +8,9 @@ import type { Session } from "./session.js";
 const PREFIX = "peer ";
 const OPENED = "+";
 const GONE = "-";
-/** Its plugin has heard its window, and which client it is, if it is one. */
-const READY = /^ready(?: (\d+))?$/;
+/** Its plugin has heard its window: the playtest it is part of, which a plugin from before 2026-12-25 leaves out, and which client it is, if it is one. */
+const READY = /^ready(?: ([\w-]{36}))?(?: (\d+))?$/;
+const LONGEST_WORD = 64;
 const SOCKETS = "/playtest/";
 /** The last frame a DataModel, and then the server, sends over its link: the rest goes over the socket it opened. */
 const MOVED = "moved";
@@ -71,15 +72,18 @@ export class LinkedSocket extends EventEmitter {
 	peer?: Session;
 	/** The DataModel itself is gone, not just the way to it. */
 	lost = false;
+	/** A guess until it is named. */
+	test: Playtest;
+	isNamed = false;
 
 	constructor(
 		/** The order Studio linked it in. The window keeps it across reconnects. */
 		readonly number: number,
 		readonly window: Session,
 		private readonly relay: WebSocket,
-		public test: Playtest,
 	) {
 		super();
+		this.test = window.tests.arriving();
 	}
 
 	/** Its window's connection carries it, so it can't be more open than that. */
@@ -189,8 +193,6 @@ export class LinkedPeers {
 		private readonly window: Session,
 		private readonly relay: WebSocket,
 		private readonly port: number,
-		/** The window's playtest that a new DataModel is part of. */
-		private readonly testFor: () => Playtest,
 		private readonly attach: (socket: LinkedSocket) => void,
 	) {}
 
@@ -203,11 +205,11 @@ export class LinkedPeers {
 		if (space < 0) return true;
 		const number = Number(frame.toString("latin1", PREFIX.length, space));
 		const body = frame.subarray(space + 1);
-		const word = body.length <= 16 ? body.toString("latin1") : "";
+		const word = body.length <= LONGEST_WORD ? body.toString("latin1") : "";
 
 		if (word === OPENED) {
 			this.sockets.get(number)?.drop();
-			const socket = new LinkedSocket(number, this.window, this.relay, this.testFor());
+			const socket = new LinkedSocket(number, this.window, this.relay);
 			socket.once("close", () => this.sockets.delete(number));
 			this.sockets.set(number, socket);
 			this.attach(socket);
@@ -217,9 +219,14 @@ export class LinkedPeers {
 			return true;
 		}
 		const ready = READY.exec(word);
-		if (ready) this.sockets.get(number)?.ready(ready[1] === undefined ? undefined : Number(ready[1]));
-		else if (word === GONE) this.sockets.get(number)?.drop(true);
-		else this.sockets.get(number)?.take(body);
+		const socket = this.sockets.get(number);
+		if (!socket) return true;
+		if (ready) {
+			const [, test, player] = ready;
+			if (test) this.window.tests.place(socket, test);
+			socket.ready(player === undefined ? undefined : Number(player));
+		} else if (word === GONE) socket.drop(true);
+		else socket.take(body);
 		return true;
 	}
 

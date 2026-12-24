@@ -140,8 +140,8 @@ local function dial(whoIs: () -> string, handlers: Transport.Handlers): (Transpo
 	return connection, nil
 end
 
--- `whoIs` says what the window needs to number this DataModel: nothing for one that is no client, or the number it has
--- and the one Studio gave its player, each 0 when there is none, and then `server` if it is the server too.
+-- `whoIs` says what the window needs to know of this DataModel: the playtest it is part of, and for a client the number
+-- it has and the one Studio gave its player, each 0 when there is none.
 function Link.For(whoIs: () -> string): Transport.Transport
 	return {
 		returns = true,

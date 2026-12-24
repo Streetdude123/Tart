@@ -96,6 +96,17 @@ test("a call too large for one frame, but not for the bridge, reaches Studio onc
 	assert.match(textOf(tooLarge), /It is \d+ MB and Gizmo's bridge takes 10 MB, so nothing was sent to Studio/);
 });
 
+test("a request past the SDK's own 10 MB runs, and one past Gizmo's limit is refused and the next still answered", { timeout: 60_000 }, async (t) => {
+	const { box } = await withBridge(t, { GIZMO_MAX_MESSAGE_MB: "20" });
+	const session = startClient(box, { env: { GIZMO_MAX_MESSAGE_MB: "20" } });
+	t.after(() => session.stop());
+	await session.initialize();
+	const run = (length) => session.execute({ code: "return luau.length", luau: "x".repeat(length) });
+	assert.equal(textOf(await run(12_000_000)), "12000000");
+	await assert.rejects(run(22_000_000), /that request is 21 MB and Gizmo takes 20 MB, so nothing ran/);
+	assert.equal(textOf(await run(5)), "5");
+});
+
 /** An edit window with one playtest DataModel linked, as the frames on its socket. */
 async function linkedWindow(t, box) {
 	const { welcome, close } = await connectPlugin(box);

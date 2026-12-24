@@ -7,6 +7,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
 	CallToolRequestSchema,
+	ErrorCode,
 	ListToolsRequestSchema,
 	type CallToolResult,
 	type Tool,
@@ -19,6 +20,7 @@ import { RequestLimits, type CallLimits } from "./limits.js";
 import { LIB_NAME_RE, defaultLibStore, hashSource } from "./libs.js";
 import { RETRY_KEY, type ToolDefinition, type ToolResult } from "./protocol.js";
 import { settle } from "./postprocess.js";
+import { StdinMessages } from "./stdin-messages.js";
 import { RetryCache } from "./retry-cache.js";
 import { DEFAULT_MAX_RETURN_CHARS, defaultSpillStore } from "./spill.js";
 import type { ExposedTool, SessionRegistry } from "./bridge/registry.js";
@@ -355,7 +357,15 @@ export async function startMcp(service: ToolService): Promise<Server> {
 		}
 	});
 
-	await server.connect(new StdioServerTransport());
+	const messages = new StdinMessages(config.maxMessageBytes, (id, bytes) => {
+		const [size, limit] = [bytes, config.maxMessageBytes].map((count) => Math.round(count / 1024 / 1024));
+		const message = `that request is ${size} MB and Gizmo takes ${limit} MB, so nothing ran`;
+		log(message);
+		if (id !== undefined) process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, error: { code: ErrorCode.InvalidRequest, message } })}\n`);
+	});
+	process.stdin.pipe(messages);
+	// The SDK's own limit makes it stop reading for good, without a word to whoever is waiting.
+	await server.connect(new StdioServerTransport(messages, process.stdout, { maxBufferSize: Infinity }));
 	log(`MCP stdio transport ready (mode=${config.mode})`);
 	return server;
 }

@@ -1,6 +1,7 @@
 --!strict
 
--- What ScriptDebuggerService does when a script stops, as its docs and the staff's posts in its announcement say.
+-- What ScriptDebuggerService does when a script stops, as its docs, the staff's posts in its announcement and
+-- scripts/live/crash-questions.mjs say.
 -- https://create.roblox.com/docs/reference/engine/classes/ScriptDebuggerService
 -- https://devforum.roblox.com/t/beta-studio-debugger-luau-api/4691312
 --
@@ -31,7 +32,7 @@ function Debugger.new(shared: any, held: ((isHeld: boolean) -> ())?): any
 		local list = {}
 		for index, variable in variables do
 			local reference = 0
-			if variable.Type == "table" then
+			if variable.Type == "LazyTable" then
 				table.insert(references, variable.Children or {})
 				reference = #references
 			end
@@ -52,15 +53,16 @@ function Debugger.new(shared: any, held: ((isHeld: boolean) -> ())?): any
 			steps += 1
 			assert(steps < 100, "stepped for ever")
 			hold(false)
-			local ok, action = pcall(callback, now.info)
-			local kind = if ok and type(action) == "table" then action.steppedType else "Resume"
+			local ok, kind, thread = pcall(callback, now.info)
+			-- As measured in 0.751: a step in the table the docs show is ignored.
+			if not ok or type(kind) ~= "string" then kind = "Resume" end
 			if kind == "Resume" then
 				local after = now.after
 				now = nil
 				after()
 				return
 			end
-			assert(action.threadId == now.info.ThreadIds[1], "a step needs its thread")
+			assert(thread == now.info.ThreadIds[1], "a step needs its thread")
 			now.info = { Reason = "Step", ThreadIds = now.info.ThreadIds }
 		end
 		if now then hold(true) end

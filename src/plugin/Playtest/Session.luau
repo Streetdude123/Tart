@@ -37,23 +37,21 @@ function Session.Await(clients: number, named: { number }?): (string?, number?)
 	return if peers.ready then nil else peers.reason, peers.player
 end
 
--- Has every DataModel of the test listen for errors, this one too since the break mode is everyone's, then its server
--- turn it on. Someone who can't be reached leaves it off, and so does a person who chose to break on errors: afterwards it
--- is set to never, which must be what they had.
-local function watchCrashes(players: number, isOver: () -> boolean)
-	local peers = Bridge.Test("await", { clients = players })
+-- Has both sides of a test with one player listen for errors, then turns the break mode on. A side that can't be reached
+-- leaves it off, and so does a person who chose to break on errors: afterwards it is set to never, which must be what they
+-- had. Not with more players: their processes don't take the mode over, and one that joins late would freeze.
+local function watchCrashes(isOver: () -> boolean)
+	local peers = Bridge.Test("await", { clients = 1 })
 	if not peers or not peers.ready or isOver() then return end
 	local chosen = Bridge.Test("breakMode")
-	if not chosen or chosen.mode ~= "never" or isOver() or not Crashes.Listen() then return end
-	local function watch(where: { [string]: any }): boolean
-		where.action = "watch"
-		local reached, result = Bridge.Invoke("peer", where)
-		return reached and not result.isError and not isOver()
+	if not chosen or chosen.mode ~= "never" then return end
+	for _, side in { "client", "server" } do
+		local reached, result = Bridge.Invoke("peer", { action = "watch", context = side })
+		if not reached or result.isError or isOver() then return end
 	end
-	for player = 1, players do
-		if not watch({ context = "client", player = player }) then return end
-	end
-	watch({ context = "server", players = players })
+	Crashes.Watch()
+	-- Studio saves the mode as if the person chose it, and would keep it if it died now.
+	Bridge.Test("keepBreakMode")
 end
 
 -- `over` runs when the test ends, or when Studio wouldn't start it.
@@ -88,8 +86,8 @@ function Session.Start(players: number, over: (() -> ())?): string?
 		-- Anyone still waiting for this test to come up hears it now rather than timing out.
 		Bridge.Test("ended", { id = test.id, reason = failure })
 	end)
-	if not failure then
-		task.spawn(watchCrashes, players, function(): boolean
+	if not failure and players == 1 then
+		task.spawn(watchCrashes, function(): boolean
 			return isOver
 		end)
 	end

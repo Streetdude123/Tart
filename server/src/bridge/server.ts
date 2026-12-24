@@ -567,6 +567,10 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 		case "test/breakMode":
 			replyOk(socket, msg, { mode: await studioSettings.breakMode() });
 			return;
+		case "test/keepBreakMode":
+			await studioSettings.keepBreakMode();
+			replyOk(socket, msg, {});
+			return;
 		case "test/stop":
 			replyOk(socket, msg, { problem: await test?.stop() });
 			return;

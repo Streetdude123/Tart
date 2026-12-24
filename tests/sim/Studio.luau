@@ -12,7 +12,6 @@ local task = require("@lune/task")
 local luau = require("@lune/luau")
 
 local DataModel = require("./DataModel")
-local Debugger = require("./Debugger")
 local PluginLinks = require("./PluginLinks")
 local Snippets = require("./Snippets")
 local World = require("./World")
@@ -163,11 +162,7 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 	}
 	local services: { [string]: any } = table.clone(world.services)
 	services.StudioTestService = if role == "edit" then window.testService else studio
-	services.Players = {
-		LocalPlayer = world.player,
-		GetPlayers = function(): { any } return if test then test.players else {} end,
-		PlayerAdded = if test then test.joined else nil,
-	}
+	services.Players = { LocalPlayer = world.player }
 	-- What the errors in this DataModel were explained with.
 	local explained: { [string]: string } = {}
 	life.explained, life.debugger = explained, world.debugger
@@ -299,13 +294,6 @@ local function runTest(window: any, players: number, multiplayer: boolean): ()
 			local service, link = PluginLinks.Spawn(window.links)
 			link.number = number
 			table.insert(window.linked, link)
-			-- Its scripts run before its plugin does, and may stop by then.
-			if number and number > players then
-				local early = Debugger.new(window.debugging)
-				early.throw("early", {}, false, function() end)
-				link.toEdit.frozen = early.isHeld
-				if early.isHeld then return end
-			end
 			task.wait(LOADS_AFTER)
 			if done then
 				return
@@ -324,12 +312,6 @@ local function runTest(window: any, players: number, multiplayer: boolean): ()
 	for index = 1, players do
 		-- Last player first, so the order they are linked in isn't their number.
 		spawnAt(at.clients + at.each * (index - 1), "client", players - index + 1)
-	end
-	-- As StudioTestService:AddPlayers does.
-	function test.join()
-		local number = #test.players + 1
-		World.join(test, number)
-		spawnAt(0, "client", number)
 	end
 	coroutine.yield()
 end
@@ -388,13 +370,11 @@ for _, spec in config.windows do
 					end
 				end
 			end
-			if arguments.press == "join" then
-				window.test.join()
-			elseif arguments.press == "throw" or arguments.press == "breakpoint" then
+			if arguments.press == "throw" or arguments.press == "breakpoint" then
 				for _, link in window.linked do
 					if link.number ~= arguments.player then continue end
 					local debugger = link.life.debugger
-					local frames = { { ScriptPath = "ServerScriptService.Fixture.Main", Line = 1, Variables = { { Name = "hp", Value = "7", Type = "number" } } } }
+					local frames = { { ScriptPath = "ServerScriptService.Fixture.Main", Line = 1, Variables = { { Name = "hp", Value = "7", Type = "double" } } } }
 					if arguments.press == "throw" then
 						debugger.throw("boom", frames, false, function() end)
 					else

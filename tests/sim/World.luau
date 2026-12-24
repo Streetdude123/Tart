@@ -63,7 +63,7 @@ end
 
 -- What one playtest's DataModels share. The scripts are as they are in the edit place right now.
 function World.test(window: any, players: number, isMultiplayer: boolean): any
-	local test: any = { place = Scripts.copy(window.place), players = {}, handlers = {}, joined = PluginLinks.signal() }
+	local test: any = { place = Scripts.copy(window.place), players = {}, handlers = {} }
 	for number = 1, players do
 		test.players[number] = player(number, isMultiplayer)
 	end
@@ -117,12 +117,6 @@ local function touchInput(own: any): any
 		}
 	end
 	return events
-end
-
--- One more player, whom the server sees before that player's own DataModel runs.
-function World.join(test: any, number: number)
-	test.players[number] = player(number, true)
-	test.joined.fire(test.players[number])
 end
 
 -- One DataModel's share. `test` is nil in edit, `number` only given in a client.

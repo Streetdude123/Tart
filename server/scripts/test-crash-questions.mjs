@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { askAll, parts } from "./live/crash-questions.mjs";
 
 const names = parts.flatMap(({ questions }) => questions.map(({ name }) => name));
-const quick = parts.map((part) => ({ ...part, hand: undefined, args: part.args ?? (part.hand ? {} : undefined), questions: part.questions.map(({ name }) => ({ name, ask: async () => { throw new Error("no answer"); } })) }));
+const quick = parts.map((part) => ({ ...part, questions: part.questions.map(({ name }) => ({ name, ask: async () => { throw new Error("no answer"); } })) }));
 
 function fakeStudio(isClean) {
 	const studio = { running: 0, cleaned: 0, async start() { studio.running = 1; }, async probe() { return true; }, async cleanUp() {

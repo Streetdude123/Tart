@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 // Asks a real Studio what showing an error's variables (Playtest/Crashes.luau) depends on, one line for each question.
 // Needs run.mjs --prepare, its plugin installed and the fixture open. What can leave a DataModel frozen comes last, in a
-// client where that's possible, because the test's server can still end the test then. The very last test is the only one
-// whose server could freeze, and then its windows need closing by hand.
+// client, because the test's server can still end the test then.
+//
+// Settled in Studio 0.751, and why Tart only reads variables in tests with one player: with more, the mode set on the
+// server never reached the clients' processes, and a client that failed as it joined stayed frozen. The mode outlives the
+// test, the next one still breaks on errors, and Studio saves it as the person's own choice. No breakpoint can be known of
+// before it's hit. After a test ended while a client was held, the next client's debugger refuses every request.
 
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Bridge } from "./bridge.mjs";
@@ -18,13 +21,12 @@ const client = (player) => ({ context: "client", player, vm: "plugin" });
 const TOKEN = "fixture0123456789abcdefghij";
 const AS_BUILT = "as built";
 const HELD_AFTER_MS = 1_500;
-const LATE_CLIENT_MS = 30_000;
-const POINTS_SAVED_MS = 5_000;
+const SETTLED_MS = 3_000;
 
 const source = (path) => readFileSync(new URL(`fixture/${path}`, import.meta.url), "utf8").split(/\r?\n/);
 const lineOf = (path, text) => source(path).findIndex((line) => line.includes(text)) + 1;
-const serverLine = lineOf("server/Crash.server.luau", 'local who = "bob"');
-const clientLine = lineOf("first/Crash.client.luau", 'local who = "bob"');
+const serverLine = lineOf("server/Crash.server.luau", 'local price:');
+const clientLine = lineOf("first/Crash.client.luau", 'local price:');
 const firstLine = (err) => err.message.split("\n")[0].slice(0, 200);
 const change = (what) => `CHANGE: ${what}`;
 
@@ -32,12 +34,6 @@ const change = (what) => `CHANGE: ${what}`;
 export function savedMode() {
 	const out = execFileSync("reg", ["query", "HKCU\\Software\\Roblox\\RobloxStudio", "/v", "BreakOnErrorMode"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
 	return parseInt(/0x([0-9a-f]+)/i.exec(out)[1], 16);
-}
-
-/** The files in which Studio keeps breakpoints, by when they were written. */
-function pointFiles() {
-	const dir = join(process.env.LOCALAPPDATA, "Roblox", "placeIDEState");
-	return new Map(readdirSync(dir).filter((name) => name.endsWith("DebuggerData.xml")).map((name) => [name, statSync(join(dir, name)).mtimeMs]));
 }
 
 async function localsIn(studio, places) {
@@ -51,7 +47,7 @@ async function localsIn(studio, places) {
 	return lines;
 }
 
-const isRight = ({ locals, leaks }) => !leaks && /\bhp = 7\b/.test(locals ?? "") && /target = \{.*Name = "Bob"/.test(locals ?? "");
+const isRight = ({ locals, leaks }) => !leaks && /\bitem = "swrod"/.test(locals ?? "") && /price = nil/.test(locals ?? "") && /coins = 120/.test(locals ?? "");
 const told = (lines) => lines.map(({ where, locals }) => `${where}: ${locals ?? "nothing"}`).join("; ");
 
 async function raw(studio, args) {
@@ -69,46 +65,19 @@ async function isHeld(studio, where) {
 	return studio.luau("return 7", { ...where, timeoutSeconds: 3 }).then(() => false, () => true);
 }
 
-async function handStart(studio, noisy) {
-	studio.mayBeRunning = true;
-	await studio.probe("crash_hand", { args: { start: true, noisy }, vm: "plugin" });
-	for (const deadline = Date.now() + 25_000; ; await sleep(300)) {
-		const { text } = await studio.tool("playtest", { action: "status" });
-		if (/1 client/.test(text ?? "")) return;
-		if (Date.now() > deadline) throw new Error("the test started by hand never came up; if it's frozen, that is the answer");
-	}
-}
-
-/** In the order they are asked. `args` starts a test through Tart, and `hand` one that Tart leaves alone. */
+/** In the order they are asked. `args` starts a test. */
 export const parts = [
-	{
-		questions: [
-			{
-				name: "breakpoints on disk",
-				async ask(studio) {
-					const before = pointFiles();
-					await studio.probe("crash_points", { args: { set: serverLine }, vm: "plugin" });
-					const written = () => [...pointFiles()].filter(([name, at]) => before.get(name) !== at).map(([name]) => name);
-					for (const deadline = Date.now() + POINTS_SAVED_MS; written().length === 0 && Date.now() < deadline; ) await sleep(200);
-					const files = written();
-					return files.length > 0
-						? [`a new breakpoint is in ${files.join(", ")} within seconds`, change("read that file before a test and stay off when the person has one that pauses, so none is ever a line late")]
-						: [`no file changed within ${ms(POINTS_SAVED_MS)}`, "as built: nobody can know of a breakpoint before it's hit"];
-				},
-			},
-		],
-	},
 	{
 		args: {},
 		questions: [
 			{
 				name: "setting while on",
 				async ask() {
-					await sleep(1_000);
+					let wasSaved = 0;
+					const startedAt = performance.now();
+					for (let last = startedAt; performance.now() - startedAt < SETTLED_MS; await sleep(10), last = performance.now()) if (savedMode() !== 0) wasSaved += performance.now() - last;
 					const now = savedMode();
-					return now === 0
-						? ["the person's saved setting stays 0 (never) while the mode is on", AS_BUILT]
-						: [`the saved setting became ${now}`, change("a Studio that dies mid-test keeps it, so set it back on the next connect")];
+					return [`Studio saved the mode over the person's never for ${ms(wasSaved)}, then it was ${now}`, now === 0 ? AS_BUILT : change("a Studio that dies mid-test keeps it")];
 				},
 			},
 			{
@@ -144,14 +113,6 @@ export const parts = [
 				},
 			},
 			{
-				name: "unused variable",
-				async ask(studio) {
-					const { stops } = await raw(studio, { kind: "raise" });
-					const hp = (stops[0]?.frames ?? []).flatMap((frame) => Object.values(frame.variables ?? {})).find((text) => / hp:/.test(text));
-					return [`hp = 7, used last in the error's text, reads "${hp ?? "nothing"}"`, `${AS_BUILT}: nil is only shown where it can be the cause`];
-				},
-			},
-			{
 				name: "caught by pcall",
 				async ask(studio) {
 					const { stops } = await raw(studio, { kind: "caught" });
@@ -172,7 +133,7 @@ export const parts = [
 					for (const step of ["table", "pair", "pause"]) seen[step] = (await raw(studio, { kind: "caught", line: serverLine, step })).stops;
 					const steps = (one) => seen[one][0]?.reason === "Breakpoint" && seen[one][1] !== undefined;
 					const exact = Object.keys(seen).find((one) => steps(one) && seen[one][1].frames?.[0]?.line === serverLine);
-					const verdict = exact ? change(`answer with "${exact}", which stops on the very line`) : steps("table") ? "as built, one line late" : steps("pair") ? change("answer with the pair") : steps("pause") ? change("answer with a pause") : change("nothing hands a breakpoint back, so never run without knowing there are none");
+					const verdict = exact ? change(`answer with "${exact}", which stops on the very line`) : steps("pair") ? "as built, one line late" : steps("table") ? change("answer with the table") : steps("pause") ? change("answer with a pause") : change("nothing hands a breakpoint back, so never run without knowing there are none");
 					return [Object.entries(seen).map(([one, stops]) => `${one}: ${stopLines(stops)}`).join("; "), verdict];
 				},
 			},
@@ -192,19 +153,6 @@ export const parts = [
 		],
 	},
 	{
-		args: { players: 2 },
-		questions: [
-			{
-				name: "clients' processes",
-				async ask(studio) {
-					await sleep(1_000);
-					const lines = await localsIn(studio, [SERVER, client(1), client(2)]);
-					return [told(lines), lines.every(isRight) ? AS_BUILT : change("have each DataModel set the mode itself")];
-				},
-			},
-		],
-	},
-	{
 		args: {},
 		questions: [
 			{
@@ -217,82 +165,15 @@ export const parts = [
 			},
 		],
 	},
-	{
-		args: {},
-		questions: [
-			{
-				name: "holding by waiting",
-				async ask(studio) {
-					await sleep(1_000);
-					await studio.probe("crash_hold", { args: { line: clientLine, yield: true }, ...client(1) });
-					return (await isHeld(studio, client(1)))
-						? ["an OnStopped that never answers holds the client on the very line", change("hand breakpoints back that way, if Studio's own Continue button then works: have someone press it")]
-						: ["Studio goes on when OnStopped waits", AS_BUILT];
-				},
-			},
-		],
-	},
-	{
-		args: { players: 2 },
-		questions: [
-			{
-				name: "late client",
-				async ask(studio) {
-					await sleep(1_000);
-					await studio.probe("crash_join", SERVER);
-					const startedAt = performance.now();
-					while (performance.now() - startedAt < LATE_CLIENT_MS) {
-						if ((await studio.luau("return 7", { context: "client", player: 3 }).catch(() => undefined)) === 7) return [`client 3 failed as it started and answered after ${ms(performance.now() - startedAt)}`, AS_BUILT];
-						await sleep(500);
-					}
-					return ["client 3 never answered", change("only in tests with one player")];
-				},
-			},
-		],
-	},
-	{
-		hand: true,
-		noisy: true,
-		// The next part asks whether its mode is still there.
-		leavesMode: true,
-		questions: [
-			{
-				name: "mode left on",
-				async ask(studio) {
-					await studio.probe("crash_listen", { vm: "plugin" });
-					const stops = await studio.probe("crash_mode", { args: { mode: "Unhandled" }, ...SERVER });
-					// Ended without the plugin's own clean-up, which only acts where it listens.
-					await studio.probe("end_test", SERVER).catch(() => {});
-					await studio.cleanUp();
-					const saved = savedMode();
-					return [`stopped ${stops} times in the test; afterwards the saved setting is ${saved}`, saved === 0 ? `${AS_BUILT}: the menu's choice isn't touched` : change("set it back on the next connect, since Studio saved it")];
-				},
-			},
-		],
-	},
-	{
-		hand: true,
-		noisy: false,
-		questions: [
-			{
-				name: "mode in next test",
-				async ask(studio) {
-					const stops = await studio.probe("crash_mode", client(1));
-					return [`the next test ${stops > 0 ? "still breaks on errors" : "starts from the person's own setting"}`, stops > 0 ? `${AS_BUILT}: it has to be put back, and only a person whose own choice is never gets it` : change("no need to know the person's choice, since each test starts from it; drop that check")];
-				},
-			},
-		],
-	},
 ];
 
 /** Prints one line for each question. Whatever happens, no test is left running and nothing stops on errors. Says whether that worked. */
 export async function askAll(studio, say, only = parts) {
 	let clean = true;
-	const end = async (leavesMode) => {
+	const end = async () => {
 		const ended = await studio.cleanUp();
 		// Breakpoints set in a test stay in the place.
-		if (!leavesMode || !ended.clean) await studio.probe("crash_points", { vm: "plugin" }).catch(() => (ended.clean = false));
-		await studio.probe("crash_hand", { args: { noisy: true }, vm: "plugin" }).catch(() => (ended.clean = false));
+		await studio.probe("crash_points", { vm: "plugin" }).catch(() => (ended.clean = false));
 		if (!ended.clean) {
 			clean = false;
 			say(`STOPPED: a test may still run (${ended.detail}). End it by hand, and close any window that is held.`);
@@ -302,13 +183,12 @@ export async function askAll(studio, say, only = parts) {
 		try {
 			let blocked;
 			if (part.args) await studio.start(part.args).catch((err) => (blocked = err));
-			if (part.hand) await handStart(studio, part.noisy).catch((err) => (blocked = err));
 			for (const { name, ask } of part.questions) {
 				const [answer, means] = blocked ? [firstLine(blocked), "UNKNOWN: its test didn't start"] : await ask(studio).catch((err) => [firstLine(err), "UNKNOWN: ask again"]);
 				say(`${name.padEnd(20)}  ${means}  |  ${answer.replaceAll("\n", " ")}`);
 			}
 		} finally {
-			await end(part.leavesMode);
+			await end();
 		}
 		if (!clean) break;
 	}

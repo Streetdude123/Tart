@@ -21,6 +21,7 @@ const { startBridge } = await import("../dist/bridge/server.js");
 const { studioSettings } = await import("../dist/studio-settings.js");
 
 studioSettings.breakMode = async () => "never";
+studioSettings.keepBreakMode = async () => {};
 
 const root = fileURLToPath(new URL("../..", import.meta.url)).replace(/\\/g, "/").replace(/\/$/, "");
 const skip = spawnSync("lune", ["--version"]).status === 0 ? false : "lune isn't installed";
@@ -359,16 +360,16 @@ describe("either way", together, () => {
 		assert.deepEqual(answers.map(([got]) => got), answers.map(([, wanted]) => wanted));
 	});
 
-	it("an error anywhere in a test is read and never holds it, even in a client that joins later", async (t) => {
+	it("an error on either side of a test is read and never holds it, and a test with more players is left alone", async (t) => {
 		const { sessions, call } = await openStudio(t, [{ name: "TartLiveFixture.rbxl", placeId: 0 }]);
 		const hands = async (press, args) => (await call(0, "hands", { press, ...args })).text;
 		const mode = async (wanted) => {
 			for (let tries = 0; tries < 200 && (await hands("break mode")) !== wanted; tries++) await pause(10);
 			assert.equal(await hands("break mode"), wanted);
 		};
-		await call(0, "playtest", { action: "start", players: 2 });
+		await call(0, "playtest", { action: "start" });
 		await mode("Unhandled");
-		for (const player of [undefined, 1, 2]) {
+		for (const player of [undefined, 1]) {
 			assert.deepEqual(JSON.parse(await hands("throw", { player })), { isHeld: false, stops: 1, locals: "locals: hp = 7" });
 		}
 		await hands("stop");
@@ -382,10 +383,9 @@ describe("either way", together, () => {
 		await call(0, "playtest", { action: "stop" });
 
 		await call(0, "playtest", { action: "start", players: 2 });
-		await mode("Unhandled");
-		await hands("join");
-		await until("the late client", () => attached(sessions[0]) === 4);
-		await mode("Never");
+		await until("both players", () => attached(sessions[0]) === 3);
+		await pause(300);
+		assert.equal(await hands("break mode"), "Never");
 	});
 
 	it("a breakpoint the person set holds a test Tart started", async (t) => {

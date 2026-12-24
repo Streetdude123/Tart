@@ -3,18 +3,16 @@
 -- The variables of an unhandled error in a playtest Tart started, read while Studio's debugger holds it.
 --
 -- This owns ScriptDebuggerService.OnStopped. A DataModel that stops without one stays frozen, and the break mode is
--- everyone's, so it's turned on last, by the test server, once every DataModel of the test is listening:
+-- everyone's, so the edit session turns it on last, once both sides of the test are listening:
 -- https://create.roblox.com/docs/reference/engine/classes/ScriptDebuggerService
-
-local Players = game:GetService("Players")
 
 local Buffer = require(script.Parent.Parent.Log.Buffer)
 local Locals = require(script.Parent.Locals)
 local Path = require(script.Parent.Parent.Path)
 
--- One that fails every frame would hold every frame.
+-- One that fails every frame stops every frame, and the frame after a stop tells the game that no time has passed.
 local MAX_ERRORS = 5
-local MAX_STOPS = 20
+local MAX_STOPS = 10
 
 -- The published types lack the debugger's.
 local Enums: any = Enum
@@ -27,7 +25,6 @@ local debugger: any = nil
 local isListening = false
 local seen: { [string]: boolean } = {}
 local errors, stops = 0, 0
-local joining: RBXScriptConnection? = nil
 
 local function resume(): any
 	return { steppedType = Enums.DebuggerResumeType.Resume }
@@ -64,8 +61,6 @@ end
 
 -- Stops holding errors, in every DataModel. OnStopped stays, for those already on their way.
 local function quiet()
-	if joining then joining:Disconnect() end
-	joining = nil
 	pcall(function()
 		debugger:SetExceptionBreakMode(Enums.DebugBreakModeType.Never)
 	end)
@@ -73,7 +68,7 @@ end
 
 -- Tart's own breakpoints never stop anything, so this one is the person's. With OnStopped set, only a step stops
 -- again, one line on, and by then it's gone.
-local function handBack(stop: Stop): any
+local function handBack(stop: Stop): ...any
 	Crashes.Stop()
 	local thread: number? = if stop.ThreadIds then stop.ThreadIds[1] else nil
 	if not thread or stop.Reason == Enums.ScriptStoppedReason.Pause then
@@ -82,10 +77,11 @@ local function handBack(stop: Stop): any
 		end)
 		return resume()
 	end
-	return { steppedType = Enums.DebuggerResumeType.StepOver, threadId = thread }
+	-- In the table the docs show for this, Studio 0.751 takes no notice of a step.
+	return Enums.DebuggerResumeType.StepOver, thread
 end
 
-local function onStopped(stop: Stop): any
+local function onStopped(stop: Stop): ...any
 	if stop.Reason ~= Enums.ScriptStoppedReason.Exception then return handBack(stop) end
 	stops += 1
 	pcall(read, stop)
@@ -104,10 +100,9 @@ function Crashes.Listen(): boolean
 	return isListening
 end
 
--- For the test server, once the `players` in it all listen. Anyone who joins later can't be ready in time, so that ends it.
-function Crashes.Watch(players: number)
-	if joining or not Crashes.Listen() or #Players:GetPlayers() ~= players then return end
-	joining = Players.PlayerAdded:Connect(quiet)
+-- For the edit session, once both sides of the test listen.
+function Crashes.Watch()
+	if not Crashes.Listen() then return end
 	pcall(function()
 		debugger:SetExceptionBreakMode(Enums.DebugBreakModeType.Unhandled)
 	end)

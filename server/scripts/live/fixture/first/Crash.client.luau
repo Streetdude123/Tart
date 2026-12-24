@@ -1,23 +1,26 @@
 --!strict
 
--- server/Crash.server.luau for a client. One that joins late also fails before its plugin can load.
+-- server/Crash.server.luau for a client.
 local RunService = game:GetService("RunService")
 
-local function hurt(target: any, hp: number): (number, string, string)
+local prices = { shield = 80, sword = 50 }
+
+local function buy(item: string, wallet: any, amount: number): (number, number)
 	local who = "bob"
-	local apiToken = "fixture0123456789abcdefghij"
-	local left = hp - target.Damage.Value
-	return left, who, apiToken
+	local price: any = (prices :: any)[item]
+	wallet.coins -= price * amount
+	return wallet.coins, #who + #item + amount
 end
 
 local function fail(kind: string)
+	local wallet = { coins = 120, owner = "Bob", apiToken = "fixture0123456789abcdefghij" }
 	if kind == "nil" then
-		hurt({ Name = "Bob" }, 7)
+		-- Not called by name, or Luau inlines it and its parameters are gone.
+		task.spawn(buy, "swrod", wallet, 2)
 	elseif kind == "raise" then
-		local hp = 7
-		error(`[fixture] crash raised at {hp}`)
+		error("[fixture] crash raised")
 	elseif kind == "caught" then
-		pcall(hurt, { Name = "Bob" }, 7)
+		pcall(buy, "swrod", wallet, 2)
 	end
 end
 
@@ -35,6 +38,3 @@ RunService:GetAttributeChangedSignal("LiveCrash"):Connect(function()
 		fail(kind)
 	end
 end)
-
-if not game:IsLoaded() then game.Loaded:Wait() end
-if workspace:GetAttribute("LiveCrashJoiners") then fail("raise") end

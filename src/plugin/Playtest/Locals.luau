@@ -23,7 +23,8 @@ local MAX_LINE = 140
 local MAX_TEXT = 40
 -- Shorter runs of letters and digits are more likely names than keys.
 local KEY_LENGTH = 20
-local NEVER_SHOWN: { [string]: boolean } = { ["function"] = true, thread = true, table = true, ["nil"] = true }
+-- By the names Studio's debugger has for them.
+local NEVER_SHOWN: { [string]: boolean } = { Function = true, Thread = true, LazyTable = true, null = true }
 local SECRET: { string } = { "token", "secret", "passw", "apikey", "api_key", "privatekey", "private_key", "authoriz", "credential", "cookie", "webhook" }
 
 local Locals = {}
@@ -45,7 +46,8 @@ end
 local function valueOf(variable: Variable): string
 	if isSecret(variable.Name) then return "<hidden>" end
 	local text = withoutKeys((string.gsub(tostring(variable.Value), "%s+", " ")))
-	if variable.Type == "string" then text = string.match(text, '^"(.*)"$') or text end
+	-- An instance's properties follow its name.
+	if variable.Type == "Instance" then text = string.match(text, "^(.-) {") or text end
 	local kept = Serialize.Clip(text, MAX_TEXT)
 	if #kept < #text then kept ..= "…" end
 	return if variable.Type == "string" then `"{kept}"` else kept
@@ -59,7 +61,7 @@ local function fieldsOf(variable: Variable, reader: Reader): string?
 	for _, child in children do
 		if #shown == MAX_FIELDS then break end
 		if NEVER_SHOWN[child.Type] then continue end
-		table.insert(shown, `{child.Name} = {valueOf(child)}`)
+		table.insert(shown, `{string.match(child.Name, '^"(.*)"$') or child.Name} = {valueOf(child)}`)
 	end
 	if #shown == 0 and #children > 0 then return nil end
 	return `\{{table.concat(shown, ", ")}{if #children > #shown then ", …" else ""}}`
@@ -76,11 +78,11 @@ local function describe(message: string, code: string, variables: { Variable }, 
 		known[name] = true
 		local isUsed = string.find(code, `%f[%w_]{name}%f[^%w_]`) ~= nil
 		local value: string? = nil
-		if variable.Type == "nil" then
+		if variable.Type == "null" then
 			value = if isUsed and isAboutNil and variable.Scope ~= ScopeKind.Global then "nil" else nil
 		elseif not isUsed and variable.Scope ~= ScopeKind.Local or variable.Scope == ScopeKind.Global then
 			continue
-		elseif variable.Type == "table" then
+		elseif variable.Type == "LazyTable" then
 			value = if isUsed then fieldsOf(variable, reader) else nil
 		elseif not NEVER_SHOWN[variable.Type] then
 			local isInMessage = variable.Type == "string" and #variable.Value > 8 and string.find(message, variable.Value, 1, true)

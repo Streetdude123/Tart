@@ -31,14 +31,12 @@ local function signal(): any
 end
 
 -- One DataModel with the plugin in it, or without yet.
-local function dataModel(shared: any, players: number?): any
+local function dataModel(shared: any): any
 	local debugger = Debugger.new(shared)
 	local messages = signal()
-	local joined = signal()
 	local services: any = {
 		ScriptDebuggerService = debugger.service,
 		LogService = { MessageOut = messages },
-		Players = { PlayerAdded = joined, GetPlayers = function(): { any } return table.create(players or 0, {}) end },
 	}
 	local globals = { game = { GetService = function(_: any, name: string): any return services[name] end }, Enum = enums }
 	local Buffer = loadPlugin("Log/Buffer", { globals = globals })
@@ -50,7 +48,7 @@ local function dataModel(shared: any, players: number?): any
 		end,
 	}
 	local Crashes = loadPlugin("Playtest/Crashes", { modules = { Buffer = Buffer, Locals = Locals, Path = path }, globals = globals })
-	local self = { debugger = debugger, joined = joined, Buffer = Buffer, Crashes = Crashes }
+	local self = { debugger = debugger, Buffer = Buffer, Crashes = Crashes }
 	function self.log(text: string)
 		messages.fire(text, "MessageError", nil)
 	end
@@ -67,23 +65,26 @@ local function dataModel(shared: any, players: number?): any
 	return self
 end
 
+-- As Studio's debugger names them.
+local KINDS: any = { number = "double", ["nil"] = "null", boolean = "bool" }
+
 local function variable(name: string, value: any, kind: string?, more: any?): any
-	local made: any = { Name = name, Value = tostring(value), Type = kind or type(value) }
+	local made: any = { Name = name, Value = tostring(value), Type = kind or KINDS[type(value)] or type(value) }
 	for key, item in more or ({} :: any) do made[key] = item end
 	return made
 end
 
 local function watched(): (any, any)
 	local shared = Debugger.Shared()
-	local model = dataModel(shared, 1)
-	model.Crashes.Watch(1)
+	local model = dataModel(shared)
+	model.Crashes.Watch()
 	assert(shared.mode == "Unhandled")
 	return model, shared
 end
 
 Spec["an unhandled error is logged with its variables, those on its line first, and only once"] = function()
 	local model = watched()
-	local variables = { variable("other", 1), variable("hp", 7), variable("who", "bob"), variable("gone", nil), variable("late", nil), variable("find", "function", "function"), variable("game", "game", "Instance", { Scope = "Global" }) }
+	local variables = { variable("other", 1), variable("hp", 7), variable("who", "bob"), variable("gone", nil), variable("late", nil), variable("find", "function", "Function"), variable("game", "game", "Instance", { Scope = "Global" }) }
 	for _ = 1, 3 do
 		model.throw("ServerScriptService.Shop:3: attempt to index nil with 'Name'", 3, variables)
 	end
@@ -102,9 +103,9 @@ Spec["a table on the line shows one level, and none of its own tables"] = functi
 	local model = watched()
 	local heard: string? = nil
 	model.Buffer.heard = function(entry: any) heard = entry.locals end
-	model.throw("attempt to index nil with 'sword'", 5, { variable("config", "table: 0x1", "table", { Children = { variable("price", 3), variable("deep", "table: 0x2", "table"), variable("apiToken", "abc") } }) })
+	model.throw("attempt to index nil with 'sword'", 5, { variable("config", '0x1 {"price" = 3, "apiToken" = abc}', "LazyTable", { Children = { variable('"price"', 3), variable('"deep"', "0x2 {}", "LazyTable"), variable('"apiToken"', "abc"), variable("[1]", "Baseplate {Anchored = true, ... }", "Instance") } }) })
 	assert(heard == model.lines()[1], "who hears of errors as they come got no variables")
-	assert(model.lines()[1] == "locals: config = {price = 3, apiToken = <hidden>, …}", model.lines()[1])
+	assert(model.lines()[1] == "locals: config = {price = 3, apiToken = <hidden>, [1] = Baseplate, …}", model.lines()[1])
 end
 
 Spec["no key is shown whole, whatever it's called, and a long text is cut"] = function()
@@ -140,30 +141,17 @@ Spec["an error under pcall stops nothing, and one from a plugin shows nothing"] 
 	assert(model.lines()[1] == "-")
 end
 
-Spec["errors every frame stop costing after 20, and distinct ones after 5"] = function()
+Spec["errors every frame stop costing after 10, and distinct ones after 5"] = function()
 	local model, shared = watched()
 	for _ = 1, 50 do
 		model.throw("boom", 4, {})
 	end
-	assert(model.debugger.stops == 20 and shared.mode == "Never", tostring(model.debugger.stops))
+	assert(model.debugger.stops == 10 and shared.mode == "Never", tostring(model.debugger.stops))
 	model, shared = watched()
 	for index = 1, 9 do
 		model.throw(`boom {index}`, 4, {})
 	end
 	assert(model.debugger.stops == 5 and shared.mode == "Never")
-end
-
-Spec["someone who joins later turns it off before their first error"] = function()
-	local model, shared = watched()
-	model.joined.fire({})
-	local late = dataModel(shared)
-	late.throw("boom", 4, {})
-	assert(shared.mode == "Never" and not late.debugger.isHeld)
-	-- Already there when the server is told of fewer.
-	local crowded = dataModel(Debugger.Shared(), 2)
-	crowded.Crashes.Watch(1)
-	crowded.throw("boom", 4, {})
-	assert(crowded.debugger.stops == 0)
 end
 
 Spec["the person's breakpoint holds the game for them, and theirs alone from then on"] = function()

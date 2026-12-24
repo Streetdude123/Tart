@@ -16,7 +16,8 @@ local Bridge: { [string]: any } = {}
 local writes = Wire.Queue(function(packed: string)
 	local key: string = Wire.Unpack(packed)
 	local ok: boolean, problem: any = pcall(Host.Ask, "Bridge", "CtxSet", packed)
-	unsent[key] = if unsent[key] > 1 then unsent[key] - 1 else nil
+	local left: number = unsent[key] - 1
+	unsent[key] = if left > 0 then left else nil :: any
 	if not ok then error(problem, 0) end
 end)
 

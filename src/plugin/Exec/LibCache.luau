@@ -153,7 +153,6 @@ function LibCache.new(load: (name: string, payload: any) -> any, describe: (prob
 	-- Returns why the wait ended without an answer, if it did.
 	local function wait(entry: Entry, deadline: Deadline): string?
 		if entry.state == "idle" then start(entry) end
-		if entry.stalled then return nil end
 		while entry.state == "loading" and not entry.stalled do
 			if Deadline.Passed(deadline) then
 				entry.stalled = `lib {entry.name} was still loading after {deadline.limit}s`

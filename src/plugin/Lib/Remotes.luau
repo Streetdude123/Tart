@@ -12,9 +12,9 @@
 
 local RunService = game:GetService("RunService")
 
+local Handover = require(script.Parent.Handover)
 local Path = require(script.Parent.Parent.Path)
 local Failure = require(script.Parent.Parent.Exec.Failure)
-local Portable = require(script.Parent.Parent.Exec.Portable)
 local Serialize = require(script.Parent.Parent.Exec.Serialize)
 
 local Remotes = {}
@@ -25,16 +25,15 @@ export type Call = {
 	from: string?,
 	at: number,
 	args: string,
-	-- The same arguments in a form that survives ctx and can be rebuilt in another DataModel, so
-	-- what a client really sent can be replayed and mutated from a client event.
-	captured: { any },
+	-- The arguments themselves, as they were when they arrived.
+	captured: Handover.Packed,
 	-- What a RemoteFunction's handler gave back, and how long it took in seconds.
 	results: string?,
 	error: string?,
 	duration: number?,
 }
 
-export type Outcome = { results: { any }?, error: any, duration: number? }
+export type Outcome = { results: Handover.Packed?, error: any, duration: number? }
 
 type Watch = {
 	path: string,
@@ -70,7 +69,7 @@ function Remotes.Intercepted(remote: Instance)
 end
 
 -- Adds one call heard by something else. `args` and `outcome.results` are table.pack'd.
-function Remotes.Record(remote: Instance, direction: string, from: string?, args: { any }, outcome: Outcome?)
+function Remotes.Record(remote: Instance, direction: string, from: string?, args: Handover.Packed, outcome: Outcome?)
 	if remote:IsA("RemoteFunction") then
 		Remotes.Intercepted(remote)
 	end
@@ -80,7 +79,7 @@ function Remotes.Record(remote: Instance, direction: string, from: string?, args
 		from = from,
 		at = os.clock(),
 		args = Serialize.Render(args),
-		captured = Portable.CaptureArgs(args),
+		captured = Handover.Keep(args),
 	}
 	if outcome then
 		call.results = if outcome.results then Serialize.Render(outcome.results) else nil
@@ -97,7 +96,7 @@ local function listen(remote: any, watch: Watch): RBXScriptConnection
 	task.delay(0, function()
 		starting = false
 	end)
-	local function hear(direction: string, from: string?, args: { any })
+	local function hear(direction: string, from: string?, args: Handover.Packed)
 		if starting then watch.taken += 1 end
 		Remotes.Record(remote, direction, from, args)
 	end
@@ -136,6 +135,9 @@ function Remotes.Watch(remote: Instance): string?
 	local isFunction = remote:IsA("RemoteFunction")
 	if not isFunction and not remote:IsA("RemoteEvent") and not remote:IsA("UnreliableRemoteEvent") then
 		return `{remote:GetFullName()} is a {remote.ClassName}, not a remote`
+	end
+	if Handover.IsOurs(remote) then
+		return `{remote:GetFullName()} is Gizmo's own`
 	end
 	if not watches[remote] then
 		stoppedNotes = nil
@@ -229,50 +231,56 @@ export type Shape = {
 	calls: number,
 	-- One word per argument position, from the most recent call.
 	signature: { string },
-	-- Real arguments, as sent. Feed them to Exploit.Tailor and it breaks them in the ways that
-	-- matter for the types they actually are.
-	sample: { any },
+	-- The most recent call's arguments, to read.
+	args: string,
+	-- Hands a client those same arguments. Exploit.FromTraffic breaks them in the ways that matter
+	-- for the types they actually are.
+	sample: Handover.Ticket?,
 }
+
+-- One word per argument, or for an instance which one it is.
+local function kindOf(value: any): string
+	return if typeof(value) == "Instance" then `{value.ClassName} {value:GetFullName()}` else typeof(value)
+end
 
 -- What the game's own traffic looks like: every remote seen, with a real set of arguments. JSON
 -- safe on purpose -- write it to ctx from a server event and read it from a client event, and the
 -- fuzzer stops guessing at shapes it could have just been told.
 function Remotes.Shapes(): { Shape }
+	local shapes: { Shape } = {}
 	local byRemote: { [string]: Shape } = {}
-	local order: { string } = {}
+	-- A later call is likelier to be the interesting one than the first, often an empty init ping.
+	local latest: { [string]: Call } = {}
 
 	for _, call in Remotes.Calls() do
-		local shape = byRemote[call.remote]
-		if not shape then
+		if not byRemote[call.remote] then
 			local instance = Path.Resolve(call.remote)
-			shape = {
+			local started: Shape = {
 				remote = call.remote,
 				class = if instance then instance.ClassName else "unknown",
 				direction = call.direction,
 				calls = 0,
 				signature = {},
-				sample = {},
+				args = "",
+				sample = nil,
 			}
-			byRemote[call.remote] = shape
-			table.insert(order, call.remote)
+			byRemote[call.remote] = started
+			table.insert(shapes, started)
 		end
-
-		shape.calls += 1
-		-- Last call wins: a later one is likelier to be the interesting in-game case than the
-		-- first, which is often an empty init ping.
-		shape.sample = call.captured
-		local signature = {}
-		for index = 1, (call.captured :: any).n or #call.captured do
-			table.insert(signature, Portable.Describe(call.captured[index]))
-		end
-		shape.signature = signature
+		byRemote[call.remote].calls += 1
+		latest[call.remote] = call
 	end
 
-	local out: { Shape } = {}
-	for _, name in order do
-		table.insert(out, byRemote[name])
+	for _, shape in shapes do
+		local call = latest[shape.remote]
+		shape.args = call.args
+		for index = 1, call.captured.n do
+			table.insert(shape.signature, kindOf(call.captured[index]))
+		end
+		-- Only the server hears what clients send, and only a client can send it again.
+		shape.sample = if RunService:IsServer() then Handover.Offer(call.captured) else nil
 	end
-	return out
+	return shapes
 end
 
 local function describe(call: Call): string

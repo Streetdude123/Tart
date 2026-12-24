@@ -49,7 +49,7 @@ local function folder(): any
 end
 
 local function add(root: any, className: string, path: string): any
-	local remote: any = { ClassName = className, Destroying = signal() }
+	local remote: any = { ClassName = className, Name = path, Destroying = signal() }
 	function remote.IsA(_: any, class: string): boolean
 		return class == className
 	end
@@ -76,12 +76,16 @@ local function add(root: any, className: string, path: string): any
 end
 
 local function load(): any
+	local handover = loadPlugin("Lib/Handover", { globals = { game = { GetService = function() end } } })
+	handover.Offer = function(args: any): any
+		return { offered = args }
+	end
 	return loadPlugin("Lib/Remotes", {
 		modules = {
 			Failure = { Text = tostring },
-			Path = {},
-			Portable = { CaptureArgs = function(args: any): any
-				return args
+			Handover = handover,
+			Path = { Resolve = function(): any
+				return nil
 			end },
 			Serialize = Serialize,
 		},
@@ -187,6 +191,29 @@ Spec["a call recorded from outside shows its outcome and drops the not-watched n
 	assert(remotes.WatchAll(root) == 2, "an intercepted function counts as watched")
 	stock.Destroy()
 	assert(stock.Destroying.Count() == 0)
+end
+
+Spec["a shape offers the latest call's own arguments, once per remote"] = function()
+	local remotes, root = load(), folder()
+	local buy = add(root, "RemoteEvent", "A.Buy")
+	remotes.WatchAll(root)
+	local packet = buffer.fromstring("\0\255")
+	buy.OnServerEvent.Fire(PLAYER)
+	buy.OnServerEvent.Fire(PLAYER, "Sword", nil, packet, nil)
+	local shapes = remotes.Shapes()
+	assert(#shapes == 1 and shapes[1].calls == 2)
+	assert(table.concat(shapes[1].signature, " ") == "string nil buffer nil", table.concat(shapes[1].signature, " "))
+	local offered = shapes[1].sample.offered
+	assert(offered.n == 4 and offered[3] == packet)
+	has(shapes[1].args, "Sword")
+end
+
+Spec["Gizmo's own remotes are neither watched nor named"] = function()
+	local remotes, root = load(), folder()
+	local ours = add(root, "RemoteFunction", "GizmoHandover 1")
+	local count, note = remotes.WatchAll(root)
+	assert(count == 0 and note == nil and ours.Destroying.Count() == 0, tostring(note))
+	has(remotes.Watch(ours), "Gizmo's own")
 end
 
 return Spec

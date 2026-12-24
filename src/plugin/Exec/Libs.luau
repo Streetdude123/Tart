@@ -50,10 +50,7 @@ end
 
 -- Loads right away, and keeps the version already here when the new one fails.
 function Libs.Define(name: string, hash: string, source: string, deadline: Deadline.Deadline): (boolean, any)
-	local needed: { string } = mentioned(source)
-	local itself: number? = table.find(needed, name)
-	if itself then table.remove(needed, itself) end
-	local stalled: string? = cache.Preload(needed, deadline)
+	local stalled: string? = Libs.Preload(source, deadline)
 	if stalled then return false, stalled end
 	local ok: boolean, produced: any = cache.Define(name, hash, source, deadline)
 	if not ok then return false, produced end

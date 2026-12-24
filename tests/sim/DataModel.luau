@@ -12,6 +12,14 @@ local task = require("@lune/task")
 
 local DataModel = {}
 
+-- Studio lets a running thread defer itself and then yield; Lune drops that resume.
+local studioTask = setmetatable({
+	defer = function(target: any, ...: any): any
+		if type(target) ~= "thread" then return task.defer(target, ...) end
+		return task.delay(0, target, ...)
+	end,
+}, { __index = task })
+
 export type Options = {
 	root: string,
 	name: string,
@@ -110,7 +118,7 @@ function DataModel.new(options: Options): (path: string) -> any
 
 	local environment: { [string]: any } = {
 		game = game,
-		task = task,
+		task = studioTask,
 		time = function(): number
 			return os.clock() - born
 		end,

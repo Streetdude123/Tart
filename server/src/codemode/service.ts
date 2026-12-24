@@ -2,10 +2,13 @@ import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { config } from "../config.js";
 import type { ToolService } from "../mcp.js";
 import type { ProgressUpdate } from "../bridge/session.js";
-import { QuickJsExecutor, preloadQuickJs, type CodeExecutor } from "./executor.js";
+import { isLiveQuery, isServerQuery, liveQueryTool, queryCode, queryTool } from "../query.js";
+import { QuickJsExecutor, type CodeExecutor } from "./executor.js";
 import { findClosestToolName, withErrorHint } from "./error-hints.js";
 import { LuauHistory, type LuauEdit, type LuauPayload } from "./luau-history.js";
-import { buildCompactDeclaration, parseCatalog, searchCatalog } from "./schema-to-ts.js";
+import { isPluginTool, pluginTools } from "./plugin-tools.js";
+import { renderReturn } from "./render.js";
+import { baseNameOf, buildDeclaration, findArgumentProblem, parseCatalog, searchCatalog, signatureOf, type Catalog } from "./schema-to-ts.js";
 import {
 	DEFAULT_MAX_RETURN_CHARS,
 	MAX_ALLOWED_RETURN_CHARS,
@@ -14,14 +17,23 @@ import {
 } from "../spill.js";
 
 const REVISION_NOTICE_RE = /^\[the place changed — now at revision \d+; earlier reads may be stale\]$/;
-const ONE_OFF_CODE_RULE =
-	"One-off Luau (non-Script): no types, comments, or indentation; short locals; inline single-use values. Patch an earlier `luau` with `edits` instead of resending.\n\n";
 
-const BUILD_DETAIL_RULE =
-	"Building: match user spec, then add detail. Parts for big structure; smooth meshes (real outlines, never stacked/stepped primitives) for small or natural shapes; one part where one works, no joint gaps. " +
-	"Before a scene build, list parts vs meshes and ask once if EditableMesh (uploaded via AssetService) is ok; use parts if no/unanswered. Never install mesh tools.\n\n";
+const USAGE = `Drives Roblox Studio from async JS. Do a whole job in ONE call (check, change, playtest, verify, clean up in \`finally\`) and \`return\` only the answer. Luau goes in \`luau\`, never in JS strings; one-off Luau needs no types, comments or indentation. Before building a scene or model, read gizmo.help("build").
+
+`;
+const HYBRID_USAGE = "For jobs of two or more steps; the direct tools suit a single one. ";
 
 const HYBRID_DIRECT_TOOLS = new Set(["run_luau", "query", "playtest"]);
+/** Served by the Gizmo server itself, so they are listed even while no Studio is connected. */
+const SERVER_TOOLS = new Set(["gizmo_status", "define", "libs"]);
+/** The server routes these for any tool, so a tool's own schema needn't name them. */
+const ROUTING_PARAMS = new Set(["context", "player", "retryKey", "ifRevision"]);
+
+// A plugin that lost its server retries after 1s, then 2s. Outlasting that costs less than a failed turn.
+const RECONNECT_GRACE_MS = 3_500;
+const CONNECTED_PLACE_RE = /^connected: "(.*)" placeId=(\S+) /gm;
+const BUILDS_PARTS_RE = /(?:Instance\.new|gizmo\.Make)\(\s*["'](?:\w*Part|Model)["']|CreateMeshPartAsync/;
+const BUILD_TIP = 'tip: gizmo.help("build") has the rules for building scenes and models.';
 
 interface CollectedImage {
 	type: "image";
@@ -37,11 +49,22 @@ export interface CodeModeOptions {
 	hybrid?: boolean;
 	/** Optional spill store for testing; defaults to `defaultSpillStore`. */
 	spillStore?: SpillStore;
+	/** How long a call waits for Studio to come back when none is connected. */
+	reconnectGraceMs?: number;
 }
 
-function baseNameOf(toolName: string): string {
-	const sep = toolName.indexOf("__");
-	return sep > 0 ? toolName.slice(sep + 2) : toolName;
+interface ConnectedPlace {
+	name: string;
+	placeId: string;
+}
+
+function errorResult(text: string): CallToolResult {
+	return { content: [{ type: "text", text }], isError: true };
+}
+
+/** The registry's own rule for turning a place's name into a tool prefix. */
+function toPrefix(placeName: string): string {
+	return placeName.replace(/[^A-Za-z0-9_]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "").slice(0, 24).toLowerCase();
 }
 
 function parseEdits(raw: unknown): LuauEdit[] | undefined {
@@ -86,107 +109,147 @@ function collectReferencedImageIndices(value: unknown, maxIndex: number, out = n
 	return out;
 }
 
+const EXECUTE_SCHEMA: Tool["inputSchema"] = {
+	type: "object",
+	properties: {
+		code: { type: "string", description: "Async JS body. Omit to just run a `luau` string." },
+		luau: {
+			description: "Luau source, or {name: source}. `code` reads it as `luau`.",
+			oneOf: [{ type: "string" }, { type: "object", additionalProperties: { type: "string" } }],
+		},
+		edits: {
+			type: "array",
+			description: "Patches to `luau` you sent before, which then reruns. Each `old` must be unique.",
+			items: { type: "object", properties: { old: { type: "string" }, new: { type: "string" } }, required: ["old", "new"] },
+		},
+		maxReturnChars: { type: "integer", description: `Default ${DEFAULT_MAX_RETURN_CHARS}, max ${MAX_ALLOWED_RETURN_CHARS}.` },
+	},
+};
+
+/** Everything an MCP client loads. Fixed for the life of the process: see plugin-tools.ts. */
+function metaTools(hybrid: boolean, disabled: ReadonlySet<string>): Tool[] {
+	const execute: Tool = {
+		name: "execute",
+		description: (hybrid ? HYBRID_USAGE : "") + USAGE + buildDeclaration((tool) => disabled.has(tool)),
+		inputSchema: EXECUTE_SCHEMA,
+		annotations: { title: "Execute Gizmo code", openWorldHint: false },
+		_meta: { "anthropic/alwaysLoad": true },
+	};
+	if (!hybrid) return [execute];
+	const direct = pluginTools.filter((tool) => HYBRID_DIRECT_TOOLS.has(tool.name) && !disabled.has(tool.name));
+	return [execute, ...direct.map((tool) => (isLiveQuery(tool) ? queryTool(tool.name) : tool))];
+}
+
 export function codeModeService(inner: ToolService, options: CodeModeOptions = {}): ToolService {
-	const executor = options.executor ?? new QuickJsExecutor();
-	if (!options.executor) preloadQuickJs();
 	const disabled = options.disabledTools ?? config.disabledTools;
 	const timeoutMs = options.timeoutMs ?? config.codeTimeoutMs;
 	const hybrid = options.hybrid ?? config.mode === "hybrid";
+	const reconnectGraceMs = options.reconnectGraceMs ?? RECONNECT_GRACE_MS;
 	const history = new LuauHistory();
 	const spill = options.spillStore ?? defaultSpillStore;
+	let executor = options.executor;
+	if (!executor) {
+		const quickJs = new QuickJsExecutor();
+		quickJs.prepare();
+		executor = quickJs;
+	}
 
-	let cachedVisibleTools: Tool[] | undefined;
-	let cachedMetaTools: Tool[] | undefined;
-	let lastEmittedJson: string | undefined;
+	const listed = metaTools(hybrid, disabled);
+	let catalog: Catalog | undefined;
 	let changeEpoch = 0;
+	let gaveUpWaiting = false;
+	let sentBuildTip = false;
+	const reconnectWaiters = new Set<() => void>();
 
-	const invalidate = () => {
-		cachedVisibleTools = undefined;
-		cachedMetaTools = undefined;
+	inner.onChanged(() => {
+		changeEpoch += 1;
+		catalog = undefined;
+		for (const wake of [...reconnectWaiters]) wake();
+	});
+
+	const readCatalog = async (): Promise<Catalog> => {
+		if (catalog) return catalog;
+		const epoch = changeEpoch;
+		const shown = (await inner.list())
+			.filter((tool) => !disabled.has(baseNameOf(tool.name)))
+			.map((tool) => (isServerQuery(tool) ? liveQueryTool(tool.name) : tool));
+		const next = parseCatalog(shown);
+		if (epoch === changeEpoch) catalog = next;
+		return next;
 	};
 
-	const listeners = new Set<() => void>();
-	const onInnerChanged = () => {
-		const epoch = ++changeEpoch;
-		invalidate();
-		if (lastEmittedJson === undefined || listeners.size === 0) return;
-		// Only emit tools/list_changed if the rendered meta-tool bytes actually shifted.
-		void buildMetaTools().then(
-			(next) => {
-				if (epoch !== changeEpoch) return;
-				const nextJson = JSON.stringify(next);
-				if (nextJson === lastEmittedJson) return;
-				lastEmittedJson = nextJson;
-				for (const listener of listeners) listener();
-			},
-			() => {},
-		);
-	};
-	inner.onChanged(onInnerChanged);
+	const hasStudio = (current: Catalog) => current.baseTools.some((tool) => !SERVER_TOOLS.has(tool.name));
 
-	const getVisibleTools = async (): Promise<Tool[]> => {
-		if (!cachedVisibleTools) {
-			const all = await inner.list();
-			cachedVisibleTools =
-				disabled.size === 0 ? all : all.filter((tool) => !disabled.has(baseNameOf(tool.name)));
+	/** The live tools, after giving a Studio that is just reconnecting a moment to show up. */
+	const readConnectedCatalog = async (): Promise<Catalog> => {
+		const giveUpAt = Date.now() + reconnectGraceMs;
+		for (;;) {
+			const current = await readCatalog();
+			if (hasStudio(current)) {
+				gaveUpWaiting = false;
+				return current;
+			}
+			const remaining = giveUpAt - Date.now();
+			if (gaveUpWaiting || remaining <= 0) {
+				gaveUpWaiting = true;
+				return current;
+			}
+			await new Promise<void>((resolve) => {
+				const wake = () => {
+					clearTimeout(timer);
+					reconnectWaiters.delete(wake);
+					resolve();
+				};
+				const timer = setTimeout(wake, remaining);
+				reconnectWaiters.add(wake);
+			});
 		}
-		return cachedVisibleTools;
 	};
 
-	const buildMetaTools = async (): Promise<Tool[]> => {
-		if (cachedMetaTools) return cachedMetaTools;
+	const readConnectedPlaces = async (): Promise<ConnectedPlace[]> => {
+		const status = await inner.call("gizmo_status", {});
+		const text = status.content.map((block) => (block.type === "text" ? block.text : "")).join("\n");
+		return [...text.matchAll(CONNECTED_PLACE_RE)].map(([, name, placeId]) => ({ name: name!, placeId: placeId! }));
+	};
 
-		const visible = await getVisibleTools();
-		const dts = buildCompactDeclaration(visible);
+	/** What `gizmo.places()` lists. One open place needs no prefix, so its name only comes from status. */
+	const readPlaceNames = async (current: Catalog): Promise<readonly string[]> =>
+		current.places.length > 0 ? current.places : (await readConnectedPlaces()).map((place) => place.name);
 
-		const executeTool: Tool = {
-			name: "execute",
-			description:
-				(hybrid
-					? "Code Mode (multi-step workflows, loops, playtest+cleanup in ONE call): async JS/TS in QuickJS with `gizmo.*`; `return` only the final answer. Put Luau in `luau` (string or {name:src}), not JS strings.\n\n"
-					: "Async JS/TS in QuickJS with `gizmo.*`. Fold pre-checks, setup, `playtest({action:'run'})` (already stops cleanly—no `status` call), verification, and `try/finally` cleanup into ONE call; `return` only the final answer. Put Luau in `luau` (string or {name:src}), not JS strings.\n\n") +
-				ONE_OFF_CODE_RULE +
-				BUILD_DETAIL_RULE +
-				dts,
-			inputSchema: {
-				type: "object",
-				properties: {
-					code: { type: "string", description: "Async JS/TS body calling `await gizmo.<tool>(args)` and `return`. Omit when `luau` is a string." },
-					luau: {
-						description: "Raw Luau (string or {name:src}), exposed as frozen `luau`. Alone (no `code`), runs `gizmo.run_luau`.",
-						oneOf: [
-							{ type: "string" },
-							{ type: "object", additionalProperties: { type: "string" } },
-						],
-					},
-					edits: {
-						type: "array",
-						description: "Exact `{old,new}` patches on an earlier `luau` (each `old` unique); reruns with its `code` unless overridden.",
-						items: {
-							type: "object",
-							properties: { old: { type: "string" }, new: { type: "string" } },
-							required: ["old", "new"],
-						},
-					},
-					maxReturnChars: {
-						type: "integer",
-						description: `Return char cap (default ${DEFAULT_MAX_RETURN_CHARS}, max ${MAX_ALLOWED_RETURN_CHARS}); overflow spills to gizmo.out(id).`,
-						minimum: 256,
-						maximum: MAX_ALLOWED_RETURN_CHARS,
-					},
-				},
-			},
-			annotations: { title: "Execute Gizmo code", openWorldHint: false },
-			_meta: { "anthropic/alwaysLoad": true },
-		};
-
-		if (hybrid) {
-			const direct = visible.filter((tool) => HYBRID_DIRECT_TOOLS.has(baseNameOf(tool.name)));
-			cachedMetaTools = [executeTool, ...direct];
-		} else {
-			cachedMetaTools = [executeTool];
+	/** The live name of `base` in `place`, or a throw that says what the agent can do about it. */
+	const resolveTool = async (current: Catalog, base: string, place: string | undefined): Promise<string> => {
+		let prefix = "";
+		if (place !== undefined) {
+			const open = await readPlaceNames(current);
+			const match = open.find((name) => name === place) ?? open.find((name) => toPrefix(name) === toPrefix(place));
+			if (!match) throw new Error(`No open place "${place}". Open: ${open.join(", ") || "none"}.`);
+			if (current.places.length > 0) prefix = `${match}__`;
 		}
-		return cachedMetaTools;
+
+		const name = `${prefix}${base}`;
+		if (current.byName.has(name)) return name;
+		if (!hasStudio(current) && (isPluginTool(base) || findClosestToolName(base, pluginTools.map((tool) => tool.name)))) {
+			throw new Error(
+				"No Roblox Studio place is connected. Open the place in Studio and press Connect in the Gizmo panel (Plugins tab); gizmo.status() shows what the server sees.",
+			);
+		}
+		const available = current.baseTools.map((tool) => tool.name);
+		if (current.places.length > 1 && place === undefined && available.includes(base)) {
+			throw new Error(`Several places are open: ${current.places.join(", ")}. Use gizmo.place("${current.places[0]}").${base}(...).`);
+		}
+		if (isPluginTool(base) && !available.includes(base)) {
+			throw new Error(`The Gizmo plugin in this Studio is too old to have ${base}. Update it from the Gizmo panel, then reconnect.`);
+		}
+		const suggestion = findClosestToolName(base, available);
+		const didYouMean = suggestion ? ` Did you mean gizmo.${suggestion}(...)?` : "";
+		throw new Error(`Unknown Gizmo tool "${base}".${didYouMean} Available: ${available.join(", ")}.`);
+	};
+
+	/** `define` and `libs` belong to the server, which finds their place by argument and not by prefix. */
+	const withPlaceArgument = async (args: Record<string, unknown>, place: string): Promise<Record<string, unknown>> => {
+		const matches = (await readConnectedPlaces()).filter((open) => toPrefix(open.name) === toPrefix(place));
+		if (matches.length !== 1) throw new Error(`"${place}" names ${matches.length} open places, so its libraries can't be told apart.`);
+		return { ...args, place: matches[0]!.placeId };
 	};
 
 	const runExecute = async (
@@ -195,24 +258,22 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		maxReturnChars: number,
 		onProgress?: (update: ProgressUpdate) => void,
 	): Promise<CallToolResult> => {
-		const visible = await getVisibleTools();
-		const { places } = parseCatalog(visible);
-		const validNames = new Set(visible.map((t) => t.name));
-
 		const collectedImages: CollectedImage[] = [];
 		let latestRevisionNotice: string | undefined;
 		let resetDeadline: (() => void) | undefined;
+		let builtParts = false;
+		let lastReply: { tool: string; value: unknown } | undefined;
 
-		const invoke = async (rawName: string, args: Record<string, unknown>): Promise<unknown> => {
-			if (rawName === "gizmo_help") {
-				const tool = typeof args.tool === "string" ? args.tool : undefined;
-				const query = typeof args.query === "string" ? args.query : undefined;
-				const full = args.full === true;
-				return { text: searchCatalog(visible, query, tool, full) };
+		const invoke = async (base: string, args: Record<string, unknown>, place?: string): Promise<unknown> => {
+			if (base === "gizmo_help") {
+				const current = await readCatalog();
+				const live = hasStudio(current) ? current.baseTools : [...current.baseTools, ...pluginTools.filter((tool) => !disabled.has(tool.name))];
+				const asked = typeof args.tool === "string" ? args.tool : typeof args.query === "string" ? args.query : undefined;
+				if (/^build/i.test(asked ?? "")) sentBuildTip = true;
+				return { text: searchCatalog(live, asked, args.full === true) };
 			}
-			if (rawName === "gizmo_out") {
-				const id = typeof args.id === "string" ? args.id : "";
-				const read = spill.read(id, {
+			if (base === "gizmo_out") {
+				const read = spill.read(typeof args.id === "string" ? args.id : "", {
 					offset: typeof args.offset === "number" ? args.offset : undefined,
 					limit: typeof args.limit === "number" ? args.limit : undefined,
 					grep: typeof args.grep === "string" ? args.grep : undefined,
@@ -220,78 +281,76 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 				if (!read.ok) throw new Error(read.text);
 				return { text: read.text };
 			}
+			if (disabled.has(base)) throw new Error(`Tool "${base}" is disabled.`);
 
-			const base = baseNameOf(rawName);
-			if (disabled.has(base)) {
-				throw new Error(`Tool "${base}" is disabled.`);
-			}
-
-			if (!validNames.has(rawName)) {
-				if (places.length > 1 && !rawName.includes("__") && rawName !== "gizmo_status" && rawName !== "define" && rawName !== "libs") {
-					throw new Error(
-						`Multiple Studio places are connected (${places.join(", ")}). Use gizmo.place("<place>").${rawName}(args).`,
-					);
+			let callName = base;
+			let callArgs = args;
+			if (SERVER_TOOLS.has(base)) {
+				if (place !== undefined && base !== "gizmo_status") callArgs = await withPlaceArgument(args, place);
+			} else {
+				const current = await readConnectedCatalog();
+				callName = await resolveTool(current, base, place);
+				const tool = current.byName.get(callName)!;
+				const own = Object.fromEntries(Object.entries(args).filter(([key]) => !ROUTING_PARAMS.has(key)));
+				const problem = findArgumentProblem(tool, own);
+				if (problem) throw new Error(`gizmo.${base} ${problem}. Use ${signatureOf({ ...tool, name: base })}`);
+				if (isLiveQuery(tool)) {
+					const { context, player, ...query } = args;
+					const reply = (await callTool(callName.replace(/query$/, "run_luau"), "query", {
+						code: queryCode(query),
+						format: "json",
+						...(context === undefined ? {} : { context }),
+						...(player === undefined ? {} : { player }),
+					})) as { data?: { value?: unknown } };
+					return reply.data?.value === undefined ? reply : { data: reply.data.value };
 				}
-				const available = [...validNames].map(baseNameOf).filter((v, i, a) => a.indexOf(v) === i);
-				const suggestion = findClosestToolName(base, available);
-				const didYouMean = suggestion ? ` Did you mean gizmo.${suggestion}(...)?` : "";
-				throw new Error(`Unknown Gizmo tool "${rawName}".${didYouMean} Available: ${available.join(", ")} (or call gizmo.help()).`);
+				if (base === "run_luau") {
+					if (typeof args.code === "string" && BUILDS_PARTS_RE.test(args.code)) builtParts = true;
+					// JSON by default, so the script can filter and count before it returns.
+					if (args.format === undefined) callArgs = { ...args, format: "json" };
+				}
 			}
+			return callTool(callName, base, callArgs);
+		};
 
-			const innerProgress = (update: ProgressUpdate) => {
+		const callTool = async (name: string, base: string, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
+			const forwardProgress = (update: ProgressUpdate) => {
 				resetDeadline?.();
-				if (!onProgress) return;
-				onProgress({
-					...update,
-					message: update.message ? `[${base}] ${update.message}` : `[${base}]`,
-				});
+				onProgress?.({ ...update, message: update.message ? `[${base}] ${update.message}` : `[${base}]` });
 			};
-
-			// In code mode, default run_luau to structured JSON output so JS can filter/aggregate before returning.
-			const callArgs =
-				base === "run_luau" && args.format === undefined
-					? { ...args, format: "json" }
-					: args;
-
-			const result = await inner.call(rawName, callArgs, innerProgress);
+			const result = await inner.call(name, args, forwardProgress);
 			resetDeadline?.();
 
 			const textParts: string[] = [];
 			const imageRefs: { index: number; mimeType: string; bytes: number }[] = [];
-
 			for (const block of result.content ?? []) {
 				if (block.type === "text") {
-					if (REVISION_NOTICE_RE.test(block.text)) {
-						latestRevisionNotice = block.text;
-					} else {
-						textParts.push(block.text);
-					}
+					if (REVISION_NOTICE_RE.test(block.text)) latestRevisionNotice = block.text;
+					else textParts.push(block.text);
 				} else if (block.type === "image") {
 					const index = collectedImages.length;
 					collectedImages.push({ type: "image", data: block.data, mimeType: block.mimeType });
-					imageRefs.push({
-						index,
-						mimeType: block.mimeType,
-						bytes: Math.floor((block.data.length * 3) / 4),
-					});
+					imageRefs.push({ index, mimeType: block.mimeType, bytes: Math.floor((block.data.length * 3) / 4) });
 				}
 			}
 
 			const text = textParts.join("\n");
 			if (result.isError) {
-				throw new Error(withErrorHint(text || `${base} failed`, { toolName: base }));
+				const tool = (await readCatalog()).baseTools.find((candidate) => candidate.name === base);
+				throw new Error(withErrorHint(text || `${base} failed`, { toolName: base, signature: tool && signatureOf(tool) }));
 			}
 
-			// Deduplicate payloads: when structured/JSON data is present, omit redundant `text` copy.
-			const parsedData = result.structuredContent ?? tryParseJson(text);
-			const out: Record<string, unknown> = parsedData !== undefined ? { data: parsedData } : { text };
-			if (imageRefs.length > 0) out.images = imageRefs;
-			return out;
+			// Structured data replaces the text that repeats it.
+			const data = result.structuredContent ?? tryParseJson(text);
+			const reply: Record<string, unknown> = data !== undefined ? { data } : { text };
+			if (imageRefs.length > 0) reply.images = imageRefs;
+			lastReply = { tool: base, value: reply };
+			return reply;
 		};
 
 		const execResult = await executor.execute(code, {
 			timeoutMs,
-			places,
+			places: /\bplaces\s*\(/.test(code) ? await readPlaceNames(await readCatalog()) : [],
 			luau,
 			invoke,
 			onResetDeadline: (reset) => {
@@ -300,58 +359,36 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		});
 
 		const sections: string[] = [];
-		if (execResult.logs.length > 0) {
-			sections.push(`[console]\n${execResult.logs.join("\n")}`);
-		}
+		if (execResult.logs.length > 0) sections.push(`[console]\n${execResult.logs.join("\n")}`);
 
 		if (execResult.error) {
-			const availableTools = [...validNames].map(baseNameOf).filter((v, i, a) => a.indexOf(v) === i);
-			sections.push(withErrorHint(execResult.error, { code, tools: availableTools }));
+			const tools = (catalog?.baseTools ?? pluginTools).map((tool) => tool.name);
+			sections.push(withErrorHint(execResult.error, { code, tools }));
 			if (latestRevisionNotice) sections.push(latestRevisionNotice);
-			// Never attach collected images on error — they waste vision tokens on failed runs.
-			return {
-				content: [{ type: "text", text: spill.cap(sections.join("\n\n"), maxReturnChars).text }],
-				isError: true,
-			};
+			// Images from a failed run are never attached: they'd cost vision tokens for nothing.
+			return errorResult(spill.cap(sections.join("\n\n"), maxReturnChars).text);
 		}
 
+		let { value } = execResult;
+		if (value === undefined && sections.length === 0) {
+			sections.push(lastReply ? `(no \`return\`; the last call, ${lastReply.tool}, gave this)` : "(finished without a `return`)");
+			value = lastReply?.value;
+		}
 		// Only attach images whose `{index, mimeType, bytes}` ref was actually returned by the script.
-		const returnedImageIndices = collectReferencedImageIndices(execResult.value, collectedImages.length);
-		const attachedImages: CollectedImage[] = [];
-		for (const idx of returnedImageIndices) {
-			const img = collectedImages[idx];
-			if (img) attachedImages.push(img);
-		}
-
-		if (execResult.value !== undefined) {
-			const serialized =
-				typeof execResult.value === "string"
-					? execResult.value
-					: JSON.stringify(execResult.value);
-			sections.push(spill.cap(serialized, maxReturnChars).text);
-		} else if (sections.length === 0 && attachedImages.length === 0) {
-			sections.push("(no return value — script finished without `return` or `console.log`. Add `return ...` to see tool results.)");
-		}
-
+		const images = [...collectReferencedImageIndices(value, collectedImages.length)].map((index) => collectedImages[index]!);
+		if (value !== undefined) sections.push(spill.cap(renderReturn(value), maxReturnChars).text);
 		if (latestRevisionNotice) sections.push(latestRevisionNotice);
-
-		const content: CallToolResult["content"] = [];
-		if (sections.length > 0) {
-			content.push({ type: "text", text: sections.join("\n\n") });
-		}
-		for (const img of attachedImages) {
-			content.push(img);
+		if (builtParts && !sentBuildTip) {
+			sentBuildTip = true;
+			sections.push(BUILD_TIP);
 		}
 
-		return { content };
+		const text = sections.filter(Boolean).join("\n\n");
+		return { content: [...(text || images.length === 0 ? [{ type: "text" as const, text: text || "(empty)" }] : []), ...images] };
 	};
 
 	return {
-		list: async () => {
-			const tools = await buildMetaTools();
-			lastEmittedJson = JSON.stringify(tools);
-			return tools;
-		},
+		list: () => listed,
 		call: async (name, args, onProgress): Promise<CallToolResult> => {
 			if (name === "execute") {
 				const rawLuau = args.luau;
@@ -363,13 +400,13 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 						const map: Record<string, string> = {};
 						for (const [k, v] of Object.entries(rawLuau as Record<string, unknown>)) {
 							if (typeof v !== "string") {
-								return { content: [{ type: "text", text: `luau.${k} must be a string.` }], isError: true };
+								return errorResult(`luau.${k} must be a string.`);
 							}
 							map[k] = v;
 						}
 						luau = map;
 					} else {
-						return { content: [{ type: "text", text: "`luau` must be a string or Record<string, string>." }], isError: true };
+						return errorResult("`luau` must be a string or Record<string, string>.");
 					}
 				}
 
@@ -378,10 +415,10 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 					const edits = parseEdits(args.edits);
 					if (!edits || luau !== undefined) {
 						const problem = edits ? "Pass `edits` or `luau`, not both." : "`edits` must be a non-empty array of {old, new} strings.";
-						return { content: [{ type: "text", text: problem }], isError: true };
+						return errorResult(problem);
 					}
 					const outcome = history.edit(edits);
-					if (!outcome.ok) return { content: [{ type: "text", text: outcome.error }], isError: true };
+					if (!outcome.ok) return errorResult(outcome.error);
 					luau = outcome.sent.luau;
 					if (code.trim().length === 0) code = outcome.sent.code;
 				}
@@ -401,7 +438,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 							isError: true,
 						};
 					} else {
-						return { content: [{ type: "text", text: "`code` must be a non-empty string (or pass a non-empty string in `luau`)." }], isError: true };
+						return errorResult("`code` must be a non-empty string (or pass a non-empty string in `luau`).");
 					}
 				}
 
@@ -414,18 +451,17 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 
 				return runExecute(code, luau, maxReturnChars, onProgress);
 			}
-			if (hybrid) {
-				const visible = await getVisibleTools();
-				if (visible.some((tool) => tool.name === name && HYBRID_DIRECT_TOOLS.has(baseNameOf(tool.name)))) {
-					return inner.call(name, args, onProgress);
+			if (hybrid && HYBRID_DIRECT_TOOLS.has(name) && !disabled.has(name)) {
+				try {
+					return await inner.call(await resolveTool(await readConnectedCatalog(), name, undefined), args, onProgress);
+				} catch (err) {
+					return errorResult((err as Error).message);
 				}
 			}
-			return {
-				content: [{ type: "text", text: `Unknown tool "${name}". Use "execute" (with gizmo.${name} or gizmo.help()).` }],
-				isError: true,
-			};
+			return errorResult(`Unknown tool "${name}". Use "execute" (with gizmo.${name} or gizmo.help()).`);
 		},
-		onChanged: (listener) => void listeners.add(listener),
-		offChanged: (listener) => void listeners.delete(listener),
+		// The list never changes, so there is never anything to tell a client.
+		onChanged: () => {},
+		offChanged: () => {},
 	};
 }

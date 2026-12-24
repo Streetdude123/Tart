@@ -6,8 +6,11 @@ import { describe, it } from "node:test";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { ToolService } from "./mcp.js";
 import { codeModeService } from "./codemode/service.js";
-import { buildCompactDeclaration, searchCatalog } from "./codemode/schema-to-ts.js";
+import { pluginTools } from "./codemode/plugin-tools.js";
+import { renderReturn } from "./codemode/render.js";
+import { searchCatalog } from "./codemode/schema-to-ts.js";
 import { LibStore } from "./libs.js";
+import { queryTool } from "./query.js";
 import { SpillStore } from "./spill.js";
 
 function tempDir(prefix: string): string {
@@ -15,34 +18,53 @@ function tempDir(prefix: string): string {
 }
 
 describe("SpillStore", () => {
-	it("clips oversized text, reads slices via offset, greps lines, and evicts past maxEntries", () => {
-		const dir = tempDir("gizmo-spill-");
-		try {
-			const store = new SpillStore(dir, 20);
-			const big = Array.from({ length: 1000 }, (_, i) => `line-${i + 1}: ${"x".repeat(45)}`).join("\n");
-			assert.ok(big.length > 50_000);
+	it("clips oversized text, reads slices, greps lines, and evicts past maxEntries", () => {
+		const store = new SpillStore(20);
+		const big = Array.from({ length: 1000 }, (_, i) => `line-${i + 1}: ${"x".repeat(45)}`).join("\n");
+		const capped = store.cap(big, 8_000);
+		assert.equal(capped.truncated, true);
+		assert.ok(capped.text.includes(`gizmo.out("${capped.spillId}",{offset:8000})`));
+		assert.ok(store.read(capped.spillId!, { offset: 8_000, limit: 200 }).text.startsWith(big.slice(8_000, 8_100)));
+		assert.match(store.read(capped.spillId!, { grep: "line-999" }).text, /^999: line-999:/);
 
-			const capped = store.cap(big, 8_000);
-			assert.equal(capped.truncated, true);
-			assert.ok(capped.spillId);
-			assert.ok(capped.text.includes(`gizmo.out("${capped.spillId}",{offset:8000})`));
+		for (let i = 0; i < 20; i++) store.write(`payload-${i}`);
+		assert.equal(store.read("r1").ok, false);
+		assert.equal(store.read("r21").text, "payload-19");
+	});
 
-			const slice = store.read(capped.spillId!, { offset: 8_000, limit: 200 });
-			assert.equal(slice.ok, true);
-			assert.ok(slice.text.startsWith(big.slice(8_000, 8_100)));
+	it("greps one long line by showing what is around each match, with an offset that reads it back", () => {
+		const store = new SpillStore();
+		const json = JSON.stringify(Array.from({ length: 500 }, (_, i) => `Workspace.Part${i}`));
+		const id = store.write(json);
+		const found = store.read(id, { grep: "Part321\"" }).text;
+		assert.ok(found.length < 300, found);
+		const offset = Number(/^@(\d+): /.exec(found)![1]);
+		assert.ok(store.read(id, { offset, limit: 200 }).text.includes("Part321"));
+	});
+});
 
-			const grepped = store.read(capped.spillId!, { grep: "line-999" });
-			assert.equal(grepped.ok, true);
-			assert.ok(grepped.text.includes("999: line-999:"));
+describe("renderReturn", () => {
+	it("drops the envelope of a returned call", () => {
+		assert.equal(renderReturn({ text: "a\n\"b\"" }), "a\n\"b\"");
+		assert.equal(renderReturn({ data: { ok: true, value: 7, logs: [] } }), "7");
+		assert.equal(renderReturn({ data: { ok: true, logs: [] } }), "ok, returned nil");
+		assert.equal(renderReturn({ ok: true, value: "done", logs: ["  [print] hi"] }), "done\n[output]\n  [print] hi");
+		assert.equal(renderReturn({ ok: true, count: 3 }), '{"ok":true,"count":3}');
+	});
 
-			// Write 21 spills total -> oldest (r1) evicted, 20 kept
-			for (let i = 0; i < 20; i++) store.write(`payload-${i}`);
-			assert.equal(store.list().length, 20);
-			assert.equal(store.read("r1").ok, false);
-			assert.equal(store.read("r21").ok, true);
-		} finally {
-			rmSync(dir, { recursive: true, force: true });
-		}
+	it("prints lists of similar objects as a table that still holds every value", () => {
+		const rows = Array.from({ length: 6 }, (_, i) => ({ path: `Workspace.Store.Shelf.Can${i}`, size: i, ...(i === 2 ? { extra: true } : {}) }));
+		const text = renderReturn({ total: 6, rows });
+		assert.ok(text.length < JSON.stringify({ total: 6, rows }).length * 0.7, text);
+		const { rows: table } = JSON.parse(text);
+		assert.deepEqual(table.cols, ["path", "size", "extra"]);
+		assert.equal(table.prefix.path + table.rows[2][0], rows[2]!.path);
+		assert.deepEqual(table.rows.map((row: unknown[]) => row[2]), [null, null, true, null, null, null]);
+		assert.equal(renderReturn([{ a: 1 }, { a: 2 }]), '[{"a":1},{"a":2}]');
+	});
+
+	it("prints a 32-bit float as it was written", () => {
+		assert.equal(renderReturn([Math.fround(0.3), Math.fround(12.345), 0.1 + 0.2, 1734567890.12345, 5]), "[0.3,12.345,0.3,1734567890.123,5]");
 	});
 });
 
@@ -134,7 +156,7 @@ describe("codeModeService token efficiency", () => {
 					structuredContent: { ok: true, value: { echoed: args.code }, logs: [] },
 				};
 			});
-			const svc = codeModeService(inner, { spillStore: new SpillStore(dir) });
+			const svc = codeModeService(inner, { spillStore: new SpillStore() });
 			const trickyLuau = 'local s = `hi "quoted" \\\\ ${1}`\nreturn s';
 			const res = await svc.call("execute", { luau: trickyLuau });
 			assert.equal(res.isError, undefined);
@@ -161,7 +183,7 @@ describe("codeModeService token efficiency", () => {
 				}
 				return { content: [{ type: "text", text: "ok" }] };
 			});
-			const svc = codeModeService(inner, { spillStore: new SpillStore(dir) });
+			const svc = codeModeService(inner, { spillStore: new SpillStore() });
 
 			// Unreturned image is NOT attached
 			const r1 = await svc.call("execute", {
@@ -190,86 +212,67 @@ describe("codeModeService token efficiency", () => {
 		}
 	});
 
-	it("keeps default help concise (<= 800 chars) and exposes full help with full:true", () => {
-		const tools: Tool[] = [
-			{
-				name: "run_luau",
-				description: "Runs Luau in Studio. " + "Long documentation text. ".repeat(80),
-				inputSchema: {
-					type: "object",
-					properties: {
-						code: { type: "string", description: "Luau source." },
-					},
-					required: ["code"],
-				},
-			},
-		];
-		const concise = searchCatalog(tools, undefined, "run_luau", false);
-		const full = searchCatalog(tools, undefined, "run_luau", true);
-		assert.ok(concise.length <= 800, `concise help was ${concise.length} chars`);
-		assert.ok(full.length > concise.length);
-
-		const dts = buildCompactDeclaration(tools);
-		assert.ok(dts.includes("gizmo.lib.<Name>"));
-		assert.ok(dts.includes("out(id"));
+	it("answers help in one go for most tools, and says when there is more", () => {
+		for (const tool of pluginTools) {
+			const short = searchCatalog(pluginTools, tool.name);
+			assert.ok(short.length <= 2_000, `${tool.name} help is ${short.length} chars`);
+			assert.ok(searchCatalog(pluginTools, tool.name, true).length + 60 >= short.length);
+		}
+		assert.match(searchCatalog(pluginTools, "build"), /EditableMesh/);
+		assert.match(searchCatalog(pluginTools, "profile_scripts"), /full:true/);
 	});
 
-	it("suppresses tools/list_changed when execute bytes are unchanged and emits when they shift", async () => {
-		const listeners = new Set<() => void>();
-		let tools: Tool[] = [
-			{
-				name: "run_luau",
-				description: "Runs Luau in Studio.",
-				inputSchema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] },
-			},
-			{ name: "query", description: "Query Studio.", inputSchema: { type: "object", properties: {} } },
-			{ name: "playtest", description: "Run playtest.", inputSchema: { type: "object", properties: {} } },
-			{ name: "define", description: "Define lib.", inputSchema: { type: "object", properties: {} } },
-			{ name: "libs", description: "List libs.", inputSchema: { type: "object", properties: {} } },
-			{
-				name: "get_tree",
-				description: "First version of specialized tool docs.",
-				inputSchema: { type: "object", properties: {} },
-			},
-		];
+	function serve(tools: readonly Tool[], onCall: (name: string, args: Record<string, unknown>) => CallToolResult) {
+		const calls: { name: string; args: Record<string, unknown> }[] = [];
 		const inner: ToolService = {
-			list: () => tools,
-			call: async () => ({ content: [{ type: "text", text: "ok" }] }),
-			onChanged: (fn) => void listeners.add(fn),
-			offChanged: (fn) => void listeners.delete(fn),
+			list: () => [...tools],
+			call: async (name, args) => {
+				calls.push({ name, args });
+				return onCall(name, args);
+			},
+			onChanged: () => {},
+			offChanged: () => {},
 		};
-		const emitInnerChanged = () => {
-			for (const fn of listeners) fn();
+		const service = codeModeService(inner);
+		const run = async (code: string) => {
+			const result = await service.call("execute", { code });
+			return result.content.map((block) => (block.type === "text" ? block.text : block.type)).join("\n");
 		};
+		return { calls, run };
+	}
+	const ok = (): CallToolResult => ({ content: [{ type: "text", text: "ok" }] });
 
-		const svc = codeModeService(inner);
-		let emitted = 0;
-		svc.onChanged(() => {
-			emitted += 1;
-		});
+	it("stops a misspelled argument before Studio ignores it", async () => {
+		const { calls, run } = serve(pluginTools, ok);
+		assert.match(await run('return gizmo.get_tree({ path: "Workspace" });'), /gizmo\.get_tree has no "path"\. Use get_tree\(\{.*root\?/);
+		assert.match(await run("return gizmo.run_luau({});"), /needs "code"/);
+		assert.match(await run('return gizmo.get_logs({ severity: "warning" });'), /can't take severity: "warning"/);
+		assert.equal(calls.length, 0);
+		await run('return gizmo.search_scripts({ pattern: "x", context: "server", player: 1 });');
+		assert.equal(calls.length, 1);
+	});
 
-		// Before the first list(), inner changes should not emit premature notifications.
-		emitInnerChanged();
-		await new Promise((r) => setTimeout(r, 10));
-		assert.equal(emitted, 0);
+	it("returns query results as data, from a running playtest too", async () => {
+		const live = pluginTools.map((tool) => (tool.name === "query" ? queryTool("query") : tool));
+		const { calls, run } = serve(live, () => ({
+			content: [{ type: "text", text: "returned: ..." }],
+			structuredContent: { ok: true, value: { total: 3 }, logs: [] },
+		}));
+		assert.equal(await run('return (await gizmo.query({ class: "Part", context: "server" })).data.total;'), "3");
+		assert.equal(calls[0]!.name, "run_luau");
+		assert.equal(calls[0]!.args.context, "server");
+		assert.equal(calls[0]!.args.format, "json");
+	});
 
-		await svc.list();
+	it("answers with the last call when a script forgets to return", async () => {
+		const { run } = serve(pluginTools, ok);
+		assert.equal(await run("await gizmo.get_tree({});"), "(no `return`; the last call, get_tree, gave this)\n\nok");
+	});
 
-		// Changing an inner specialized tool's description does not alter execute's compact bytes.
-		tools = tools.map((t) =>
-			t.name === "get_tree" ? { ...t, description: "Updated specialized tool docs that stay behind gizmo.help." } : t,
-		);
-		emitInnerChanged();
-		await new Promise((r) => setTimeout(r, 10));
-		assert.equal(emitted, 0);
-
-		// Adding a new specialized tool shifts execute's name index, so list_changed MUST fire.
-		tools = [
-			...tools,
-			{ name: "audit_ui", description: "Audits UI.", inputSchema: { type: "object", properties: {} } },
-		];
-		emitInnerChanged();
-		await new Promise((r) => setTimeout(r, 10));
-		assert.equal(emitted, 1);
+	it("points a builder at the build rules once", async () => {
+		const { run } = serve(pluginTools, ok);
+		const build = `return gizmo.run_luau({ code: 'gizmo.Make("Part", {}, workspace)' });`;
+		assert.match(await run(build), /help\("build"\)/);
+		assert.equal(await run(build), "ok");
 	});
 });

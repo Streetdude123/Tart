@@ -1,0 +1,154 @@
+// An isolated server, a real stdio MCP client and a stand-in for the Studio plugin, for tests and benchmarks.
+
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import WebSocket from "ws";
+
+const SERVER_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const CONNECT_TIMEOUT_MS = 10_000;
+let nextPlaceId = 1_000;
+
+/** The plugin's own tool definitions, as the snapshot test keeps them. */
+export const pluginTools = JSON.parse(readFileSync(join(SERVER_ROOT, "plugin-tools.json"), "utf8"));
+
+function freePort() {
+	return new Promise((resolve, reject) => {
+		const probe = createServer();
+		probe.once("error", reject);
+		probe.listen(0, "127.0.0.1", () => {
+			const { port } = probe.address();
+			probe.close(() => resolve(port));
+		});
+	});
+}
+
+/** A state folder and port nothing else uses, so a run never meets the person's own Gizmo. */
+export async function sandbox() {
+	const home = mkdtempSync(join(tmpdir(), "gizmo-harness-"));
+	const port = await freePort();
+	return {
+		home,
+		port,
+		env: { ...process.env, GIZMO_HOME: home, GIZMO_PORT: String(port), GIZMO_NO_DAEMON: "1", GIZMO_MODE: "" },
+		remove: () => rmSync(home, { recursive: true, force: true, maxRetries: 5 }),
+	};
+}
+
+/** Spawns one server process and speaks MCP to it over stdio. */
+export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {} } = {}) {
+	const child = spawn(process.execPath, [join(dist, "index.js")], {
+		env: { ...box.env, ...env },
+		stdio: ["pipe", "pipe", "pipe"],
+	});
+	const waiting = new Map();
+	const notifications = [];
+	let buffered = "";
+	let nextId = 1;
+	child.stderr.resume();
+	child.stdout.on("data", (chunk) => {
+		buffered += chunk;
+		for (let end = buffered.indexOf("\n"); end >= 0; end = buffered.indexOf("\n")) {
+			const message = JSON.parse(buffered.slice(0, end));
+			buffered = buffered.slice(end + 1);
+			if (message.id === undefined) {
+				notifications.push(message);
+				continue;
+			}
+			const { resolve, reject } = waiting.get(message.id);
+			waiting.delete(message.id);
+			if (message.error) reject(new Error(message.error.message));
+			else resolve(message.result);
+		}
+	});
+
+	const request = (method, params = {}) =>
+		new Promise((resolve, reject) => {
+			const id = nextId++;
+			waiting.set(id, { resolve, reject });
+			child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+		});
+
+	return {
+		notifications,
+		request,
+		initialize: async () => {
+			const result = await request("initialize", {
+				protocolVersion: "2025-03-26",
+				capabilities: {},
+				clientInfo: { name: "harness", version: "0" },
+			});
+			child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+			return result;
+		},
+		execute: (args) => request("tools/call", { name: "execute", arguments: args }),
+		stop: () =>
+			new Promise((resolve) => {
+				child.once("exit", resolve);
+				child.kill();
+			}),
+	};
+}
+
+async function openSocket(box) {
+	const deadline = Date.now() + CONNECT_TIMEOUT_MS;
+	const tokenPath = join(box.home, "token");
+	for (;;) {
+		try {
+			if (!existsSync(tokenPath)) throw new Error("no token yet");
+			return await new Promise((resolve, reject) => {
+				const socket = new WebSocket(`ws://127.0.0.1:${box.port}`);
+				socket.once("open", () => resolve(socket));
+				socket.once("error", reject);
+			});
+		} catch (err) {
+			if (Date.now() > deadline) throw err;
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		}
+	}
+}
+
+/** Connects as a Studio window (or, with `role` and `linkId`, one of its playtest peers). `onCall` answers tool calls. */
+export async function connectPlugin(box, { placeName = "Bench Place", tools = pluginTools, onCall, ...hello } = {}) {
+	const socket = await openSocket(box);
+	const sessionId = randomUUID();
+	const token = readFileSync(join(box.home, "token"), "utf8").trim();
+	const send = (message) => socket.send(JSON.stringify({ jsonrpc: "2.0", ...message }));
+	const calls = [];
+	socket.on("error", () => {}); // the server is often killed first
+
+	const accepted = new Promise((resolve, reject) => {
+		socket.on("message", async (raw) => {
+			const message = JSON.parse(raw.toString());
+			if (message.id === 0 && message.method === undefined) {
+				if (message.error) reject(new Error(message.error.message));
+				else resolve(message.result);
+				return;
+			}
+			if (message.method !== "tool/call") return;
+			calls.push(message.params);
+			const result = (await onCall?.(message.params)) ?? { content: [{ type: "text", text: "ok" }] };
+			send({ id: message.id, result });
+		});
+	});
+	send({
+		id: 0,
+		method: "session/hello",
+		params: { token, protocolVersion: 3, sessionId, placeId: String(nextPlaceId++), placeName, tools, ...hello },
+	});
+
+	return {
+		sessionId,
+		calls,
+		welcome: await accepted,
+		close: () =>
+			new Promise((resolve) => {
+				socket.once("close", resolve);
+				socket.close();
+			}),
+	};
+}

@@ -262,14 +262,10 @@ export function localService(registry: SessionRegistry): ToolService {
 }
 
 const CODE_MODE_INSTRUCTIONS =
-	"Gizmo Code Mode: fold pre-checks, setup, `gizmo.playtest({action:'run', players?, server?, client?, logs?})` (auto-stops cleanly; no `status` call), verification, and `try/finally` cleanup into ONE `execute` call; return only the final answer. " +
-	"In `run_luau`, prefer `gizmo.Find`, `gizmo.Rows`, `gizmo.Count`, `gizmo.Grep` and return plain tables.";
+	"Gizmo reads, edits, playtests and captures the open Roblox Studio place, all through its one `execute` tool.";
 
 const HYBRID_MODE_INSTRUCTIONS =
-	"Gizmo Hybrid Mode: pick the right interface per task—\n" +
-	"- Use direct MCP tools (`query`, `run_luau`, `playtest`) for a quick single operation.\n" +
-	"- Use `execute` (Code Mode) whenever a task needs 2+ tool calls, loops, Edit setup + `playtest({action:'run'})` + cleanup, or filtering large outputs—chain the whole workflow in ONE `execute` script and return only the final answer.\n" +
-	"In `run_luau`, prefer `gizmo.Find`, `gizmo.Rows`, `gizmo.Count`, `gizmo.Grep` and return plain tables.";
+	"Gizmo reads, edits, playtests and captures the open Roblox Studio place. Use `query`, `run_luau` or `playtest` for a single step, and `execute` for anything longer.";
 
 function enhancedService(service: ToolService): ToolService {
 	return {

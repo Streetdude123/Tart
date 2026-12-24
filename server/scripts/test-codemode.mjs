@@ -2,11 +2,7 @@
 // Run: node server/scripts/test-codemode.mjs
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { codeModeService } from "../dist/codemode/service.js";
-import { clientTools } from "../dist/mcp.js";
 
 const FAKE_PNG_B64 = Buffer.from("fake-png-binary-payload-1234567890").toString("base64");
 
@@ -131,7 +127,7 @@ async function runTests() {
 			["execute"],
 		);
 		assert.ok(tools[0].description.includes("help("));
-		assert.ok(tools[0].description.includes("get_tree("));
+		assert.ok(tools[0].description.includes("get_tree"));
 		assert.ok(tools[0].description.includes("run_luau("));
 		assert.ok(!tools[0].description.includes("apply_fix"));
 		assert.equal(tools[0]._meta?.["anthropic/alwaysLoad"], true);
@@ -146,9 +142,9 @@ async function runTests() {
 			`,
 		});
 		assert.equal(res.isError, undefined, res.content?.[0]?.text);
-		assert.ok(res.content[0].text.includes("## gizmo.run_luau"));
-		assert.ok(res.content[0].text.includes("context (Ctx, opt)"));
-		assert.ok(res.content[0].text.includes('No tool named \\"apply_fix\\"'));
+		assert.ok(res.content[0].text.includes("gizmo.run_luau({code"));
+		assert.ok(res.content[0].text.includes('context?:\\"plugin\\"|\\"server\\"'));
+		assert.ok(res.content[0].text.includes('No tool matches \\"apply_fix\\"'));
 	});
 
 	await test("payload deduplication omits duplicate text/structuredContent when JSON data is parsed", async () => {
@@ -168,7 +164,7 @@ async function runTests() {
 		const tools = await hybridSvc.list();
 		assert.deepEqual(
 			tools.map((t) => t.name),
-			["execute", "run_luau"],
+			["execute", "playtest", "query", "run_luau"],
 		);
 		const direct = await hybridSvc.call("run_luau", { code: "hello" });
 		assert.equal(direct.isError, undefined);
@@ -277,8 +273,7 @@ async function runTests() {
 			content: [{ type: "text", text: JSON.stringify({ target: name, path: args.path }) }],
 		}));
 		const multiSvc = codeModeService(multiMock);
-		const listed = await multiSvc.list();
-		assert.ok(listed[0].description.includes("PlaceA, PlaceB"));
+		assert.ok(!JSON.stringify(await multiSvc.list()).includes("PlaceA"));
 
 		const res = await multiSvc.call("execute", {
 			code: `
@@ -292,30 +287,6 @@ async function runTests() {
 		assert.ok(res.content[0].text.includes('"target":"PlaceA__get_tree"'));
 		assert.ok(res.content[0].text.includes('"target":"PlaceB__get_tree"'));
 	});
-
-	// Real manifest size comparison against ~/.gizmo/tools.json
-	const manifestPath = join(homedir(), ".gizmo", "tools.json");
-	if (existsSync(manifestPath)) {
-		const raw = JSON.parse(readFileSync(manifestPath, "utf8"));
-		const entry = raw["82098752790640"] ?? Object.values(raw).find((e) => e.tools?.length > 5);
-		if (entry?.tools) {
-			const classicTools = clientTools([
-				{ name: "gizmo_status", description: "Status", inputSchema: { type: "object", properties: {} } },
-				...entry.tools.filter((t) => !t.tags?.internal),
-			]);
-			const classicBytes = JSON.stringify(classicTools).length;
-			const cmSvc = codeModeService(makeMockService(classicTools, async () => ({ content: [] })));
-			const cmTools = await cmSvc.list();
-			const cmBytes = JSON.stringify(cmTools).length;
-			const pct = (((classicBytes - cmBytes) / classicBytes) * 100).toFixed(1);
-			console.log(
-				`\n[Size Check on real Place1 manifest (${classicTools.length} classic tools -> ${cmTools.length} Code Mode tools)]`,
-			);
-			console.log(`  Classic tools/list:   ${classicBytes} bytes (~${Math.round(classicBytes / 4)} tokens)`);
-			console.log(`  Code Mode tools/list: ${cmBytes} bytes (~${Math.round(cmBytes / 4)} tokens)`);
-			console.log(`  Reduction:            -${pct}%`);
-		}
-	}
 
 	console.log(`\nAll ${passed} Code Mode parity tests passed.`);
 }

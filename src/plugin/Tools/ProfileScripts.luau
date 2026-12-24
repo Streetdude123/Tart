@@ -239,8 +239,8 @@ local function measure(arguments: any, marker: Profile.Marker?): ({ string }, bo
 	if Profile.LastBuffer then
 		table.insert(
 			parts,
-			"The last capture is still open in this context: a run_luau or timeline event here can "
-				.. "reopen it with gizmo.Profile.Session() and walk it with LibMP directly."
+			'The last capture is still held here: run_luau with vm = "plugin" in this context can reopen it with '
+				.. "gizmo.Profile.Session() and walk it with LibMP."
 		)
 	end
 	return parts, failed
@@ -261,9 +261,12 @@ local function capture(arguments: any): Result
 	end
 
 	local ran, parts, failed = pcall(measure, arguments, marker)
-	if marker then marker.Remove() end
-	if not ran then return text(tostring(parts), true) end
-	return text(table.concat(parts, "\n\n"), failed)
+	local body = if ran then table.concat(parts, "\n\n") else tostring(parts)
+	if marker then
+		marker.Remove()
+		body ..= if marker.Notice() then `\n\n{marker.Notice()}` else ""
+	end
+	return text(body, failed or not ran)
 end
 
 local function orchestrate(arguments: any): Result

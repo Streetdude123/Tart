@@ -81,13 +81,15 @@
     "inputSchema": {
       "properties": {
         "angles": {
-          "description": "Preset angles around target (default [\"iso\",\"front\",\"left\",\"back\"]). Also: ne, nw.",
+          "description": "Preset angles around target (default [\"iso\",\"front\",\"left\",\"back\"]).",
           "items": {
             "enum": [
-              "iso",
-              "front",
               "back",
+              "front",
+              "iso",
               "left",
+              "ne",
+              "nw",
               "right",
               "top"
             ],

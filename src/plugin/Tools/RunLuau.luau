@@ -95,7 +95,7 @@ Tool.Definition = {
 	timeoutMs = 70000,
 }
 
-local function capLoggedLines(logged: { Buffer.Entry }): ({ string }, boolean)
+local function capLoggedLines(logged: { Buffer.Entry }, gone: number): ({ string }, boolean)
 	if #logged == 0 then
 		return {}, false
 	end
@@ -105,7 +105,7 @@ local function capLoggedLines(logged: { Buffer.Entry }): ({ string }, boolean)
 		table.insert(raw, `  [{entry.severity}] {entry.text}`)
 	end
 
-	local truncated = false
+	local truncated = gone > 0
 	local kept: { string } = raw
 	if #raw > MAX_OUTPUT_LINES then
 		truncated = true
@@ -121,6 +121,8 @@ local function capLoggedLines(logged: { Buffer.Entry }): ({ string }, boolean)
 			table.insert(kept, raw[i])
 		end
 	end
+
+	if gone > 0 then table.insert(kept, 1, `  …({gone} earlier lines are lost; Gizmo holds the newest {#logged})`) end
 
 	local joined = table.concat(kept, "\n")
 	if #joined > MAX_OUTPUT_CHARS then
@@ -188,18 +190,18 @@ local function run(arguments: Arguments): Result
 	local function runCode(): Snippet.Outcome
 		return if vm == "game" then GameVm.Snippet(request) else Snippet.Run(request)
 	end
-	local outcome: Snippet.Outcome, logged: { Buffer.Entry }
+	local outcome: Snippet.Outcome, logged: { Buffer.Entry }, gone: number
 	if arguments._quiet then
-		outcome, logged = runCode(), {}
+		outcome, logged, gone = runCode(), {}, 0
 	else
-		outcome, logged = Settle.Run(runCode)
+		outcome, logged, gone = Settle.Run(runCode)
 	end
 	local ok: boolean = outcome.ok
 	local rendered: string = outcome.text or ""
 	-- It rides back untouched: work for the Gizmo server, like writing a Canvas out as a PNG.
 	local directive = outcome.directive
 
-	local cappedLines, logsTruncated = capLoggedLines(logged)
+	local cappedLines, logsTruncated = capLoggedLines(logged, gone)
 
 	-- The server writes the text for a structured result, so a success doesn't send its value twice.
 	if ok and wantsJson and not directive then

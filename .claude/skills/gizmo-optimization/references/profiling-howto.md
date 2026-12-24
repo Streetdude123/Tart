@@ -227,7 +227,8 @@ no script changes, nothing restarts, and error line numbers stay right. Rules:
   "40 runs, 200 more returned" means the numbers describe 40 calls out of 240.
 - Every hit costs a little, so a function called thousands of times a frame runs slower while it's
   counted. Compare its sampled time with a run without `autoSections` before quoting it.
-- Your own breakpoint on one of those lines is replaced.
+- The user's own breakpoint on one of those lines is replaced, and the reply names it. Tell them, since Gizmo
+  can't put it back.
 
 ### Ranking `prim.*` labels from a capture
 

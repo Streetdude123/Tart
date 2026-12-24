@@ -75,12 +75,13 @@ end
 
 type Break = { Line: number, Condition: string, ContinueExecution: boolean }
 
-local function profile(arguments: any, play: (world: any, hit: (line: number) -> ()) -> (), source: string?, options: { isWatched: boolean?, slides: { [number]: number }?, isClient: boolean?, folder: string?, refuses: number? }?, cancelAfter: number?): (string, any, { [number]: boolean })
+local function profile(arguments: any, play: (world: any, hit: (line: number) -> ()) -> (), source: string?, options: { isWatched: boolean?, slides: { [number]: number }?, isClient: boolean?, folder: string?, refuses: number?, unverified: number?, theirs: number? }?, cancelAfter: number?): (string, any, { [number]: boolean })
 	local given: any = options or {}
 	local slides: { [number]: number } = given.slides or {}
 	local ever: { [number]: boolean } = {}
 	local set: { [number]: Break } = {}
 	local most = 0
+	if given.theirs then set[given.theirs] = { Line = given.theirs, Condition = "true", ContinueExecution = false } end
 	local world: any
 	local requested: ((player: any, json: string) -> ())? = nil
 	world = fakePlaytest({
@@ -97,10 +98,12 @@ local function profile(arguments: any, play: (world: any, hit: (line: number) ->
 						count += 1
 					end
 					most = math.max(most, count)
-					return { Verified = true, Line = line }
+					return { Verified = line ~= given.unverified, Line = line }
 				end,
-				RemoveBreakpoint = function(_: any, _: any, line: number)
+				RemoveBreakpoint = function(_: any, _: any, line: number): boolean
+					local was = set[line] ~= nil
 					set[line] = nil
+					return was
 				end,
 			},
 			ScriptProfilerService = {
@@ -147,6 +150,36 @@ Spec["a cancelled profile ends early, and its breakpoints go"] = function()
 	local body = profile({ autoSections = { "ServerScriptService.Shop" }, targets = { { label = "never", setup = "return print" } } }, function() end, nil, nil, 0.2)
 	expectContains(body, "never and what follows didn't run")
 	assert(os.clock() - startedAt < 5)
+end
+
+Spec["a plugin unloaded mid-profile takes its breakpoints with it"] = function()
+	local world: any, set: { [number]: any } = nil, {}
+	world = fakePlaytest({ pluginServices = { ScriptDebuggerService = {
+		AddBreakpoint = function(_: any, _: any, wanted: Break): any
+			set[wanted.Line] = wanted
+			return { Verified = true, Line = wanted.Line }
+		end,
+		RemoveBreakpoint = function(_: any, _: any, line: number)
+			set[line] = nil
+		end,
+	} } })
+	world.module("Shop", SHOP)
+	local caller = task.spawn(world.tool, "ProfileScripts", { observe = { seconds = 30 }, autoSections = { "ServerScriptService.Shop" } })
+	while next(set) == nil do
+		task.wait()
+	end
+	task.cancel(caller)
+	world.plugin("Exec/Scope").CleanAll()
+	assert(next(set) == nil, "breakpoints were left in the game")
+end
+
+Spec["the reply names the VM that can reopen the capture"] = function()
+	local world = fakePlaytest()
+	world.plugin("Lib/Profile").LastBuffer = buffer.create(1)
+	local said = world.tool("ProfileScripts", { observe = { seconds = 0.1 } }).content[1].text
+	local vm = string.match(said, 'run_luau with vm = "(%w+)"')
+	local reply = world.tool("RunLuau", { code = "return gizmo.Profile.LastBuffer ~= nil", vm = vm })
+	expectContains(reply.content[1].text, "returned: true")
 end
 
 Spec["autoSections joins counted calls with sampled time and names what never ran"] = function()
@@ -259,6 +292,20 @@ Spec["times add up by run and by frame, and each reading starts from nothing"] =
 	assert(after.count == 0 and after.total == 0 and after.unfinished == 0)
 	marks.Close()
 	assert(G.__GIZMO_Mark == nil and beat == nil)
+end
+
+Spec["a breakpoint of the user's that a mark replaced is named, and only then"] = function()
+	local body = profile({ autoSections = { SHOP_PATH } }, function() end, nil, { theirs = 7 })
+	expectContains(body, "The user's breakpoint(s) at Shop:7 are gone")
+	body = profile({ autoSections = { SHOP_PATH } }, function() end)
+	assert(not string.find(body, "are gone", 1, true), body)
+	body = profile({ autoSections = { SHOP_PATH } }, function() end, nil, { slides = { [3] = 4 } })
+	expectContains(body, "any the user had at Shop:4")
+end
+
+Spec["a mark Studio couldn't verify isn't left behind"] = function()
+	local body = profile({ autoSections = { SHOP_PATH } }, function() end, nil, { unverified = 7 })
+	expectContains(body, "no sample caught them: Shop.Sell:6")
 end
 
 Spec["a breakpoint Studio refuses with an error takes the others back and says why"] = function()

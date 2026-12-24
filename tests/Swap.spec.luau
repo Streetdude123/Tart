@@ -100,6 +100,11 @@ local function newWorld(links: boolean): any
 							end,
 						} }
 					end
+					if name == "ScriptEditorService" and state.typed then
+						return { GetEditorSource = function(): string
+							return state.typed
+						end }
+					end
 					return {
 						AddTag = function(_: any, target: any)
 							tagged[target] = true
@@ -199,6 +204,18 @@ Spec["what a crash left is put back by the next plugin that loads"] = function()
 	local recovered = state.Swap.Recover()
 	assert(recovered[1] == "ServerScriptService.Shop" and state.fields.Source == "return 'old'")
 	assert(next(state.tagged) == nil and #state.Swap.Recover() == 0)
+end
+
+Spec["a plugin unloaded while the test starts puts the original back"] = function()
+	local state = newWorld(false)
+	local caller = task.spawn(function()
+		Scope.Adopt(Scope.Root(Deadline.In(nil), 0))
+		start(state)
+	end)
+	assert(state.starts == 1 and state.fields.Source ~= "return 'old'")
+	task.cancel(caller)
+	Scope.CleanAll()
+	assert(state.fields.Source == "return 'old'" and next(state.tagged) == nil)
 end
 
 Spec["an original that can't be put back is said, and tried again next time"] = function()
@@ -308,6 +325,7 @@ Spec["apply_fix puts the file back, stops the test and says why, whichever step 
 		["the check didn't pass:\nno room"] = { "run_luau game", { true, refused } },
 		["logged errors after the restart:\nno room"] = { "get_logs ", { true, refused } },
 	}
+	cases["the server's log couldn't be read: gone"] = { "get_logs ", { false, "gone" } }
 	for expected, case in cases do
 		local fix = fixer(nil, nil, { [case[1]] = case[2] })
 		local reply = fix.tool.Run({ script = "Shop", source = "return 2", check = "return true" })
@@ -318,9 +336,53 @@ Spec["apply_fix puts the file back, stops the test and says why, whichever step 
 	end
 end
 
+Spec["apply_fix doesn't vouch for lines the log let go of"] = function()
+	local fix = fixer(nil, nil, { ["get_logs "] = { true, { content = { { type = "text", text = "no log lines matched; 40 older lines are no longer held" } } } } })
+	local reply = fix.tool.Run({ script = "Shop", source = "return 2" })
+	assert(not reply.isError and string.find(reply.content[1].text, "in the lines still held; 40 earlier ones are lost", 1, true), reply.content[1].text)
+end
+
 Spec["an original is found behind a replacement that holds one of its own"] = function()
 	local inner = Original.Attach("return 1", "return 2") :: string
 	assert(Original.Read(Original.Attach(`{inner}\nreturn 3`, "return 4") :: string) == "return 4")
+end
+
+Spec["a replacement whose end was edited is named, not taken for the original"] = function()
+	local state = newWorld(true)
+	state.fields.Source = `{Original.Attach("return 'new'", "return 'old'")}\n-- typed by hand`
+	state.tagged[state.instance] = true
+	local recovered, problem = state.Swap.Recover()
+	assert(#recovered == 0 and problem and string.find(problem, "ServerScriptService.Shop still runs a replacement", 1, true), problem)
+	assert(next(state.tagged) ~= nil, "nothing would find it again")
+	assert(start(state) == problem and state.starts == 0)
+end
+
+Spec["a script with edits still in the editor isn't touched"] = function()
+	local state = newWorld(true)
+	state.typed = "return 'old' -- half a thought"
+	local problem = start(state)
+	assert(problem and string.find(problem, "Shop has edits in the script editor", 1, true), problem)
+	assert(state.fields.Source == "return 'old'" and state.starts == 0 and next(state.tagged) == nil)
+
+	state.fields.Source = "return 1\r\nreturn 2"
+	state.typed = "return 1\nreturn 2"
+	assert(start(state) == nil and state.fields.Source == "return 1\r\nreturn 2")
+end
+
+Spec["a second start leaves the first one's replacement alone"] = function()
+	local state = newWorld(true)
+	local first: any = false
+	task.spawn(function()
+		first = start(state)
+	end)
+	local held = state.fields.Source
+	local second = start(state)
+	assert(second and string.find(second, "another call is starting", 1, true), second)
+	assert(state.fields.Source == held and state.starts == 1)
+	while first == false do
+		task.wait()
+	end
+	assert(first == nil and start(state) == nil)
 end
 
 Spec["when one script can't be replaced, none is and no test starts"] = function()

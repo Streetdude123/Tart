@@ -3,15 +3,15 @@
 -- Counts calls and times line ranges in the running game without changing or restarting it: a breakpoint on
 -- each line that never stops, whose condition reports to Lib/Marks.luau. Sampling can't count, so this does.
 
-local Players = game:GetService("Players")
-
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local GameVm = require(script.Parent.Parent.Exec.GameVm)
+local Breakpoints = require(script.Parent.Parent.Playtest.Breakpoints)
 local InvokePoints = require(script.Parent.Parent.Playtest.InvokePoints)
 local MarkLines = require(script.Parent.MarkLines)
 local Marks = require(script.Parent.Marks)
 local Path = require(script.Parent.Parent.Path)
 local Profile = require(script.Parent.Profile)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 local Samples = require(script.Parent.Samples)
 
 export type Section = { script: string, fromLine: number, toLine: number, label: string }
@@ -24,37 +24,14 @@ local GAME_SECONDS = 10
 local MAX_MARKS = 300
 local MAX_IDLE_NAMES = 12
 
--- What a client runs are copies of these, made as it joined.
-local CLIENT_COPIES: { [string]: string } = {
-	["StarterPlayer.StarterPlayerScripts"] = "PlayerScripts",
-	["StarterPlayer.StarterCharacterScripts"] = "Character",
-	StarterGui = "PlayerGui",
-	StarterPack = "Backpack",
-}
-
 local Marker = {}
 
 local function inGame(method: string, ...: any): any
 	return GameVm.Call(Deadline.In(GAME_SECONDS), "Marks", method, ...)
 end
 
--- The script that runs in this DataModel for a path as the edit place has it.
-local function resolve(path: string): (any, string?)
-	local player: any = Players.LocalPlayer
-	local plain = string.gsub(path, "^game%.", "")
-	for original, copy in CLIENT_COPIES do
-		if not player or string.sub(plain, 1, #original + 1) ~= original .. "." then continue end
-		local current: Instance? = if copy == "Character" then player.Character else player:FindFirstChild(copy)
-		for segment in string.gmatch(string.sub(plain, #original + 2), "[^%.]+") do
-			current = if current then current:FindFirstChild(segment) else nil
-		end
-		if current then return current, nil end
-	end
-	return Path.Resolve(path)
-end
-
 local function read(path: string): (any, string)
-	local instance, why = resolve(path)
+	local instance: any, why = Path.ResolveRunning(path)
 	if not instance then error(why, 0) end
 	if not instance:IsA("LuaSourceContainer") then error(`{path} is a {instance.ClassName}, not a script`, 0) end
 	if instance:GetActor() then error(`{path} runs in an Actor, whose VM Gizmo can't count in; its functions are still sampled`, 0) end
@@ -66,11 +43,12 @@ local function sampledName(name: string): string
 	return (string.gsub(name, "^Players%.[^%.]+%.", "Players.[LocalPlayer]."))
 end
 
--- One breakpoint fits on a line, so everything on it shares that one. `ops` is filled as they're set.
+-- One breakpoint fits on a line, so everything on it shares that one.
 -- `taken` lines have a logpoint that watches RemoteFunction calls, which a breakpoint there would replace.
-local function place(debugger: any, instance: Instance, spots: { Spot }, ops: { [number]: { number } }, taken: { [number]: boolean })
+local function place(points: Breakpoints.Breakpoints, instance: Instance, spots: { Spot }, taken: { [number]: boolean })
+	local ops: { [number]: { number } } = {}
 	local function set(line: number): any
-		return debugger:AddBreakpoint(instance, {
+		return points.Set(instance, {
 			Line = line,
 			Condition = string.format(Marks.Condition, table.concat(ops[line] :: any, ", ")),
 			ContinueExecution = true,
@@ -93,7 +71,7 @@ local function place(debugger: any, instance: Instance, spots: { Spot }, ops: { 
 
 		table.remove(ops[line])
 		local moved: number? = if result.Verified and result.Line > line and result.Line <= spot.last then result.Line else nil
-		if result.Verified then debugger:RemoveBreakpoint(instance, result.Line) end
+		points.Remove(instance, result.Line or line)
 		if #ops[line] == 0 then ops[line] = nil :: any end
 		if moved then
 			ops[moved] = ops[moved] or {}
@@ -183,12 +161,11 @@ end
 
 -- Places the marks. Raises when a script or a range can't be found; Remove takes everything back out.
 function Marker.Place(scripts: { string }, sections: { Section }): Profile.Marker
-	local debugger: any = game:GetService("ScriptDebuggerService" :: any)
+	local points = Breakpoints.new()
 	local count = 0
 	local watched: { Watched } = {}
 	local timedSections: { Timed } = {}
 	local spots: { [Instance]: { Spot } } = {}
-	local placed: { [Instance]: { [number]: { number } } } = {}
 
 	local function add(instance: Instance, spot: Spot)
 		spots[instance] = spots[instance] or {}
@@ -239,16 +216,12 @@ function Marker.Place(scripts: { string }, sections: { Section }): Profile.Marke
 	end
 
 	local tallies: { Marks.Tally } = {}
-	local marker = {}
+	local marker = { Notice = points.Notice }
 
-	function marker.Remove()
-		for instance, ops in placed do
-			for line in ops do
-				pcall(debugger.RemoveBreakpoint, debugger, instance, line)
-			end
-		end
+	marker.Remove = Scope.Owe(function()
+		points.Clear()
 		pcall(inGame, "Close")
-	end
+	end)
 
 	function marker.Begin()
 		inGame("Take")
@@ -276,7 +249,6 @@ function Marker.Place(scripts: { string }, sections: { Section }): Profile.Marke
 	local isWatched = inGame("Open", count)
 	local ok, problem = pcall(function()
 		for instance, wanted in spots do
-			placed[instance] = {}
 			local taken: { [number]: boolean } = {}
 			local source = if isWatched then (instance :: any).Source else ""
 			if InvokePoints.Mentions(source) then
@@ -284,7 +256,7 @@ function Marker.Place(scripts: { string }, sections: { Section }): Profile.Marke
 					taken[point.line] = true
 				end
 			end
-			place(debugger, instance, wanted, placed[instance], taken)
+			place(points, instance, wanted, taken)
 		end
 	end)
 	if not ok then

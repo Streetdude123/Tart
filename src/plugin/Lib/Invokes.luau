@@ -46,16 +46,22 @@ function Invokes.Connect(hear: (call: Call) -> ())
 	local shared = hub()
 	if not shared or shared == connected then return end
 	connected = shared
+	-- An earlier copy of Gizmo in this VM took the calls so far.
+	local isTakenOver = shared.sink ~= nil
 	local kept: { Call } = shared.calls
 	shared.calls = {}
 	shared.sink = hear
+	if isTakenOver then
+		lost = shared.total
+		return
+	end
 	lost = math.max(shared.total - MAX_KEPT, 0)
 	for index = math.max(shared.total - MAX_KEPT, 0), shared.total - 1 do
 		hear(kept[index % MAX_KEPT + 1])
 	end
 end
 
--- How many calls came in before anything was connected and no longer fit.
+-- How many calls came in before this copy connected and can't be handed over.
 function Invokes.Lost(): number
 	return lost
 end

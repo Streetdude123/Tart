@@ -229,7 +229,7 @@ local function notes(root: Instance?): string?
 		table.insert(lines, `came in as the watch started, so the game missed them if it hadn't connected yet: {named(taken)}`)
 	end
 	if Invokes.Lost() > 0 then
-		table.insert(lines, `{Invokes.Lost()} earlier RemoteFunction call(s) came before the first look and no longer fit`)
+		table.insert(lines, `{Invokes.Lost()} earlier RemoteFunction call(s) came before the first look and are no longer held`)
 	end
 	local unseen = Invokes.Unseen()
 	if #unseen > 0 then

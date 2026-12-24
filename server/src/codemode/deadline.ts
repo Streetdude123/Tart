@@ -19,6 +19,7 @@ export class Deadline {
 	private scriptLeft: number;
 	private running = 0;
 	private timer: NodeJS.Timeout | undefined;
+	private wakesAt = Number.POSITIVE_INFINITY;
 
 	constructor(private readonly budgetMs: number, private readonly caller: CallLimits = new RequestLimits()) {
 		this.limits = { signal: this.ending.signal, deadline: caller.deadline };
@@ -81,12 +82,18 @@ export class Deadline {
 	private moveTo(at: number): void {
 		if (this.endedAt !== undefined) return;
 		this.at = at;
-		this.arm();
+		// Every tool call moves it later and back, so a timer that wakes too early is left to look again.
+		if (at < this.wakesAt) this.arm();
 	}
 
 	private arm(): void {
 		clearTimeout(this.timer);
 		if (this.endedAt !== undefined) return;
-		this.timer = setTimeout(() => this.end(new Error(this.expiryReason)), Math.max(0, this.at - Date.now()) + 1);
+		this.wakesAt = this.at;
+		const wake = () => {
+			this.check();
+			this.arm();
+		};
+		this.timer = setTimeout(wake, Math.max(0, this.at - Date.now()) + 1);
 	}
 }

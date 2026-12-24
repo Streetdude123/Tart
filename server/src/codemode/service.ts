@@ -287,14 +287,14 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 
 			const tool = resolveTool(target, base, await readLive());
 			const problem = findArgumentProblem(tool, withoutServerParams(args));
-			const signature = signatureOf({ ...tool, name: base });
-			if (problem) throw new Error(`gizmo.${base} ${problem}. Use ${signature}`);
+			const signature = () => signatureOf({ ...tool, name: base });
+			if (problem) throw new Error(`gizmo.${base} ${problem}. Use ${signature()}`);
 			// JSON by default, so the script can filter and count before it returns.
 			const asData = ANSWERS_AS_DATA.has(base) && args.format === undefined;
 			return callTool(nameIn(target, base), base, asData ? { ...args, format: "json" } : args, limits, signature);
 		};
 
-		const callTool = async (name: string, base: string, args: Record<string, unknown>, limits: CallLimits, signature?: string): Promise<InvokeResult> => {
+		const callTool = async (name: string, base: string, args: Record<string, unknown>, limits: CallLimits, signature?: () => string): Promise<InvokeResult> => {
 			limits.signal.throwIfAborted();
 			const running = deadline.startTool(limitOf(base));
 			const forwardProgress = (update: ProgressUpdate) => {
@@ -317,7 +317,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 				else if (block.type === "text") textParts.push(block.text);
 			}
 			const text = textParts.join("\n");
-			if (result.isError) throw new Error(withErrorHint(text || `${base} failed`, { toolName: base, signature }));
+			if (result.isError) throw new Error(withErrorHint(text || `${base} failed`, { toolName: base, signature: signature?.() }));
 
 			// Structured data replaces the text that repeats it. Text that was asked for stays text, even if it would parse.
 			const data = result.structuredContent ?? (args.format === "text" ? undefined : tryParseJson(text));

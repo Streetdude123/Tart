@@ -167,7 +167,7 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 		end,
 	})
 
-	local snippets: { any } = Snippets.Tools(window, role, life)
+	local snippets: { any } = Snippets.Tools(window, role, life, load)
 	local Registry = load("Bridge/Registry")
 	Registry.Collect = function()
 		table.clear(Registry.definitions)

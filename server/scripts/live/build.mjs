@@ -35,6 +35,16 @@ do
 end
 `;
 
+const INIT = "Bridge.Init(script.Tools, { GetPlaceGuid = getPlaceGuid })\n";
+// So probes/cancel.luau can send a call and cancel it as the server does, and read what became of it.
+const SHOW_DISPATCH = `do
+	local dispatch = script.Bridge:FindFirstChild("Dispatch")
+	if dispatch then
+		require(script.Env).state.live = { Dispatch = (require :: any)(dispatch) }
+	end
+end
+`;
+
 /** The plugin's entry script, tied to one server and to the fixture. Throws if the script no longer has the parts it replaces. */
 export function rewireEntry(source, port, token) {
 	const replace = (text, from, to) => {
@@ -42,6 +52,7 @@ export function rewireEntry(source, port, token) {
 		return text.replaceAll(from, to);
 	};
 	let entry = replace(source, "--!strict\n", `--!strict\n${WAKE_ONLY_IN_FIXTURE}`);
+	entry = replace(entry, INIT, INIT + SHOW_DISPATCH);
 	entry = replace(entry, 'plugin:GetSetting("port")', `"${port}"`);
 	entry = replace(entry, 'plugin:GetSetting("token")', `"${token}"`);
 	// The rest are its own keys, in case Studio files settings for both copies together.

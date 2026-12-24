@@ -68,6 +68,8 @@ local INLINE: { [string]: string } = {
 	["attributed function"] = "local x = 1\n@native\nfunction r.OnServerInvoke(player, amount)\n\tlocal out = amount * 2\n\treturn out\nend",
 	["a field returned"] = "r.OnServerInvoke = function(_player, amount)\n\tlocal out = { n = amount * 2 }\n\treturn out.n\nend",
 	["constants declared first"] = "r.OnServerInvoke = function(player, amount)\n\tlocal k = 2\n\tlocal out = amount * k\n\treturn out\nend",
+	["attribute on its line"] = "@native function r.OnServerInvoke(player, amount)\n\tlocal out = amount * 2\n\treturn out\nend",
+	["task belongs to another function"] = "local function other()\n\tlocal task = 1\nend\nr.OnServerInvoke = function(player, amount)\n\tlocal out = amount * 2\n\treturn out\nend",
 	["generic parameters"] = "r.OnServerInvoke = function<T>(player: (T, T) -> T, amount: { [string]: T })\n\tlocal out = (amount :: any) * 2\n\treturn out\nend",
 }
 for form, source in INLINE do
@@ -175,6 +177,9 @@ local LEFT: { [string]: { string } } = {
 	["on one line"] = { "r.OnServerInvoke = function(player, x) return x end", "on one line" },
 	["empty body"] = { "r.OnServerInvoke = function()\nend", "nothing to stop at" },
 	["body starts with a loop"] = { "r.OnServerInvoke = function(_, x)\n\twhile x do\n\t\tx = nil\n\tend\nend", "starts with a while" },
+	["bracketed table key"] = { 'return { ["OnServerInvoke"] = h }', "is a string" },
+	["a function of its own named task"] = { "local function task() end\nr.OnServerInvoke = h", "its own task" },
+	["task from an outer block"] = { "local task = 1\npcall(function()\n\tr.OnServerInvoke = h\nend)", "its own task" },
 	["first line starts a function"] = { "r.OnServerInvoke = function(_, x)\n\tpcall(function() end)\nend", "another function" },
 	["its own task"] = { "local task = 1\nr.OnServerInvoke = h", "its own task" },
 	["unfinished source"] = { "r.OnServerInvoke = function() return 'x", "" },
@@ -349,7 +354,7 @@ end
 local SCRIPT = "r.OnServerInvoke = function(player, x)\n\tprint(x)\nend"
 
 -- InvokeWatch in an edit window: `refuse` is the line Studio won't take, `failure` what the start says.
-local function edit(scripts: { any }, options: { refuse: number?, failure: string? }): (any, any)
+local function edit(scripts: { any }, options: { refuse: number?, failure: string?, crashes: boolean?, moves: boolean? }): (any, any)
 	local studio: any = { set = {}, atStart = 0, awaited = {} }
 	local function count(): number
 		local total = 0
@@ -359,11 +364,13 @@ local function edit(scripts: { any }, options: { refuse: number?, failure: strin
 		return total
 	end
 	studio.count = count
+	studio.set = {}
 	local debugger = {
 		AddBreakpoint = function(_: any, instance: any, point: any): any
 			assert(point.ContinueExecution == true and point.LogMessage)
-			studio.set[`{instance.name}:{point.Line}`] = true
-			return { Verified = point.Line ~= options.refuse, Line = point.Line, Message = "no" }
+			local line = if options.moves then point.Line + 1 else point.Line
+			studio.set[`{instance.name}:{line}`] = true
+			return { Verified = point.Line ~= options.refuse, Line = line, Message = "no" }
 		end,
 		RemoveBreakpoint = function(_: any, instance: any, line: number)
 			studio.set[`{instance.name}:{line}`] = nil
@@ -382,6 +389,7 @@ local function edit(scripts: { any }, options: { refuse: number?, failure: strin
 				end,
 				Start = function(): string?
 					studio.atStart = count()
+					if options.crashes then error("Studio is closing") end
 					return options.failure
 				end,
 				Await = function(clients: number)
@@ -494,6 +502,53 @@ Spec["the plugin's own files lex to the text they came from"] = function()
 	end
 	visit("src/plugin")
 	assert(count > 50)
+end
+
+Spec["the first logpoint skips lines that only declare constants, typed or not"] = function()
+	local cases: { [string]: number } = {
+		["local k = 2"] = 3,
+		["local k: number = 2"] = 3,
+		["local k: number"] = 3,
+		["local a, b = 1, 2"] = 2,
+		["local k = x"] = 2,
+	}
+	for declaration, line in cases do
+		local plan = Game.points.Plan(`r.OnServerInvoke = function(player, x)\n\t{declaration}\n\tuse(x)\nend`, "Shop")
+		assert(#plan.notWatched == 0, plan.notWatched[1])
+		local first = math.huge
+		for _, point in plan.points do
+			if point.line > 1 then first = math.min(first, point.line) end
+		end
+		assert(first == line, `{declaration}: line {first}`)
+	end
+end
+
+Spec["a start that raises takes its logpoints back too, and a finished one never takes back anyone else's"] = function()
+	local watch, studio = edit({ container("Shop", SCRIPT) }, { crashes = true })
+	local ok, problem = pcall(watch.Playtest)
+	assert(not ok and string.find(problem, "Studio is closing", 1, true) and studio.atStart == 2 and studio.count() == 0, problem)
+
+	watch, studio = edit({ container("Shop", SCRIPT) }, {})
+	watch.Playtest()
+	studio.set["Shop:2"] = true
+	watch.Remove()
+	assert(studio.count() == 1, "a breakpoint the user set afterwards was taken away")
+end
+
+Spec["a logpoint Studio moved is taken back, and every script left out is named"] = function()
+	local watch, studio = edit({ container("Shop", SCRIPT) }, { moves = true })
+	local ok, problem = pcall(watch.Playtest)
+	assert(not ok and string.find(problem, "Shop:1: .*Studio moved it to line 2"), problem)
+	assert(studio.count() == 0)
+
+	local locked = container("Locked", "")
+	locked.Source = nil
+	setmetatable(locked, { __index = function()
+		error("no access")
+	end })
+	watch = edit({ container("Shop", SCRIPT), container("Table", "return { OnServerInvoke = h }"), locked }, {})
+	local answer = watch.Playtest()
+	assert(string.find(answer, "Table:1: ", 1, true) and string.find(answer, "Locked: its source can't be read", 1, true), answer)
 end
 
 return Spec

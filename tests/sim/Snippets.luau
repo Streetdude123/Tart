@@ -1,7 +1,7 @@
 --!strict
 
 -- run_luau and get_logs for the simulated Studio, playing the fixture in server/scripts/live: enough engine for that
--- runner's own checks, and no more. What it copies: MessageOut fires after the print and hands on a structured
+-- runner's own checks, and no more. What it copies: MessageOut fires, and the history grows, a frame after the print; it hands on a structured
 -- log's context (LogService docs).
 
 local fs = require("@lune/fs")
@@ -41,7 +41,9 @@ local enums = setmetatable({}, {
 	end,
 })
 
-function Snippets.Tools(window: any, role: string, life: any): { any }
+-- `load` requires the plugin's modules: its own Runner and Scope run the snippets, so a cancel is the real one.
+function Snippets.Tools(window: any, role: string, life: any, load: (path: string) -> any): { any }
+	local Deadline, Runner, Scope = load("Exec/Deadline"), load("Exec/Runner"), load("Exec/Scope")
 	local logs: { { severity: string, text: string } } = {}
 	local messageOut: { (...any) -> () } = {}
 	local number: number? = nil
@@ -50,12 +52,22 @@ function Snippets.Tools(window: any, role: string, life: any): { any }
 		number = window.clients
 	end
 
+	local unheard: number, listening: { thread } = 0, {}
 	local function log(severity: string, text: string, context: any?)
-		-- After the thread that printed has yielded, never during it.
-		task.defer(function()
+		unheard += 1
+		-- Studio says it after the frame's Heartbeat, so not even deferred work hears it first.
+		task.delay(0, function()
 			table.insert(logs, { severity = severity, text = text })
 			for _, fn in table.clone(messageOut) do
 				fn(text, severity, context)
+			end
+			unheard -= 1
+			if unheard == 0 then
+				local woken = listening
+				listening = {}
+				for _, thread in woken do
+					task.spawn(thread)
+				end
 			end
 		end)
 	end
@@ -82,6 +94,7 @@ function Snippets.Tools(window: any, role: string, life: any): { any }
 		return list
 	end
 
+	local paused, isStoryMounted = false, false
 	local marks: { [string]: any } = { LiveGameAt = os.clock() - 0.6, LivePluginAt = os.clock(), LiveSawPlugin = false }
 	local services: { [string]: any } = {
 		PluginConnectionService = {
@@ -93,6 +106,10 @@ function Snippets.Tools(window: any, role: string, life: any): { any }
 			IsServer = function() return role ~= "client" end,
 			IsClient = function() return role ~= "server" end,
 			GetAttribute = function(_: any, name: string): any return marks[name] end,
+			SetAttribute = function(_: any, name: string, value: any) marks[name] = value end,
+			IsRunning = function() return not paused end,
+			Pause = function() paused = true end,
+			Run = function() paused = false end,
 		},
 		Players = { LocalPlayer = if number then { Name = `Player{number}` } else nil, GetPlayers = players },
 		LogService = {
@@ -102,25 +119,37 @@ function Snippets.Tools(window: any, role: string, life: any): { any }
 					return { Disconnect = function() table.remove(messageOut, table.find(messageOut, fn) :: number) end }
 				end,
 			},
+			GetLogHistory = function(): { any }
+				local history = {}
+				for _, line in logs do
+					table.insert(history, { message = line.text })
+				end
+				return history
+			end,
 			Output = function(_: any, text: string, context: any)
 				log("print", (string.gsub(text, "{(%w+)}", context)), context)
 			end,
 		},
 		StudioCaptureService = { CanCaptureScreenshot = function() return false end },
 		HttpService = DataModel.HttpService({
+			isServer = role ~= "client",
+			openSocket = function(): any
+				return { Closed = DataModel.Event(), Close = function() end }
+			end,
 			request = function(options: any): any
 				return net.request({ url = options.Url, method = options.Method, body = options.Body })
 			end,
 		} :: any),
 		StudioTestService = setmetatable({ EndTest = function() window.endTest() end }, { __index = window.testService }),
+		StarterGui = { FindFirstChild = function(): any return if isStoryMounted then {} else nil end },
 		ServerScriptService = node("ServerScriptService"),
 		ReplicatedStorage = node("ReplicatedStorage"),
 	}
 
 	-- An error in a spawned thread is logged, and doesn't reach whoever spawned it.
-	local tasks = setmetatable({}, { __index = DataModel.task }) :: any
+	local tasks = setmetatable({}, { __index = Scope.Task }) :: any
 	tasks.spawn = function(fn: any, ...: any): any
-		return task.spawn(function(...: any)
+		return Scope.Task.spawn(function(...: any)
 			local ok, problem = pcall(fn, ...)
 			if not ok then
 				log("error", tostring(problem))
@@ -135,22 +164,13 @@ function Snippets.Tools(window: any, role: string, life: any): { any }
 		end,
 	}
 
-	local kept: { [string]: any } = {}
+	local kept: { [string]: any } = { live = { Dispatch = load("Bridge/Dispatch") } }
 	local run: (arguments: any) -> any
 	function run(arguments: any): any
 		local cursor = #logs
-		local caller = coroutine.running()
-		local ok, value = false, nil :: any
-		local answered = false
-		local function answer(...: any)
-			if not answered then
-				answered = true
-				ok, value = ...
-				task.spawn(caller)
-			end
-		end
 		local gizmo: any = {
 			state = kept,
+			OnEnd = Scope.OnEnd,
 			Make = function(className: string, properties: any): any
 				assert(className == "ModuleScript", `the sim can't make a {className}`)
 				return { source = properties.Source }
@@ -173,6 +193,9 @@ function Snippets.Tools(window: any, role: string, life: any): { any }
 			version = function(): string return "simulated" end,
 			Instance = {
 				new = function(className: string): any
+					if className == "BindableFunction" then
+						return { Invoke = function(self: any, ...: any): ...any return self.OnInvoke(...) end }
+					end
 					assert(className == "BindableEvent", `the sim has no {className}`)
 					local event = DataModel.Event()
 					return { Event = event, Fire = function(_: any, ...: any) event.Fire(...) end }
@@ -190,19 +213,16 @@ function Snippets.Tools(window: any, role: string, life: any): { any }
 				return if arguments.vm == "game" then window.state else { token = "never started", ticks = 0 }
 			end,
 		}
-		local limit: number = arguments.timeoutSeconds or 10
-		task.delay(limit, answer, false, `the snippet was still running after {limit}s and was cancelled`)
-		task.defer(function()
-			local compiled, chunk = pcall(luau.load :: any, arguments.code, { debugName = "snippet", environment = environment })
-			if compiled then
-				answer(pcall(chunk))
-			else
-				answer(false, chunk)
-			end
-		end)
-		coroutine.yield()
+		local ok, value = pcall(luau.load :: any, arguments.code, { debugName = "snippet", environment = environment })
+		if ok then
+			ok, value = Runner.Run(value, { deadline = Deadline.Within(Scope.Deadline(), arguments.timeoutSeconds or 10) })
+		end
 		if not arguments._quiet then
-			task.wait(0.02)
+			task.wait()
+			if unheard > 0 then
+				table.insert(listening, coroutine.running())
+				coroutine.yield()
+			end
 		end
 		if not ok then
 			return { content = { { type = "text", text = `error: {value}` } }, isError = true }
@@ -224,7 +244,14 @@ function Snippets.Tools(window: any, role: string, life: any): { any }
 		return { content = { { type = "text", text = if #lines > 0 then table.concat(lines, "\n") else "no log lines matched" } } }
 	end
 
-	return { { Definition = definitions.run_luau, Run = run }, { Definition = definitions.get_logs, Run = readLogs } }
+	local function mountStory(): any
+		isStoryMounted = true
+		local ok, problem = Runner.Run(function() task.wait(60) end, { deadline = Scope.Deadline(), what = "the story" })
+		isStoryMounted = false
+		return { content = { { type = "text", text = `story errored while mounting: {problem}` } }, isError = not ok }
+	end
+
+	return { { Definition = definitions.mount_story, Run = mountStory }, { Definition = definitions.run_luau, Run = run }, { Definition = definitions.get_logs, Run = readLogs } }
 end
 
 return Snippets

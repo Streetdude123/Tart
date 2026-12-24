@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // How much would the tests notice? Breaks each changed line once, in copies, and lists the breakages no test caught.
 //
-//   node server/scripts/mutate.mjs <git range> [--minutes 5] [--only ts|luau] [--match <path part>]
+//   node server/scripts/mutate.mjs <git range> [--minutes 5] [--only ts|luau] [--match <path part,path part>]
 //
 // Slow on purpose, so nothing runs it but you. Copies live in .local/mutate and are deleted afterwards.
 
@@ -33,7 +33,7 @@ const { values: options, positionals } = parseArgs({
 });
 const range = positionals[0];
 if (!range) {
-	console.error("usage: node server/scripts/mutate.mjs <git range> [--minutes 5] [--only ts|luau] [--match <path part>]");
+	console.error("usage: node server/scripts/mutate.mjs <git range> [--minutes 5] [--only ts|luau] [--match <path part,path part>]");
 	process.exit(2);
 }
 
@@ -54,7 +54,7 @@ function changedLines() {
 	for (const line of git("diff", "-U0", "--no-color", range, "--", "server/src", "src/plugin").split("\n")) {
 		if (line.startsWith("+++ ")) {
 			const file = line.slice(6);
-			current = /\.(ts|luau)$/.test(file) && !file.endsWith(".test.ts") && file.includes(options.match) ? new Set() : undefined;
+			current = /\.(ts|luau)$/.test(file) && !file.endsWith(".test.ts") && options.match.split(",").some((part) => file.includes(part)) ? new Set() : undefined;
 			if (current) files.set(file, current);
 		}
 		const hunk = current && line.match(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/);
@@ -318,7 +318,7 @@ function sweepProcesses() {
 	for (const child of everything) killTree(child);
 	if (process.platform !== "win32") return;
 	// A broken server can outlive the test that started it.
-	const query = "Get-CimInstance Win32_Process -Filter \"Name='node.exe' or Name='lune.exe'\" | Where-Object { $_.CommandLine -like ('*' + $env:MUTATE_ROOT + '*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }";
+	const query = "Get-CimInstance Win32_Process -Filter \"Name='node.exe' or Name='lune.exe'\" | Where-Object { $_.CommandLine -and $_.CommandLine.Replace('\\\\', '\\').Contains($env:MUTATE_ROOT) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }";
 	spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", query], { env: { ...process.env, MUTATE_ROOT: ROOT }, windowsHide: true });
 }
 

@@ -130,6 +130,7 @@ async function update(approved: string): Promise<string> {
 	mkdirSync(staging, { recursive: true });
 	const attempt = mkdtempSync(join(staging, "v-"));
 	const stage = join(attempt, "new");
+	let isStranded = false;
 	try {
 		try {
 			await gitUntimed("worktree", "add", "--quiet", "--detach", stage, approved);
@@ -141,8 +142,11 @@ async function update(approved: string): Promise<string> {
 		await requireUntouched(approved);
 		const made = await run(await gitBinary(), ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], { cwd: stage, windowsHide: true });
 		await swapIn(stage, join(attempt, "old"), outermost(made.stdout.split("\0").filter(Boolean)), () => gitUntimed("merge", "--quiet", "--ff-only", approved));
+	} catch (err) {
+		isStranded = err instanceof StrandedError;
+		throw err;
 	} finally {
-		await discard(staging);
+		if (!isStranded) await discard(staging);
 	}
 	// The merge wrote the sources after the build was made from them, which would make the build look outdated.
 	utimesSync(join(ROOT, "server", "dist", "index.js"), new Date(), new Date());
@@ -169,6 +173,9 @@ async function buildIn(stage: string): Promise<void> {
 /** Git lists a folder with nothing but ignored files in it as well as those files. */
 const outermost = (paths: string[]) => paths.filter((path) => !paths.some((other) => other !== path && path.startsWith(other)));
 
+/** The old version is still set aside, so nothing there may be deleted. */
+class StrandedError extends Error {}
+
 /** Puts what the build made in place, then runs `commit`, which goes last: until HEAD moves, the update stays on offer. */
 async function swapIn(stage: string, aside: string, made: string[], commit: () => Promise<unknown>): Promise<void> {
 	const undo: (() => Promise<void>)[] = [];
@@ -185,7 +192,11 @@ async function swapIn(stage: string, aside: string, made: string[], commit: () =
 		}
 		await commit();
 	} catch (err) {
-		for (const back of undo) await back();
+		for (const back of undo) {
+			await back().catch((why: Error) => {
+				throw new StrandedError(`the update failed (${(err as Error).message}) and the old version couldn't be put back (${why.message}). It is safe in ${aside}: close what uses ${ROOT}, then run npm ci there`);
+			});
+		}
 		throw new Error(`the new version couldn't be put in place, so the old one is back: ${(err as Error).message}`);
 	}
 }

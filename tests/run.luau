@@ -8,6 +8,7 @@ local task = require("@lune/task")
 type Spec = { [string]: () -> () }
 
 local SPECS: { [string]: Spec } = {
+	Aim = require("./Aim.spec"),
 	ContextStore = require("./ContextStore.spec"),
 	CameraHold = require("./CameraHold.spec"),
 	CaptureView = require("./CaptureView.spec"),

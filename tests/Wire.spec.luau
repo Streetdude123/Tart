@@ -55,7 +55,7 @@ Spec["a message the server wouldn't take comes back with the reason"] = function
 	assert(frames == nil and string.find(why, "9 MB", 1, true), why)
 end
 
-type Session = { bridge: any, scope: any, sent: { string }, refuse: boolean, deferred: { any }, registry: any, receive: (raw: string) -> () }
+type Session = { bridge: any, scope: any, sent: { string }, refuse: boolean, warned: { string }, deferred: { any }, registry: any, receive: (raw: string) -> () }
 
 local function resume(target: any, ...: any): thread
 	local thread: thread = if type(target) == "function" then coroutine.create(target) else target
@@ -73,7 +73,7 @@ end
 
 -- A connected Bridge, over the real WebSocket transport and a stand-in for the engine's socket.
 local function connect(server: any): Session
-	local session: Session = { bridge = nil, scope = nil, sent = {}, refuse = false, deferred = {}, registry = nil, receive = nil :: any }
+	local session: Session = { bridge = nil, scope = nil, sent = {}, refuse = false, warned = {}, deferred = {}, registry = nil, receive = nil :: any }
 	local handlers: { [string]: (...any) -> () } = {}
 	local socket: any = setmetatable({
 		Send = function(_: any, raw: string)
@@ -109,7 +109,7 @@ local function connect(server: any): Session
 		Wire = Wire,
 	}, {
 		task = task,
-		warn = function() end,
+		warn = function(text: string) table.insert(session.warned, text) end,
 		time = function(): number return 0 end,
 	}, http).bridge
 	session.bridge.Init({}, {})
@@ -231,6 +231,19 @@ Spec["ctx values cross as the game's side sends them, and one that can't says wh
 	for _ = 1, 200 do deep = { deep } end
 	local ok, problem = pcall(session.bridge.CtxSet, "deep", deep, "plugin")
 	assert(not ok and string.find(problem, "couldn't set ctx.deep", 1, true), problem)
+end
+
+Spec["a ctx write the server refuses is taken back, and the log says why"] = function()
+	local session = connect(SERVER)
+	session.bridge.CtxSet("coins", 5, "plugin")
+	assert(session.bridge.CtxRead("coins") == 5)
+	runDeferred(session)
+	local id: any = serde.decode("json", session.sent[2]).id
+	session.receive(serde.encode("json", { jsonrpc = "2.0", id = id, error = { code = 1, message = "no edit session holding a context" } }))
+	runDeferred(session)
+	assert(session.bridge.CtxRead("coins") == nil, "it still reads as set")
+	assert(#session.warned == 1, `{#session.warned} warnings`)
+	assert(string.find(session.warned[1], "couldn't set ctx.coins: ", 1, true) and string.find(session.warned[1], "no edit session holding", 1, true), session.warned[1])
 end
 
 -- What `invoke` got back, and a function that cancels the call it is part of.

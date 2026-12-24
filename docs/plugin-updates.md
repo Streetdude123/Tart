@@ -6,7 +6,7 @@ would run on every machine using Tart, with nobody looking.
 ## Install once, from a clone
 
 ```
-git clone https://github.com/osabased/tart
+git clone https://github.com/osabased/Tart
 cd Tart && npm ci                   # builds server/dist and Tart.rbxmx
 claude mcp add tart -- node "<path to repo>/server/dist/index.js"
 ```

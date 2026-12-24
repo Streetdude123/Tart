@@ -20,7 +20,8 @@ appendFileSync(process.env.BUILDS, version + "\\n");
 for (const folder of ["node_modules", "server/dist"]) mkdirSync(folder, { recursive: true });
 writeFileSync("node_modules/version.txt", version);
 if (version === "broken") process.exit(1);
-while (version === "slow" && !existsSync(process.env.GO)) await new Promise((resolve) => setTimeout(resolve, 50));
+// It outlives the server that is killed on it, so it gives up by itself if the test never lets it go.
+for (const end = Date.now() + 60_000; version === "slow" && !existsSync(process.env.GO) && Date.now() < end; ) await new Promise((resolve) => setTimeout(resolve, 50));
 for (const part of ${JSON.stringify(PARTS)}) copyFileSync(process.env.PARTS + "/" + part, "server/dist/" + part);
 writeFileSync("server/dist/index.js", version);
 writeFileSync("Tart.rbxmx", version);

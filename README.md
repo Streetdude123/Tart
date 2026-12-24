@@ -222,7 +222,7 @@ You need **Node 20+**, **git**, and **Rojo 7.7** on `PATH` (if you use Rokit, ru
 **1. Clone and build**
 
 ```bash
-git clone https://github.com/osabased/tart
+git clone https://github.com/osabased/Tart
 cd Tart
 npm ci
 ```

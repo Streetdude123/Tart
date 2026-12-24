@@ -47,7 +47,7 @@ end
 
 local Panel = require(script.Panel)
 
-local PLUGIN_ICON = "rbxassetid://83198744986041"
+local PLUGIN_ICON = "rbxassetid://138864656494267"
 
 local toolbar = plugin:CreateToolbar("Tart")
 local button = toolbar:CreateButton(

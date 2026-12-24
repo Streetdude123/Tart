@@ -22,6 +22,6 @@ covers how to trace handlers when part of the source lives only in Studio.
 ## Reporting Tart issues
 
 If you run into a bug, crash, or broken tool behavior in Tart itself (not in the user's game),
-report it on [GitHub Issues](https://github.com/osabased/tart/issues) with the tool call,
+report it on [GitHub Issues](https://github.com/osabased/Tart/issues) with the tool call,
 error message, and minimal reproduction steps (or ask the user to file it if you don't have
 GitHub access).

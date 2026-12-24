@@ -233,7 +233,7 @@ export function localService(registry: SessionRegistry): ToolService {
 			if (name === STATUS_TOOL.name) return Promise.resolve(statusReport(registry));
 			if (name === DEFINE_TOOL.name) return handleDefine(registry, args, limits);
 			if (name === LIBS_TOOL.name) return Promise.resolve(handleLibs(registry, args));
-			return callLocal(registry, retries, name, args, onProgress, limits, asked);
+			return registry.whileServing(callLocal(registry, retries, name, args, onProgress, limits, asked));
 		},
 		onChanged: (listener) => void registry.on("changed", listener),
 		offChanged: (listener) => void registry.off("changed", listener),

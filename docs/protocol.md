@@ -564,7 +564,8 @@ A tool in `src/plugin/Tools` hands over work as the second value of its `Run`. I
 ```
 
 What is done with it depends on the tool the server called, not on the message (`TOOL_JOBS` in
-`server/src/postprocess.ts`). A job from any other tool is ignored. The server adds a line saying what happened, and
+`server/src/postprocess.ts`). A job from any other tool is ignored. The server adds a line saying what happened (also as `note` in
+structured data), and
 the picture if there is one.
 
 `screenshot_ui` and `mount_story` leave a GUI as `rbxm`, which `rur-native` draws, or as `nodes` for the built-in

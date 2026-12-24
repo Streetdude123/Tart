@@ -287,7 +287,8 @@ local function read(session: any, buf: buffer, settings: AnalyzeOptions): (Repor
 	local frameMin = session:GetFrameIdMin()
 	local frameMax = session:GetFrameIdMax()
 	if frameMin == 0 and frameMax == 0 then
-		return nil, "the capture holds no frames"
+		if buf == Profile.LastBuffer then Profile.LastBuffer = nil end
+		return nil, "the MicroProfiler recorded no frames (is Studio drawing, and the display on?)"
 	end
 	local windowFrames = settings.frames or (if buf == Profile.LastBuffer then Profile.LastFrames else nil)
 	if windowFrames then
@@ -810,14 +811,16 @@ function Profile.Hammer(targets: { Target }, options: HammerOptions?): (string, 
 		end
 
 		local report, analyzeProblem = Profile.Analyze(buf, { labels = labels, top = settings.top })
-		if not report then
-			table.insert(header, `couldn't read the capture: {analyzeProblem}`)
-		else
+		if report then
 			outcome.report = report
 			table.insert(header, Profile.Summarise(report))
+		else
+			local text, sampled = withoutCapture(analyzeProblem)
+			table.insert(header, text)
+			failed = failed or not sampled
 		end
 
-		if settings.dump ~= false then
+		if report and settings.dump ~= false then
 			table.insert(header, postDump(buf, `{prefix}-{safeName(target.label)}`))
 		end
 
@@ -958,7 +961,7 @@ function Profile.Observe(seconds: number?, options: ObserveOptions?): (string, R
 	end
 	local report, problem = Profile.Analyze(buf, { labels = settings.labels, top = settings.top or 25 })
 	if not report then
-		return `{title}couldn't read the capture: {problem}`, nil
+		return title .. withoutCapture(problem), nil
 	end
 	local text = title .. Profile.Summarise(report)
 	if settings.dump then

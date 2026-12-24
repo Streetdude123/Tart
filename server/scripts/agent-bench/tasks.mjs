@@ -179,11 +179,12 @@ End your reply with this JSON filled in: {"map": "name", "target": 0, "bonusSpec
 		check: (run) => matchesReport(run, "round", ({ map, target, bonusSpecies }) => ({ map, target, bonusSpecies })),
 		good: async (studio) => {
 			await studio.start();
-			const read = await studio.luau(
-				`local s = require(game.ServerScriptService.Game.RoundState); while s.phase ~= "fishing" do task.wait(0.1) end
-return game:GetService("HttpService"):JSONEncode({ map = s.map, target = s.target, bonusSpecies = s.bonusSpecies })`,
-				{ context: "server", vm: "game", ...within },
-			);
+			const picked = `local s = require(game.ServerScriptService.Game.RoundState); while s.phase ~= "fishing" do task.wait(0.1) end
+local picked = game:GetService("HttpService"):JSONEncode({ map = s.map, target = s.target, bonusSpecies = s.bonusSpecies })`;
+			// The original's way into the game's VM fails in some games; a script of the game's own does it there.
+			const read = await studio.luau(`${picked} return picked`, { context: "server", vm: "game", ...within }).catch(() =>
+				studio.luau(`local s = Instance.new("Script") s.Source = [==[${picked} workspace:SetAttribute("Picked", picked)]==] s.Parent = game:GetService("ServerScriptService")
+while not workspace:GetAttribute("Picked") do task.wait() end return workspace:GetAttribute("Picked")`, { context: "server", vm: "plugin", ...within }));
 			await studio.stop();
 			return read;
 		},

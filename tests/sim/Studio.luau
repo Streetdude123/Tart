@@ -49,7 +49,7 @@ local function say(event: { [string]: any })
 	stdio.write(serde.encode("json", event) .. "\n")
 end
 
-type Life = { dead: boolean, lastOpen: number, opens: number, edit: boolean, close: any, streams: { open: number } }
+type Life = { dead: boolean, lastOpen: number, opens: number, edit: boolean, close: any, streams: { open: number }, explained: any, debugger: any, held: any }
 
 local function transport(life: Life): (options: any) -> any
 	return function(options: any): any
@@ -163,6 +163,9 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 	local services: { [string]: any } = table.clone(world.services)
 	services.StudioTestService = if role == "edit" then window.testService else studio
 	services.Players = { LocalPlayer = world.player }
+	-- What the errors in this DataModel were explained with.
+	local explained: { [string]: string } = {}
+	life.explained, life.debugger = explained, world.debugger
 	if role == "edit" then window.life = life end
 	services.PluginConnectionService = links
 	services.CoreGui = attributes()
@@ -187,7 +190,7 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 					return run()
 				end,
 			},
-			["Log/Buffer"] = { OWN = "[own]", written = 0, Since = function() return {}, 0 end },
+			["Log/Buffer"] = { OWN = "[own]", written = 0, Since = function() return {}, 0 end, Explain = function(message: string, locals: string) explained[message] = locals end },
 			["Exec/Host"] = { Explain = function(problem: string): string return problem end },
 			-- The game's VM is this one, so a timeline's context needs no second copy.
 			["Exec/GameVm"] = {
@@ -298,6 +301,10 @@ local function runTest(window: any, players: number, multiplayer: boolean): ()
 			local member = boot(window, role, test, { replyTool(number or 0) }, service, number)
 			table.insert(members, member)
 			link.life = member.life
+			member.life.held = function(isHeld: boolean)
+				link.toEdit.frozen = isHeld
+				link.toEdit.deliver()
+			end
 			member.load("Playtest/Attach").Start()
 		end)
 	end
@@ -362,6 +369,21 @@ for _, spec in config.windows do
 						break
 					end
 				end
+			end
+			if arguments.press == "throw" or arguments.press == "breakpoint" then
+				for _, link in window.linked do
+					if link.number ~= arguments.player then continue end
+					local debugger = link.life.debugger
+					local frames = { { ScriptPath = "ServerScriptService.Fixture.Main", Line = 1, Variables = { { Name = "hp", Value = "7", Type = "double" } } } }
+					if arguments.press == "throw" then
+						debugger.throw("boom", frames, false, function() end)
+					else
+						debugger.hit(frames, function() end)
+					end
+					return serde.encode("json", { isHeld = debugger.isHeld, stops = debugger.stops, locals = link.life.explained.boom })
+				end
+			elseif arguments.press == "break mode" then
+				return window.debugging.mode
 			end
 			if arguments.press == "count links" then
 				return tostring(#window.links:GetPluginConnectionsOfType("Test"))

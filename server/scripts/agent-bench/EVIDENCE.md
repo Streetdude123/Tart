@@ -1,6 +1,6 @@
 # Agent benchmark: evidence
 
-`node server/scripts/live/run.mjs --prepare` once, then `node server/scripts/agent-bench/run.mjs`. `--help` lists the rest.
+`node server/scripts/live/run.mjs --prepare` once, its plugins in Studio, `.local/live/TartLiveFixtureBench.rbxl` open, then `node server/scripts/agent-bench/run.mjs`. `--help` lists the rest.
 
 | Step | State | Evidence |
 |---|---|---|
@@ -42,6 +42,7 @@ The first four are there so that the original has as good a chance as Tart.
 
 - Both products get the same prompts, model, effort, turn limit, neutral server name and default system prompt; no skills, no settings, no other tools.
 - They take turns going first. Before each run the place is rebuilt, both servers restart and forget what they kept, and each answers one call.
+- Both plugins are loaded in Studio. The original's runs in playtests only on its own turns, since its dead connections can stop Studio's HTTP; Tart's runs in all of them, which can only cost the original time (under 0.1 s a start).
 - Tart's own build resets and reads the place for both, before and after the agent's time, which isn't counted.
 - The game reports its own random values over HTTP to the harness, so no product's reading of them is the reference.
 - Simulator runs only test the harness. Their token and time numbers mean nothing.

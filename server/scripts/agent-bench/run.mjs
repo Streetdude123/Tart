@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// What a real agent pays and gets right on the same jobs with each product. First: node server/scripts/live/run.mjs --prepare
+// What a real agent pays and gets right on the same jobs with each product. First: node server/scripts/live/run.mjs --prepare, then open .local/live/TartLiveFixtureBench.rbxl
 
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -93,8 +93,8 @@ async function judge(task, run) {
 }
 
 /** Prepares the place, lets `attempt` work in it, and judges what it left behind. */
-async function trial({ task, place, sink, attempt }) {
-	const before = await place.reset();
+async function trial({ task, product, place, sink, attempt }) {
+	const before = await place.reset(product);
 	const outcome = await attempt();
 	const { left, clean, detail } = await place.endTests();
 	if (!clean) throw new Refused(`a playtest wouldn't end: ${detail}`);
@@ -151,7 +151,7 @@ async function main() {
 		const studios = new Map();
 		for (const each of builds) studios.set(each.label, await bridges.fresh(each));
 		place = new Place(studios.get(judgeLabel), sink);
-		const outcome = await trial({ task, place, sink, attempt: () => attempt(studios.get(build.label), build) });
+		const outcome = await trial({ task, product: build.label, place, sink, attempt: () => attempt(studios.get(build.label), build) });
 		const { text, ...rest } = outcome;
 		const record = { task: task.id, area: task.area, game: task.game, product: build.label, builtFrom: build.builtFrom, repeat, at: new Date().toISOString(), ...rest, said: text };
 		appendFileSync(join(out, RESULTS), `${JSON.stringify(record)}\n`);

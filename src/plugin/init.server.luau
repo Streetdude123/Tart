@@ -10,6 +10,7 @@ local RunService = game:GetService("RunService")
 local Bridge = require(script.Bridge)
 local Scope = require(script.Exec.Scope)
 local LogBuffer = require(script.Log.Buffer)
+local Crashes = require(script.Playtest.Crashes)
 local LogErrors = require(script.Log.Errors)
 
 local DEFAULT_PORT = "8792"
@@ -21,6 +22,8 @@ if RunService:IsEdit() then LogBuffer.isNoise = require(script.Exec.Steps).IsUnd
 LogBuffer.Start()
 local unloading: any = (plugin :: any).Unloading
 unloading:Connect(Scope.CleanAll)
+-- Before the callback goes with the plugin, or the next error would freeze the DataModel.
+unloading:Connect(Crashes.Stop)
 
 -- An unsaved place reports PlaceId 0, which the server refuses. This GUID stands in for it and is
 -- stored per-machine so the place keeps its identity across sessions.

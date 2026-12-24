@@ -22,7 +22,7 @@ return function(logged: { Buffer.Entry }, gone: number): ({ string }, boolean)
 			kept ..= ` …(+{#text - #kept} more chars; use get_logs for full output)`
 		end
 		-- Indented, so a printed line can't pass for another message, or for a part of the reply.
-		lines[index] = `  [{entry.severity}] {string.gsub(kept, "\n", "\n    ")}`
+		lines[index] = `  [{entry.severity}] {string.gsub(kept, "\n", "\n    ")}{if entry.locals then `\n    {entry.locals}` else ""}`
 	end
 
 	local total: number = #lines

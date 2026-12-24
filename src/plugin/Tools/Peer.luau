@@ -4,8 +4,10 @@
 -- the list it advertises but still routes tool/invoke to it.
 --
 -- "stop" is how a playtest ends: EndTest only works from inside the test server, which the edit
--- session isn't.
+-- session isn't. "watch" has the debugger read the variables of errors here, see Playtest/Crashes, and
+-- "put back" undoes what that left in a Studio that died.
 
+local Crashes = require(script.Parent.Parent.Playtest.Crashes)
 local Errors = require(script.Parent.Parent.Log.Errors)
 local Breakpoints = require(script.Parent.Parent.Playtest.Breakpoints)
 local Reply = require(script.Parent.Parent.Exec.Reply)
@@ -16,19 +18,28 @@ local Tool = {}
 
 Tool.Definition = {
 	name = "peer",
-	description = "Internal. Ends the playtest it runs in.",
+	description = "Internal. Ends the playtest it runs in, or watches it for errors.",
 	inputSchema = {
 		type = "object",
 		properties = {
-			action = { type = "string", enum = { "stop" } },
+			action = { type = "string", enum = { "stop", "watch", "put back" } },
 			context = { type = "string", enum = { "plugin", "server", "client" } },
+			player = { type = "integer", minimum = 1 },
 		},
 		required = { "action" },
 	},
 	tags = { title = "Peer", internal = true },
 }
 
-function Tool.Run(): Result
+function Tool.Run(arguments: { action: string? }): Result
+	if arguments.action == "watch" then
+		if not Crashes.Listen() then return Reply.Fail("this Studio's debugger can't be used") end
+		return Reply.Text("watching")
+	end
+	if arguments.action == "put back" then
+		return if Crashes.PutBack() then Reply.Text("put back") else Reply.Fail("a test needs it")
+	end
+	Crashes.Stop()
 	Errors.Flush()
 	Breakpoints.ClearAll()
 	local ok, failure = pcall(function()

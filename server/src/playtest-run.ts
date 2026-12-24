@@ -1,5 +1,5 @@
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
-import { isErrorLine } from "./bridge/game-errors.js";
+import { hintIn, isErrorLine } from "./bridge/game-errors.js";
 import type { ProgressUpdate } from "./bridge/session.js";
 import { RequestLimits, cleanupLimits, type CallLimits } from "./limits.js";
 import { errorResult } from "./results.js";
@@ -59,7 +59,7 @@ function textOf(result: CallToolResult): string {
 		.trim();
 }
 
-/** Without the line on the game's errors, which the reply to the stop has for the whole test. */
+/** Without the lines on the game's errors, which the reply to the stop has for the whole test. */
 function snippetText(result: CallToolResult): string {
 	return textOf({ content: result.content.filter((block) => block.type !== "text" || !isErrorLine(block.text)) });
 }
@@ -71,7 +71,7 @@ export async function runPlaytestOnce(
 	onProgress?: (update: ProgressUpdate) => void,
 	limits: CallLimits = new RequestLimits(),
 ): Promise<CallToolResult> {
-	const { server, client, waitUntil, logs, players, timeoutSeconds = DEFAULT_RUN_TIMEOUT_SECONDS } = args;
+	const { server, client, waitUntil, logs, players, variables, timeoutSeconds = DEFAULT_RUN_TIMEOUT_SECONDS } = args;
 	if (server !== undefined && (typeof server !== "string" || !server)) {
 		return errorResult("server must be a non-empty string");
 	}
@@ -92,6 +92,7 @@ export async function runPlaytestOnce(
 	const prefix = playtestName.replace(/playtest$/, "");
 	const startArgs: Record<string, unknown> = { action: "start" };
 	if (players !== undefined) startArgs.players = players;
+	if (variables !== undefined) startArgs.variables = variables;
 
 	const cleanup = cleanupLimits(limits);
 	const startResult = await service.call(playtestName, startArgs, onProgress, limits);
@@ -103,11 +104,18 @@ export async function runPlaytestOnce(
 	}
 	if (startResult.isError) return startResult;
 
-	const sections: string[] = [];
+	const [noVariables] = /No variables: .*/.exec(startText) ?? [];
+	const sections: string[] = noVariables ? [noVariables] : [];
 	let finishedSteps = 0;
 	// Progress restarts the sandbox deadline, so a slow run still reaches the stop below.
 	const reportStep = (message: string) => onProgress?.({ progress: ++finishedSteps, message });
 	let hadError = false;
+	let hint: string | undefined;
+	const add = (label: string, result: CallToolResult) => {
+		if (result.isError) hadError = true;
+		hint ??= hintIn(result.content);
+		sections.push(`${label}:\n${snippetText(result)}`);
+	};
 	let stopResult: CallToolResult;
 
 	try {
@@ -116,16 +124,14 @@ export async function runPlaytestOnce(
 			const callArgs: Record<string, unknown> = { code: server, context: "server", timeoutSeconds };
 			if (typeof waitUntil === "string") callArgs.waitUntil = waitUntil;
 			const res = await service.call(prefix + "run_luau", callArgs, onProgress, limits);
-			if (res.isError) hadError = true;
-			sections.push(`server:\n${snippetText(res)}`);
+			add("server", res);
 			reportStep("server done");
 		}
 		if (typeof client === "string") {
 			const callArgs: Record<string, unknown> = { code: client, context: "client", timeoutSeconds };
 			if (typeof waitUntil === "string" && typeof server !== "string") callArgs.waitUntil = waitUntil;
 			const res = await service.call(prefix + "run_luau", callArgs, onProgress, limits);
-			if (res.isError) hadError = true;
-			sections.push(`client:\n${snippetText(res)}`);
+			add("client", res);
 			reportStep("client done");
 		}
 		if (logs) {
@@ -133,9 +139,8 @@ export async function runPlaytestOnce(
 				service.call(prefix + "get_logs", { context: "server" }, onProgress, limits),
 				service.call(prefix + "get_logs", { context: "client" }, onProgress, limits),
 			]);
-			if (serverLogs.isError || clientLogs.isError) hadError = true;
-			sections.push(`server_logs:\n${textOf(serverLogs)}`);
-			sections.push(`client_logs:\n${textOf(clientLogs)}`);
+			add("server_logs", serverLogs);
+			add("client_logs", clientLogs);
 		}
 	} finally {
 		stopResult = await service.call(playtestName, { action: "stop" }, onProgress, cleanup);
@@ -144,6 +149,7 @@ export async function runPlaytestOnce(
 	if (stopResult.isError) hadError = true;
 	if (stopResult.isError || sections.length === 0) sections.push(textOf(stopResult));
 	else sections.push(...stopResult.content.flatMap((block) => (block.type === "text" && isErrorLine(block.text) ? [block.text] : [])));
+	if (hint && !hintIn(stopResult.content)) sections.push(hint);
 	return {
 		content: [{ type: "text", text: sections.join("\n\n") }],
 		...(hadError ? { isError: true } : {}),

@@ -14,6 +14,7 @@ local SPECS: { [string]: Spec } = {
 	CameraHold = require("./CameraHold.spec"),
 	CaptureView = require("./CaptureView.spec"),
 	Compiles = require("./Compiles.spec"),
+	Crashes = require("./Crashes.spec"),
 	Contract = require("./Contract.spec"),
 	Equiv = require("./Equiv.spec"),
 	Exploit = require("./Exploit.spec"),

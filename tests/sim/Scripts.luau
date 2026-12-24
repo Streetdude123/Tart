@@ -181,8 +181,9 @@ function Scripts.run(instance: any, environment: { [string]: any }): any
 end
 
 -- ScriptDebuggerService in one DataModel.
-function Scripts.Debugger(): any
-	return {
+function Scripts.Debugger(stops: any): any
+	-- The rest of the service is in Debugger.luau.
+	for name, method in {
 		AddBreakpoint = function(_: any, instance: any, options: any): any
 			local _, hasCode = linesOf(instance.Source)
 			local line = options.Line
@@ -197,7 +198,10 @@ function Scripts.Debugger(): any
 			if broken("breakpoints stay") then return end
 			rawget(instance, "points")[line] = nil
 		end,
-	}
+	} do
+		rawset(stops, name, method)
+	end
+	return stops
 end
 
 -- Gives a DataModel that is starting the logpoints the edit place has right now.

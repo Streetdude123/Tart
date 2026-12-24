@@ -1,0 +1,136 @@
+--!strict
+--!optimize 2
+
+-- Picks the lines where breakpoints can count a function's calls or time a range. A breakpoint runs before its
+-- line, once each time the line starts, so the line has to be one that starts exactly as often as asked.
+
+local LuauScan = require(script.Parent.LuauScan)
+
+export type Entry = {
+	name: string,
+	-- The line of the `function` keyword, which is how the script profiler names it too.
+	line: number,
+	-- The line to mark, and the last one it may slide to when that line compiled to nothing.
+	at: number?,
+	last: number?,
+	-- Why there's no line to mark.
+	why: string?,
+}
+
+export type Range = {
+	from: number,
+	stop: number,
+	-- The last line the end may slide to: a block's own `end` often compiles to nothing.
+	stopLast: number,
+	returnsAt: number?,
+}
+
+local BRANCHES = { ["if"] = true, ["for"] = true, ["while"] = true, ["repeat"] = true, ["function"] = true, ["do"] = true }
+-- Their line starts again on every pass.
+local REPEATS = { ["while"] = true, ["repeat"] = true }
+
+local MarkLines = {}
+
+local function functionAt(scan: LuauScan.Scan, index: number): LuauScan.Block?
+	return LuauScan.Enclosing(scan, index, "function")
+end
+
+-- Lines holding a whole function, whose calls would hit a mark meant for the code around it.
+local function crowded(scan: LuauScan.Scan): { [number]: boolean }
+	local lines: { [number]: boolean } = {}
+	for _, block in scan.blocks do
+		if block.kind ~= "function" or not block.body then continue end
+		local first = scan.tokens[block.body]
+		if first and first.line == scan.tokens[block.open].line then lines[first.line] = true end
+	end
+	return lines
+end
+
+local function displayName(block: LuauScan.Block): string
+	if block.name and block.name ~= "" then return (string.gsub(block.name, "^local ", "")) end
+	return if block.connect then `({block.connect} handler)` else "(anonymous)"
+end
+
+function MarkLines.Functions(source: string): { Entry }
+	local scan = LuauScan.Scan(source)
+	local tokens = scan.tokens
+	local full = crowded(scan)
+	local entries: { Entry } = {}
+	for _, block in scan.blocks do
+		if block.kind ~= "function" or not block.body or not block.close then continue end
+		local entry: Entry = { name = displayName(block), line = tokens[block.open].line }
+		table.insert(entries, entry)
+		local first = tokens[block.body]
+		if first.line == tokens[block.body - 1].line or full[first.line] then
+			entry.why = "it shares a line with other code"
+		elseif REPEATS[first.text] then
+			entry.why = "it starts with a loop"
+		else
+			entry.at = first.line
+			local last = tokens[block.close].line
+			for index = block.body, block.close - 1 do
+				if not BRANCHES[tokens[index].text] then continue end
+				last = tokens[index].line - (if REPEATS[tokens[index].text] then 1 else 0)
+				break
+			end
+			entry.last = math.max(last, first.line)
+		end
+	end
+	return entries
+end
+
+-- Returns the lines that start and end the range, or why it can't be timed.
+function MarkLines.Section(source: string, fromLine: number, toLine: number): (Range?, string?)
+	local scan = LuauScan.Scan(source)
+	local tokens = scan.tokens
+	local first, after = nil, #tokens + 1
+	for index, token in tokens do
+		if not first and token.line >= fromLine then first = index end
+		if token.line > toLine then
+			after = index
+			break
+		end
+	end
+	if not first or first >= after then return nil, "there's no code in it" end
+
+	for _, block in scan.blocks do
+		local opens = block.open >= first and block.open < after
+		local closes = block.close ~= nil and block.close >= first and block.close < after
+		if opens ~= closes then
+			return nil, `it starts or ends inside the {block.kind} on line {tokens[block.open].line}; cover whole statements`
+		end
+	end
+	if not tokens[after] then return nil, "nothing runs after it to end it" end
+
+	local owner = functionAt(scan, first)
+	for _, kind in { "loop", "repeat" } do
+		local loop = LuauScan.Enclosing(scan, first, kind)
+		if loop and functionAt(scan, loop.open) == owner then
+			local ends = if loop.close then tokens[loop.close].line else toLine
+			return nil, `it's inside the loop on lines {tokens[loop.open].line}-{ends}, where a breakpoint is hit once and not on every pass; time the whole loop`
+		end
+	end
+
+	local full = crowded(scan)
+	for _, token in { tokens[first], tokens[after] } do
+		if full[token.line] then return nil, `line {token.line} holds a whole function, so its calls would count too` end
+	end
+	local closes: { [number]: LuauScan.Block } = {}
+	for _, block in scan.blocks do
+		if block.close then closes[block.close] = block end
+	end
+	local settled = after
+	while closes[settled] and closes[settled].kind ~= "function" and tokens[settled + 1] do
+		settled += 1
+	end
+	local range: Range = { from = tokens[first].line, stop = tokens[after].line, stopLast = tokens[settled].line }
+	for index = first, after - 1 do
+		if tokens[index].text == "return" and tokens[index].kind == "keyword" and functionAt(scan, index) == owner then
+			range.returnsAt = tokens[index].line
+			break
+		end
+	end
+	return range, nil
+end
+
+return MarkLines

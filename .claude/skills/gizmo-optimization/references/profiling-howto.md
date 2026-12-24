@@ -57,16 +57,13 @@ handler**, the **inside of a `for` over entities**, a section that closes over t
 early-returns the moment anything is nil. You still have to fire it — and you still have to fire it
 at its real rate. Three routes, in order of fidelity. Try them in this order.
 
-**1. `sections` on the live code — highest fidelity, use it whenever you can.** Bracket the lines in
+**1. `sections` on the live code — highest fidelity, use it whenever you can.** Name the lines in
 the script Studio is showing; the real block runs with the real state at the real cadence, and you
-just get a scope. Put a section *inside* a loop body for per-iteration cost, and *around* the loop
-for the total, in the same call. Limits: the block has to occur naturally often enough to sample,
-you cannot choose its rate, and a range containing an early `return` gives a scope that ends at the
-return (so put the pair inside the branch instead).
+get its runs, total, average, max and worst frame. Limits: the block has to occur naturally often
+enough, you cannot choose its rate, and part of a loop's body can't be timed, only the whole loop.
 
-**2. `autoSections` — when the hot thing is a named local function** inside the script. It becomes
-`Script.fn` in the report. Never on a multi-thousand-line script (the rewrite goes back through the
-plugin socket and can hang the bridge).
+**2. `autoSections` — when you want every function of a script side by side.** Exact calls with sampled
+time, anonymous functions included.
 
 **3. Extract-and-hammer — when neither can reach it.** Copy the block into a `setup` body, rebind
 its upvalues to real handles, stub what must not run six hundred times, and return it as the
@@ -226,25 +223,20 @@ in `references/examples/`.
 
 ### Sections — what they can and can't do
 
-A section is `debug.profilebegin(label)` inserted **before** `fromLine` and `debug.profileend()`
-inserted **after** `toLine`, in the Source Studio currently shows. Rules:
+A section is timed between two breakpoints that never stop: one on `fromLine`, one on the next line
+of code after `toLine`. They're set in the running playtest and taken off when the window ends, so
+no script changes, nothing restarts, and error line numbers stay right. Rules:
 
-- Lines are 1-based and inclusive, against the Source **before** any instrumentation — several
-  sections on one script are merged in one pass and can nest or sit side by side.
-- Wrap **whole statements**. Ending inside an `if`/`for`/`function` body produces a syntax error
-  and the playtest script fails to compile — you'll see it in `get_logs { context = "server" }`.
-- Don't put a section around a range that can `return` early: the `profileend` is skipped. The
-  engine closes open scopes when the thread yields or finishes, so it won't wedge the profiler,
-  but the scope you read is wrong. Put the section *inside* the branch instead.
-- A section inside a loop body gives you per-iteration scopes (`n` = iterations); around the loop
-  gives one scope per call. Both are useful; the inner one tells you the per-iteration cost, the
-  outer one the total. Do both in one call.
-- A section across a yield gets split at the yield.
-- Line numbers in error stack traces during the run are off by the number of inserted lines
-  above them. Only during the run.
-- The running playtest keeps the instrumented copies until it stops; Studio's Source is already
-  back. That's harmless (they're just profiler calls) but it means a second `profile_scripts`
-  without `sections` still shows the old labels until the playtest restarts.
+- Lines are 1-based and inclusive. Several sections can nest or sit side by side.
+- Cover **whole statements**. A range that starts or ends inside a block is refused, with the reason.
+- Something has to run after it in the same function. For a whole body, stop before the last statement.
+- Inside a loop a breakpoint is hit once and not on every pass, so cover the whole loop. For the cost per
+  pass, divide by the count, or move the body into a function and use `autoSections`.
+- A run that returns early, errors or yields inside the range has no time. It's counted apart, so
+  "40 runs, 200 more returned" means the numbers describe 40 calls out of 240.
+- Every hit costs a little, so a function called thousands of times a frame runs slower while it's
+  counted. Compare its sampled time with a run without `autoSections` before quoting it.
+- Your own breakpoint on one of those lines is replaced.
 
 ### Ranking `prim.*` labels from a capture
 
@@ -321,7 +313,7 @@ How to read it:
   frame — headroom, not cost. If it's the biggest thing, the load you sent wasn't heavy enough to
   matter at this frame rate. Ignore it and read the next rows; don't try to optimize it away.
 - **`$Script`** is every un-labelled Luau scope — the engine can't tell you which script.
-  Big `$Script` self time means there's hot code you haven't labelled yet. Add sections.
+  The sampled functions listed under the scopes say which ones it was.
 - **`Lua/GC` / `Luau/GC`** climbing with a rising heap delta means the function allocates. The fix is
   in the allocation, not in the GC.
 - **Heap delta** over 2 seconds is a leak or churn. +6.7 MB for 600 calls is ~11 KB a call —

@@ -613,11 +613,11 @@
     }
   },
   {
-    "description": "Profiles the live game with the MicroProfiler. Two modes, usable together: `observe` captures the game running on its own for N seconds (the real-load baseline -- what actually costs frame time while someone plays), and `targets` hammer specific functions thousands of times with fake data. Reports your labels with per-call, allocation-per-call and worst-frame numbers, the top scopes by self time across every thread, the slowest frames and what filled them, and the Luau heap delta. Each target is a `setup` Luau body that runs once in the game's own VM (so require() returns the live module with its real state) and returns the function to hammer; the tool wraps every call in debug.profilebegin(label). `sections` additionally brackets line ranges inside scripts with profilebegin/profileend so a slow loop inside a function shows up as its own scope, and `autoSections` does that for every named function in a script at once -- the edits live only in the playtest, never the place. Needs LibMP in the place (pass installLibMP to insert it). Starts a playtest if none is running; if sections are given and one is already running, restarts it so the instrumented code is what runs. Each capture is also written to disk as a .gprx dump for LibMP under Lute. Batch: put every function you want numbers for in one call's targets, and for old-vs-new comparisons or anything that also needs setup, output checks or state reads, call gizmo.Profile.Hammer from a run_timeline server event instead so the whole pass is one call. Load the gizmo-optimization skill before using this.",
+    "description": "Says where the running game's time goes. Two modes, usable together: `observe` watches the game run on its own for N seconds (the real-load baseline -- what actually costs frame time while someone plays), and `targets` hammer specific functions thousands of times with fake data, reporting per-call, allocation-per-call and worst-frame numbers. Both list the Luau functions that took the most time, named and with their line, whether or not you asked about them. With LibMP in the place (installLibMP inserts it) they add the top scopes by self time across every thread, the slowest frames and what filled them, the Luau heap delta, and a .gprx dump for LibMP under Lute. Each target is a `setup` Luau body that runs once in the game's own VM (so require() returns the live module with its real state) and returns the function to hammer. `autoSections` adds an exact call count for every function in a script; `sections` times line ranges inside a function. Both use breakpoints that never stop, so scripts aren't changed and a running playtest isn't restarted; one is started if there's none. Batch: put every function you want numbers for in one call's targets, and for old-vs-new comparisons or anything that also needs setup, output checks or state reads, call gizmo.Profile.Hammer from a run_timeline server event instead so the whole pass is one call. Load the gizmo-optimization skill before using this.",
     "inputSchema": {
       "properties": {
         "autoSections": {
-          "description": "Scripts to instrument function-by-function: every named function gets its own scope, labelled <ScriptName>.<function>. The fastest way from \"this script is slow\" to \"it's this function\".",
+          "description": "Scripts to list function by function: calls, time with and without what each one calls, and time per call. The fastest way from \"this script is slow\" to \"it's this function\".",
           "items": {
             "description": "Dotted path, like \"ServerScriptService.Combat\".",
             "type": "string"
@@ -666,7 +666,7 @@
           "type": "integer"
         },
         "sections": {
-          "description": "Line ranges to wrap in debug.profilebegin(label)/profileend() while the run happens. Lines are 1-based and inclusive, in the script's current Source. Pick whole statements: a range that ends inside a block or contains an early return reads wrong.",
+          "description": "Line ranges to time: runs, total, average, max and worst frame. Lines are 1-based and inclusive, in the script's current Source. Cover whole statements, and a whole loop rather than part of its body. Runs that yield or return early are counted, not timed.",
           "items": {
             "properties": {
               "fromLine": {

@@ -17,6 +17,7 @@ local DEFAULT_PORT = "8792"
 -- Started before anything else can log: get_logs is only useful if it was already recording when
 -- the interesting error happened.
 if not RunService:IsEdit() then LogBuffer.heard = LogErrors.Heard end
+if RunService:IsEdit() then LogBuffer.isNoise = require(script.Exec.Steps).IsUndoNoise end
 LogBuffer.Start()
 local unloading: any = (plugin :: any).Unloading
 unloading:Connect(Scope.CleanAll)

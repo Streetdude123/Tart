@@ -58,6 +58,12 @@ function Snippets.Tools(window: any, role: string, life: any, load: (path: strin
 		end)
 	end
 
+	if role == "edit" then
+		world.services.ChangeHistoryService.warned = function(text: string)
+			if not Steps.IsUndoNoise(text) then log("warn", text) end
+		end
+	end
+
 	if role == "server" then
 		log("print", "[fixture] noisy printed")
 		log("error", "ServerScriptService.Fixture.Noisy:11: [fixture] noisy failed")
@@ -155,6 +161,9 @@ function Snippets.Tools(window: any, role: string, life: any, load: (path: strin
 			return services[name] or error(`the sim has no {name}`)
 		end,
 	}, { __index = services })
+	for name, signal in world.services.ChangeHistoryService.signals do
+		game[name] = signal
+	end
 
 	-- Lib/Remotes needs more of an engine than this; what it says of a RemoteFunction's calls comes from Lib/Invokes.
 	local invokes: { any } = {}

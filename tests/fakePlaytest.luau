@@ -254,7 +254,11 @@ return function(options: Options?): any
 	end
 
 	local function gameFor(vm: Vm): any
+		local signals: any = pluginOnly.ChangeHistoryService.signals
 		return {
+			ItemChanged = signals.ItemChanged,
+			DescendantAdded = signals.DescendantAdded,
+			DescendantRemoving = signals.DescendantRemoving,
 			QueryDescendants = function(): { any }
 				return {}
 			end,

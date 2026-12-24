@@ -193,7 +193,7 @@ function DataModel.new(options: Options): (path: string) -> any
 	-- What tells a plugin that anything in the place changed.
 	local history: any = services.ChangeHistoryService
 	for _, name in { "ItemChanged", "DescendantAdded", "DescendantRemoving" } do
-		(game :: any)[name] = history and history.changed
+		(game :: any)[name] = history and history.signals[name]
 	end
 
 	local environment: { [string]: any } = {
@@ -204,6 +204,7 @@ function DataModel.new(options: Options): (path: string) -> any
 			return os.clock() - born
 		end,
 		warn = options.warn or function() end,
+		Instance = history and history.Instance,
 		Enum = setmetatable({}, {
 			__index = function()
 				return setmetatable({}, { __index = function(_: any, key: string) return key end })

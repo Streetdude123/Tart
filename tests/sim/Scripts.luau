@@ -55,6 +55,7 @@ end
 function methods.Destroy(self: any)
 	self.Parent = nil
 	rawset(self, "isDestroyed", true)
+	methods.ClearAllChildren(self)
 end
 
 function methods.ClearAllChildren(self: any)
@@ -94,6 +95,8 @@ function Scripts.new(className: string, name: string, parent: any?, source: stri
 				if rawget(self, "isDestroyed") then
 					error(`The Parent property of {raw.Name} is locked, current parent: NULL, new parent {if value then value.Name else "NULL"}`)
 				end
+				local leaving = rawget(top, "onLeaving")
+				if leaving and raw.Parent and not (value and Scripts.root(value) == top) then leaving(self) end
 				if raw.Parent then
 					local siblings = rawget(raw.Parent, "children")
 					table.remove(siblings, table.find(siblings, self) :: number)

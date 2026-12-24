@@ -11,21 +11,22 @@ local loadPlugin = require("./loadPlugin")
 
 local Spec: { [string]: () -> () } = {}
 
-local function open(): any
+local function open(isDeferred: boolean?): any
 	local Deadline = loadPlugin("Exec/Deadline")
 	local place = Scripts.new("DataModel", "game")
 	local folder = Scripts.new("Folder", "Folder", place)
-	local service = History.new(place)
+	local service = History.new(place, isDeferred)
 	service.IsEdit = function() return true end
 	local game: any = { GetService = function(_: any, name: string): any
 		return if string.find(name, "Gui") then {} else service
 	end }
 	for _, name in { "ItemChanged", "DescendantAdded", "DescendantRemoving" } do
-		game[name] = service.changed
+		game[name] = service.signals[name]
 	end
 	local warned: { string } = {}
 	local Steps = loadPlugin("Exec/Steps", { globals = {
 		game = game,
+		Instance = service.Instance,
 		warn = function(text: string) table.insert(warned, text) end,
 		Enum = { FinishRecordingOperation = { Commit = "Commit" } },
 	}, modules = { Scope = loadPlugin("Exec/Scope") } })
@@ -52,6 +53,10 @@ local function open(): any
 		local names = table.concat(service.names(), " | ")
 		assert(names == table.concat(expected, " | "), `the undo steps are: {names}`)
 		assert(not service:IsRecordingInProgress(), "a recording was left open")
+	end
+	studio.printed = {}
+	function service.warned(text: string)
+		table.insert(studio.printed, { text = text, isNoise = Steps.IsUndoNoise(text) })
 	end
 	studio.person("Start")
 	return studio
@@ -91,6 +96,78 @@ Spec["a run that fails without waiting takes back its own changes and nothing be
 		error("read failed")
 	end)
 	assert(nothing == nil, nothing)
+end
+
+Spec["a failed run whose undo would lose something keeps everything, and says what"] = function()
+	local cases: { { code: string?, says: string, change: (studio: any) -> () } } = {
+		{ says = "it destroyed 3 instances", change = function(studio) studio.folder.Old:Destroy() end },
+		{ says = "it destroyed 1 instance,", change = function(studio)
+			local inner = studio.folder.Old.Inner.Innermost
+			studio.folder.Old.Parent = nil
+			inner:Destroy()
+		end },
+		{ code = "script.Source = x", says = "it set the Source of 1 script,", change = function(studio) studio.folder.Module.Source = "return 2" end },
+		{ says = "added or removed 1 instance not Archivable", change = function(studio) studio.folder.Loose.Parent = nil end },
+	}
+	for _, case in cases do
+		for _, isDeferred in { false, true } do
+			local studio = open(isDeferred)
+			local old = studio.part("Old")
+			Scripts.new("Part", "Inner", old)
+			Scripts.new("Part", "Innermost", old.Inner)
+			Scripts.new("ModuleScript", "Module", studio.folder, "return 1")
+			studio.part("Loose").Archivable = false
+			task.wait()
+			local _, _, note = studio.run(case.code or "rebuild", function()
+				case.change(studio)
+				local module = studio.folder.Module
+				module.Parent = nil
+				module.Parent = studio.folder
+				studio.part("New")
+				error("broken")
+			end)
+			expectContains(note, "still there")
+			expectContains(note, case.says)
+			assert(studio.has("New") and studio.has("Module") and #studio.printed == 0, "it was half undone")
+		end
+	end
+end
+
+Spec["what a run made itself or only moved out doesn't stop its rollback"] = function()
+	for _, isDeferred in { false, true } do
+		local studio = open(isDeferred)
+		local start = studio.folder.Start
+		studio.part("Moved")
+		task.wait()
+		local _, _, note = studio.run("scratch", function()
+			studio.part("Scratch"):Destroy()
+			start.Parent = nil
+			local moved = studio.folder.Moved
+			moved.Parent = nil
+			moved.Parent = studio.folder
+			studio.part("New")
+			error("broken")
+		end)
+		assert(note == "Its changes were rolled back.", note)
+		assert(studio.has("Start") and studio.has("Moved") and not studio.has("New") and not studio.has("Scratch"))
+		assert(#studio.printed == 0, studio.printed[1] and studio.printed[1].text)
+	end
+end
+
+Spec["tart.Undo says what it couldn't bring back, and Studio's lines about it are noise only then"] = function()
+	local studio = open()
+	studio.run("rebuild", function()
+		studio.folder.Start:Destroy()
+		studio.part("New")
+	end)
+	task.wait()
+	local said = studio.Steps.Undo()
+	expectContains(said, "Tart 1: rebuild")
+	expectContains(said, "destroyed 1 instance")
+	assert(#studio.printed == 1 and studio.printed[1].isNoise)
+	assert(not studio.Steps.IsUndoNoise("another line"))
+	task.wait(0.2)
+	assert(not studio.Steps.IsUndoNoise(studio.printed[1].text), "it goes on hiding what others print")
 end
 
 Spec["a run that waited keeps its changes, and says how to take them back"] = function()

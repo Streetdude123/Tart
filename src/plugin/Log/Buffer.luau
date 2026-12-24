@@ -34,6 +34,8 @@ local Buffer = {
 	OWN = "[Tart is watching this line]",
 	-- Told of every entry, those from before the hook included.
 	heard = nil :: ((entry: Entry) -> ())?,
+	-- Says which lines nobody asked for, which are left out too.
+	isNoise = nil :: ((text: string) -> boolean)?,
 }
 
 local entries: { Entry } = table.create(CAPACITY)
@@ -41,6 +43,7 @@ local started = false
 
 local function push(messageType: Enum.MessageType, text: string, when: number, context: any)
 	if string.find(text, Buffer.OWN, 1, true) then return end
+	if Buffer.isNoise and Buffer.isNoise(text) then return end
 	Buffer.written += 1
 	local entry: Entry = {
 		cursor = Buffer.written,

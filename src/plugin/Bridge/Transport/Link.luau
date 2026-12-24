@@ -21,9 +21,12 @@ local function dial(whoIs: () -> string, handlers: Transport.Handlers): (Transpo
 	local binding: { Disconnect: (self: any) -> () }? = nil
 	local socket: Transport.Connection? = nil
 	local carrying: "link" | "socket" | nil = nil
+	-- The address it was given last, until it dials it or hears that the server is gone.
+	local offered: string? = nil
 	local connection = {} :: Transport.Connection
 
 	local function leave()
+		offered = nil
 		local open: Transport.Connection? = socket
 		socket = nil
 		if open then open.close() end
@@ -87,7 +90,12 @@ local function dial(whoIs: () -> string, handlers: Transport.Handlers): (Transpo
 		binding = found:BindToMessage(function(text: any)
 			local url: string? = string.match(text, "^socket (%S+)$")
 			if url then
-				openSocket(url)
+				offered = url
+				-- After what else is waiting, since the server can be gone by the time this starts up. Studio takes 2 s to
+				-- give up on a dead address, and a test that ends meanwhile can block HTTP for every later one.
+				task.defer(function()
+					if offered == url then openSocket(url) end
+				end)
 			elseif string.sub(text, 1, 3) == "up " then
 				leave()
 				found:SendMessage(text .. whoIs())

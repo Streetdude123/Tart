@@ -15,10 +15,10 @@ local SPECS: { [string]: Spec } = {
 	LibCache = require("./LibCache.spec"),
 	Query = require("./Query.spec"),
 	ReadTools = require("./ReadTools.spec"),
+	Remotes = require("./Remotes.spec"),
 	SceneLint = require("./SceneLint.spec"),
 	Serialize = require("./Serialize.spec"),
 	Settle = require("./Settle.spec"),
-	Tools = require("./Tools.spec"),
 	Runner = require("./Runner.spec"),
 	ToolSnapshot = require("./ToolSnapshot.spec"),
 }

@@ -84,7 +84,7 @@ const CORE: { name: string; note: string; omit?: string[] }[] = [
 	},
 	{ name: "query", note: "reads without Luau. data:{total,rows|counts}" },
 	{ name: "playtest", note: "run: start, server then client Luau, logs, stop" },
-	{ name: "capture_view", note: "camera {name,pos,lookAt,fov?}" },
+	{ name: "capture_view", note: "camera {name,pos,lookAt,fov?}; client with no views: what the player sees" },
 ];
 
 /** The API as the agent first sees it. Built from the snapshot, so it is the same text in every session. */

@@ -76,12 +76,12 @@
     "timeoutMs": 20000
   },
   {
-    "description": "Captures 1-6 3D viewport angles (preset directions around a target OR custom {name, pos, lookAt, fov?} cameras) and stitches them into ONE high-res labeled JPEG contact sheet (default 2048px, up to 8000px). Restores camera and selection afterwards. Studio must not be minimized.",
+    "description": "Captures 1-6 views (preset angles around a target OR custom cameras) into ONE labeled JPEG contact sheet, then restores the camera. context client captures the running game with its HUD hidden; without target, angles or cameras it is exactly what the player sees. Studio must not be minimized.",
     "example": "gizmo.capture_view({cameras: [{name: \"front\", pos: [0,120,300], lookAt: [0,80,0]}], maxSide: 2048})",
     "inputSchema": {
       "properties": {
         "angles": {
-          "description": "Preset angles around target (default [\"iso\",\"front\",\"left\",\"back\"]). Options: iso, front, back, left, right, top, ne, nw.",
+          "description": "Preset angles around target (default [\"iso\",\"front\",\"left\",\"back\"]). Also: ne, nw.",
           "items": {
             "enum": [
               "iso",
@@ -89,16 +89,14 @@
               "back",
               "left",
               "right",
-              "top",
-              "ne",
-              "nw"
+              "top"
             ],
             "type": "string"
           },
           "type": "array"
         },
         "cameras": {
-          "description": "Optional custom camera shots (max 6): [{name, pos:[x,y,z], lookAt:[x,y,z], fov?}]. Overrides preset angles; works for interiors and close-ups.",
+          "description": "Custom shots (max 6), good for interiors and close-ups. Overrides angles.",
           "items": {
             "properties": {
               "fov": {
@@ -129,15 +127,26 @@
           },
           "type": "array"
         },
+        "context": {
+          "description": "Which DataModel. Defaults to plugin, the edit view. server has no view.",
+          "enum": [
+            "plugin",
+            "server",
+            "client"
+          ],
+          "type": "string"
+        },
         "maxSide": {
-          "description": "Max width of the stitched contact sheet in pixels (default 2048, max 8000; never upscales beyond native viewport capture).",
+          "description": "Max sheet width in pixels (default 1568, or 2048 past four views; never upscales the viewport).",
           "maximum": 8000,
           "minimum": 384,
           "type": "integer"
         },
-        "name": {
-          "description": "Optional file name (letters, digits, underscore, hyphen).",
-          "type": "string"
+        "player": {
+          "description": "Which test client, 1-based.",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
         },
         "target": {
           "description": "Optional dotted path to a Model, BasePart, or Folder (defaults to Workspace).",

@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { receiveFrameStrip, stitchTiles, writeSheet } from "./capture-pixels.js";
+import { type Frame, receiveFramePart, stitchTiles, takeFrames, TILE_FORMATS } from "./capture-pixels.js";
 import { config, log } from "./config.js";
+import { encodeJpeg } from "./jpeg.js";
 
 const execFileAsync = promisify(execFile);
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -235,16 +236,19 @@ export function framePath(batchId: string, angle: unknown): string {
 	return join(viewsDir(), `${batchId}_${fileName}.png`);
 }
 
-/** How the plugin should hand frames over: the server grabs the window, or Studio sends the pixels. */
-export function captureMethod(): "window" | "pixels" {
-	return process.platform === "win32" ? "window" : "pixels";
+const grabsWindow = process.platform === "win32" && process.env.GIZMO_CAPTURE === "window";
+
+/** How the plugin should hand frames over. One from before tiles knows only "pixels" and the window grab. */
+export function captureMethod(directive: Record<string, unknown> = {}): string {
+	if (grabsWindow) return "window";
+	return directive.tiles === true ? TILE_FORMATS : "pixels";
 }
 
 export async function captureStudioFrame(directive: Record<string, unknown>): Promise<string> {
 	const batchId = safeSegment(directive.batchId, `batch-${Date.now()}`);
-	if (captureMethod() === "pixels") {
+	if (!grabsWindow) {
 		if (directive.pixels === undefined) return "[capture_view needs a newer Gizmo plugin here — update it from the Studio panel]";
-		return receiveFrameStrip(directive, framePath(batchId, directive.angle));
+		return receiveFramePart({ ...directive, batchId });
 	}
 	const titleHint = typeof directive.placeName === "string" ? directive.placeName.slice(0, 64) : "";
 	const outPath = framePath(batchId, directive.angle);
@@ -277,35 +281,40 @@ export async function stitchContactSheet(
 	const maxSide = typeof directive.maxSide === "number" ? Math.max(384, Math.min(Math.floor(directive.maxSide), 8000)) : 2048;
 	const name = safeSegment(directive.name, `view-${batchId || Date.now()}`);
 
+	const sheetPath = join(viewsDir(), `${name}.jpg`);
+	const missingNote = (missing: string[]) => (missing.length > 0 ? ` [missing views: ${missing.join(", ")}]` : "");
+	const noFrames = "[capture_view produced no frames — check that Roblox Studio is visible and not minimized]";
+
+	if (!grabsWindow) {
+		const frames = takeFrames(batchId);
+		const tiles: { angle: string; frame: Frame }[] = [];
+		const missing: string[] = [];
+		for (const angle of rawAngles.map(String)) {
+			const frame = frames.get(angle);
+			if (frame) tiles.push({ angle, frame });
+			else missing.push(angle);
+		}
+		if (tiles.length === 0) return { text: noFrames };
+		try {
+			const sheet = stitchTiles(tiles, maxSide, directive.plain === true);
+			const png = encodeJpeg(sheet);
+			writeFileSync(sheetPath, png);
+			const size = `${sheet.width}x${sheet.height}, ${Math.round(png.length / 1024)} KB`;
+			log(`wrote contact sheet ${sheetPath} (${size})`);
+			return { text: `[wrote ${sheetPath} (${size})]${missingNote(missing)}`, png, mimeType: "image/jpeg" };
+		} catch (err) {
+			return { text: `[capture_view stitch failed: ${(err as Error).message}]` };
+		}
+	}
+
 	const tiles: { angle: string; path: string }[] = [];
 	const missing: string[] = [];
 	for (const rawAngle of rawAngles) {
-		const angle = String(rawAngle);
-		const tilePath = framePath(batchId, rawAngle);
-		if (existsSync(tilePath)) {
-			tiles.push({ angle, path: tilePath });
-		} else {
-			missing.push(angle);
-		}
+		const path = framePath(batchId, rawAngle);
+		if (existsSync(path)) tiles.push({ angle: String(rawAngle), path });
+		else missing.push(String(rawAngle));
 	}
-	if (tiles.length === 0) {
-		return { text: "[capture_view produced no frames — check that Roblox Studio is visible and not minimized]" };
-	}
-
-	const missingNote = missing.length > 0 ? ` [missing views: ${missing.join(", ")}]` : "";
-	if (captureMethod() === "pixels") {
-		try {
-			const sheet = stitchTiles(tiles, maxSide);
-			const { path, bytes, mimeType } = await writeSheet(sheet, join(viewsDir(), name));
-			const size = `${sheet.width} x ${sheet.height}, ${Math.round(bytes.length / 1024)} KB`;
-			log(`stitched contact sheet ${path} (${size})`);
-			return { text: `[wrote ${tiles.length}-view contact sheet (${size}) to ${path}]${missingNote}`, png: bytes, mimeType };
-		} catch (err) {
-			return { text: `[capture_view stitch failed: ${cleanStderr(err)}]` };
-		}
-	}
-
-	const sheetPath = join(viewsDir(), `${name}.jpg`);
+	if (tiles.length === 0) return { text: noFrames };
 	try {
 		const { stdout } = await execFileAsync(
 			"powershell.exe",
@@ -324,7 +333,7 @@ export async function stitchContactSheet(
 		const dims = stdout.trim();
 		log(`stitched contact sheet ${sheetPath} (${dims}, ${Math.round(img.length / 1024)} KB)`);
 		return {
-			text: `[wrote ${tiles.length}-view contact sheet (${dims}, ${Math.round(img.length / 1024)} KB) to ${sheetPath}]${missingNote}`,
+			text: `[wrote ${tiles.length}-view contact sheet (${dims}, ${Math.round(img.length / 1024)} KB) to ${sheetPath}]${missingNote(missing)}`,
 			png: img,
 			mimeType: "image/jpeg",
 		};

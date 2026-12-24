@@ -15,7 +15,7 @@ export const BY_HAND = [
 const SOLO_START = 4;
 const TWO_START = 18.5;
 const STOP = 1.5;
-const OPENING = { edit: 0, solo: SOLO_START, tools: 0, two: TWO_START, errors: 0, "server-off": 0, "by-hand": 0 };
+const OPENING = { edit: 0, solo: SOLO_START, tools: 0, two: TWO_START, errors: 0, "server-off": 0, "by-hand": 0, killed: 0 };
 /** For checks that don't say it themselves, and aren't over in under a second. */
 const TAKES = {
 	"facts-edit": 3,

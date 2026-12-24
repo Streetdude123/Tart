@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clicks } from "./clicks.mjs";
+import { killedServer } from "./killed.mjs";
 import { editConnections, leavesNothing, serverOff, soloConnections, twoConnections } from "./connections.mjs";
 import { swapTwo, swapWith, toolsEngine, touch } from "./engine.mjs";
 import { withSink } from "./facts.mjs";
@@ -764,4 +765,5 @@ export const phases = [
 	{ name: "errors", opens: "Play Solo three times, once with a script of the check's own that throws", checks: runErrors },
 	{ name: "server-off", opens: "Play Solo four times, each losing the server on the way", checks: [serverOff] },
 	{ name: "by-hand", opens: "whatever you start: it asks you to press Play", onRequest: true, checks: byHand },
+	{ name: "killed", opens: "Play Solo eight times through the original's server", onRequest: true, byOriginal: true, checks: [killedServer] },
 ];

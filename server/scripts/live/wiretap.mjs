@@ -118,6 +118,11 @@ export class Wiretap {
 		return this.#open((tapped) => tapped.own && (!role || tapped.role === role) && (!player || tapped.player === player));
 	}
 
+	/** How many playtest DataModels have been offered an address. */
+	get offers() {
+		return this.#offered.size;
+	}
+
 	get everOwn() {
 		return this.#all.filter((tapped) => tapped.own).length;
 	}

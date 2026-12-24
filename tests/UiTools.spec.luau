@@ -326,10 +326,10 @@ Spec["with the display off the UI tools answer soon, and say what may be missing
 	assert(drawn.waits == 3 and drawn.longest <= 0.5, `{drawn.waits} waits, up to {drawn.longest} s`)
 end
 
-Spec["a test server, where nothing is drawn, isn't waited for"] = function()
-	local server = { IsRunning = function(): boolean return true end, IsClient = function(): boolean return false end }
+Spec["a test server, which never draws, isn't said to have stopped"] = function()
+	local server = { IsClient = function(): boolean return false end }
 	local styled = loadPlugin("Capture/Styled", {
-		drawn = { Frames = function() error("waited") end },
+		drawn = { Frames = function(): boolean return false end },
 		globals = { game = { GetService = function(): any return server end } },
 	})
 	assert(styled.Await() == nil)

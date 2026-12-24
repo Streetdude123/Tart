@@ -105,11 +105,9 @@ function questions.soon()
 	rule(sheet, ".LiveSoon", { Rotation = 31 })
 	rule(sheet, ".LiveSoon::UICorner", { CornerRadius = UDim.new(0, 8) })
 	local frame = element("Frame", gui, "LiveSoon")
-	local RunService = game:GetService("RunService")
 	local startedAt = os.clock()
 	link()
-	RunService.PreRender:Wait()
-	RunService.Heartbeat:Wait()
+	tart.Drawn()
 	return { ms = (os.clock() - startedAt) * 1000, value = read(frame, "Rotation"), corner = read(frame, "CornerRadius", "::UICorner") }
 end
 

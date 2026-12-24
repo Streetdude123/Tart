@@ -5,7 +5,7 @@
 
 local RunService = game:GetService("RunService")
 
-local Drawn = require(script.Parent.Drawn)
+local Drawn = require(script.Parent.Parent.Exec.Drawn)
 
 -- Seven frames of a window in the background, which draws 15 a second.
 local GIVE_UP_AFTER = 0.5
@@ -15,9 +15,8 @@ local Styled = {}
 
 -- Nil once they are there, or else the line the answer needs.
 function Styled.Await(): string?
-	-- A test server never draws.
-	if RunService:IsRunning() and not RunService:IsClient() then return nil end
-	return if Drawn.Frames(1, GIVE_UP_AFTER) then nil else STALE
+	-- A test server never draws, so nothing is wrong there.
+	return if Drawn.Frames(1, GIVE_UP_AFTER) or not RunService:IsClient() then nil else STALE
 end
 
 return Styled

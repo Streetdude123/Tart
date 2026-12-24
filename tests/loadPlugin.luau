@@ -26,7 +26,7 @@ local DRAWS = {
 }
 
 local EDIT = { GetService = function(): any
-	return { IsRunning = function(): boolean return false end }
+	return { IsClient = function(): boolean return true end }
 end }
 
 export type StandIns = {

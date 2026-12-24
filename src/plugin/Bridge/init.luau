@@ -25,7 +25,7 @@
 --
 -- WebStreamClient's Closed event carries no close code, so the plugin can't tell why a socket closed. It doesn't have
 -- to: the server refuses a hello with a reply, and only that stops it. Anything else is a server that is restarting or
--- isn't there yet, so it dials again, less and less often, for as long as the person hasn't disconnected.
+-- isn't there yet, so it dials again for as long as the person hasn't disconnected.
 
 local HttpService = game:GetService("HttpService")
 
@@ -44,7 +44,10 @@ local Wire = require(script.Wire)
 
 local PROTOCOL_VERSION = 3
 local BACKOFF_START = 1
-local BACKOFF_MAX = 30
+-- A server that isn't there costs a try next to nothing, and an agent is waiting for the window to come back.
+local BACKOFF_MAX = 3
+-- One that accepts this window and drops it is asked less and less often.
+local DROPPED_MAX = 30
 -- Retries start over at a second only after a connection that lasted this long. Two windows sharing a sessionId take it
 -- from each other after good handshakes, and would otherwise do so every second.
 local GOOD_SECONDS = 10
@@ -286,7 +289,7 @@ local function onClosed()
 	if wasLive then
 		local lasted = os.clock() - state.connectedAt >= GOOD_SECONDS
 		state.shortLived = if lasted then 0 else state.shortLived + 1
-		state.backoff = math.min(BACKOFF_START * 2 ^ math.max(0, state.shortLived - 1), BACKOFF_MAX)
+		state.backoff = math.min(BACKOFF_START * 2 ^ math.max(0, state.shortLived - 1), DROPPED_MAX)
 	end
 	scheduleRetry()
 end

@@ -51,7 +51,7 @@ Tool.Definition = {
 			raw = {
 				type = "boolean";
 				description = "One full line per message. By default a time covers the lines after it, plain prints have no "
-					.. "[level], #N repeats an earlier message, and an error's stack is one line, innermost call first.";
+					.. "[level], #N alone repeats the message marked #N, xN is a run of it, and a stack is one line, innermost call first.";
 			};
 			match = {
 				type = "string",
@@ -62,77 +62,126 @@ Tool.Definition = {
 	tags = { title = "Get Logs", readOnly = true },
 }
 
-export type LogMessage = {
-	firstLine: number;
-	count: number;
+-- One thing that was logged. An error owns the stack Studio logs after it.
+export type Message = {
+	time: number;
+	severity: string;
+	text: string?;
+	stack: string?;
+	first: number;
+	last: number;
 }
 
--- Studio logs an error's stack as separate lines between two markers. Returns it as one, and the index after it.
-local function foldStack(entries: { Buffer.Entry }, first: number): (string?, number)
-	if entries[first].text ~= "Stack Begin" then return nil, first end
+-- A print that reads like the reply's own marks gets its level spelled out, so it can't pass for one.
+local LOOKS_LIKE_A_MARK: { string } = {
+	"^%[print%] ", "^%[info%] ", "^%[warn%] ", "^%[error%] ", "^#%d", "^x%d", "^%d%d:%d%d:%d%d", "^%-%- ", "^  at ", "^| ",
+}
+
+local function frameText(line: string): string
+	local path: string?, number: string?, rest: string? = string.match(line, "^Script '(.-)', Line (%d+)(.*)$")
+	if not path then return line end
+	local caller: string = string.gsub(rest :: string, "^ %- ", " ")
+	return `{path}:{number}{string.gsub(caller, "^ function ", " ")}`
+end
+
+-- Studio logs an error's stack as separate lines between two markers. Returns it as one line, and where it ends.
+local function readStack(entries: { Buffer.Entry }, first: number): (string?, number)
+	local opening: Buffer.Entry? = entries[first]
+	if not opening or opening.text ~= "Stack Begin" then return nil, first end
 	local frames: { string } = {}
 	for index: number = first + 1, #entries do
-		local text: string = entries[index].text
-		if text == "Stack End" then return `  at {table.concat(frames, " < ")}`, index + 1 end
-		local path: string?, line: string?, rest: string? = string.match(text, "^Script '(.-)', Line (%d+)(.*)$")
-		if not path then return nil, first end
-		local functionName: string? = string.match(rest :: string, "^ %- %a* ?(.+)$")
-		table.insert(frames, if functionName then `{path}:{line} {functionName}` else `{path}:{line}`)
+		local entry: Buffer.Entry = entries[index]
+		if entry.severity ~= opening.severity or entry.text == "Stack Begin" then break end
+		if entry.text == "Stack End" then return table.concat(frames, " < "), index end
+		table.insert(frames, frameText(entry.text))
 	end
 	return nil, first
 end
 
-local function renderLogs(entries: { Buffer.Entry }, first: number, raw: boolean?): { string }
-	local lines: { string } = {}
-	local messages: { [string]: LogMessage } = {}
-	local shownTime: string = ""
-	local index: number = first
+local function readMessages(entries: { Buffer.Entry }): { Message }
+	local messages: { Message } = {}
+	local index: number = 1
 	while index <= #entries do
 		local entry: Buffer.Entry = entries[index]
-		local timestamp: string = os.date("%H:%M:%S", entry.time) :: string
-		if raw then
-			table.insert(lines, `{timestamp} [{entry.severity}] {entry.text}`)
-			index += 1
-			continue
+		local message: Message = { time = entry.time, severity = entry.severity, first = index, last = index }
+		local stack: string?, last: number = readStack(entries, index)
+		if not stack then
+			message.text = entry.text
+			if entry.severity == "error" then
+				stack, last = readStack(entries, index + 1)
+			end
 		end
-
-		local stack: string?, afterStack: number = foldStack(entries, index)
 		if stack then
-			table.insert(lines, stack)
-			index = afterStack
-			continue
+			message.stack = stack
+			message.last = last
 		end
+		table.insert(messages, message)
+		index = message.last + 1
+	end
+	return messages
+end
 
+local function renderMessage(message: Message): string
+	local parts: { string } = {}
+	local text: string? = message.text
+	if text then
+		local isPlain: boolean = message.severity == "print"
+		for _, mark: string in LOOKS_LIKE_A_MARK do
+			isPlain = isPlain and not string.find(text, mark)
+		end
+		local shown: string = string.gsub(text, "\n", "\n| ")
+		table.insert(parts, if isPlain then shown else `[{message.severity}] {shown}`)
+	end
+	if message.stack then
+		table.insert(parts, `  at {string.gsub(message.stack, "\n", "\n| ")}`)
+	end
+	return table.concat(parts, "\n")
+end
+
+local function renderMessages(messages: { Message }): { string }
+	local lines: { string } = {}
+	local seen: { [string]: { line: number, count: number, time: string } } = {}
+	local shownTime: string = ""
+	local index: number = 1
+	while index <= #messages do
+		local message: Message = messages[index]
+		local rendered: string = renderMessage(message)
+		local run: number = 1
+		while messages[index + run] and messages[index + run].time == message.time do
+			if renderMessage(messages[index + run]) ~= rendered then break end
+			run += 1
+		end
+		index += run
+
+		local timestamp: string = os.date("%H:%M:%S", message.time) :: string
 		local time: string = if timestamp == shownTime then "" else `{timestamp} `
 		shownTime = timestamp
-		local message: string = if entry.severity == "print" then entry.text else `[{entry.severity}] {entry.text}`
-		local line: string = `{time}{message}`
-		local nextIndex: number = index + 1
-		while nextIndex <= #entries do
-			local following: Buffer.Entry = entries[nextIndex]
-			if following.time ~= entry.time or following.severity ~= entry.severity or following.text ~= entry.text then break end
-			nextIndex += 1
+		local times: string = if run > 1 then `x{run} ` else ""
+		local earlier = seen[rendered]
+		if earlier then
+			earlier.count += run
+			table.insert(lines, `{time}{times}#{earlier.line}`)
+			continue
 		end
-
-		local occurrences: number = nextIndex - index
-		local messageData: LogMessage? = messages[message]
-		if messageData then
-			messageData.count += occurrences
-			line = `{time}#{messageData.firstLine}`
-		else
-			messages[message] = { firstLine = #lines + 1, count = occurrences }
-		end
-		if occurrences > 1 then
-			line ..= ` (x{occurrences})`
-		end
-		table.insert(lines, line)
-		index = nextIndex
+		table.insert(lines, `{times}{rendered}`)
+		seen[rendered] = { line = #lines, count = run, time = time }
 	end
 
-	for _, messageData: LogMessage in messages do
-		local firstLine: number = messageData.firstLine
-		if messageData.count < 2 then continue end
-		lines[firstLine] = `#{firstLine} ({messageData.count} total) {lines[firstLine]}`
+	for _, first in seen do
+		local total: string = if first.count > 1 then `#{first.line} ({first.count} total) ` else ""
+		lines[first.line] = `{first.time}{total}{lines[first.line]}`
+	end
+	return lines
+end
+
+-- What a line-per-entry reply shows, for the messages kept.
+local function renderRaw(entries: { Buffer.Entry }, messages: { Message }): { string }
+	local lines: { string } = {}
+	for _, message: Message in messages do
+		for index: number = message.first, message.last do
+			local entry: Buffer.Entry = entries[index]
+			table.insert(lines, `{os.date("%H:%M:%S", entry.time)} [{entry.severity}] {entry.text}`)
+		end
 	end
 	return lines
 end
@@ -143,42 +192,57 @@ function Tool.Run(arguments: { count: number?, severity: string?, sinceSeconds: 
 	local match = arguments.match
 	local cutoff = if arguments.sinceSeconds then os.time() - arguments.sinceSeconds else nil
 
-	local kept: { Buffer.Entry } = {}
-	for _, entry in all do
-		if severity and entry.severity ~= severity then
+	if match then
+		-- A bad pattern raises rather than returning nothing, and "malformed pattern" is a
+		-- much more useful answer than an empty log.
+		local ok, problem = pcall(string.find, "", match)
+		if not ok then
+			return {
+				content = { { type = "text", text = `match isn't a valid pattern: {problem}` } },
+				isError = true,
+			}
+		end
+	end
+
+	local kept: { Message } = {}
+	local keptLines: number = 0
+	for _, message in readMessages(all) do
+		if severity and message.severity ~= severity then
 			continue
 		end
-		if cutoff and entry.time < cutoff then
+		if cutoff and message.time < cutoff then
 			continue
 		end
-		if match then
-			-- A bad pattern raises rather than returning nothing, and "malformed pattern" is a
-			-- much more useful answer than an empty log.
-			local ok, found = pcall(string.find, entry.text, match)
-			if not ok then
-				return {
-					content = { { type = "text", text = `match isn't a valid pattern: {found}` } },
-					isError = true,
-				}
-			end
-			if not found then
-				continue
-			end
+		local found: boolean = match == nil
+		for index = message.first, message.last do
+			found = found or string.find(all[index].text, match :: string) ~= nil
 		end
-		table.insert(kept, entry)
+		if not found then
+			continue
+		end
+		table.insert(kept, message)
+		keptLines += message.last - message.first + 1
 	end
 
 	if #kept == 0 then
-		return { content = { { type = "text", text = "no log lines matched" } } }
+		local gone: string = if dropped > 0 then `; {dropped} older lines are no longer held` else ""
+		return { content = { { type = "text", text = `no log lines matched{gone}` } } }
 	end
 
+	-- Counted in Studio's lines, but a message is never cut in two.
 	local count = math.clamp(arguments.count or DEFAULT_COUNT, 1, MAX_COUNT)
-	local first = math.max(#kept - count + 1, 1)
-	local lines: { string } = renderLogs(kept, first, arguments.raw)
-	local shown: number = #kept - first + 1
+	local shownLines: number = 0
+	local first: number = #kept + 1
+	while first > 1 and shownLines < count do
+		first -= 1
+		shownLines += kept[first].last - kept[first].first + 1
+	end
+	local shown: { Message } = table.move(kept, first, #kept, 1, {})
+	local lines: { string } = if arguments.raw then renderRaw(all, shown) else renderMessages(shown)
 
 	if first > 1 or dropped > 0 then
-		table.insert(lines, 1, `-- showing the last {shown} of {#kept + dropped} lines`)
+		local gone: string = if dropped > 0 then `, {dropped} older no longer held` else ""
+		table.insert(lines, 1, `-- the last {shownLines} of {keptLines} lines{gone}`)
 	end
 
 	return { content = { { type = "text", text = table.concat(lines, "\n") } } }

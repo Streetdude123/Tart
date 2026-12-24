@@ -20,7 +20,7 @@ Tool.Definition = {
 		.. "a root so you can look at one model instead of the whole place, or roots to read "
 		.. "several in one call; the default depth is shallow on purpose. Use the className filter "
 		.. "to answer 'where are the Motor6Ds' without reading everything in between. A name without a class "
-		.. "is its class, +N counts children below depth, and similar siblings share a line.",
+		.. "is its class, +N counts everything under it that isn't listed, and similar siblings share a line.",
 	inputSchema = {
 		type = "object",
 		properties = {
@@ -35,7 +35,7 @@ Tool.Definition = {
 			},
 			depth = {
 				type = "integer",
-				description = "How many levels below the root to show. Defaults to 3.",
+				description = "How many levels below the root to show. Defaults to 3, or to all of them with className.",
 				minimum = 1,
 				maximum = 20,
 			},
@@ -68,7 +68,6 @@ Tool.Definition = {
 
 type Walk = {
 	lines: { string },
-	className: string?,
 	maxNodes: number,
 	depth: number,
 	visited: number,
@@ -78,25 +77,6 @@ type Walk = {
 -- a long run of same-class siblings (95 StyleRules, 200 parts in a folder) prints as one line
 local COLLAPSE = { minRun = 10, shownNames = 5 }
 
-local function addCollapsedLine(state: Walk, sameClass: { Instance }, depth: number)
-	if state.visited >= state.maxNodes then
-		state.skipped += 1
-		return
-	end
-	state.visited += 1
-
-	local seen: { [string]: boolean } = {}
-	local names: { string } = {}
-	for _, instance in sameClass do
-		if seen[instance.Name] then continue end
-		seen[instance.Name] = true
-		table.insert(names, instance.Name)
-	end
-	local shown: string = table.concat(names, ", ", 1, math.min(COLLAPSE.shownNames, #names))
-	local hidden: string = if #names > COLLAPSE.shownNames then `, +{#names - COLLAPSE.shownNames} more names` else ""
-	table.insert(state.lines, `{string.rep("  ", depth)}{#sameClass} x {sameClass[1].ClassName}: {shown}{hidden}`)
-end
-
 local function labelOf(instance: Instance): string
 	return if instance.Name == instance.ClassName then instance.Name else `{instance.Name} ({instance.ClassName})`
 end
@@ -105,64 +85,161 @@ local function childrenOf(instance: Instance): { Instance }
 	return if instance == game then Query.Services() else instance:GetChildren()
 end
 
--- Returns whether anything at or below `instance` matched, so a filtered walk can drop branches
--- that contain nothing interesting instead of printing the whole skeleton.
-local function walk(state: Walk, instance: Instance, depth: number): boolean
+local function countBelow(instance: Instance): number
+	return if instance == game then #Query.Find() else #instance:GetDescendants()
+end
+
+local function unlisted(count: number): string
+	return if count > 0 then ` +{count}` else ""
+end
+
+local function addCollapsedLine(state: Walk, sameClass: { Instance }, depth: number)
+	local belowByName: { [string]: number } = {}
+	local names: { string } = {}
+	local below: number = 0
+	for _, instance in sameClass do
+		local count: number = countBelow(instance)
+		below += count
+		if not belowByName[instance.Name] then
+			belowByName[instance.Name] = 0
+			table.insert(names, instance.Name)
+		end
+		belowByName[instance.Name] += count
+	end
 	if state.visited >= state.maxNodes then
-		state.skipped += 1
-		return false
+		state.skipped += #sameClass + below
+		return
 	end
 	state.visited += 1
 
-	local matched = state.className == nil or instance:IsA(state.className :: string)
-	local mark = #state.lines + 1
-	table.insert(state.lines, `{string.rep("  ", depth)}{labelOf(instance)}`)
+	-- The few names shown are the ones worth opening.
+	local order: { [string]: number } = {}
+	for index, name in names do
+		order[name] = index
+	end
+	table.sort(names, function(a: string, b: string): boolean
+		if belowByName[a] ~= belowByName[b] then return belowByName[a] > belowByName[b] end
+		return order[a] < order[b]
+	end)
+	local shown: { string } = {}
+	for index = 1, math.min(COLLAPSE.shownNames, #names) do
+		shown[index] = names[index] .. unlisted(belowByName[names[index]])
+	end
+	if #names > #shown then
+		table.insert(shown, `+{#names - #shown} more names`)
+	end
+	table.insert(
+		state.lines,
+		`{string.rep("  ", depth)}{#sameClass} x {sameClass[1].ClassName}{unlisted(below)}: {table.concat(shown, ", ")}`
+	)
+end
+
+-- Every instance ends up on a line, in a line's +N, or in state.skipped.
+local function walk(state: Walk, instance: Instance, depth: number)
+	if state.visited >= state.maxNodes then
+		state.skipped += 1 + countBelow(instance)
+		return
+	end
+	state.visited += 1
+
+	local indent: string = string.rep("  ", depth)
+	if depth >= state.depth then
+		table.insert(state.lines, `{indent}{labelOf(instance)}{unlisted(countBelow(instance))}`)
+		return
+	end
+	table.insert(state.lines, `{indent}{labelOf(instance)}`)
+
 	local children: { Instance } = childrenOf(instance)
-
-	if depth < state.depth then
-		local childrenByClass: { [string]: { Instance } } = {}
-		local leavesByLabel: { [string]: { count: number, line: number } } = {}
-		if state.className == nil then
-			for _, child in children do
-				local sameClass: { Instance }? = childrenByClass[child.ClassName]
-				if not sameClass then
-					childrenByClass[child.ClassName] = { child }
-					continue
-				end
-				table.insert(sameClass, child)
-			end
+	local childrenByClass: { [string]: { Instance } } = {}
+	local leavesByLabel: { [string]: { count: number, line: number } } = {}
+	for _, child in children do
+		local sameClass: { Instance }? = childrenByClass[child.ClassName]
+		if not sameClass then
+			childrenByClass[child.ClassName] = { child }
+			continue
 		end
-
-		for _, child in children do
-			local sameClass: { Instance }? = childrenByClass[child.ClassName]
-			if sameClass and #sameClass >= COLLAPSE.minRun then
-				if sameClass[1] == child then
-					addCollapsedLine(state, sameClass, depth + 1)
-				end
-				continue
-			end
-			local isLeaf: boolean = state.className == nil and #child:GetChildren() == 0
-			local label: string = labelOf(child)
-			local twin = if isLeaf then leavesByLabel[label] else nil
-			if twin then
-				twin.count += 1
-				state.lines[twin.line] = `{string.rep("  ", depth + 1)}{label} x{twin.count}`
-				continue
-			end
-			local lineCount: number = #state.lines
-			matched = walk(state, child, depth + 1) or matched
-			if isLeaf and #state.lines > lineCount then
-				leavesByLabel[label] = { count = 1, line = #state.lines }
-			end
-		end
-	elseif #children > 0 and state.className == nil then
-		state.lines[mark] ..= ` +{#children}`
+		table.insert(sameClass, child)
 	end
 
-	if not matched then
-		table.remove(state.lines, mark)
+	for _, child in children do
+		local sameClass: { Instance } = childrenByClass[child.ClassName]
+		if #sameClass >= COLLAPSE.minRun then
+			if sameClass[1] == child then
+				addCollapsedLine(state, sameClass, depth + 1)
+			end
+			continue
+		end
+		local isLeaf: boolean = #child:GetChildren() == 0
+		local label: string = labelOf(child)
+		local twin = if isLeaf then leavesByLabel[label] else nil
+		if twin then
+			twin.count += 1
+			state.lines[twin.line] = `{string.rep("  ", depth + 1)}{label} x{twin.count}`
+			continue
+		end
+		local lineCount: number = #state.lines
+		walk(state, child, depth + 1)
+		if isLeaf and #state.lines > lineCount then
+			leavesByLabel[label] = { count = 1, line = #state.lines }
+		end
 	end
-	return matched
+end
+
+local function levelsBelow(instance: Instance, root: Instance): number
+	local levels: number = 0
+	local current: Instance? = instance
+	while current and current ~= root do
+		levels += 1
+		current = current.Parent
+	end
+	return levels
+end
+
+-- Lists each match under the ancestors that lead to it, and says how many it left out.
+local function listMatches(state: Walk, root: Instance, className: string, maxDepth: number?): string?
+	local matches: { Instance } = Query.Find(if root == game then nil else root, className)
+	if root:IsA(className) then
+		table.insert(matches, 1, root)
+	end
+	if #matches == 0 then return nil end
+
+	local kept: { [Instance]: boolean } = {}
+	local tooDeep: number, overBudget: number = 0, 0
+	for _, match in matches do
+		if maxDepth and levelsBelow(match, root) > maxDepth then
+			tooDeep += 1
+			continue
+		end
+		if state.visited >= state.maxNodes then
+			overBudget += 1
+			continue
+		end
+		state.visited += 1
+		local current: Instance? = match
+		while current and not kept[current] do
+			kept[current] = true
+			if current == root then break end
+			current = current.Parent
+		end
+	end
+
+	local lines: { string } = {}
+	local function list(instance: Instance, depth: number)
+		table.insert(lines, `{string.rep("  ", depth)}{labelOf(instance)}`)
+		for _, child in childrenOf(instance) do
+			if kept[child] then list(child, depth + 1) end
+		end
+	end
+	if kept[root] then
+		list(root, 0)
+	end
+	if tooDeep > 0 then
+		table.insert(lines, `-- {tooDeep} more {className} below depth {maxDepth}`)
+	end
+	if overBudget > 0 then
+		table.insert(lines, `-- {overBudget} more {className} past maxNodes {state.maxNodes}; raise it or narrow the root`)
+	end
+	return table.concat(lines, "\n")
 end
 
 type Arguments = { root: string?, roots: { string }?, depth: number?, className: string?, maxNodes: number? }
@@ -173,11 +250,9 @@ end
 
 -- IsA returns false for a misspelled class rather than erroring, so an empty result and a
 -- typo are the same thing from here. Saying both beats guessing which one it was.
-local function emptyReason(root: Instance, className: string?): string
-	if className then
-		return `nothing under {root:GetFullName()} is a {className} -- check the spelling if you expected hits`
-	end
-	return `{root:GetFullName()} is empty`
+local function noneFound(root: Instance, className: string): string
+	local where: string = if root == game then "in the place" else `at or under {root:GetFullName()}`
+	return `no {className} {where} -- check the spelling if you expected hits`
 end
 
 local function listRootPaths(arguments: Arguments): { string }
@@ -200,7 +275,6 @@ function Tool.Run(arguments: Arguments): Result
 
 	local state: Walk = {
 		lines = {},
-		className = className,
 		maxNodes = math.clamp(arguments.maxNodes or DEFAULT_MAX_NODES, 1, HARD_MAX_NODES),
 		depth = math.clamp(arguments.depth or DEFAULT_DEPTH, 1, 20),
 		visited = 0,
@@ -225,18 +299,18 @@ function Tool.Run(arguments: Arguments): Result
 		end
 		resolvedCount += 1
 
-		local firstLine = #state.lines + 1
-		local skippedBefore = state.skipped
-		walk(state, root, 0)
-		if #state.lines < firstLine then
-			local cutOff = state.skipped > skippedBefore
-			table.insert(
-				blocks,
-				if cutOff then `-- {rootPath} not listed, maxNodes ran out` else emptyReason(root, className)
-			)
+		if className then
+			local maxDepth: number? = if arguments.depth then state.depth else nil
+			table.insert(blocks, listMatches(state, root, className, maxDepth) or noneFound(root, className))
 			continue
 		end
-		table.insert(blocks, table.concat(state.lines, "\n", firstLine))
+		local firstLine = #state.lines + 1
+		walk(state, root, 0)
+		if #state.lines >= firstLine then
+			table.insert(blocks, table.concat(state.lines, "\n", firstLine))
+		else
+			table.insert(blocks, `-- {rootPath} not listed`)
+		end
 	end
 
 	if resolvedCount == 0 then
@@ -244,7 +318,7 @@ function Tool.Run(arguments: Arguments): Result
 	end
 
 	if state.skipped > 0 then
-		table.insert(blocks, `-- stopped at {state.maxNodes} instances; raise maxNodes or narrow the root`)
+		table.insert(blocks, `-- {state.skipped} more instances past maxNodes {state.maxNodes}; raise it or narrow the root`)
 	end
 
 	return { content = { { type = "text", text = table.concat(blocks, "\n\n") } } }

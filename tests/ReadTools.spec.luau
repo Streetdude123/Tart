@@ -1,9 +1,22 @@
 --!strict
 
-local Roblox = require("@lune/roblox")
+local Roblox: any = require("@lune/roblox")
+local serde = require("@lune/serde")
+local Serialize = require("../src/plugin/Exec/Serialize")
 local loadPlugin = require("./loadPlugin")
 
+local Lint = loadPlugin("Lib/Lint", { modules = { LuauScan = loadPlugin("Lib/LuauScan") } })
+
 local Instance = Roblox.Instance
+
+-- Lune has no selectors; the one the tools use names a class, which Studio matches the way IsA does.
+Roblox.implementMethod("Instance", "QueryDescendants", function(self: any, selector: string): { any }
+	local found: { any } = {}
+	for _, descendant in self:GetDescendants() do
+		if descendant:IsA(selector) then table.insert(found, descendant) end
+	end
+	return found
+end)
 
 local Spec = {}
 
@@ -23,13 +36,13 @@ local function make(className: string, name: string, parent: any?): any
 end
 
 -- A place next to a service of Studio's own, whose contents no read should reach.
-local function makePlace(): { game: any, services: { any }, shop: any }
+local function makePlace(): { game: any, shop: any }
 	local place: any = Instance.new("DataModel")
 	local scripts: any = place:GetService("ServerScriptService")
 	local coreGui: any = place:GetService("CoreGui")
 	make("Script", "StudioInternals", coreGui).Source = "local price = 1"
 	local shop: any = make("Script", "Shop", scripts)
-	return { game = place, services = { scripts }, shop = shop }
+	return { game = place, shop = shop }
 end
 
 local function loadTool(name: string, place: any, modules: { [string]: any }?): any
@@ -40,20 +53,8 @@ local function loadTool(name: string, place: any, modules: { [string]: any }?): 
 			return place.game:FindFirstChild(path, true)
 		end,
 	}
-	stubs.Query = {
-		Services = function(): { any }
-			return place.services
-		end,
-		Find = function(root: any, className: string): { any }
-			local found: { any } = {}
-			for _, scope: any in if root then { root } else place.services do
-				for _, descendant: any in scope:GetDescendants() do
-					if descendant:IsA(className) then table.insert(found, descendant) end
-				end
-			end
-			return found
-		end,
-	}
+	stubs.Serialize = Serialize
+	stubs.Query = loadPlugin("Lib/Query", { globals = { game = place.game, typeof = Roblox.typeof or typeof } })
 	return loadPlugin(`Tools/{name}`, { modules = stubs, globals = { game = place.game } })
 end
 
@@ -105,7 +106,7 @@ Spec["get_tree lists the place's services, joins twins, and marks what depth cut
 	make("Part", "Torso", rig)
 	place.game.Name = "Game"
 	local text: string = textOf(loadTool("GetTree", place).Run({ depth = 2 }))
-	expect(text, "Game (DataModel)\n  ServerScriptService\n    Shop (Script) +4")
+	expect(text, "Game (DataModel)\n  ServerScriptService\n    Shop (Script) +6")
 	text = textOf(loadTool("GetTree", place).Run({ root = "Shop", depth = 1 }))
 	expect(text, "Shop (Script)\n  Rig (Model) +2\n  Part x3")
 end
@@ -129,34 +130,105 @@ Spec["search_scripts reads the place's own scripts and clips a minified line aro
 end
 
 Spec["count_lines names its columns once"] = function()
-	local script: any = {
-		ClassName = "Script",
-		Source = "-- why\nlocal a = 1\ngame.Changed:Connect(print)",
-		GetFullName = function(): string
-			return "ServerScriptService.Shop"
-		end,
-	}
-	local service: any = {
-		QueryDescendants = function(_: any, selector: string): { any }
-			return if string.find(selector, ":not", 1, true) then { script } else {}
-		end,
-	}
-	local text: string = textOf(loadTool("CountLines", { game = {}, services = { service } }).Run({}))
-	expect(text, "1 script(s) under the place: 3 lines, 2 of them code\nlines code class path [hot]\n3 2 Script ServerScriptService.Shop [1 connect]")
+	local place = makePlace()
+	place.shop.Source = "-- why\nlocal a = 1\ngame.Changed:Connect(print)"
+	local text: string = textOf(loadTool("CountLines", place).Run({}))
+	expect(text, `1 script(s) under the place: 3 lines, 2 of them code\nlines code class path [hot]\n3 2 Script {place.shop:GetFullName()} [1 connect]`)
 end
 
-Spec["optimization_ledger answers a write with that entry alone"] = function()
-	local ledger = { ["A.Shop"] = { status = "applied", summary = "pooled", saved = 3 }, ["B.Main"] = { status = "skipped" } }
-	local tool = loadTool("OptimizationLedger", makePlace(), {
-		Bridge = {
-			Request = function(): (boolean, any)
-				return true, { entries = ledger }
-			end,
+-- A script in every kind of place: a service nobody listed, one Studio owns, and one tagged to be left out.
+local function makeWidePlace(): any
+	local place = makePlace()
+	place.shop.Source = "while true do end -- needle"
+	for _, service in { "TestService", "Chat", "PathfindingService" } do
+		make("Script", `In{service}`, place.game:GetService(service)).Source = "while true do end -- needle"
+	end
+	local storage: any = place.game:GetService("ServerStorage")
+	make("Script", "Vendored", storage).Source = "while true do end -- needle"
+	storage:AddTag("excludeLOC")
+	return place
+end
+
+Spec["every tool means the same thing by the whole place"] = function()
+	local place = makeWidePlace()
+	local drifted: { string } = {}
+	local bridge = {
+		Request = function(_: string, params: any): (boolean, any)
+			for _, script in params.scripts do
+				table.insert(drifted, script.path)
+			end
+			return true, { drift = {} }
+		end,
+	}
+	local replies: { [string]: string } = {
+		search = textOf(loadTool("SearchScripts", place).Run({ pattern = "needle" })),
+		tree = textOf(loadTool("GetTree", place).Run({ className = "Script" })),
+		count = textOf(loadTool("CountLines", place).Run({})),
+		lint = textOf(loadTool("LintHotpaths", place, { Lint = Lint }).Run({ minSeverity = "low" })),
+	}
+	loadTool("SearchScripts", place, { Bridge = bridge }).Run({ drift = true })
+	replies.drift = table.concat(drifted, "\n")
+	for name, reply in replies do
+		for _, script in { "Shop", "InTestService", "InChat", "InPathfindingService" } do
+			assert(string.find(reply, script, 1, true), `{name} missed {script}:\n{reply}`)
+		end
+		assert(not string.find(reply, "StudioInternals", 1, true), `{name} read Studio's own:\n{reply}`)
+		local leavesOutTagged: boolean = name == "count" or name == "lint"
+		assert((string.find(reply, "Vendored", 1, true) == nil) == leavesOutTagged, `{name}:\n{reply}`)
+		assert(not leavesOutTagged or string.find(reply, "1 script(s) tagged excludeLOC left out", 1, true), reply)
+	end
+end
+
+Spec["a script or folder asked for by name is read whatever its own tag"] = function()
+	local place = makeWidePlace()
+	assert(string.find(textOf(loadTool("CountLines", place).Run({ root = "ServerStorage" })), "Vendored", 1, true))
+	assert(string.find(textOf(loadTool("CountLines", place).Run({ root = "Vendored" })), "1 script(s) under", 1, true))
+end
+
+Spec["export_rbxm takes any service of the place and none of Studio's"] = function()
+	local place = makeWidePlace()
+	local services: any = {
+		SerializationService = { SerializeInstancesAsync = function(): buffer return buffer.create(4) end },
+		EncodingService = { Base64Encode = function(_: any, data: buffer): buffer return data end },
+	}
+	local game: any = {
+		GetService = function(_: any, name: string): any return services[name] end,
+		GetChildren = function(): any return place.game:GetChildren() end,
+	}
+	local tool = loadTool("ExportRbxm", { game = game })
+	assert(not tool.Run({ name = "a", service = "TestService" }).isError)
+	assert(tool.Run({ name = "a", service = "CoreGui" }).isError)
+	assert(tool.Run({ name = "a", service = "Wrokspace" }).isError)
+end
+
+Spec["optimization_ledger answers a write with that entry alone, and a clear with whether it was there"] = function()
+	local ledger = {
+		["A.Shop"] = { status = "applied", summary = "pooled", saved = 3, frames = { before = 9 } },
+		["B.Main"] = { status = "skipped" },
+	}
+	local existed: boolean = true
+	local tool = loadPlugin("Tools/OptimizationLedger", {
+		modules = {
+			Bridge = {
+				Request = function(): (boolean, any)
+					return true, { entries = ledger, existed = existed }
+				end,
+			},
+		},
+		globals = {
+			game = {
+				GetService = function(): any
+					return { JSONEncode = function(_: any, value: any): string return serde.encode("json", value) end }
+				end,
+			},
 		},
 	})
-	expect(textOf(tool.Run({ action = "write", script = "A.Shop", entry = {} })), "applied A.Shop -- pooled (saved=3)")
+	local shop: string = 'applied A.Shop -- pooled (frames={"before":9}, saved=3)'
+	expect(textOf(tool.Run({ action = "write", script = "A.Shop", entry = {} })), shop)
 	expect(textOf(tool.Run({ action = "clear", script = "C.Gone" })), "cleared C.Gone")
-	expect(textOf(tool.Run({ action = "read" })), "2 script(s) in the ledger:\napplied A.Shop -- pooled (saved=3)\nskipped B.Main")
+	existed = false
+	expect(textOf(tool.Run({ action = "clear", script = "C.Gnoe" })), "the ledger has no C.Gnoe")
+	expect(textOf(tool.Run({ action = "read" })), `2 script(s) in the ledger, updatedAt left out:\n{shop}\nskipped B.Main`)
 end
 
 return Spec

@@ -17,8 +17,10 @@ local SPECS: { [string]: Spec } = {
 	SceneLint = require("./SceneLint.spec"),
 	Serialize = require("./Serialize.spec"),
 	Settle = require("./Settle.spec"),
+	Shortening = require("./Shortening.spec"),
 	Tools = require("./Tools.spec"),
 	ToolSnapshot = require("./ToolSnapshot.spec"),
+	Wire = require("./Wire.spec"),
 }
 
 local passedCount: number = 0

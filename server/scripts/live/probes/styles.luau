@@ -51,7 +51,8 @@ function questions.nested()
 	rule(card, "::UICorner", { CornerRadius = UDim.new(0, 11) })
 	rule(card, ".LiveOn", { Rotation = 12 })
 	rule(card, "> TextLabel", { Rotation = 13 })
-	rule(card, "TextButton", { Rotation = 14 })
+	rule(card, ">> TextButton", { Rotation = 14 })
+	rule(rule(sheet, ".LiveNarrow", {}), "TextButton", { Rotation = 19 })
 	rule(sheet, "Frame.LiveLeft, Frame.LiveRight", { Rotation = 15 })
 	rule(rule(sheet, "Frame.LiveUp, Frame.LiveDown", {}), ".LiveOn", { Rotation = 16 })
 	rule(sheet, ".LiveStrong", { Rotation = 17 }, 5)
@@ -59,12 +60,14 @@ function questions.nested()
 	local plain, on = element("Frame", gui, "LiveCard"), element("Frame", gui, "LiveCard", "LiveOn")
 	local label, button = element("TextLabel", plain), element("TextButton", element("Frame", plain))
 	local left, right = element("Frame", gui, "LiveLeft"), element("Frame", gui, "LiveRight")
+	local narrow = element("TextButton", gui, "LiveNarrow")
+	local under = element("TextButton", element("Frame", gui, "LiveNarrow"))
 	local down, strong = element("Frame", gui, "LiveDown", "LiveOn"), element("Frame", gui, "LiveStrong")
 	settle()
 	return {
 		phantom = read(plain, "CornerRadius", "::UICorner"), tag = read(on, "Rotation"), child = read(label, "Rotation"),
 		class = read(button, "Rotation"), left = read(left, "Rotation"), right = read(right, "Rotation"),
-		listed = read(down, "Rotation"), strong = read(strong, "Rotation"),
+		narrow = read(narrow, "Rotation"), under = read(under, "Rotation"), listed = read(down, "Rotation"), strong = read(strong, "Rotation"),
 	}
 end
 
@@ -79,7 +82,7 @@ function questions.phantom()
 	local gradient, shadow, bare = element("Frame", gui, "LiveGradient"), element("Frame", gui, "LiveShadow"), element("Frame", gui)
 	settle()
 	return {
-		corner = read(corner, "CornerRadius", "::UICorner"), off = read(stroke, "Enabled", "::UIStroke"), named = read(named, "Thickness", "::UIStroke"),
+		corner = read(corner, "CornerRadius", "::UICorner"), off = read(stroke, "Enabled", "::UIStroke"), named = read(named, "Thickness", "::UIStroke #Outer"),
 		gradient = read(gradient, "Enabled", "::UIGradient"), shadow = read(shadow, "Enabled", "::UIShadow"),
 		missingCorner = read(bare, "CornerRadius", "::UICorner"), missingStroke = read(bare, "Enabled", "::UIStroke"),
 		plain = read(bare, "Rotation", nil),

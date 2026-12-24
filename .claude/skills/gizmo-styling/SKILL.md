@@ -23,11 +23,11 @@ link.StyleSheet = sheet
 link.Parent = screenGui
 ```
 
-- Selectors: class, `.Tag` (CollectionService), `#Name`, `:Hover`, `:Press`, `@StyleQuery`, joined by `>` (child) and `>>` (descendant). Nested StyleRules merge selectors. Compound selectors work (`TextLabel.Center`, `.Tab.Active > .Marker`).
+- Selectors: class, `.Tag` (CollectionService), `#Name`, `:Hover`, `:Press`, `@StyleQuery`, joined by `>` (child) and `>>` (descendant). Nested StyleRules merge selectors: `TextButton` inside `.Card` is `.Card TextButton`, a TextButton tagged Card; write `>> TextButton` for one inside it. Compound selectors work (`TextLabel.Center`, `.Tab.Active > .Marker`).
 - Other states (selected tab, active panel) are tags you add and remove.
 - Tokens are StyleSheet attributes. Keep tokens in one sheet and rules in another, joined by `StyleDerive`. Swapping attributes reskins everything.
 - `SetPropertyTransition(property, tweenInfo)` is the CSS transition.
-- `::UICorner`, `::UIStroke`, `::UIGradient`, `::UIPadding` and `::UIShadow` spawn phantom children from a rule.
+- `::UICorner`, `::UIStroke`, `::UIGradient`, `::UIPadding` and `::UIShadow` spawn phantom children from a rule. `GetStyled` finds a named one only by all of it: `"::UIStroke #Outer"`.
 - `Path2D` styles like anything else (`Color3`, `Thickness`, `Visible`, `ZIndex`). Control points are set directly (`gizmo-ui/references/path2d.md`).
 - **Precedence:** a direct value beats every rule. Among rules, more specific wins, then higher `StyleRule.Priority`. Give state rules explicit priorities (hover 1, active 2).
 

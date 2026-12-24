@@ -100,11 +100,11 @@ local function isTextObject(instance: GuiObject): boolean
 	return instance:IsA("TextLabel") or instance:IsA("TextButton") or instance:IsA("TextBox")
 end
 
-local function readSurface(instance: GuiObject): Surface?
+local function readSurface(instance: GuiObject, named: { string }): Surface?
 	local backgroundTransparency: number = styled(instance, "BackgroundTransparency") or 1
 	local image: string = if instance:IsA("ImageLabel") or instance:IsA("ImageButton") then styled(instance, "Image") or "" else ""
 	local isPlate: boolean = image ~= ""
-	local strokes, corners = Style.Modifiers(instance, "UIStroke"), Style.Modifiers(instance, "UICorner")
+	local strokes, corners = Style.Modifiers(instance, "UIStroke", named), Style.Modifiers(instance, "UICorner", named)
 	local stroke, corner = strokes[#strokes], corners[#corners]
 	local strokeIsTextOutline = stroke ~= nil
 		and isTextObject(instance)
@@ -121,8 +121,8 @@ local function readSurface(instance: GuiObject): Surface?
 		cornerRadius = if corner then corner("CornerRadius") else nil,
 		borderStroke = if stroke and not strokeIsTextOutline then stroke("Color") else nil,
 		borderStrokeTransparency = if stroke then stroke("Transparency") else 1,
-		hasGradient = #Style.Modifiers(instance, "UIGradient") > 0,
-		hasShadow = #Style.Modifiers(instance, "UIShadow") > 0,
+		hasGradient = #Style.Modifiers(instance, "UIGradient", named) > 0,
+		hasShadow = #Style.Modifiers(instance, "UIShadow", named) > 0,
 	}
 end
 
@@ -149,12 +149,13 @@ local function audit(root: Instance, limits: { [string]: number }): ({ Check }, 
 	local texts: { GuiObject } = {}
 	local shown: { GuiObject } = {}
 	collectShown(root, shown)
+	local named = Style.NamedPhantoms(root)
 	for _, guiObject in shown do
 		Scope.Breathe()
 		if guiObject.AbsoluteSize.X < MIN_SURFACE_PIXELS or guiObject.AbsoluteSize.Y < MIN_SURFACE_PIXELS then
 			continue
 		end
-		local surface = readSurface(guiObject)
+		local surface = readSurface(guiObject, named)
 		if surface then
 			table.insert(surfaces, surface)
 		end

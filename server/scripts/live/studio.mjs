@@ -9,6 +9,8 @@ import { FIXTURE } from "./build.mjs";
 const PROBES = join(dirname(fileURLToPath(import.meta.url)), "probes");
 const GONE_WITHIN_MS = 20_000;
 const MARK = "@@live@@";
+// What the original calls every place that was never published. The place's own name is checked before anything runs in it.
+const UNNAMED = "Unsaved Place";
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -56,7 +58,7 @@ export class Studio {
 		let told = false;
 		for (;;) {
 			const { open, prefixed } = await this.#places();
-			const ours = open.filter((name) => name.startsWith(FIXTURE));
+			const ours = open.filter((name) => name.startsWith(FIXTURE) || name === UNNAMED);
 			if (ours.length > 1) throw new Refused(`${FIXTURE} is open in ${ours.length} windows; close all but one`);
 			if (ours.length === 1) {
 				const handle = ours[0];

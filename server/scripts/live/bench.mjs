@@ -1,6 +1,6 @@
 // The same jobs on whichever build is connected: how long an agent waits, and how much text it gets back.
 
-import { median, percentile } from "./studio.mjs";
+import { median, percentile, sleep } from "./studio.mjs";
 
 const SOLO_STARTS = 3;
 
@@ -46,49 +46,70 @@ const LIVE = {
 	),
 };
 
-async function measure(studio, jobs, rows, usual) {
+/** Takes the builds in turn within each round, so whatever else this computer does hits them alike. */
+async function measure(builds, jobs, usual) {
 	for (const [name, { rounds = usual, code }] of Object.entries(jobs)) {
-		const samples = [];
-		let chars;
-		try {
-			// The first call of a kind pays for loading, which an agent meets once.
-			await studio.raw(code);
-			for (let round = 0; round < rounds; round++) {
+		const timed = builds.map((build) => ({ ...build, samples: [], chars: undefined }));
+		const attempt = async (build, record) => {
+			if (build.rows[name]?.problem) return;
+			try {
 				const startedAt = performance.now();
-				const { text } = await studio.raw(code);
-				samples.push(performance.now() - startedAt);
-				chars = text.length;
+				const { text } = await build.studio.raw(code);
+				if (!record) return;
+				build.samples.push(performance.now() - startedAt);
+				build.chars = text.length;
+			} catch (err) {
+				build.rows[name] = { problem: err.message.split("\n")[0].slice(0, 100) };
 			}
-			rows[name] = { p50: percentile(samples, 0.5), p95: rounds >= ENOUGH_FOR_P95 ? percentile(samples, 0.95) : undefined, chars };
-		} catch (err) {
-			rows[name] = { problem: err.message.split("\n")[0].slice(0, 100) };
+		};
+		// The first call of a kind pays for loading, which an agent meets once.
+		for (const build of timed) await attempt(build, false);
+		for (let round = 0; round < rounds; round++) {
+			for (const build of round % 2 ? timed.toReversed() : timed) await attempt(build, true);
+		}
+		for (const { rows, samples, chars } of timed) {
+			rows[name] ??= { p50: percentile(samples, 0.5), p95: rounds >= ENOUGH_FOR_P95 ? percentile(samples, 0.95) : undefined, chars };
 		}
 	}
 }
 
-export async function bench(studio, say, rounds = ROUNDS) {
-	const rows = {};
-	try {
-		await measure(studio, EDIT, rows, rounds);
-		const starts = [];
-		const stops = [];
-		await studio.start();
-		await measure(studio, LIVE, rows, rounds);
-		await studio.stop();
-		for (let round = 0; round < SOLO_STARTS; round++) {
-			starts.push(await studio.start());
-			stops.push(await studio.stop());
-			if (stops.at(-1).gone === undefined) throw new Error("a playtest wouldn't end, so the rest wasn't timed");
-		}
-		rows["playtest start"] = { p50: median(starts) };
-		rows["playtest stop, answered"] = { p50: median(stops.map((stop) => stop.answered)) };
-		rows["playtest stop, really gone"] = { p50: median(stops.map((stop) => stop.gone)) };
-	} finally {
-		const { clean, detail } = await studio.cleanUp();
-		say(`${clean ? "pass" : "FAIL"}  clean  ${detail}`);
-		if (!clean) process.exitCode = 1;
+/** The build that didn't start the playtest hears of its server and client a little later. */
+async function answersInTest(studio) {
+	const until = Date.now() + 15_000;
+	for (const where of [{ context: "server" }, { context: "client", player: 1 }]) {
+		while (!(await studio.luau("return true", where).catch(() => false)) && Date.now() < until) await sleep(250);
 	}
-	return rows;
+}
+
+/** `studios` is one [label, Studio] for each build, all in the same window. Returns [label, rows] for each. */
+export async function bench(studios, say, rounds = ROUNDS) {
+	const builds = studios.map(([label, studio]) => ({ label, studio, rows: {}, starts: [], stops: [] }));
+	try {
+		await measure(builds, EDIT, rounds);
+		await builds[0].studio.start();
+		for (const { studio } of builds) await answersInTest(studio);
+		await measure(builds, LIVE, rounds);
+		await builds[0].studio.stop();
+		for (let round = 0; round < SOLO_STARTS; round++) {
+			for (const { studio, starts, stops } of round % 2 ? builds.toReversed() : builds) {
+				starts.push(await studio.start());
+				stops.push(await studio.stop());
+				if (stops.at(-1).gone === undefined) throw new Error("a playtest wouldn't end, so the rest wasn't timed");
+			}
+		}
+		for (const { rows, starts, stops } of builds) {
+			rows["playtest start"] = { p50: median(starts) };
+			rows["playtest stop, answered"] = { p50: median(stops.map((stop) => stop.answered)) };
+			rows["playtest stop, really gone"] = { p50: median(stops.map((stop) => stop.gone)) };
+		}
+	} finally {
+		for (const { studio } of builds) {
+			const { clean, detail } = await studio.cleanUp();
+			say(`${clean ? "pass" : "FAIL"}  clean  ${detail}`);
+			if (!clean) process.exitCode = 1;
+		}
+	}
+	return builds.map(({ label, rows }) => [label, rows]);
 }
 
 /** What got slower from `before` to `after` by more than chance does, as "p50 +20%". */

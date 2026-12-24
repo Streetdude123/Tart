@@ -33,7 +33,7 @@ local function newWorld(links: boolean): any
 	local tagged: { [any]: boolean } = {}
 	local listeners: { any } = {}
 	local fields: any = { Source = "return 'old'" }
-	local state: any = { atStart = nil, atLink = nil, writable = true, serverUp = false, tagged = tagged }
+	local state: any = { atStart = nil, atLink = nil, writable = true, starts = 0, listening = 0, tagged = tagged }
 	local instance = setmetatable({}, {
 		__index = function(_: any, key: string): any
 			if key == "IsA" then
@@ -61,6 +61,8 @@ local function newWorld(links: boolean): any
 		end,
 		Start = function(): string?
 			state.atStart = fields.Source
+			state.starts += 1
+			if state.onStart then state.onStart() end
 			if links then
 				task.delay(0.05, function()
 					for _, listen in listeners do
@@ -74,6 +76,7 @@ local function newWorld(links: boolean): any
 			task.wait(0.3)
 			if Deadline.Cancelled(Scope.Deadline()) then return "the call was cancelled" end
 			state.atServer = state.atServer or fields.Source
+			if state.serverProblem then return state.serverProblem end
 			return if links then nil else "Studio couldn't start the playtest"
 		end,
 		EndIfCancelled = function()
@@ -90,7 +93,10 @@ local function newWorld(links: boolean): any
 						return { Connected = {
 							Connect = function(_: any, listen: any): any
 								table.insert(listeners, listen)
-								return { Disconnect = function() end }
+								state.listening += 1
+								return { Disconnect = function()
+									state.listening -= 1
+								end }
 							end,
 						} }
 					end
@@ -133,6 +139,7 @@ Spec["the test starts on the replacement, and Studio has the original back befor
 	assert(string.sub(state.atStart, 1, 12) == "return 'new'", state.atStart)
 	assert(state.atServer == "return 'old'", "the restore waited for the server")
 	assert(state.fields.Source == "return 'old'" and next(state.tagged) == nil)
+	assert(state.listening == 0, "it still listens for tests")
 end
 
 Spec["a test that never starts leaves the original"] = function()
@@ -205,10 +212,11 @@ Spec["an original that can't be put back is said, and tried again next time"] = 
 	assert(#state.Swap.Recover() == 1)
 end
 
--- apply_fix over a file that syncs at once unless `syncs` is false. `source()` is what the file holds.
-local function fixer(syncs: boolean?, onInvoke: (() -> ())?): any
-	local source, stopped = "return 1\n-- \"old\"", false
-	local calls: { any } = {}
+-- apply_fix over a file that syncs at once unless `syncs` is false. `source()` is what the file holds, and
+-- `answers` replaces what a tool replies, by its name and the VM it ran in.
+local function fixer(syncs: boolean?, onInvoke: (() -> ())?, answers: { [string]: any }?): any
+	local source, stops = "return 1\n-- \"old\"", 0
+	local calls: { any }, written: { string } = {}, {}
 	local ApplyFix = loadPlugin("Tools/ApplyFix", {
 		modules = {
 			Path = {
@@ -223,7 +231,7 @@ local function fixer(syncs: boolean?, onInvoke: (() -> ())?): any
 				end,
 			},
 			Session = { Stop = function(): string?
-				stopped = true
+				stops += 1
 				return nil
 			end },
 			Swap = {
@@ -238,11 +246,14 @@ local function fixer(syncs: boolean?, onInvoke: (() -> ())?): any
 				Request = function(_: any, asked: any): (boolean, any)
 					local previous = source
 					source = asked.source
+					table.insert(written, source)
 					return true, { file = "Shop.luau", previous = previous }
 				end,
 				Invoke = function(name: string, arguments: any): (boolean, any)
 					table.insert(calls, arguments)
 					if onInvoke then onInvoke() end
+					local given = (answers or {})[`{name} {arguments.vm or ""}`]
+					if given then return given[1], given[2] end
 					local reply = if name == "get_logs" then "no log lines" else "returned: true"
 					return true, { content = { { type = "text", text = reply } } }
 				end,
@@ -253,7 +264,8 @@ local function fixer(syncs: boolean?, onInvoke: (() -> ())?): any
 		tool = ApplyFix,
 		calls = calls,
 		source = function(): string return source end,
-		stopped = function(): boolean return stopped end,
+		written = written,
+		stops = function(): number return stops end,
 	}
 end
 
@@ -265,7 +277,7 @@ Spec["apply_fix cancelled while it waits or checks writes the old file back"] = 
 		cancelledAfter(if syncs then 60 else 0.1)
 		local reply = fix.tool.Run({ script = "Shop", source = "return 2" })
 		assert(reply.isError and string.find(reply.content[1].text, "the call was cancelled", 1, true), reply.content[1].text)
-		assert(fix.source() == "return 1\n-- \"old\"" and fix.stopped())
+		assert(fix.source() == "return 1\n-- \"old\"" and fix.stops() > 0)
 	end
 end
 
@@ -285,6 +297,72 @@ Spec["apply_fix gives the previous version to the test, never to the edit place"
 		},
 	} :: any)()
 	assert(made.Name == "__GIZMO_Previous_Shop" and made.Source == "return 1\n-- \"old\"")
+end
+
+Spec["apply_fix puts the file back, stops the test and says why, whichever step fails"] = function()
+	local refused = { content = { { type = "text", text = "no room" } }, isError = true }
+	local cases: { [string]: { any } } = {
+		["given the previous version: no room"] = { "run_luau plugin", { true, refused } },
+		["given the previous version: gone"] = { "run_luau plugin", { false, "gone" } },
+		["the check couldn't run: gone"] = { "run_luau game", { false, "gone" } },
+		["the check didn't pass:\nno room"] = { "run_luau game", { true, refused } },
+		["logged errors after the restart:\nno room"] = { "get_logs ", { true, refused } },
+	}
+	for expected, case in cases do
+		local fix = fixer(nil, nil, { [case[1]] = case[2] })
+		local reply = fix.tool.Run({ script = "Shop", source = "return 2", check = "return true" })
+		assert(reply and reply.isError, `{expected}: no error`)
+		local said = reply.content[1].text
+		assert(string.find(said, expected, 1, true) and string.find(said, "^NOT applied"), said)
+		assert(#fix.written == 2 and fix.source() == "return 1\n-- \"old\"" and fix.stops() == 1, expected)
+	end
+end
+
+Spec["an original is found behind a replacement that holds one of its own"] = function()
+	local inner = Original.Attach("return 1", "return 2") :: string
+	assert(Original.Read(Original.Attach(`{inner}\nreturn 3`, "return 4") :: string) == "return 4")
+end
+
+Spec["when one script can't be replaced, none is and no test starts"] = function()
+	local folder = { ClassName = "Folder", IsA = function(): boolean
+		return false
+	end, GetFullName = function(): string
+		return "ServerScriptService.Stuff"
+	end }
+	local cases: { [string]: (any) -> { any } } = {
+		["ServerScriptService.Stuff is a Folder, not a script"] = function(state)
+			return { { instance = state.instance, source = "return 'new'" }, { instance = folder, source = "return 1" } }
+		end,
+		["don't fit in one script together"] = function(state)
+			return { { instance = state.instance, source = string.rep("a", 199_990) } }
+		end,
+		["couldn't write ServerScriptService.Shop"] = function(state)
+			state.writable = false
+			return { { instance = state.instance, source = "return 'new'" } }
+		end,
+	}
+	for expected, replacements in cases do
+		local state = newWorld(true)
+		local problem = state.Swap.Start(replacements(state), 1)
+		assert(problem and string.find(problem, expected, 1, true), `{expected}: {problem}`)
+		assert(state.fields.Source == "return 'old'" and next(state.tagged) == nil and state.starts == 0, expected)
+	end
+end
+
+Spec["an original Studio won't take back after the start is said"] = function()
+	local state = newWorld(true)
+	function state.onStart()
+		state.writable = false
+	end
+	local problem = start(state)
+	assert(problem and string.find(problem, "wouldn't take back the original Source of ServerScriptService.Shop", 1, true), problem)
+	assert(next(state.tagged) ~= nil, "nothing would find it again")
+end
+
+Spec["a server that never comes up is said once the original is back"] = function()
+	local state = newWorld(true)
+	state.serverProblem = "it crashed"
+	assert(start(state) == "the server never came up (it crashed)" and state.fields.Source == "return 'old'")
 end
 
 return Spec

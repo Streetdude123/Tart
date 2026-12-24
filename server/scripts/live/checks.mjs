@@ -10,7 +10,9 @@ import { median, sleep } from "./studio.mjs";
 const BIG_STRING_CHUNKS = 196_608;
 const HAND_START_WAIT_MS = 30_000;
 const SETTLE_ROUNDS = 8;
+const MOST_SETTLE_FRAMES = 1.5;
 const LATE_BY_AT_MOST_MS = 1_500;
+const CANCELLED_WITHIN_SECONDS = 1;
 const RAN_OUT = /time.?out|timed out|still running|took longer/i;
 const PLAYER = { context: "client", player: 1 };
 const IN_PLUGIN_VM = { vm: "plugin" };
@@ -24,15 +26,33 @@ function luauSet(source, name) {
 	return [...body.matchAll(/(\w+) = true/g)].map(([, entry]) => entry);
 }
 
+const settleSource = readFileSync(new URL("../check-settle.luau", import.meta.url), "utf8");
+
+const settleRounds = (rounds) => Object.entries(rounds).reduce((source, [name, count]) => source.replace(new RegExp(`^local ${name} = \\d+$`, "m"), `local ${name} = ${count}`), settleSource);
+
+/** Has probes/cancel.luau cancel each kind of wait, and says how each ended. */
+async function cancelEach(studio, where, args, waits) {
+	const problems = [];
+	const values = [];
+	for (const wait of waits) {
+		const ended = await withSink((url) => studio.probe("cancel", { args: { ...args, wait, url }, timeoutSeconds: 40, ...where }));
+		if (ended.missing) return { skip: "this plugin build doesn't show its Dispatch; use --prepare's" };
+		const stopped = /was stopped|couldn't be stopped/.exec(ended.said)?.[0];
+		const cleaned = wait === "story" ? !ended.mounted : ended.mark === "cleaned up";
+		if (!ended.started || !stopped || !cleaned || ended.seconds > CANCELLED_WITHIN_SECONDS) {
+			problems.push(`${wait}: ${ended.started ? "" : "never got to its wait, "}said "${ended.said.slice(0, 160)}" ${ms(ended.seconds * 1000)} after the cancel, ${cleaned ? "cleaned up" : `not cleaned up (${ended.mark ?? "still mounted"})`}`);
+		} else values.push(`${wait} ${stopped} in ${ms(ended.seconds * 1000)}`);
+	}
+	return { ok: problems.length === 0, value: [...problems, ...values].join("; ") };
+}
+
 const edit = [
 	{
 		name: "nested-prints",
 		proves: "LogService.MessageOut has fired for every print, even ones inside nested task.defer, by the time run_luau answers",
 		async run({ studio }) {
-			const source = readFileSync(new URL("../check-settle.luau", import.meta.url), "utf8");
-			const quick = source
-				.replace(/^local CONTEXTS = .*$/m, 'local CONTEXTS = { "plugin" }')
-				.replace(/^local (WAITING_|QUIET_|)ROUNDS = \d+$/gm, `local $1ROUNDS = ${SETTLE_ROUNDS}`);
+			const quick = settleRounds({ ROUNDS: SETTLE_ROUNDS, WAITING_ROUNDS: SETTLE_ROUNDS, QUIET_ROUNDS: SETTLE_ROUNDS })
+				.replace(/^local CONTEXTS = .*$/m, 'local CONTEXTS = { "plugin" }');
 			const { failure, lost, lines, settleMs } = (await studio.luau(quick, { timeoutSeconds: 60 })).plugin;
 			if (failure) throw new Error(failure);
 			return { ok: lost === 0 && lines > 0, value: `${lost} of ${lines} lines lost, waiting for them costs ${settleMs} ms` };
@@ -100,8 +120,14 @@ const edit = [
 	},
 ];
 
+edit.push({
+	name: "cancel-story",
+	proves: "cancelling mount_story while its story waits forever stops the story and takes StarterGui.GizmoStory away",
+	run: ({ studio }) => cancelEach(studio, {}, {}, ["story"]),
+});
+
 // Asked elsewhere: they need a playtest.
-const NEEDS_TEST = ["scriptStart", "gameWritesSource"];
+const NEEDS_TEST = ["scriptStart", "gameWritesSource", "clientRequest", "streamClients"];
 
 edit.push({
 	name: "facts-edit",
@@ -244,6 +270,94 @@ const solo = [
 	},
 ];
 
+const cancelIn = (vm) => ({
+	name: `cancel-${vm}-vm`,
+	proves: `a cancel ends run_luau in the test server's ${vm} VM during task.wait, RequestAsync and BindableFunction:Invoke, says whether the code stopped, and gizmo.OnEnd ran`,
+	run: ({ studio }) => cancelEach(studio, { context: "server", ...IN_PLUGIN_VM }, { vm }, ["wait", "request", "invoke"]),
+});
+
+const readMark = `return game:GetService("RunService"):GetAttribute("LiveAgent")`;
+
+solo.push(
+	{
+		name: "settle-in-test",
+		proves: "run_luau in a test's server and client returns every line its code printed, for about one frame's wait",
+		async run({ studio, rounds }) {
+			const source = rounds ? settleRounds({ ROUNDS: rounds, WAITING_ROUNDS: Math.ceil(rounds / 5) }) : settleSource;
+			const reports = await studio.luau(source, { timeoutSeconds: 60 });
+			const values = [];
+			let ok = true;
+			for (const [side, where] of [["server", { context: "server" }], ["client", PLAYER]]) {
+				const { failure, lost, lines, rounds, missing, settleMs } = reports[side];
+				if (failure) throw new Error(`${side}: ${failure}`);
+				const frame = await studio.probe("frame", { ...where, ...IN_PLUGIN_VM });
+				ok &&= lost === 0 && lines > 0 && settleMs <= frame * MOST_SETTLE_FRAMES;
+				values.push(`${side}: ${lost} of ${lines} lines lost in ${rounds} rounds, waiting costs ${settleMs.toFixed(1)} ms at the median, a frame is ${frame.toFixed(1)} ms${lost ? ` (${missing.slice(0, 3).join(", ")})` : ""}`);
+			}
+			return { ok, value: values.join("; ") };
+		},
+	},
+	cancelIn("plugin"),
+	cancelIn("game"),
+	{
+		name: "cancel-by-agent",
+		proves: "when an agent gives up on execute, the code it left running in the test server is stopped and gizmo.OnEnd runs",
+		async run({ studio }) {
+			const mark = async (wanted) => {
+				const startedAt = performance.now();
+				while ((await studio.luau(readMark, { context: "server", ...IN_PLUGIN_VM })) !== wanted) {
+					if (performance.now() - startedAt > 10_000) return undefined;
+					await sleep(50);
+				}
+				return performance.now() - startedAt;
+			};
+			const luau = `local marks = game:GetService("RunService") gizmo.OnEnd(function() marks:SetAttribute("LiveAgent", "cleaned up") end)
+				marks:SetAttribute("LiveAgent", "waiting") task.wait(12) marks:SetAttribute("LiveAgent", "went on") task.wait(1)`;
+			const code = 'await studio.run_luau({ code: luau, context: "server", timeoutSeconds: 20 });';
+			if (!(await studio.cancelled(code, luau, () => mark("waiting")))) return { skip: "this build's harness has no cancel, so its server has none either" };
+			const took = await mark("cleaned up");
+			return { ok: took !== undefined, value: took === undefined ? "still running 10 s after the cancel" : `cleaned up within ${ms(took)} of the cancel` };
+		},
+	},
+	{
+		name: "paused",
+		proves: "run_luau still answers in both VMs of a DataModel that RunService:Pause() has paused",
+		async run({ studio }) {
+			const values = [];
+			let ok = true;
+			for (const [side, where] of [["server", { context: "server" }], ["client", PLAYER]]) {
+				const inPlugin = { ...where, ...IN_PLUGIN_VM };
+				try {
+					if (await studio.probe("pause", { args: { pause: true }, ...inPlugin })) {
+						ok = false;
+						values.push(`${side}: Pause() left it running, so nothing was tried`);
+						continue;
+					}
+					for (const vm of ["plugin", "game"]) {
+						const startedAt = performance.now();
+						const problem = await studio.luau("print('paused') return 1", { ...where, vm, timeoutSeconds: 5 }).then(
+							(value) => (value === 1 ? undefined : `returned ${value}`),
+							(err) => err.message.split("\n")[0],
+						);
+						ok &&= problem === undefined;
+						values.push(`${side}'s ${vm} VM ${problem === undefined ? `answered in ${ms(performance.now() - startedAt)}` : `didn't: ${problem}`}`);
+					}
+				} finally {
+					// One that stays paused would fail everything after it.
+					const goesOn = await studio.probe("pause", { args: { pause: false }, ...inPlugin }).catch(() => false);
+					if (!goesOn) {
+						ok = false;
+						values.push(`${side} stayed paused, so the test was ended`);
+						await studio.stop();
+					}
+				}
+				if (!studio.mayBeRunning) break;
+			}
+			return { ok, value: values.join("; ") };
+		},
+	},
+);
+
 /** Takes one picture as an agent would, saves it, and measures the fixture's marker colours in it. */
 async function picture(run, name, args) {
 	const { text, images } = await run.studio.raw("return await studio.capture_view(" + JSON.stringify({ ...PLAYER, ...args }) + ");");
@@ -346,13 +460,14 @@ const factsSolo = {
 		const { studio, facts } = run;
 		if (!studio.mayBeRunning) await run.start();
 		const marks = [await studio.probe("boot_order", { context: "server", ...IN_PLUGIN_VM }), await studio.probe("boot_order", { ...PLAYER, ...IN_PLUGIN_VM })];
-		const inServer = (only, vm) => studio.probe("facts", { args: { only }, context: "server", vm });
+		const ask = (only, where) => withSink((url) => studio.probe("facts", { args: { only, url }, timeoutSeconds: 30, ...where }));
 		const answers = {
 			linkCountSolo: String(await studio.links()),
 			linkArrival: howLinksArrived(run.arrivals),
 			editModeDuringSolo: await editMode(studio),
-			...(await inServer(["scriptStart"], "plugin")),
-			...(await inServer(["gameWritesSource"], "game")),
+			...(await ask(["scriptStart", "streamClients"], { context: "server", ...IN_PLUGIN_VM })),
+			...(await ask(["clientRequest"], { ...PLAYER, ...IN_PLUGIN_VM })),
+			...(await ask(["gameWritesSource"], { context: "server", vm: "game" })),
 		};
 		if (marks.every((mark) => mark.plugin)) {
 			answers.bootOrder = marks.some((mark) => mark.sawPlugin) ? "the plugin can start before the game's scripts" : "the game's scripts start before the plugin";

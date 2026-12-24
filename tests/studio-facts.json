@@ -5,6 +5,7 @@
 	"cancelInvoking": "not recorded",
 	"cancelSelf": "not recorded",
 	"cancelWaiting": "not recorded",
+	"clientRequest": { "answer": "refused", "studio": "0.751.0.7511598" },
 	"deferOrder": "not recorded",
 	"deferSelf": "not recorded",
 	"editModeDuringSolo": "not recorded",
@@ -25,7 +26,13 @@
 	"linkCountSolo": { "answer": "2", "studio": "0.751.0.7511598" },
 	"linkCountTwoClients": { "answer": "3", "studio": "0.751.0.7511598" },
 	"linkLoss": { "answer": "0.2 to 1.5 s after EndTest", "studio": "0.751.0.7511598" },
-	"printAfterTwoFrames": "not recorded",
-	"printBeforeYield": "not recorded",
-	"scriptStart": "not recorded"
+	"linkRoundTripSolo": { "answer": "0.5 to 0.9 ms at the median", "studio": "0.751.0.7511598" },
+	"logHistoryAtOnce": { "answer": "lacks the line", "studio": "0.751.0.7511598" },
+	"networkRead": { "answer": "once a frame, after Heartbeat", "studio": "0.751.0.7511598" },
+	"printAfterDefer": { "answer": "not heard", "studio": "0.751.0.7511598" },
+	"printAfterTwoFrames": { "answer": "heard", "studio": "0.751.0.7511598" },
+	"printBeforeYield": { "answer": "not heard", "studio": "0.751.0.7511598" },
+	"printOrder": { "answer": "1 2 3 4 5", "studio": "0.751.0.7511598" },
+	"scriptStart": "not recorded",
+	"streamClients": { "answer": "4 at once", "studio": "0.751.0.7511598" }
 }

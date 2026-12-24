@@ -75,24 +75,29 @@ end
 
 type Break = { Line: number, Condition: string, ContinueExecution: boolean }
 
-local function profile(arguments: any, play: (world: any, hit: (line: number) -> ()) -> (), source: string?, isWatched: boolean?, cancelAfter: number?): (string, any, { [number]: boolean })
+local function profile(arguments: any, play: (world: any, hit: (line: number) -> ()) -> (), source: string?, options: { isWatched: boolean?, slides: { [number]: number }?, isClient: boolean?, folder: string?, refuses: number? }?, cancelAfter: number?): (string, any, { [number]: boolean })
+	local given: any = options or {}
+	local slides: { [number]: number } = given.slides or {}
 	local ever: { [number]: boolean } = {}
 	local set: { [number]: Break } = {}
 	local most = 0
 	local world: any
 	local requested: ((player: any, json: string) -> ())? = nil
 	world = fakePlaytest({
+		isServer = not given.isClient,
 		pluginServices = {
 			ScriptDebuggerService = {
 				AddBreakpoint = function(_: any, _: any, wanted: Break): any
-					set[wanted.Line] = wanted
-					ever[wanted.Line] = true
+					if wanted.Line == given.refuses then error("no such line") end
+					local line = slides[wanted.Line] or wanted.Line
+					set[line] = wanted
+					ever[line] = true
 					local count = 0
 					for _ in set do
 						count += 1
 					end
 					most = math.max(most, count)
-					return { Verified = true, Line = wanted.Line }
+					return { Verified = true, Line = line }
 				end,
 				RemoveBreakpoint = function(_: any, _: any, line: number)
 					set[line] = nil
@@ -101,6 +106,8 @@ local function profile(arguments: any, play: (world: any, hit: (line: number) ->
 			ScriptProfilerService = {
 				ServerStart = function() end,
 				ServerStop = function() end,
+				ClientStart = function() end,
+				ClientStop = function() end,
 				ServerRequestData = function()
 					task.defer(requested :: any, nil, [[{"Version":2,"SessionStartTime":0,"SessionEndTime":100,
 						"Categories":[{"Name":"Heartbeat","NodeId":1}],
@@ -116,8 +123,8 @@ local function profile(arguments: any, play: (world: any, hit: (line: number) ->
 			},
 		},
 	})
-	local shop = world.module("Shop", source or SHOP)
-	if isWatched then world.inGame("_G.__GIZMO_Invokes = { calls = {}, total = 0, covered = {}, unseen = {} }") end
+	local shop = world.module("Shop", source or SHOP, if given.folder then world.module(given.folder, "") else nil)
+	if given.isWatched then world.inGame("_G.__GIZMO_Invokes = { calls = {}, total = 0, covered = {}, unseen = {} }") end
 	task.delay(0.1, play, world, function(line: number)
 		local breakpoint = set[line]
 		assert(breakpoint and breakpoint.ContinueExecution, `nothing is set on line {line}`)
@@ -131,6 +138,7 @@ local function profile(arguments: any, play: (world: any, hit: (line: number) ->
 	assert(most > 0, `no breakpoint was set: {reply.content[1].text}`)
 	assert(next(set) == nil, "breakpoints were left in the game")
 	assert(shop.Source == (source or SHOP), "the script was changed")
+	assert(world.inGame("return _G.__GIZMO_Mark == nil"), "the hook was left in the game")
 	return reply.content[1].text, reply, ever
 end
 
@@ -156,7 +164,7 @@ Spec["a line that watches RemoteFunction calls is left alone, and the rest is st
 	local source = "local remote = script.Remote\nremote.OnServerInvoke = function(player, item)\n\tlocal cost = item.cost\n\treturn cost\nend\n"
 		.. "local function sell()\n\tremote:Destroy()\nend\nsell()\n"
 	for _, isWatched in { true, false } do
-		local body, _, set = profile({ autoSections = { "ServerScriptService.Shop" } }, function() end, source, isWatched)
+		local body, _, set = profile({ autoSections = { "ServerScriptService.Shop" } }, function() end, source, { isWatched = isWatched })
 		assert((set[3] == nil) == isWatched and set[7] ~= nil, `watched {isWatched}: line 3 was {if set[3] then "set" else "left"}`)
 		assert((string.find(body, "Remotes.Report has it", 1, true) ~= nil) == isWatched, body)
 	end
@@ -178,6 +186,95 @@ Spec["a script that isn't there is an error before anything is set"] = function(
 	local reply = world.tool("ProfileScripts", { observe = {}, autoSections = { "ServerScriptService.Nope" } })
 	assert(reply.isError)
 	expectContains(reply.content[1].text, 'no instance at "ServerScriptService.Nope"')
+end
+
+local SHOP_PATH = "ServerScriptService.Shop"
+
+Spec["a mark that slides within its function counts there, and one that slides past it isn't counted"] = function()
+	local body = profile({ autoSections = { SHOP_PATH } }, function(_, hit)
+		hit(4)
+		hit(4)
+	end, nil, { slides = { [3] = 4 } })
+	expectContains(body, "  2  6.0  6.0  3.000  price:2")
+	body = profile({ autoSections = { SHOP_PATH } }, function() end, nil, { slides = { [3] = 6 } })
+	expectContains(body, "? (line 3 has no code a breakpoint can sit on)")
+end
+
+Spec["a mark that slides onto another gives that one its line back"] = function()
+	local section = { script = SHOP_PATH, fromLine = 3, toLine = 3, label = "cost" }
+	local body = profile({ autoSections = { SHOP_PATH }, sections = { section } }, function(_, hit)
+		hit(7)
+	end, nil, { slides = { [3] = 7 } })
+	expectContains(body, "cost: not timed, line 3 has no code")
+	expectContains(body, "  1  0.0  0.0  -  Shop.Sell:6")
+end
+
+Spec["on a client, a script under StarterPlayerScripts is marked in the player's own copy"] = function()
+	local path = "game.StarterPlayer.StarterPlayerScripts.Ui.Shop"
+	local body = profile({ autoSections = { path } }, function(_, hit)
+		hit(3)
+	end, nil, { isClient = true, folder = "Ui" })
+	assert(string.find(body, "\n  1  [^\n]+  price:2"), body)
+end
+
+Spec["times add up by run and by frame, and each reading starts from nothing"] = function()
+	local now, beat = 0, nil :: any
+	local G: any = {}
+	local marks = loadPlugin("Lib/Marks", { globals = {
+		_G = G,
+		os = { clock = function(): number
+			return now
+		end },
+		game = { GetService = function(): any
+			return { Heartbeat = { Connect = function(_: any, listen: any): any
+				beat = listen
+				return { Disconnect = function()
+					beat = nil
+				end }
+			end } }
+		end },
+	} })
+	local function run(ms: number)
+		G.__GIZMO_Mark(marks.Start(1))
+		now += ms / 1000
+		G.__GIZMO_Mark(marks.Stop(1))
+	end
+	marks.Open(1)
+	run(1)
+	run(3)
+	beat()
+	run(2)
+	G.__GIZMO_Mark(marks.Start(1))
+	beat()
+	G.__GIZMO_Mark(marks.Stop(1))
+	local tally = marks.Take()[1]
+	local function near(value: number, wanted: number)
+		assert(math.abs(value - wanted) < 1e-6, `{value} isn't {wanted}`)
+	end
+	near(tally.total, 6)
+	near(tally.max, 3)
+	near(tally.worstFrame, 4)
+	assert(tally.count == 3 and tally.unfinished == 1)
+	local after = marks.Take()[1]
+	assert(after.count == 0 and after.total == 0 and after.unfinished == 0)
+	marks.Close()
+	assert(G.__GIZMO_Mark == nil and beat == nil)
+end
+
+Spec["a breakpoint Studio refuses with an error takes the others back and says why"] = function()
+	local body, reply = profile({ autoSections = { SHOP_PATH } }, function() end, nil, { refuses = 7 })
+	assert(reply.isError)
+	expectContains(body, "couldn't set breakpoints: ")
+	expectContains(body, "no such line")
+end
+
+Spec["a run that returned early is named by the line that can"] = function()
+	local source = "local function f(x)\n\tif x then\n\t\treturn\n\tend\n\tg()\n\th()\nend"
+	local section = { script = SHOP_PATH, fromLine = 2, toLine = 5, label = "early" }
+	local body = profile({ sections = { section } }, function(_, hit)
+		hit(2)
+	end, source)
+	expectContains(body, "1 more returned (line 3 can) or errored before the end")
 end
 
 return Spec

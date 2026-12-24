@@ -231,6 +231,17 @@ Spec["optimization_ledger answers a write with that entry alone, and a clear wit
 	expect(textOf(tool.Run({ action = "read" })), `2 script(s) in the ledger, updatedAt left out:\n{shop}\nskipped B.Main`)
 end
 
+Spec["get_logs keeps the lines that match, and says what is wrong with a pattern that can't"] = function()
+	local entries = { entry(NOON, "print", "coins 5"), entry(NOON, "print", "loading"), entry(NOON, "print", "coins 9") }
+	local text: string = readLogs(entries, { match = "coins %d" })
+	assert(string.match(text, "coins 5\ncoins 9$") and not string.find(text, "loading", 1, true), text)
+	assert(readLogs(entries, { match = "gems" }) == "no log lines matched")
+	local reply = loadPlugin("Tools/GetLogs", { modules = { Buffer = { Since = function(): ({ any }, number)
+		return entries, 0
+	end } } }).Run({ match = "%" })
+	assert(reply.isError and string.find(textOf(reply), "isn't a valid pattern", 1, true), textOf(reply))
+end
+
 Spec["a scan of a big place stops when its call is cancelled"] = function()
 	local Deadline, Scope = loadPlugin("Exec/Deadline"), loadPlugin("Exec/Scope")
 	local place = makePlace()

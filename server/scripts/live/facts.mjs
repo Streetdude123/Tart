@@ -3,6 +3,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { WebSocketServer } from "ws";
 import { REPO } from "./build.mjs";
 
 export const FACTS_FILE = join(REPO, "tests", "studio-facts.json");
@@ -46,13 +47,15 @@ export class Facts {
 	}
 }
 
-/** Runs `job` with an address that takes any POST whole, so only Studio's own limit can refuse one. */
+/** Runs `job` with an address that takes any POST whole and any WebSocket, and never answers a GET, so only Studio's own limit can refuse one. */
 export async function withSink(job) {
-	const server = createServer((request, response) => request.resume().once("end", () => response.end("ok")));
+	const server = createServer((request, response) => request.resume().once("end", () => request.method === "GET" || response.end("ok")));
+	const sockets = new WebSocketServer({ server });
 	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 	try {
 		return await job(`http://localhost:${server.address().port}/`);
 	} finally {
+		for (const socket of sockets.clients) socket.terminate();
 		server.close();
 		server.closeAllConnections();
 	}

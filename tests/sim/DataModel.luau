@@ -16,7 +16,7 @@ local DataModel = {}
 DataModel.task = setmetatable({
 	defer = function(target: any, ...: any): any
 		if type(target) ~= "thread" then return task.defer(target, ...) end
-		return task.delay(0, target, ...)
+		return task.defer(task.spawn, target, ...)
 	end,
 }, { __index = task })
 
@@ -34,10 +34,12 @@ export type Options = {
 }
 
 local MAX_BODY_BYTES = 1024 * 1024
+local MAX_STREAM_CLIENTS = 4
 
 local guidCount = 0
 
 function DataModel.HttpService(options: Options): any
+	local streams = 0
 	return {
 		GenerateGUID = function(_: any, _braces: boolean?): string
 			guidCount += 1
@@ -53,10 +55,29 @@ function DataModel.HttpService(options: Options): any
 			if #(request.Body or "") > MAX_BODY_BYTES then
 				error("Post data too large. Limit: 1024 KB")
 			end
+			if not options.isServer then
+				error("Http requests can only be executed by game server")
+			end
 			return (options.request :: any)(request)
 		end,
 		CreateWebStreamClient = function(_: any, _kind: any, request: any): any
-			return (options.openSocket :: any)(request)
+			if streams >= MAX_STREAM_CLIENTS then
+				error("too many stream clients")
+			end
+			streams += 1
+			local client = (options.openSocket :: any)(request)
+			local isOpen = true
+			local function free()
+				if isOpen then streams -= 1 end
+				isOpen = false
+			end
+			client.Closed:Connect(free)
+			local close = client.Close
+			function client.Close(...: any): any
+				free()
+				return close(...)
+			end
+			return client
 		end,
 	}
 end

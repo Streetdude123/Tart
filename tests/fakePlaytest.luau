@@ -14,6 +14,8 @@ local Roblox = require("@lune/roblox")
 local serde = require("@lune/serde")
 local task = require("@lune/task")
 
+local DataModel = require("./sim/DataModel")
+
 export type Options = {
 	isServer: boolean?,
 	isEdit: boolean?,
@@ -221,7 +223,7 @@ return function(options: Options?): any
 			game = gameFor(vm),
 			script = instance,
 			_G = vm.globals,
-			task = task,
+			task = DataModel.task,
 			collectgarbage = function(): number
 				return 0
 			end,

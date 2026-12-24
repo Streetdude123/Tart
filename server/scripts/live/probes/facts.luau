@@ -1,6 +1,6 @@
 -- What the offline stand-ins take for granted about the engine, as one short answer each, so Studio's can be
 -- compared with theirs. Errors are classed, not quoted, since their text carries paths.
--- ARGS.url is somewhere that answers a POST; ARGS.only lists the facts to ask, or is nil for all.
+-- ARGS.url is somewhere that answers a POST and a WebSocket; ARGS.only lists the facts to ask, or is nil for all.
 local HttpService = game:GetService("HttpService")
 
 local facts: { [string]: () -> string } = {}
@@ -78,6 +78,42 @@ end
 
 function facts.printBeforeYield()
 	return if heardAfter(function() end) then "heard" else "not heard"
+end
+
+function facts.printAfterDefer()
+	return if heardAfter(function()
+		task.defer(coroutine.running())
+		coroutine.yield()
+	end) then "heard" else "not heard"
+end
+
+function facts.printOrder()
+	local mark = `[facts] {math.random(1, 1e9)} `
+	local heard = {}
+	local connection = game:GetService("LogService").MessageOut:Connect(function(message: string)
+		if string.sub(message, 1, #mark) == mark then table.insert(heard, string.sub(message, #mark + 1)) end
+	end)
+	for index = 1, 5 do
+		print(mark .. index)
+	end
+	task.wait(0.2)
+	connection:Disconnect()
+	return table.concat(heard, " ")
+end
+
+function facts.logHistoryAtOnce()
+	local text = `[facts] {math.random(1, 1e9)}`
+	local function holds(): boolean
+		for _, line in game:GetService("LogService"):GetLogHistory() do
+			if line.message == text then return true end
+		end
+		return false
+	end
+	print(text)
+	if holds() then return "has the line" end
+	task.wait(0.2)
+	assert(holds(), "the print never reached the history")
+	return "lacks the line"
 end
 
 function facts.printAfterTwoFrames()
@@ -193,6 +229,25 @@ end
 
 function facts.httpBodyOver1024KB()
 	return outcome(post(1024 * 1024 + 1), "sent")
+end
+
+-- Ask this one in a client.
+function facts.clientRequest()
+	return outcome(post(1), "sent")
+end
+
+-- Ask where Gizmo holds no stream client of its own, since those count too.
+function facts.streamClients()
+	local open = {}
+	while #open < 10 do
+		local ok, client = pcall(HttpService.CreateWebStreamClient, HttpService, Enum.WebStreamClientType.WebSocket, { Url = string.gsub(ARGS.url, "^http", "ws") })
+		if not ok then break end
+		table.insert(open, client)
+	end
+	for _, client in open do
+		pcall(client.Close, client)
+	end
+	return `{#open} at once`
 end
 
 -- Whether a script parented by running code has started by the next line. Only a playtest runs scripts.

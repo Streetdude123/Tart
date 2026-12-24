@@ -8,6 +8,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { bench } from "./live/bench.mjs";
 import { rewireEntry } from "./live/build.mjs";
 import { NOT_RECORDED, readFacts } from "./live/facts.mjs";
 import { sandbox, startClient } from "./harness.mjs";
@@ -52,17 +53,20 @@ async function live(t, args, { name = "GizmoLiveFixture.rbxl", onLine } = {}) {
 	await listening(box.port);
 	const setup = { root, port: String(box.port), token, links: true, windows: [{ name, placeId: 0 }] };
 	studio = spawn("lune", ["run", "tests/sim/Studio", JSON.stringify(setup)], { cwd: root });
+	// The plugin's own warnings say why a connection dropped, such as this machine being out of ports.
+	let warnings = "";
+	studio.stdout.on("data", (chunk) => (warnings += String(chunk).split("\n").filter((line) => line.includes('"warn"')).join("\n")));
 	const code = await exited;
 	const results = Object.fromEntries([...output.matchAll(/^(pass|FAIL|skip) {2}([\w-]+(?: \w+)*) {2,}(.*)$/gm)].map(([, status, check, value]) => [check, { status, value }]));
-	return { code, output, results };
+	return { code, output: `${output}\n${warnings}`, results };
 }
 
 const statuses = (results) => Object.fromEntries(Object.entries(results).map(([name, { status }]) => [name, status]));
 
 test("the live runner checks edit and a solo test, starts it as often as asked, and leaves nothing running", { skip }, async (t) => {
 	const only = "nested-prints,list-5000,log-bad-byte,message-context,both-answer,module-state,game-errors,remote-functions,"
-		+ "profile-counts,candidate-swap,captured-arguments,big-string,shared-ctx,timeout,player-view,stop-is-true,boot-order-server,boot-order-client";
-	const { code, output, results } = await live(t, ["--starts", "3", "--only", only]);
+		+ "profile-counts,candidate-swap,captured-arguments,big-string,shared-ctx,timeout,cancel-story,settle-in-test,cancel-plugin-vm,cancel-game-vm,cancel-by-agent,paused,player-view,stop-is-true,boot-order-server,boot-order-client";
+	const { code, output, results } = await live(t, ["--starts", "3", "--rounds", "50", "--only", only]);
 	assert.deepEqual(statuses(results), {
 		...Object.fromEntries(only.split(",").map((name) => [name, "pass"])),
 		"remote-functions": "skip",
@@ -70,6 +74,7 @@ test("the live runner checks edit and a solo test, starts it as often as asked, 
 		"candidate-swap": "skip",
 		"captured-arguments": "skip",
 		"player-view": "skip",
+		"cancel-by-agent": results["cancel-by-agent"]?.status === "skip" ? "skip" : "pass",
 		"clean after tools": "pass",
 		"clean after the run": "pass",
 	}, output);
@@ -120,13 +125,25 @@ test("any other place is refused before anything runs in it", { skip }, async (t
 });
 
 test("--bench times every job and still ends the playtest", { skip }, async (t) => {
-	const { code, output } = await live(t, ["--bench"]);
-	assert.match(output, /run_luau in server +\d+ ms, \d+ ch/);
-	assert.match(output, /3-second timeline +3\d\d\d ms, \d+ ch/);
-	assert.match(output, /playtest stop, really gone +\d+ ms/);
+	const { code, output } = await live(t, ["--bench", "--rounds", "20"]);
+	assert.match(output, /server: run_luau +[\d.]+ \/ [\d.]+ ms, \d+ ch/);
+	assert.match(output, /3-second timeline +3\d\d\d\.\d ms, \d+ ch/);
+	assert.match(output, /playtest stop, really gone +[\d.]+ ms/);
 	assert.match(output, /capture_view, 2 views +failed/);
 	assert.match(output, /pass {2}clean {2}0 playtest links/);
 	assert.equal(code, 0);
+});
+
+test("--bench marks what got slower, and leaves alone what only wobbled", () => {
+	const lines = [];
+	const before = { steady: { p50: 20, p95: 30 }, median: { p50: 20, p95: 60 }, tail: { p50: 20, p95: 30 }, tiny: { p50: 1, p95: 2 }, broken: { p50: 5 } };
+	const after = { steady: { p50: 21, p95: 32 }, median: { p50: 30, p95: 60 }, tail: { p50: 20, p95: 60 }, tiny: { p50: 1.9, p95: 4 }, broken: { problem: "no answer" } };
+	bench.print([["original", before], ["this", after]], (line) => lines.push(line));
+	const text = lines.join("\n");
+	assert.match(text, /^median .*SLOWER: p50 \+50%$/m);
+	assert.match(text, /^tail .*SLOWER: p95 \+100%$/m);
+	assert.match(text, /^broken .*SLOWER: now fails$/m);
+	assert.match(text, /3 of 5 got slower: median; tail; broken/);
 });
 
 test("the test plugin only wakes in the fixture, and keeps its own server and settings", () => {
@@ -139,9 +156,9 @@ test("the test plugin only wakes in the fixture, and keeps its own server and se
 
 // Kept to what the sim models; tests/Contract.spec.luau holds the other stand-in to the rest.
 const SIM_STANDS_FOR = [
-	"bootOrder", "deferOrder", "deferSelf", "editModeDuringSolo", "editModeDuringTwoClients", "eventOrder", "httpBody1024KB",
+	"bootOrder", "clientRequest", "deferOrder", "deferSelf", "editModeDuringSolo", "editModeDuringTwoClients", "eventOrder", "httpBody1024KB",
 	"httpBodyOver1024KB", "jsonGap", "jsonInfinity", "jsonMixedTable", "linkArrival", "linkCountSolo", "linkCountTwoClients", "linkLoss",
-	"printAfterTwoFrames", "printBeforeYield",
+	"logHistoryAtOnce", "printAfterDefer", "printAfterTwoFrames", "printBeforeYield", "printOrder", "streamClients",
 ];
 
 test("the simulated Studio answers as the real one did", { skip }, async (t) => {

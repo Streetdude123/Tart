@@ -69,13 +69,14 @@ local function add(root: any, className: string, path: string): any
 		end })
 	else
 		remote.OnServerEvent = signal(className == "RemoteEvent")
+		remote.OnClientEvent = signal(className == "RemoteEvent")
 	end
 	table.insert(root.children, remote)
 	root.DescendantAdded.Fire(remote)
 	return remote
 end
 
-local function load(invokes: any?): any
+local function load(invokes: any?, onClient: boolean?): any
 	local handover = loadPlugin("Lib/Handover", { globals = { game = { GetService = function() end } } })
 	handover.Offer = function(args: any): any
 		return { offered = args }
@@ -92,7 +93,7 @@ local function load(invokes: any?): any
 		},
 		globals = { game = { GetService = function(): any
 			return { IsServer = function(): boolean
-				return true
+				return not onClient
 			end }
 		end } },
 	})
@@ -250,6 +251,16 @@ Spec["a watched playtest's calls are reported once each, with what isn't visible
 	lacks(report, "no reply yet")
 	remotes.Clear()
 	assert(#remotes.Calls() == 0)
+end
+
+Spec["on a client, what the server sends is recorded, and nobody sent it"] = function()
+	local remotes, root = load(nil, true), folder()
+	local paid = add(root, "RemoteEvent", "A.Paid")
+	remotes.WatchAll(root)
+	assert(paid.OnServerEvent.Count() == 0 and paid.OnClientEvent.Count() == 1)
+	paid.OnClientEvent.Fire(5)
+	local call = remotes.Calls()[1]
+	assert(call.direction == "server to client" and call.from == nil and string.find(call.args, "5", 1, true), call.args)
 end
 
 return Spec

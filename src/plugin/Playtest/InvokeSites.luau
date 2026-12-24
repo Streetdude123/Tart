@@ -15,18 +15,17 @@ export type Site = {
 	line: number,
 	-- `function X.OnServerInvoke(` rather than an assignment.
 	declared: boolean,
-	-- What it's set on: its text without comments when declared, and its byte range.
-	target: string,
-	start: number,
-	stop: number,
-	-- Byte where the whole statement starts, attributes included.
+	-- What it's set on, as token indices.
+	first: number,
+	last: number,
+	-- Indices into `tokens`: where the statement starts, and what follows the callback's name.
 	statement: number,
+	after: number,
 }
 
 export type Skipped = { line: number, reason: string }
 
--- `codeStart` is the byte after the first comments: `--!native` and the like only count above any code.
-export type Found = { sites: { Site }, skipped: { Skipped }, codeStart: number }
+export type Found = { sites: { Site }, skipped: { Skipped }, tokens: { Token }, pair: { [number]: number } }
 
 local InvokeSites = {}
 
@@ -65,7 +64,7 @@ local function stringValue(token: Token): string?
 end
 
 function InvokeSites.Find(source: string): Found
-	local result: Found = { sites = {}, skipped = {}, codeStart = 1 }
+	local result: Found = { sites = {}, skipped = {}, tokens = {}, pair = {} }
 	local function skip(line: number, reason: string)
 		table.insert(result.skipped, { line = line, reason = reason })
 	end
@@ -76,7 +75,7 @@ function InvokeSites.Find(source: string): Found
 		return result
 	end
 	local tokens: { Token }, pair = lexed.tokens, lexed.pair
-	result.codeStart = if tokens[1] then tokens[1].start else #source + 1
+	result.tokens, result.pair = tokens, pair
 
 	local function text(index: number): string?
 		local token = tokens[index]
@@ -169,10 +168,10 @@ function InvokeSites.Find(source: string): Found
 			callback = name,
 			line = line,
 			declared = false,
-			start = tokens[first].start,
-			stop = tokens[last].stop,
-			statement = tokens[listStart].start,
-			target = string.sub(source, tokens[first].start, tokens[last].stop),
+			first = first,
+			last = last,
+			statement = listStart,
+			after = after,
 		})
 	end
 
@@ -195,18 +194,14 @@ function InvokeSites.Find(source: string): Found
 				break
 			end
 		end
-		local target: string = ""
-		for index = first, last do
-			target ..= tokens[index].text
-		end
 		table.insert(result.sites, {
 			callback = name,
 			line = line,
 			declared = true,
-			start = tokens[first].start,
-			stop = tokens[last].stop,
-			statement = tokens[start].start,
-			target = target,
+			first = first,
+			last = last,
+			statement = start,
+			after = last + 3,
 		})
 		return true
 	end

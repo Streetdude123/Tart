@@ -7,12 +7,13 @@
 -- says whether the game has connected yet, so what arrives as a watch starts is reported as at risk.
 -- https://create.roblox.com/docs/scripting/events/remote
 --
--- A RemoteFunction has one callback, which can be set but not read, so its calls only get here when
--- something in front of the game's handler passes them to Remotes.Record.
+-- A RemoteFunction has one callback, which can be set but not read, so its calls are only seen in a
+-- playtest that Remotes.Playtest started, whose logpoints catch them as the game runs.
 
 local RunService = game:GetService("RunService")
 
 local Handover = require(script.Parent.Handover)
+local Invokes = require(script.Parent.Invokes)
 local Path = require(script.Parent.Parent.Path)
 local Failure = require(script.Parent.Parent.Exec.Failure)
 local Serialize = require(script.Parent.Parent.Exec.Serialize)
@@ -31,6 +32,10 @@ export type Call = {
 	results: string?,
 	error: string?,
 	duration: number?,
+	-- Why there's no result to show.
+	why: string?,
+	-- Some arguments couldn't be seen, so these aren't what was sent.
+	partial: boolean?,
 }
 
 export type Outcome = { results: Handover.Packed?, error: any, duration: number? }
@@ -46,6 +51,7 @@ type Watch = {
 
 local MAX_CALLS = 500
 local MAX_NAMED = 5
+local UNSEEN = "<not visible>"
 
 -- A ring: call n sits at n modulo MAX_CALLS, so the newest are always here.
 local calls: { Call } = {}
@@ -69,12 +75,13 @@ function Remotes.Intercepted(remote: Instance)
 end
 
 -- Adds one call heard by something else. `args` and `outcome.results` are table.pack'd.
-function Remotes.Record(remote: Instance, direction: string, from: string?, args: Handover.Packed, outcome: Outcome?)
-	if remote:IsA("RemoteFunction") then
+-- A label stands in for a remote nobody can be sure of.
+function Remotes.Record(remote: Instance | string, direction: string, from: string?, args: Handover.Packed, outcome: Outcome?): Call
+	if type(remote) ~= "string" and remote:IsA("RemoteFunction") then
 		Remotes.Intercepted(remote)
 	end
 	local call: Call = {
-		remote = remote:GetFullName(),
+		remote = if type(remote) == "string" then remote else remote:GetFullName(),
 		direction = direction,
 		from = from,
 		at = os.clock(),
@@ -88,6 +95,43 @@ function Remotes.Record(remote: Instance, direction: string, from: string?, args
 	end
 	calls[seen % MAX_CALLS + 1] = call
 	seen += 1
+	return call
+end
+
+-- Calls to a watched playtest's RemoteFunctions that haven't ended.
+local unfinished: { [Invokes.Call]: Call } = {}
+
+local function begin(invoke: Invokes.Call): Call
+	local direction = if invoke.name == "OnServerInvoke" then "client to server" else "server to client"
+	local call = Remotes.Record(invoke.remote, direction, invoke.from, invoke.args)
+	if invoke.hidden and next(invoke.hidden) then
+		local shown: Handover.Packed = table.clone(invoke.args)
+		for index in invoke.hidden do
+			shown[index] = UNSEEN
+		end
+		call.args = Serialize.Render(shown)
+	end
+	call.partial = invoke.partial
+	return call
+end
+
+local function hearInvoke(invoke: Invokes.Call)
+	local known = unfinished[invoke]
+	local call: Call = if known then known else begin(invoke)
+	if invoke.ended then
+		unfinished[invoke] = nil
+	else
+		unfinished[invoke] = call
+	end
+	call.duration = invoke.duration
+	call.why = invoke.why
+	if invoke.failed then
+		call.error = Failure.Text(if invoke.error == nil then "nil" else invoke.error)
+	elseif invoke.results then
+		call.results = Serialize.Render(invoke.results)
+	elseif invoke.maybe then
+		call.why = `one of {invoke.among} calls then running returned {Serialize.Render(invoke.maybe)}`
+	end
 end
 
 local function listen(remote: any, watch: Watch): RBXScriptConnection
@@ -153,8 +197,8 @@ function Remotes.Watch(remote: Instance): string?
 			watch.listener = listen(remote, watch)
 		end
 	end
-	return if isFunction and not intercepted[remote]
-		then `{remote:GetFullName()} is a RemoteFunction, whose one callback is the game's, so its calls can't be watched`
+	return if isFunction and not intercepted[remote] and not Invokes.Covers(remote)
+		then `{remote:GetFullName()} is a RemoteFunction, whose calls are only seen in a playtest started with gizmo.Remotes.Playtest() from edit`
 		else nil
 end
 
@@ -173,16 +217,23 @@ local function notes(root: Instance?): string?
 		end
 		if watch.taken > 0 then
 			table.insert(taken, `{watch.path} ({watch.taken})`)
-		elseif not watch.listener and not intercepted[remote] then
+		elseif not watch.listener and not intercepted[remote] and not Invokes.Covers(remote) then
 			table.insert(functions, watch.path)
 		end
 	end
 	local lines: { string } = {}
 	if #functions > 0 then
-		table.insert(lines, `not watched, since a RemoteFunction has one callback: {named(functions)}`)
+		table.insert(lines, `not watched, since a RemoteFunction needs gizmo.Remotes.Playtest() from edit: {named(functions)}`)
 	end
 	if #taken > 0 then
 		table.insert(lines, `came in as the watch started, so the game missed them if it hadn't connected yet: {named(taken)}`)
+	end
+	if Invokes.Lost() > 0 then
+		table.insert(lines, `{Invokes.Lost()} earlier RemoteFunction call(s) came before the first look and no longer fit`)
+	end
+	local unseen = Invokes.Unseen()
+	if #unseen > 0 then
+		table.insert(lines, `not watched, since the debugger couldn't see the remote or its handler: {named(unseen)}`)
 	end
 	return if #lines > 0 then table.concat(lines, "\n") else nil
 end
@@ -217,6 +268,7 @@ end
 
 -- The newest calls, oldest first.
 function Remotes.Calls(): { Call }
+	Invokes.Connect(hearInvoke)
 	local ordered: { Call } = {}
 	for index = math.max(seen - MAX_CALLS, 0), seen - 1 do
 		table.insert(ordered, calls[index % MAX_CALLS + 1])
@@ -278,24 +330,26 @@ function Remotes.Shapes(): { Shape }
 			table.insert(shape.signature, kindOf(call.captured[index]))
 		end
 		-- Only the server hears what clients send, and only a client can send it again.
-		shape.sample = if RunService:IsServer() then Handover.Offer(call.captured) else nil
+		shape.sample = if RunService:IsServer() and not call.partial then Handover.Offer(call.captured) else nil
 	end
 	return shapes
 end
 
 local function describe(call: Call): string
-	local line = `  {call.remote}{if call.from then ` from {call.from}` else ""} {call.args}`
+	local line = `  {call.remote}{if call.from then ` from {call.from}` else ""} {call.args}{if call.partial then " (some arguments may be missing)" else ""}`
 	if call.error then
 		line ..= ` failed: {call.error}`
 	elseif call.results then
 		line ..= ` -> {call.results}`
+	elseif call.why then
+		line ..= ` ({call.why})`
 	end
 	return if call.duration then string.format("%s (%.1fms)", line, call.duration * 1000) else line
 end
 
 function Remotes.Report(): string
-	local note = notes() or stoppedNotes
 	local kept = Remotes.Calls()
+	local note = notes() or stoppedNotes
 	if #kept == 0 then
 		return if note then `no remote traffic seen\n{note}` else "no remote traffic seen"
 	end
@@ -339,6 +393,8 @@ end
 
 -- Forgets the calls, and goes on watching.
 function Remotes.Clear()
+	-- What came in before the first look is forgotten too.
+	Invokes.Connect(hearInvoke)
 	table.clear(calls)
 	seen = 0
 	stoppedNotes = nil
@@ -346,5 +402,13 @@ function Remotes.Clear()
 		watch.taken = 0
 	end
 end
+
+-- From edit: starts a playtest that also records RemoteFunction calls. Returns what it does and doesn't watch.
+function Remotes.Playtest(players: number?): string
+	if not RunService:IsEdit() then error("Remotes.Playtest starts a playtest, so call it from edit", 0) end
+	return require(script.Parent.Parent.Playtest.InvokeWatch).Playtest(players)
+end
+
+Invokes.Connect(hearInvoke)
 
 return Remotes

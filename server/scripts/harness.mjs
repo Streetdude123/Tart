@@ -1,7 +1,7 @@
 // An isolated server, a real stdio MCP client and a stand-in for the Studio plugin, for tests and benchmarks.
 
 import { spawn } from "node:child_process";
-import { randomInt, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -19,19 +19,15 @@ let nextPlaceId = 1_000;
 /** The plugin's own tool definitions, as the snapshot test keeps them. */
 export const pluginTools = JSON.parse(readFileSync(join(SERVER_ROOT, "plugin-tools.json"), "utf8"));
 
-/** Picked at random: the system hands runs that go side by side the same one, as each lets go of it before its server starts. */
-async function freePort() {
-	for (;;) {
-		const port = 10_000 + randomInt(22_000);
+function freePort() {
+	return new Promise((resolve, reject) => {
 		const probe = createServer();
-		const free = await new Promise((resolve) => {
-			probe.once("error", () => resolve(false));
-			probe.listen(port, "127.0.0.1", () => resolve(true));
+		probe.once("error", reject);
+		probe.listen(0, "127.0.0.1", () => {
+			const { port } = probe.address();
+			probe.close(() => resolve(port));
 		});
-		if (!free) continue;
-		await new Promise((resolve) => probe.close(resolve));
-		return port;
-	}
+	});
 }
 
 /** A state folder and port nothing else uses, so a run never meets the person's own Gizmo. */

@@ -354,14 +354,14 @@ return function(options: Options?): any
 	contextStore = world.plugin("Bridge/ContextStore")
 	world.ctx = contextStore.values
 	-- As Bridge/Dispatch runs a tool. Cancel `deadline` to do what the server's tool/cancel does.
-	function world.tool(name: string, arguments: any, deadline: any?): any
+	function world.tool(name: string, arguments: any, deadline: any?): (any, any)
 		local Scope = world.plugin("Exec/Scope")
 		local given = deadline or world.plugin("Exec/Deadline").In(nil)
 		local scope = Scope.Root(given, 1)
 		Scope.Adopt(scope)
-		local reply = world.plugin(`Tools/{name}`).Run(arguments, { deadline = given })
+		local reply, job = world.plugin(`Tools/{name}`).Run(arguments, { deadline = given })
 		Scope.Clean(scope)
-		return reply
+		return reply, job
 	end
 	return world
 end

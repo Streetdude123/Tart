@@ -25,7 +25,6 @@ local STYLE_RESOLVE_WAIT = 0.2 -- a StyleLink reads class defaults for a frame a
 type Result = {
 	content: { { type: "text", text: string } },
 	isError: boolean?,
-	postProcess: { [string]: any }?,
 }
 
 local Tool = {}
@@ -232,7 +231,7 @@ function Tool.Run(arguments: {
 	scale: number?,
 	audit: boolean?,
 	screenshot: boolean?,
-}): Result
+}): (Result, { [string]: any }?)
 	teardown()
 
 	local container, problem = Path.Resolve(arguments.story)
@@ -325,9 +324,9 @@ function Tool.Run(arguments: {
 	task.wait(STYLE_RESOLVE_WAIT)
 
 	local mountPath = `StarterGui.{GUI_NAME}`
-	local result: Result = { content = {} }
+	local result: Result, job: { [string]: any }? = { content = {} }, nil
 	if arguments.screenshot ~= false then
-		result = ScreenshotUi.Run({
+		result, job = ScreenshotUi.Run({
 			root = mountPath,
 			scale = arguments.scale,
 			name = `story-{string.gsub(string.gsub(found.Name, "%.story$", ""), "[^%w_-]", "")}`,
@@ -363,7 +362,7 @@ function Tool.Run(arguments: {
 
 	local header: { type: "text", text: string } = { type = "text", text = table.concat(summary, "\n") }
 	table.insert(result.content, 1, header)
-	return result
+	return result, job
 end
 
 return Tool

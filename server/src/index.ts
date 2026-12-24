@@ -5,7 +5,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { WebSocketServer } from "ws";
-import { currentBuildStamp, runningBuildStamp } from "./build-stamp.js";
+import { build } from "./build-stamp.js";
 import { config, log } from "./config.js";
 import { loadOrCreateToken } from "./auth.js";
 import { Manifest } from "./manifest.js";
@@ -38,7 +38,7 @@ function readBridgePidInfo(): { pid?: number; stamp?: string } {
 function writeBridgePid(): void {
 	try {
 		mkdirSync(dirname(config.bridgePidPath), { recursive: true });
-		writeFileSync(config.bridgePidPath, `${process.pid} ${runningBuildStamp}\n`);
+		writeFileSync(config.bridgePidPath, `${process.pid} ${build.runningStamp}\n`);
 	} catch (err) {
 		log("couldn't write bridge pid file:", (err as Error).message);
 	}
@@ -107,16 +107,11 @@ async function runBridgeDaemon(): Promise<void> {
 
 /** The bridge outlives every MCP client, so nothing else would move it onto a rebuilt dist/. */
 function restartOnNewBuild(registry: SessionRegistry, bridge: WebSocketServer): void {
-	let previousStamp = runningBuildStamp;
 	const timer = setInterval(() => {
-		const stamp = currentBuildStamp();
-		const settled = stamp === previousStamp; // a build still being written changes between checks
-		previousStamp = stamp;
-		if (stamp === runningBuildStamp || stamp === "unknown" || !settled) return;
-		if (registry.isBusy() || isApplyingServerUpdate()) return;
+		if (!build.isReplaced() || registry.isBusy() || isApplyingServerUpdate()) return;
 
 		clearInterval(timer);
-		log(`dist/ was rebuilt (${runningBuildStamp} -> ${stamp}) — restarting the bridge`);
+		log("dist/ holds a different build — restarting the bridge");
 		clearBridgePid();
 		bridge.once("close", () => void spawnBridgeDaemon().finally(() => process.exit(0)));
 		bridge.close();
@@ -215,14 +210,7 @@ async function main(): Promise<void> {
 		},
 		call: async (name, args, onProgress) => {
 			await initialSettle;
-			const result = await backend.call(name, args, onProgress);
-			if (name === "gizmo_status" && backend !== local) {
-				result.content.push({
-					type: "text",
-					text: `this MCP process (pid ${process.pid}) is a proxy: port ${config.port} is owned by the bridge above. Its own token file is ${config.tokenPath}.`,
-				});
-			}
-			return result;
+			return backend.call(name, args, onProgress);
 		},
 		onChanged: (listener) => void listeners.add(listener),
 		offChanged: (listener) => void listeners.delete(listener),
@@ -243,7 +231,7 @@ async function main(): Promise<void> {
 		if (config.autoDaemon) {
 			// If a detached bridge daemon is running an older build than dist/ on disk, restart it automatically.
 			const running = readBridgePidInfo();
-			const expectedStamp = currentBuildStamp();
+			const expectedStamp = build.runningStamp;
 			if (running.pid && running.stamp !== expectedStamp) {
 				log(`bridge daemon pid ${running.pid} is stale (${running.stamp ?? "unstamped"} != ${expectedStamp}) — restarting`);
 				if (stopBridge()) {

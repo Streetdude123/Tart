@@ -212,7 +212,6 @@ function handleRawMessage(raw: string)
 		end
 		state.handshakeOk = true
 		state.backoff = BACKOFF_START
-		state.flaps = 0
 		state.refusals = 0
 		local result = message.result or {}
 		state.server = result

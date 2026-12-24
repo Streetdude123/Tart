@@ -2,8 +2,10 @@
 
 -- The edit window's relay and a test DataModel's end of it, over a stand-in for PluginConnectionService.
 
+local serde = require("@lune/serde")
 local task = require("@lune/task")
 local PluginLinks = require("./sim/PluginLinks")
+local loadBridge = require("./loadBridge")
 local loadPlugin = require("./loadPlugin")
 
 local Spec: { [string]: () -> () } = {}
@@ -148,6 +150,61 @@ Spec["a Studio from before the service is recognised without an error"] = functi
 		globals = { game = { GetService = function(): any error("not a service") end } },
 	})
 	assert(links.supported == false and links.CanReach("Edit") == false)
+end
+
+-- How many times a window dials when the server accepts it and then drops it, each connection lasting `seconds`.
+local function dialsUntilItGivesUp(seconds: number): number
+	local clock, dials = 0, 0
+	local handlers: any, connection: any = nil, nil
+	local retry: (() -> ())? = nil
+	local transport = {
+		kind = "websocket",
+		returns = false,
+		Dial = function(_: any, given: any): any
+			dials += 1
+			handlers = given
+			connection = {
+				send = function(frames: { string }): boolean
+					local hello: any = serde.decode("json", frames[1])
+					handlers.received(serde.encode("json", { jsonrpc = "2.0", id = hello.id, result = { ok = true } }))
+					return true
+				end,
+				close = function() end,
+			}
+			return connection
+		end,
+	}
+	local loaded = loadBridge({
+		ContextStore = {},
+		Dispatch = { Known = function(): any return {} end },
+		PlaceIdentity = { For = function(): (string, string) return "1", "Place" end },
+		Registry = { definitions = {}, Collect = function() end },
+	}, {
+		task = { delay = function(_: number, again: () -> ()) retry = again end },
+		os = { clock = function(): number return clock end },
+		time = function(): number return 0 end,
+	}, {
+		GenerateGUID = function(): string return "session" end,
+		JSONEncode = function(_: any, value: any): string return serde.encode("json", value) end,
+		JSONDecode = function(_: any, raw: string): any return serde.decode("json", raw) end,
+	})
+	loaded.bridge.Init({}, {})
+	loaded.bridge.Connect("1", "token", { role = "plugin", transport = transport })
+	for _ = 1, 20 do
+		handlers.opened(connection)
+		clock += seconds
+		retry = nil
+		handlers.closed(true)
+		local again: (() -> ())? = retry
+		if not again then break end
+		again()
+	end
+	return dials
+end
+
+Spec["two windows that keep taking each other's session stop, and a server that restarts now and then doesn't stop one"] = function()
+	assert(dialsUntilItGivesUp(1) == 4, "dropped at once every time, it should give up after four")
+	assert(dialsUntilItGivesUp(60) == 21, "a connection that lasted counts against nobody")
 end
 
 return Spec

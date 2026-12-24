@@ -76,43 +76,25 @@ function inClip(clip: Rect | undefined, x: number, y: number): boolean {
 	return !clip || (x >= clip.x && y >= clip.y && x < clip.x + clip.w && y < clip.y + clip.h);
 }
 
-/** Samples a ColorSequence / NumberSequence-shaped keypoint list at t. */
-function sampleColor(points: number[][], t: number): [number, number, number] {
-	if (points.length === 0) return [255, 255, 255];
-	let before = points[0]!;
-	let after = points[points.length - 1]!;
-	for (let i = 0; i < points.length - 1; i++) {
-		const a = points[i]!;
-		const b = points[i + 1]!;
-		if (t >= (a[0] ?? 0) && t <= (b[0] ?? 1)) {
-			before = a;
-			after = b;
-			break;
-		}
-	}
+/** The values of a ColorSequence- or NumberSequence-shaped keypoint list at t. */
+function sampleAt(points: number[][], t: number): (index: number) => number {
+	const start = points.findIndex((point, i) => i < points.length - 1 && t >= (point[0] ?? 0) && t <= (points[i + 1]![0] ?? 1));
+	const before = points[Math.max(start, 0)]!;
+	const after = points[start < 0 ? points.length - 1 : start + 1]!;
 	const span = Math.max((after[0] ?? 1) - (before[0] ?? 0), 1e-6);
 	const f = Math.min(Math.max((t - (before[0] ?? 0)) / span, 0), 1);
-	const mix = (i: number) => ((before[i] ?? 0) + ((after[i] ?? 0) - (before[i] ?? 0)) * f) * 255;
-	return [mix(1), mix(2), mix(3)];
+	return (index) => (before[index] ?? 0) + ((after[index] ?? 0) - (before[index] ?? 0)) * f;
+}
+
+function sampleColor(points: number[][], t: number): [number, number, number] {
+	if (points.length === 0) return [255, 255, 255];
+	const at = sampleAt(points, t);
+	return [at(1) * 255, at(2) * 255, at(3) * 255];
 }
 
 function sampleAlpha(points: number[][], t: number): number {
-	if (points.length === 0) return 1;
-	let before = points[0]!;
-	let after = points[points.length - 1]!;
-	for (let i = 0; i < points.length - 1; i++) {
-		const a = points[i]!;
-		const b = points[i + 1]!;
-		if (t >= (a[0] ?? 0) && t <= (b[0] ?? 1)) {
-			before = a;
-			after = b;
-			break;
-		}
-	}
-	const span = Math.max((after[0] ?? 1) - (before[0] ?? 0), 1e-6);
-	const f = Math.min(Math.max((t - (before[0] ?? 0)) / span, 0), 1);
 	// Keypoints carry transparency; the caller wants opacity.
-	return 1 - ((before[1] ?? 0) + ((after[1] ?? 0) - (before[1] ?? 0)) * f);
+	return points.length === 0 ? 1 : 1 - sampleAt(points, t)(1);
 }
 
 interface Box {

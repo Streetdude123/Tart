@@ -3,13 +3,14 @@ import { GLYPH_HEIGHT, label, textWidth } from "./font.js";
 import { Surface } from "./image.js";
 
 // Studio takes its own viewport screenshot, scales it to the size it will have on the sheet and
-// sends it here, so no capture needs a platform tool, a permission or a file in between.
+// sends it here. Where it can't hand over pixels, capture-files.ts reads the file it wrote.
 
 const MAX_FRAME_SIDE = 8192;
 const STALE_MS = 120_000;
 
-// Node 20 has no zstd, so the plugin is told whether it may use it.
+// Node 20 has no zstd.
 const unzstd = (zlib as unknown as { zstdDecompressSync?: (data: Buffer, options: { maxOutputLength: number }) => Buffer }).zstdDecompressSync;
+/** Tells the plugin how to send its frames. */
 export const TILE_FORMATS = unzstd ? "tiles zstd" : "tiles";
 
 export interface Frame {
@@ -42,14 +43,14 @@ export function takeFrames(batchId: string): Map<string, Frame> {
 	return frames;
 }
 
+export const fail = (why: string) => `[capture_frame failed: ${why}]`;
+
 export function fileFrame(batchId: string, angle: string, frame: Frame): void {
 	batchOf(batchId).done.set(angle, frame);
 }
 
 /** Files one RGBA frame. */
 export function receiveFrame(directive: Record<string, unknown>): string {
-	const fail = (why: string) => `[capture_frame failed: ${why}]`;
-
 	const width = Number(directive.width);
 	const height = Number(directive.height);
 	for (const side of [width, height]) {

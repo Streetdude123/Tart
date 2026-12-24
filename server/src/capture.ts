@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { receiveFile } from "./capture-files.js";
-import { type Frame, receiveFrame, stitchTiles, takeFrames, TILE_FORMATS } from "./capture-pixels.js";
+import { type Frame, receiveFrame, stitchTiles, takeFrames } from "./capture-pixels.js";
 import { config, log } from "./config.js";
 import type { Surface } from "./image.js";
 import { encodeJpeg } from "./jpeg.js";
@@ -18,9 +18,6 @@ function safeSegment(raw: unknown, fallback: string): string {
 	const s = typeof raw === "string" ? raw.trim() : "";
 	return SAFE_ID.test(s) ? s : fallback;
 }
-
-/** How the plugin should hand frames over. */
-export const captureMethod = TILE_FORMATS;
 
 export function captureStudioFrame(directive: Record<string, unknown>): string {
 	return directive.asked === undefined ? receiveFrame(directive) : receiveFile(directive);

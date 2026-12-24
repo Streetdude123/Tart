@@ -4,7 +4,8 @@ import { config, log } from "./config.js";
 import type { ToolResult, ToolResultContent } from "./protocol.js";
 import { decodePng, encodePng, pngSize, rasterize, type Recording, type Surface } from "./image.js";
 import { encodeJpeg } from "./jpeg.js";
-import { captureMethod, captureStudioFrame, stitchContactSheet } from "./capture.js";
+import { TILE_FORMATS } from "./capture-pixels.js";
+import { captureStudioFrame, stitchContactSheet } from "./capture.js";
 import { renderUiWithRur, type RurUiDirective } from "./rur.js";
 import { renderUiScene, type UiScene } from "./ui.js";
 import { rememberAsset, uploadImage } from "./upload.js";
@@ -142,7 +143,7 @@ const TOOL_JOBS = new Map<string, Finish>([
 
 const REQUESTS = new Map<unknown, Finish>([
 	["capture_frame", (directive) => ({ text: captureStudioFrame(directive) })],
-	["capture_method", () => ({ text: captureMethod })],
+	["capture_method", () => ({ text: TILE_FORMATS })],
 	["file", writeFile],
 	["gprx", writeCapture],
 	["png", (directive) => draw(directive, "png")],

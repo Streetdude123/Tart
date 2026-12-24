@@ -518,6 +518,7 @@ Spec["both ends of a stop take every breakpoint of ours out before the test ends
 	local before: { number } = {}
 	loadPlugin("Playtest/Session", { modules = {
 		Breakpoints = studio.Breakpoints,
+		Crashes = {},
 		Bridge = { Test = function(): any
 			table.insert(before, studio.count())
 			return {}

@@ -1,0 +1,29 @@
+# `mise run check` runs what your change affects. `mise run -f check` runs everything.
+
+[settings]
+task.source_freshness_hash_contents = true
+
+[tasks.check]
+description = "Builds and tests what changed since it last passed"
+depends = ["plugin", "test:*"]
+
+[tasks.build]
+description = "The server, into server/dist"
+sources = ["server/src/**/*.ts", "server/tsconfig.json", "package-lock.json"]
+run = ["node node_modules/typescript/bin/tsc -p server", "node server/scripts/prune-dist.mjs"]
+
+[tasks.plugin]
+description = "The Studio plugin, Tart.rbxmx"
+sources = ["src/plugin/**/*", "plugin.project.json"]
+run = "rojo build plugin.project.json -o Tart.rbxmx"
+
+[tasks."test:plugin"]
+description = "The plugin's tests, without Studio"
+sources = ["src/plugin/**/*", "tests/**/*"]
+run = "lune run tests/run"
+
+[tasks."test:server"]
+description = "The server's tests, against a simulated Studio"
+depends = ["build"]
+sources = ["server/src/**/*", "server/scripts/*", "server/scripts/agent-bench/*", "server/plugin-tools.json", "src/plugin/**/*", "tests/sim/**/*", "docs/**/*", ".claude/skills/**/*", "*.md", "package-lock.json"]
+run = "TODO"

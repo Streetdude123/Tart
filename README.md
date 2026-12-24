@@ -117,7 +117,7 @@ Some more that the names don't tell you:
 - **Several windows:** pick one with `tart.place("My_Game_3f2a")`. `await tart.places()` lists them.
 - **Building:** `tart.Scene.Lint(root)` in Luau finds floating and buried parts, overlapping surfaces that flicker, and collision mistakes. Tart builds with parts, and asks before it makes and uploads meshes.
 - **Errors:** a one-player `playtest` started with `variables: true` also shows the local variables where an error happened. This works on Windows, with Studio set to never break on errors.
-- **Icons:** `node server/scripts/icons.mjs spec.json` draws SVG icons as large PNGs, ready for `upload_image`.
+- **Icons:** `node server/scripts/icons.mjs spec.json` draws SVG icons as large PNGs, ready for `upload_image`. Run `npm --prefix openpencil-headless install` once before the first one.
 - **Without Studio:** the `tart-headless` skill runs a game through [r-engine](https://github.com/Anime-Vanguards/r-engine), which you install yourself (GPL-2.0).
 
 ## Measured
@@ -203,13 +203,7 @@ Run `tart.status()` first. It shows which places are connected, which process ho
 | `openpencil-headless/` | An optional MCP server for drawing icons. |
 | `docs/` | [The protocol](docs/protocol.md), [updates](docs/plugin-updates.md) and [a building benchmark](docs/benchmark-cathedral.md). |
 
-```bash
-cd server
-npm test              # builds and tests the server, without Studio
-npm run build:plugin  # rebuilds Tart.rbxmx
-npm run probe         # a command line that acts as an agent
-npm run fake-plugin   # stands in for Studio
-```
+`mise run check` builds and tests what a change affects. The rest is in [docs/development.md](docs/development.md).
 
 To add a tool, put a `ModuleScript` that returns `Definition` and `Run` in `src/plugin/Tools/`. The plugin finds it by itself, and [Print.luau](src/plugin/Tools/Print.luau) is a small one to copy.
 

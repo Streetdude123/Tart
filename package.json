@@ -7,7 +7,7 @@
     "tart": "server/dist/index.js"
   },
   "scripts": {
-    "prepare": "tsc -p server && rojo build plugin.project.json -o Tart.rbxmx && npm --prefix openpencil-headless install --no-audit --no-fund"
+    "prepare": "tsc -p server && rojo build plugin.project.json -o Tart.rbxmx"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",

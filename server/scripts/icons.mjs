@@ -10,7 +10,7 @@
 //
 // Runs OpenPencil's core in-process, the same way openpencil-headless/index.mjs does.
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -18,6 +18,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 // The headless package owns the OpenPencil dependency (and its Windows canvaskit patch).
 const HEADLESS = resolve(dirname(fileURLToPath(import.meta.url)), "../../openpencil-headless");
+if (!existsSync(join(HEADLESS, "node_modules"))) {
+	console.error("OpenPencil isn't installed yet: npm --prefix openpencil-headless install");
+	process.exit(1);
+}
 const require = createRequire(join(HEADLESS, "package.json"));
 const { BUILTIN_IO_FORMATS, FigmaAPI, IORegistry, computeAllLayouts, createSVGNodes, headlessRenderNodes } = await import(pathToFileURL(require.resolve("@open-pencil/core")).href);
 const { prepareGraphFonts } = await import(pathToFileURL(require.resolve("@open-pencil/core/text")).href);

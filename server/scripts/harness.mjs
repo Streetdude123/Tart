@@ -2,7 +2,7 @@
 
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -23,15 +23,19 @@ let nextPlaceId = 1_000;
 /** The plugin's own tool definitions, as the snapshot test keeps them. */
 export const pluginTools = JSON.parse(readFileSync(join(SERVER_ROOT, "plugin-tools.json"), "utf8"));
 
-function freePort() {
-	return new Promise((resolve, reject) => {
-		const probe = createServer();
-		probe.once("error", reject);
-		probe.listen(0, "127.0.0.1", () => {
-			const { port } = probe.address();
-			probe.close(() => resolve(port));
+/** Outside what systems give out for port 0 and outgoing connections, or one of those could take it before the server does. */
+const PORTS = { from: 20_000, to: 32_000 };
+
+export async function freePort() {
+	for (;;) {
+		const port = randomInt(PORTS.from, PORTS.to);
+		const isFree = await new Promise((resolve) => {
+			const probe = createServer();
+			probe.once("error", () => resolve(false));
+			probe.listen(port, "127.0.0.1", () => probe.close(() => resolve(true)));
 		});
-	});
+		if (isFree) return port;
+	}
 }
 
 /** A state folder and port nothing else uses, so a run never meets the person's own Gizmo. */

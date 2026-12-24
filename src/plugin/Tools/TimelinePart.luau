@@ -10,12 +10,14 @@ local Bridge = require(script.Parent.Parent.Bridge)
 local Buffer = require(script.Parent.Parent.Log.Buffer)
 local Env = require(script.Parent.Parent.Env)
 local Inject = require(script.Parent.Parent.Exec.Inject)
+local Libs = require(script.Parent.Parent.Exec.Libs)
 local Runtime = require(script.Parent.Parent.Timeline.Runtime)
 
 local MAX_LOG_LINES = 60
 
 type Result = {
 	content: { { type: "text", text: string } },
+	structuredContent: { [string]: any }?,
 	isError: boolean?,
 }
 
@@ -39,7 +41,7 @@ Tool.Definition = {
 	timeoutMs = 300000,
 }
 
-function Tool.Run(arguments: { events: any, duration: number?, origin: string? }): Result
+local function runEvents(arguments: { events: any, duration: number?, origin: string? }): Result
 	local events = arguments.events
 	if type(events) ~= "table" then
 		return { content = { { type = "text", text = "events must be an array" } }, isError = true }
@@ -51,9 +53,10 @@ function Tool.Run(arguments: { events: any, duration: number?, origin: string? }
 
 	-- Compiled up front, all of them, before the clock starts: an event that doesn't compile
 	-- should stop the run rather than fire a hole in the middle of it.
+	local watchedRequire, copiedModule = Inject.WatchedRequire()
 	local compiled: { Runtime.Event } = {}
 	for index, spec in events do
-		local run, problem = Inject.Compile(spec.code, "ctx, input, gizmo")
+		local run, problem = Inject.Compile(spec.code, "require, ctx, input, gizmo")
 		if not run then
 			local label = spec.label or `events[{index}]`
 			return {
@@ -61,7 +64,11 @@ function Tool.Run(arguments: { events: any, duration: number?, origin: string? }
 				isError = true,
 			}
 		end
-		table.insert(compiled, { at = spec.at, blocking = spec.blocking, label = spec.label, run = run })
+		Libs.Preload(spec.code)
+		local function start(...: any): ...any
+			return run(watchedRequire, ...)
+		end
+		table.insert(compiled, { at = spec.at, blocking = spec.blocking, label = spec.label, run = start })
 	end
 
 	-- Input only exists on a client: UserInputService is client-side, and a virtual keypress on
@@ -69,7 +76,7 @@ function Tool.Run(arguments: { events: any, duration: number?, origin: string? }
 	local input = if RunService:IsClient() then Runtime.Input() else nil
 	local cursor = Buffer.written
 
-	local succeeded: boolean = Runtime.Run(compiled, ctx, input, Env, arguments.duration or 0, function(text: string): ()
+	local succeeded: boolean = Runtime.Run(compiled, ctx, input, Env.Proxy, arguments.duration or 0, function(text: string): ()
 		ctx:Note(text)
 	end)
 
@@ -78,6 +85,11 @@ function Tool.Run(arguments: { events: any, duration: number?, origin: string? }
 		for _, problem in input.problems do
 			ctx:Note(`input: {problem}`)
 		end
+	end
+
+	local copied = copiedModule()
+	if copied then
+		ctx:Note(`{copied} was a fresh copy here, not the running game's; gizmo.Game.Require reads the live one`)
 	end
 
 	-- Output goes back as context notes rather than in this reply, because run_timeline reads the
@@ -94,6 +106,22 @@ function Tool.Run(arguments: { events: any, duration: number?, origin: string? }
 
 	if not succeeded then return { content = { { type = "text", text = "event failed" } }, isError = true } end
 	return { content = { { type = "text", text = `{origin} ran {#compiled} event(s)` } } }
+end
+
+function Tool.Run(arguments: {
+	events: any,
+	duration: number?,
+	origin: string?,
+	_libs: { [string]: Libs.LibPayload }?,
+	_libsDeleted: { string }?,
+}): Result
+	Libs.Sync(arguments._libs, arguments._libsDeleted)
+	local result = runEvents(arguments)
+	-- Tells the server these libraries arrived; a plugin that ignores them never says so.
+	if arguments._libs or arguments._libsDeleted then
+		result.structuredContent = { libsSynced = true }
+	end
+	return result
 end
 
 return Tool

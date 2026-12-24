@@ -65,13 +65,12 @@ Tool.Definition = {
 				type = "string",
 				description = "plugin (default) or game. game shares the running scripts' require "
 					.. "cache, so require(SomeModule) hands back the live one rather than a fresh "
-					.. "copy. Needs a playtest, and the result is rendered to text on the game's "
-					.. "side, so only the text comes back.",
+					.. "copy. Needs a playtest.",
 				enum = { "plugin", "game" },
 			},
 			waitUntil = {
 				type = "string";
-				description = "Optional read-only Luau body. Return truthy when ready, then code runs once. Shares timeoutSeconds. Plugin VM only.";
+				description = "Optional read-only Luau body. Return truthy when ready, then code runs once. Shares timeoutSeconds.";
 			};
 			format = {
 				type = "string",
@@ -156,11 +155,13 @@ function Tool.Run(arguments: {
 	_libs: { [string]: Libs.LibPayload }?,
 	_libsDeleted: { string }?,
 	_defineLib: { name: string, hash: string, source: string }?,
+	-- The server sets this for code it knows can't log, which skips the wait for trailing output.
+	_quiet: boolean?,
 }): Result
 	-- Server-initiated library definition/compile check
 	local defineLib = arguments._defineLib
 	if type(defineLib) == "table" and type(defineLib.name) == "string" and type(defineLib.source) == "string" then
-		local okDef, exportsOrErr = Libs.Define(defineLib.name, tostring(defineLib.hash or ""), defineLib.source, Env.Proxy)
+		local okDef, exportsOrErr = Libs.Define(defineLib.name, tostring(defineLib.hash or ""), defineLib.source)
 		if not okDef then
 			return { content = { { type = "text", text = tostring(exportsOrErr) } }, isError = true }
 		end
@@ -171,13 +172,7 @@ function Tool.Run(arguments: {
 		}
 	end
 
-	-- Sync any updated/new libraries shipped by the server before executing the snippet
-	if arguments._libs ~= nil or arguments._libsDeleted ~= nil then
-		local okSync, syncErr = Libs.Sync(arguments._libs, arguments._libsDeleted, Env.Proxy)
-		if not okSync then
-			return { content = { { type = "text", text = tostring(syncErr) } }, isError = true }
-		end
-	end
+	Libs.Sync(arguments._libs, arguments._libsDeleted)
 
 	local code = arguments.code
 	if type(code) ~= "string" or code == "" then
@@ -185,56 +180,89 @@ function Tool.Run(arguments: {
 	end
 
 	local waitUntil: string? = arguments.waitUntil
-	if waitUntil ~= nil and (type(waitUntil) ~= "string" or waitUntil == "" or arguments.vm == "game") then
-		return { content = { { type = "text", text = "waitUntil needs a Luau body and the plugin VM" } }, isError = true }
+	if waitUntil ~= nil and (type(waitUntil) ~= "string" or waitUntil == "") then
+		return { content = { { type = "text", text = "waitUntil needs a Luau body" } }, isError = true }
 	end
 
 	local timeout = math.clamp(arguments.timeoutSeconds or 10, 1, MAX_TIMEOUT)
 	local cursor = Buffer.written
 
+	local wantsJson: boolean = arguments.format == "json"
 	local ok: boolean
-	local rendered: string
-	local produced: any = nil
+	local rendered: string = ""
+	local jsonValue: any = nil
 	local directive: { [string]: any }? = nil
+	local copied: string? = nil
 
 	if arguments.vm == "game" then
-		ok, rendered = GameVm.Run(code)
-		produced = rendered
+		ok, rendered, jsonValue = GameVm.Run(code, {
+			timeoutSeconds = timeout,
+			waitUntil = waitUntil,
+			format = if wantsJson then "json" else "text",
+		})
 	else
-		ok, produced = Inject.Run(code, Env.Proxy, timeout, waitUntil)
+		Libs.Preload(`{code}\n{waitUntil or ""}`)
+		local watchedRequire, copiedModule = Inject.WatchedRequire()
+		local produced: any
+		ok, produced = Inject.Run(code, Env.Proxy, timeout, waitUntil, watchedRequire)
+		copied = copiedModule()
 		-- A snippet asks for work on the Gizmo server -- writing a Canvas recording out as a PNG, or
 		-- its own bytes out as a file -- by returning a table with a postProcess field. It rides back untouched.
 		directive = if ok and type(produced) == "table" then produced.postProcess else nil
 
 		if directive then
 			rendered = `a {tostring(directive.kind)} job for the Gizmo server to finish`
-		elseif ok then
-			rendered = Serialize.Render(produced)
-		else
+		elseif not ok then
 			rendered = tostring(produced)
+		elseif wantsJson then
+			jsonValue = Serialize.ToJsonValue(produced)
+		else
+			rendered = Serialize.Render(produced)
 		end
 	end
 
-	WaitForOutputToSettle()
+	if not arguments._quiet then
+		WaitForOutputToSettle()
+	end
 	local logged = Buffer.Since(cursor)
 	local cappedLines, logsTruncated = capLoggedLines(logged)
 
+	local note: string? = if copied
+		then `{copied} was a fresh copy here, not the running game's; vm="game" reads the live one`
+		else nil
+
+	-- The server writes the text for a structured result, so a success doesn't send its value twice.
+	if ok and wantsJson and not directive then
+		local structuredOnly: any = {
+			structuredContent = {
+				ok = true,
+				value = jsonValue,
+				logs = cappedLines,
+				truncated = if logsTruncated then true else nil,
+				note = note,
+			},
+		}
+		return structuredOnly
+	end
+
 	local parts = { if ok then `returned: {rendered}` else `error: {rendered}` }
+	if note then
+		table.insert(parts, `note: {note}`)
+	end
 	if #cappedLines > 0 then
 		-- Studio logs everything to one place, so a noisy game script can land in here too.
 		table.insert(parts, `output during the run:\n{table.concat(cappedLines, "\n")}`)
 	end
 
 	local structured: { [string]: any }? = nil
-	if arguments.format == "json" and not directive then
+	if wantsJson and not directive then
 		structured = {
-			ok = ok,
-			value = if ok then Serialize.ToJsonValue(produced) else tostring(produced),
+			ok = false,
+			value = rendered,
 			logs = cappedLines,
+			truncated = if logsTruncated then true else nil,
+			note = note,
 		}
-		if logsTruncated then
-			(structured :: { [string]: any }).truncated = true
-		end
 	end
 
 	return {

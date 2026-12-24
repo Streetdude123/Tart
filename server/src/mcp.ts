@@ -12,6 +12,7 @@ import {
 	type ToolAnnotations,
 } from "@modelcontextprotocol/sdk/types.js";
 import { config, log } from "./config.js";
+import { callWithLibs } from "./lib-ship.js";
 import { LIB_NAME_RE, defaultLibStore, hashSource } from "./libs.js";
 import { RETRY_KEY, type ToolDefinition, type ToolResult } from "./protocol.js";
 import { settle } from "./postprocess.js";
@@ -123,8 +124,6 @@ const LIBS_TOOL: Tool = {
 	},
 	annotations: { title: "List Luau libraries", readOnlyHint: true, idempotentHint: true },
 };
-
-const LIB_SHIP_TOOLS = new Set(["run_luau", "run_timeline", "timeline_part"]);
 
 function resolveEditSession(registry: SessionRegistry, place?: string): { session?: Session; error?: string } {
 	const exposed = registry.list();
@@ -373,23 +372,7 @@ async function callLocal(
 	}
 
 	try {
-		let callArgs: Record<string, unknown> = conditional ? readArgs : args;
-		let libDiff: ReturnType<typeof defaultLibStore.diffForSession> | undefined;
-		if (LIB_SHIP_TOOLS.has(exposed.tool.name)) {
-			libDiff = defaultLibStore.diffForSession(session.placeId, target.shippedLibs);
-			if (libDiff.toShip || libDiff.toDelete) {
-				callArgs = {
-					...callArgs,
-					...(libDiff.toShip ? { _libs: libDiff.toShip } : {}),
-					...(libDiff.toDelete ? { _libsDeleted: libDiff.toDelete } : {}),
-				};
-			}
-		}
-
-		const reply = await target.call(exposed.tool.name, callArgs, onProgress);
-		if (libDiff && (libDiff.toShip || libDiff.toDelete) && !reply.isError) {
-			defaultLibStore.markShipped(target.shippedLibs, libDiff);
-		}
+		const reply = await callWithLibs(session, target, exposed.tool.name, conditional ? readArgs : args, onProgress);
 		const settled = await settle(await awaitPeers(registry, session, reply));
 		const result = withRevisionNotice(
 			conditional ? validateRead(exposed, readArgs, ifRevision, settled) : settled,

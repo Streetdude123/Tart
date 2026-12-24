@@ -38,8 +38,8 @@ Speed comes from few turns, not few calls: send every call you can in one messag
    with no hits gets the same reading. After each batch, append your findings to the notes file,
    one line each, plus the files you finished. A big game won't fit in your context, and the notes
    are what survives when it gets compacted.
-2. **Studio-only scripts.** `count_lines { root = "game", minLines = 1 }` lists every script in
-   Studio. The ones that aren't in the map, or that sit under Workspace or inside a model, exist
+2. **Studio-only scripts.** `count_lines { root = "game", minLines = 1, maxResults = 500 }` lists the
+   scripts in Studio, 500 at most (it says how many more there are). The ones that aren't in the map, or that sit under Workspace or inside a model, exist
    only in Studio, often as one copy per NPC or tool. Read them all with one
    `run_luau { code = "return { [\"<path>\"] = <path>.Source, ... }" }`: it only returns Source
    and changes nothing. Note every script with more than one copy, on disk or not, since the copy

@@ -244,7 +244,7 @@ expected win, next to the local fix you can make without asking.
 Planting, hammering old and new, comparing, proving equivalence and checking logs is **one
 `run_timeline` call**. One server event (blocking) plants the candidate as `ServerStorage.<Name>_Candidate`, warms both
 versions, runs `Profile.Hammer` on old and new with one shared `setup` body where only the
-`require` differs, `Profile.Compare`s them, and runs `Equiv.Check` through `gizmo.Game.Eval`. A
+`require` differs, `Profile.Compare`s them, and runs `Equiv.Check` through `gizmo.Game.Run`. A
 plugin event right after reads `search_scripts { drift = true }` and the server error log. The
 assertion is `ctx.delta.better and ctx.equiv.passed and ctx.serverErrors == 0` plus drift. The
 full payload to copy is in `profiling-howto.md`, "The Step 10 timeline".

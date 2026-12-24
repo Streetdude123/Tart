@@ -2,11 +2,9 @@
 
 -- Watches remote traffic, so "what is this thing actually sending" stops being a guess.
 --
--- Two different mechanisms, because remotes aren't symmetrical. A RemoteEvent can be *observed*:
--- connecting a second listener to OnServerEvent doesn't disturb the first, so watching one is
--- free and can't break the game. A RemoteFunction has exactly one callback, so the only way to
--- see a call is to take the callback, put our own in front, and hand the arguments on -- a real
--- hook. Stop() puts the originals back; a watch left running when a playtest ends dies with it.
+-- Connecting a second listener to OnServerEvent doesn't disturb the first, so watching a RemoteEvent
+-- is free and can't break the game. A RemoteFunction can't be watched: it has one callback, and the
+-- engine lets nobody read it back, so a hook would replace the game's handler instead of wrapping it.
 
 local RunService = game:GetService("RunService")
 
@@ -28,10 +26,12 @@ export type Call = {
 }
 
 local MAX_CALLS = 500
+local MAX_UNWATCHABLE_SHOWN = 5
 
 local calls: { Call } = {}
 local connections: { RBXScriptConnection } = {}
-local restores: { () -> () } = {}
+local watched: { [Instance]: boolean } = {}
+local unwatchable: { string } = {}
 
 local function record(remote: Instance, direction: string, from: string?, args: { any })
 	if #calls >= MAX_CALLS then
@@ -65,53 +65,38 @@ local function watchEvent(remote: RemoteEvent | UnreliableRemoteEvent)
 	)
 end
 
--- The invasive half. Saved and restored rather than left in place, because leaving a wrapper on a
--- live RemoteFunction after the watch ends would quietly change the game's behaviour.
-local function hookFunction(remote: RemoteFunction)
-	local property = if RunService:IsServer() then "OnServerInvoke" else "OnClientInvoke"
-	local original = (remote :: any)[property]
-	if type(original) ~= "function" then
-		-- Nothing has claimed it yet. Hooking now would make us the handler, and there'd be no
-		-- real one to pass the call to.
-		return
-	end
-	(remote :: any)[property] = function(...)
-		if RunService:IsServer() then
-			-- OnServerInvoke gets the player as the first argument; the payload is what comes after,
-			-- so a captured call can be replayed from a client without the player baked into it.
-			local player = select(1, ...) :: any
-			record(
-				remote,
-				"invoke server",
-				if typeof(player) == "Instance" then player.Name else nil,
-				table.pack(select(2, ...))
-			)
-		else
-			record(remote, "invoke client", nil, table.pack(...))
-		end
-		return original(...)
-	end
-
-	table.insert(restores, function()
-		(remote :: any)[property] = original
-	end)
-end
-
+-- Returns nil once the remote is being watched, or why it can't be.
 function Remotes.Watch(remote: Instance): string?
+	if watched[remote] then
+		return nil
+	end
 	if remote:IsA("RemoteEvent") or remote:IsA("UnreliableRemoteEvent") then
+		watched[remote] = true
 		watchEvent(remote :: any)
 		return nil
 	end
 	if remote:IsA("RemoteFunction") then
-		hookFunction(remote)
-		return nil
+		local path = remote:GetFullName()
+		if not table.find(unwatchable, path) then
+			table.insert(unwatchable, path)
+		end
+		return `{path} is a RemoteFunction, whose callback can't be read, so its calls can't be watched`
 	end
 	return `{remote:GetFullName()} is a {remote.ClassName}, not a remote`
 end
 
+local function unwatchableNote(): string?
+	if #unwatchable == 0 then
+		return nil
+	end
+	local shown = table.concat(unwatchable, ", ", 1, math.min(#unwatchable, MAX_UNWATCHABLE_SHOWN))
+	local rest = if #unwatchable > MAX_UNWATCHABLE_SHOWN then ` and {#unwatchable - MAX_UNWATCHABLE_SHOWN} more` else ""
+	return `not watched, since RemoteFunction callbacks can't be read: {shown}{rest}`
+end
+
 -- Every remote under `root`, plus any added later, so a remote created after the watch started
--- still gets seen.
-function Remotes.WatchAll(root: Instance): number
+-- still gets seen. Returns how many it watches and, in one line, the ones it can't.
+function Remotes.WatchAll(root: Instance): (number, string?)
 	local found = 0
 	for _, descendant in root:GetDescendants() do
 		if not Remotes.Watch(descendant) then
@@ -124,7 +109,7 @@ function Remotes.WatchAll(root: Instance): number
 			Remotes.Watch(descendant)
 		end)
 	)
-	return found
+	return found, unwatchableNote()
 end
 
 function Remotes.Calls(): { Call }
@@ -185,8 +170,9 @@ function Remotes.Shapes(): { Shape }
 end
 
 function Remotes.Report(): string
+	local note = unwatchableNote()
 	if #calls == 0 then
-		return "no remote traffic seen"
+		return if note then `no remote traffic seen\n{note}` else "no remote traffic seen"
 	end
 
 	local counts: { [string]: number } = {}
@@ -210,6 +196,9 @@ function Remotes.Report(): string
 		local who = if call.from then ` from {call.from}` else ""
 		table.insert(lines, `  {call.remote}{who} {call.args}`)
 	end
+	if note then
+		table.insert(lines, note)
+	end
 	return table.concat(lines, "\n")
 end
 
@@ -218,14 +207,12 @@ function Remotes.Stop()
 		connection:Disconnect()
 	end
 	table.clear(connections)
-	for _, restore in restores do
-		pcall(restore)
-	end
-	table.clear(restores)
+	table.clear(watched)
 end
 
 function Remotes.Clear()
 	table.clear(calls)
+	table.clear(unwatchable)
 end
 
 return Remotes

@@ -598,10 +598,13 @@ function Bridge.CtxSet(key: string, value: any, from: string): ()
 	if not state.handshakeOk then error("timeline disconnected") end
 	if type(key) ~= "string" then error("timeline keys must be strings") end
 
+	-- Plain JSON turns a Vector3 into null without a word.
+	local converts, sent = pcall(Serialize.ToJsonValue, value)
+	if not converts then error(`couldn't set ctx.{key}: {sent}`, 0) end
 	local settle = ContextStore.Write(key, value)
 	local refused: string? = nil
 	-- Nothing may yield inside a metamethod, so the write's place in the order is learned later.
-	ask("ctx/set", { key = key, value = value, from = from }, 15, function(ok: boolean, payload: any)
+	ask("ctx/set", { key = key, value = sent, from = from }, 15, function(ok: boolean, payload: any)
 		if not ok then refused = payload end
 		settle(if ok then payload.seq else nil)
 	end)

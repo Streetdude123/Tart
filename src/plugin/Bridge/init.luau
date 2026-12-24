@@ -49,11 +49,6 @@ local PROTOCOL_VERSION = 4
 local BACKOFF_START = 1
 -- A server that isn't there costs a try next to nothing, and an agent is waiting for the window to come back.
 local BACKOFF_MAX = 3
--- One that accepts this window and drops it is asked less and less often.
-local DROPPED_MAX = 30
--- Retries start over at a second only after a connection that lasted this long. Two windows sharing a sessionId take it
--- from each other after good handshakes, and would otherwise do so every second.
-local GOOD_SECONDS = 10
 
 local Bridge = {}
 
@@ -78,11 +73,8 @@ local state = {
 	nextId = 1,
 	wantConnected = false,
 	backoff = BACKOFF_START,
-	connectedAt = 0,
 	role = "plugin",
 	as = nil :: Peer?,
-	-- Connections in a row that didn't last.
-	shortLived = 0,
 	-- On the edit session: it passes messages on for its playtests.
 	relaying = false,
 	-- On the edit session: the playtest it is in the middle of running.
@@ -277,11 +269,7 @@ local function onClosed()
 		report("Idle", "not connected", "Disconnected.")
 		return
 	end
-	if wasLive then
-		local lasted = os.clock() - state.connectedAt >= GOOD_SECONDS
-		state.shortLived = if lasted then 0 else state.shortLived + 1
-		state.backoff = math.min(BACKOFF_START * 2 ^ math.max(0, state.shortLived - 1), DROPPED_MAX)
-	end
+	if wasLive then state.backoff = BACKOFF_START end
 	scheduleRetry()
 end
 
@@ -289,7 +277,6 @@ local function openConnection()
 	closeConnection()
 
 	report("Work", "connecting", `Connecting to {state.url}`)
-	state.connectedAt = os.clock()
 
 	local connection, problem = state.transport.Dial(state.url, {
 		opened = function(connection: Transport.Connection)
@@ -315,10 +302,7 @@ end
 
 function scheduleRetry()
 	local delay = nextDelay()
-	local why = if state.shortLived > 1
-		then "The server keeps dropping this window; another one may hold its session."
-		else "Lost the server."
-	report("Work", "reconnecting", `{why} Retrying in {delay}s.`)
+	report("Work", "reconnecting", `Lost the server. Retrying in {delay}s.`)
 
 	task.delay(delay, function()
 		if state.wantConnected and not state.connection then
@@ -427,7 +411,6 @@ end
 local function start()
 	state.wantConnected = true
 	state.backoff = BACKOFF_START
-	state.shortLived = 0
 	openConnection()
 end
 

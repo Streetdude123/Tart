@@ -7,7 +7,7 @@ local loadPlugin = require("./loadPlugin")
 
 local Spec = {}
 
-local Original = loadPlugin("Playtest/Original")
+local Original = loadPlugin("Playtest/Original", { modules = { Source = loadPlugin("Exec/Source") } })
 local Deadline = loadPlugin("Exec/Deadline")
 local Scope = loadPlugin("Exec/Scope")
 
@@ -25,7 +25,8 @@ Spec["an original comes back exactly, whatever it holds"] = function()
 		assert(Original.Read(carried) == source, carried)
 	end
 	assert(Original.Read("return 1") == nil)
-	assert(Original.Attach(string.rep("a", 150_000), string.rep("b", 60_000)) == nil)
+	local carried, why = Original.Attach(string.rep("a", 150_000), string.rep("b", 60_000))
+	assert(carried == nil and string.find(why, "150000", 1, true) and string.find(why, "60000", 1, true) and string.find(why, "199999", 1, true), why)
 end
 
 -- `links` is whether the test ever gets its copy of the place.
@@ -33,7 +34,7 @@ local function newWorld(links: boolean): any
 	local tagged: { [any]: boolean } = {}
 	local listeners: { any } = {}
 	local fields: any = { Source = "return 'old'" }
-	local state: any = { atStart = nil, atLink = nil, writable = true, starts = 0, listening = 0, tagged = tagged }
+	local state: any = { atStart = nil, atLink = nil, writable = true, starts = 0, writes = 0, listening = 0, tagged = tagged }
 	local instance = setmetatable({}, {
 		__index = function(_: any, key: string): any
 			if key == "IsA" then
@@ -50,6 +51,7 @@ local function newWorld(links: boolean): any
 		end,
 		__newindex = function(_: any, key: string, value: any)
 			assert(state.writable, "Team Create has this script")
+			state.writes += 1
 			fields[key] = value
 		end,
 	}) :: any
@@ -294,8 +296,41 @@ Spec["apply_fix cancelled while it waits or checks writes the old file back"] = 
 		cancelledAfter(if syncs then 60 else 0.1)
 		local reply = fix.tool.Run({ script = "Shop", source = "return 2" })
 		assert(reply.isError and string.find(reply.content[1].text, "the call was cancelled", 1, true), reply.content[1].text)
-		assert(fix.source() == "return 1\n-- \"old\"" and fix.stops() > 0)
+		assert(fix.source() == "return 1\n-- \"old\"")
+		-- Before it starts one, a playtest that is up isn't its to end.
+		assert(fix.stops() == if syncs then 1 else 0)
 	end
+end
+
+Spec["apply_fix ended halfway, by an error or an unload, writes the old file back"] = function()
+	local fix = fixer(nil, function()
+		error("the bridge went away")
+	end)
+	local scope = Scope.Root(Deadline.In(nil), 0)
+	Scope.Adopt(scope)
+	assert(not pcall(fix.tool.Run, { script = "Shop", source = "return 2" }) and fix.source() == "return 2")
+	Scope.Clean(scope)
+	assert(fix.source() == "return 1\n-- \"old\"" and fix.stops() == 1)
+end
+
+Spec["apply_fix leaves the new file once it says it's applied"] = function()
+	local fix = fixer()
+	local scope = Scope.Root(Deadline.In(nil), 0)
+	Scope.Adopt(scope)
+	assert(not fix.tool.Run({ script = "Shop", source = "return 2" }).isError)
+	Scope.Clean(scope)
+	assert(fix.source() == "return 2" and fix.stops() == 0)
+end
+
+Spec["apply_fix reads every error since its restart, however long the check took"] = function()
+	local checked = false
+	local fix = fixer(nil, function()
+		if not checked then task.wait(2.1) end
+		checked = true
+	end)
+	fix.tool.Run({ script = "Shop", source = "return 2", check = "return true" })
+	local asked = fix.calls[#fix.calls]
+	assert(asked.severity == "error" and asked.sinceSeconds >= 3 and asked.sinceSeconds < 10, tostring(asked.sinceSeconds))
 end
 
 Spec["apply_fix gives the previous version to the test, never to the edit place"] = function()
@@ -369,6 +404,14 @@ Spec["a script with edits still in the editor isn't touched"] = function()
 	assert(start(state) == nil and state.fields.Source == "return 1\r\nreturn 2")
 end
 
+Spec["one script given twice is refused before anything is written"] = function()
+	local state = newWorld(true)
+	local twice = { { instance = state.instance, source = "return 'a'" }, { instance = state.instance, source = "return 'b'" } }
+	local problem = state.Swap.Start(twice, 1)
+	assert(problem == "ServerScriptService.Shop is given twice", problem)
+	assert(state.fields.Source == "return 'old'" and state.starts == 0 and next(state.tagged) == nil)
+end
+
 Spec["a second start leaves the first one's replacement alone"] = function()
 	local state = newWorld(true)
 	local first: any = false
@@ -395,8 +438,9 @@ Spec["when one script can't be replaced, none is and no test starts"] = function
 		["ServerScriptService.Stuff is a Folder, not a script"] = function(state)
 			return { { instance = state.instance, source = "return 'new'" }, { instance = folder, source = "return 1" } }
 		end,
-		["don't fit in one script together"] = function(state)
-			return { { instance = state.instance, source = string.rep("a", 199_990) } }
+		["Studio takes 199999 in one script's Source. Nothing was changed"] = function(state)
+			local second = setmetatable({}, { __index = state.instance })
+			return { { instance = state.instance, source = "return 'new'" }, { instance = second, source = string.rep("a", 199_990) } }
 		end,
 		["couldn't write ServerScriptService.Shop"] = function(state)
 			state.writable = false
@@ -408,6 +452,7 @@ Spec["when one script can't be replaced, none is and no test starts"] = function
 		local problem = state.Swap.Start(replacements(state), 1)
 		assert(problem and string.find(problem, expected, 1, true), `{expected}: {problem}`)
 		assert(state.fields.Source == "return 'old'" and next(state.tagged) == nil and state.starts == 0, expected)
+		assert(state.writes == 0, "a script was written before all were known to fit")
 	end
 end
 

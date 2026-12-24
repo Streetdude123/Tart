@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ToolService } from "../mcp.js";
 import { codeModeService } from "./service.js";
+import { inWindows } from "./stand-in.js";
 
 function makeService() {
 	const ran: unknown[] = [];
@@ -14,7 +15,7 @@ function makeService() {
 		onChanged: () => {},
 		offChanged: () => {},
 	};
-	const service = codeModeService(inner);
+	const service = codeModeService(inWindows(inner));
 	const execute = async (args: Record<string, unknown>) => {
 		const result = await service.call("execute", args);
 		const first = result.content[0];

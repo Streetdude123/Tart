@@ -1,12 +1,10 @@
-import { createServer, type IncomingMessage as HttpRequest } from "node:http";
+import type { IncomingMessage as HttpRequest } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 import { DroppedCalls, type AskedCall } from "./calls.js";
-import { createHttpPeerHandler } from "./http-peer.js";
 import { config, log } from "../config.js";
 import { RequestLimits } from "../limits.js";
 import { isValidToken } from "../auth.js";
 import {
-	MIN_PROTOCOL_VERSION,
 	PROTOCOL_VERSION,
 	GizmoCloseCode,
 	GizmoErrorCode,
@@ -19,7 +17,7 @@ import {
 	type RevisionParams,
 	type ToolsChangedParams,
 } from "../protocol.js";
-import { runPostProcess, settle } from "../postprocess.js";
+import { refusal, runPostProcess, settle } from "../postprocess.js";
 import { rojoMap, type ScriptHash } from "../rojo.js";
 import { readLedger, writeLedger } from "../ledger.js";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -29,7 +27,7 @@ import { PartJoiner } from "./parts.js";
 import type { Playtest } from "./playtest.js";
 import { routeFor, ownerOf } from "./routing.js";
 import { Session, type ProgressUpdate } from "./session.js";
-import type { Attached, SessionRegistry } from "./registry.js";
+import type { SessionRegistry } from "./registry.js";
 import type { ToolService } from "../mcp.js";
 import { runsLatestSource } from "../build-stamp.js";
 import { applyPluginUpdate, pendingPluginUpdate } from "../plugin-update.js";
@@ -42,12 +40,9 @@ const ROBLOX_ORIGIN = /^https:\/\/([a-z0-9-]+\.)*roblox\.com$/i;
 export function startBridge(registry: SessionRegistry, service: ToolService): Promise<WebSocketServer> {
 	return new Promise((resolve, reject) => {
 		const dropped = new DroppedCalls();
-		const connect = (socket: WebSocket, request: HttpRequest) =>
-			attach(socket, openedAt(request.url) ?? request, registry, service, dropped);
-		const httpPeers = createHttpPeerHandler(connect);
-		const httpServer = createServer(httpPeers.handle);
 		const wss = new WebSocketServer({
-			server: httpServer,
+			host: config.host,
+			port: config.port,
 			maxPayload: config.maxFrameBytes,
 			// A webpage can open a socket to localhost, so browser origins are refused. The token is
 			// the real gate; this just keeps a stray tab from even reaching it. Studio has sent no
@@ -60,24 +55,11 @@ export function startBridge(registry: SessionRegistry, service: ToolService): Pr
 			},
 		});
 
-		wss.on("connection", connect);
-		wss.on("close", () => {
-			httpPeers.closeAll();
-			httpServer.close();
-		});
-
-		const onBindError = (err: Error) => {
-			httpServer.removeListener("error", onBindError);
-			wss.removeListener("error", onBindError);
-			reject(err);
-		};
-		httpServer.once("error", onBindError);
-		wss.once("error", onBindError);
-		httpServer.listen(config.port, config.host, () => {
+		wss.on("connection", (socket, request) => attach(socket, openedAt(request.url) ?? request, registry, service, dropped));
+		wss.once("error", reject);
+		wss.once("listening", () => {
 			log(`bridge listening on ws://${config.host}:${config.port}`);
-			httpServer.removeListener("error", onBindError);
-			wss.removeListener("error", onBindError);
-			httpServer.on("error", (err) => log("bridge error:", err.message));
+			wss.off("error", reject);
 			wss.on("error", (err) => log("bridge error:", err.message));
 			resolve(wss);
 		});
@@ -207,11 +189,6 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 			return;
 		}
 
-		if (msg.method === "bridge/ping") {
-			replyOk(socket, msg);
-			return;
-		}
-
 		if (msg.method === "updates/check") {
 			replyOk(socket, msg, await updatesState());
 			return;
@@ -246,15 +223,14 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		}
 
 		if (msg.method === "post/process") {
-			// A snippet asking this server to finish something it can't do itself -- writing a
-			// Canvas recording out as a PNG. A tool result can carry the same directive, but a
-			// timeline event isn't a tool result, so it asks directly.
 			const directive = (msg as JsonRpcRequest).params as Record<string, unknown> | undefined;
 			if (!directive || typeof directive !== "object") {
 				replyError(socket, msg, GizmoErrorCode.InvalidParams, "post/process needs a directive");
 				return;
 			}
-			replyOk(socket, msg, { outcome: await runPostProcess(directive) });
+			const refused = refusal(directive, session.role === "plugin");
+			if (refused) replyError(socket, msg, GizmoErrorCode.InvalidRequest, refused);
+			else replyOk(socket, msg, { outcome: await runPostProcess(directive) });
 			return;
 		}
 
@@ -384,7 +360,7 @@ async function handleHello(
 
 	const params = (msg.params ?? {}) as HelloParams;
 	if (origin instanceof LinkedSocket) {
-		handleLinkedHello(socket, origin, msg, params, registry, dropped, accept);
+		handleLinkedHello(socket, origin, msg, params as unknown as LinkedHello, registry, dropped, accept);
 		return;
 	}
 	if (!isValidToken(params.token)) {
@@ -394,24 +370,21 @@ async function handleHello(
 		return;
 	}
 
-	// Catching a version mismatch here beats letting it surface as baffling behaviour later.
-	const version = params.protocolVersion;
-	if (typeof version !== "number" || version < MIN_PROTOCOL_VERSION || version > PROTOCOL_VERSION) {
-		const detail =
-			typeof version === "number"
-				? `plugin speaks v${version}, this server speaks v${PROTOCOL_VERSION}` +
-					(MIN_PROTOCOL_VERSION < PROTOCOL_VERSION ? ` (v${MIN_PROTOCOL_VERSION} and up)` : "")
-				: `params.protocolVersion is missing — send ${PROTOCOL_VERSION}`;
+	const { protocolVersion: version, role } = params;
+	if (version !== PROTOCOL_VERSION) {
+		const who = role === "proxy" ? "this session" : "the plugin";
+		const detail = `${who} is version ${version ?? "unknown"} and the server ${PROTOCOL_VERSION}: update both from the same clone`;
+		log(`refused a connection: ${detail}`);
 		replyError(socket, msg, GizmoErrorCode.UnsupportedVersion, detail);
-		reject(socket, detail);
+		reject(socket, "version mismatch");
 		return;
 	}
 
 	// Another Gizmo process that lost the race for the port. It forwards its MCP client's
 	// requests here rather than owning any Studio session.
-	if (params.role === "proxy") {
+	if (role === "proxy") {
 		accept("proxy");
-		replyOk(socket, msg, { ...welcome(), keepsNames: true });
+		replyOk(socket, msg, welcome());
 		return;
 	}
 
@@ -436,7 +409,6 @@ async function handleHello(
 		params.placeName || params.placeId,
 		tools,
 	);
-	session.remembersCalls = params.remembersCalls === true;
 	if (typeof params.revision === "number") {
 		session.revision = params.revision;
 		session.reportedRevision = params.revision;
@@ -444,22 +416,13 @@ async function handleHello(
 
 	if (typeof params.testId === "string") session.testId = params.testId;
 
-	if (params.role === "server" || params.role === "client") {
-		session.alsoClient = params.alsoClient === true;
-		session.role = params.role;
-		session.linkId = params.linkId;
-		welcomePeer(socket, msg, session, registry.attachPeer(session, uptimeOf(params)), accept, () =>
-			dropped.giveBack(session));
-		return;
-	}
-
 	accept(session);
 	// Its last connection can still look alive here, and then those calls are this one's to settle.
 	const last = registry.get(session.sessionId);
 	if (last) dropped.hold(last, "the Studio connection was replaced");
 	registry.add(session);
 	if (Array.isArray(params.players)) registry.openTest(session).resume(params.players);
-	replyOk(socket, msg, { ...welcome(), relay: true });
+	replyOk(socket, msg, welcome());
 	catchUp(session, session);
 	dropped.giveBack(session);
 
@@ -473,43 +436,7 @@ async function handleHello(
 }
 
 // Whoever connects can't see this process's settings, so it is told how much one message may hold.
-const welcome = () => ({ protocolVersion: PROTOCOL_VERSION, maxMessageBytes: config.maxMessageBytes, parts: true, cancelInvoke: true });
-
-function uptimeOf(params: Pick<HelloParams, "uptime">): number {
-	return typeof params.uptime === "number" ? params.uptime : 0;
-}
-
-function welcomePeer(
-	socket: WebSocket,
-	msg: IncomingMessage,
-	session: Session,
-	attached: Attached,
-	accept: (as: Session, test: Playtest) => void,
-	greeted: () => void,
-): void {
-	if ("problem" in attached) {
-		// NoSession is the refusal a peer retries, since its window may still be reconnecting.
-		replyError(socket, msg, attached.retry ? GizmoErrorCode.NoSession : GizmoErrorCode.SessionClosed, attached.problem);
-		reject(socket, "unattached playtest peer");
-		return;
-	}
-	if (socket.readyState !== socket.OPEN) {
-		attached.test.leave(session);
-		return;
-	}
-	accept(session, attached.test);
-	replyOk(socket, msg, {
-		...welcome(),
-		player: session.player,
-		// What a released plugin reads.
-		peerIndex: session.role === "server" ? 0 : session.player,
-		linkId: attached.owner.sessionId,
-		testId: attached.test.id,
-		batch: true,
-	});
-	catchUp(session, attached.owner);
-	greeted();
-}
+const welcome = () => ({ protocolVersion: PROTOCOL_VERSION, maxMessageBytes: config.maxMessageBytes });
 
 /** A DataModel its window vouches for: the token, the place and the tools are the window's, and so is the playtest. */
 function handleLinkedHello(
@@ -527,18 +454,29 @@ function handleLinkedHello(
 		reject(socket, "malformed session/hello");
 		return;
 	}
+	const isClient = params.role === "client" || params.alsoClient === true;
+	if (isClient && link.player === undefined) {
+		replyError(socket, msg, GizmoErrorCode.InvalidRequest, "this playtest client's window hasn't said its number");
+		reject(socket, "a client without a number");
+		return;
+	}
 	link.withdrawSocket();
 	const session = new Session(socket, params.sessionId, window.placeId, window.placeName, window.tools);
-	session.remembersCalls = params.remembersCalls === true;
 	session.role = params.role;
 	session.alsoClient = params.alsoClient === true;
 	session.linkId = window.sessionId;
+	if (isClient) session.player = link.player;
 	// It had a socket and lost it, so what that one was asked is this one's to settle.
 	if (link.peer) dropped.hold(link.peer, "its own socket dropped");
-	if (typeof params.player === "number") session.player = params.player;
-	if (typeof params.studioPlayer === "number") session.studioPlayer = params.studioPlayer;
-	welcomePeer(socket, msg, session, registry.attachLinked(session, link, uptimeOf(params)), accept, () =>
-		dropped.giveBack(session));
+	const test = registry.attachLinked(session, link, typeof params.uptime === "number" ? params.uptime : 0);
+	if (socket.readyState !== socket.OPEN) {
+		test.leave(session);
+		return;
+	}
+	accept(session, test);
+	replyOk(socket, msg, { ...welcome(), player: session.player });
+	catchUp(session, window);
+	dropped.giveBack(session);
 }
 
 /**
@@ -713,6 +651,10 @@ async function invokeTool(
 
 	const args = (params.arguments ?? {}) as Record<string, unknown>;
 	const { name } = params;
+	if (name === "upload_image" && (args.apiKey !== undefined || caller.role !== "plugin")) {
+		replyError(socket, msg, GizmoErrorCode.InvalidRequest, "Luau can't set the API key, and only the edit session can upload; call upload_image itself");
+		return;
+	}
 	try {
 		// Through the same finishing pass as a direct MCP call, so a snippet that draws a Canvas
 		// gets the PNG written whichever side asked for the tool.
@@ -721,7 +663,7 @@ async function invokeTool(
 			if (!target) throw new Error(problem ?? "the Studio window's connection dropped, so it didn't run");
 			return callWithLibs(owner, target, name, { ...args, __depth: depth + 1 }, undefined, limits);
 		});
-		replyOk(socket, msg, { result: await settle(reply) });
+		replyOk(socket, msg, { result: await settle(name, reply) });
 	} catch (err) {
 		// A call that ends without an answer is ordinary, unlike what the connection's own catch is for.
 		replyError(socket, msg, GizmoErrorCode.InternalError, (err as Error).message);

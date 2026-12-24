@@ -56,14 +56,3 @@ test("a call that was running when the bridge went away runs once, and its answe
 	assert.deepEqual((await Promise.all(answers)).map(textOf), ["ended while away", "ended once back"]);
 	assert.equal(studio.calls.length, 2);
 });
-
-test("a plugin that can't say what became of its calls isn't sent one twice", async (t) => {
-	const onCall = ({ arguments: { code } }) => (code === "0" ? ok("0") : new Promise(() => {}));
-	const { owner, session, studio } = await withOwnerAndSession(t, { onCall, remembersCalls: false });
-	const answer = session.execute(run("for ever"));
-	while (studio.calls.length < 1) await wait(5);
-	await owner.stop();
-	await studio.back();
-	assert.match(textOf(await answer), /may or may not have run/);
-	assert.equal(studio.calls.length, 1);
-});

@@ -13,13 +13,6 @@ import type { ProgressUpdate } from "./bridge/session.js";
 const STOP_TIMEOUT_MS = 5_000;
 const MB = 1024 * 1024;
 
-/** What a bridge says it can do. One from before a field doesn't send it. */
-interface Welcome {
-	keepsNames?: boolean;
-	parts?: boolean;
-	maxMessageBytes?: number;
-}
-
 interface Pending {
 	resolve: (result: unknown) => void;
 	reject: (err: Error) => void;
@@ -43,7 +36,8 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 		const listeners = new Set<() => void>();
 		let nextId = 1;
 		let ready = false;
-		let bridge: Welcome = {};
+		/** What the bridge says it takes, once it has said so. */
+		let maxMessageBytes = config.maxFrameBytes;
 		let dropped = false;
 
 		const request = (method: string, params: unknown, onProgress?: (update: ProgressUpdate) => void, signal?: AbortSignal) =>
@@ -56,17 +50,16 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 				}
 				const id = nextId++;
 				const message = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
-				const limit = (bridge.parts && bridge.maxMessageBytes) || config.maxFrameBytes;
 				// Sent anyway, it would cost this process its connection, and everything else it is waiting for.
-				if (message.length > limit) {
-					rejectCall(new Error(`It is ${Math.ceil(message.length / MB)} MB and Gizmo's bridge takes ${Math.floor(limit / MB)} MB, so nothing was sent to Studio`));
+				if (message.length > maxMessageBytes) {
+					rejectCall(new Error(`It is ${Math.ceil(message.length / MB)} MB and Gizmo's bridge takes ${Math.floor(maxMessageBytes / MB)} MB, so nothing was sent to Studio`));
 					return;
 				}
 				// The bridge still answers: it knows what the call got done, and lets it clean up first.
 				const cancel = () => socket.send(JSON.stringify({ jsonrpc: "2.0", method: "proxy/cancel", params: { id } }));
 				const unlisten = () => signal?.removeEventListener("abort", cancel);
 				pending.set(id, { resolve: resolveCall, reject: rejectCall, onProgress, unlisten });
-				for (const frame of bridge.parts ? framesOf(message) : [message]) {
+				for (const frame of framesOf(message)) {
 					socket.send(frame, (err) => {
 						if (err) drop(err.message);
 					});
@@ -79,13 +72,11 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 			void request("session/hello", { token: currentToken(), role: "proxy", protocolVersion: PROTOCOL_VERSION }).then(
 				(welcome) => {
 					ready = true;
-					bridge = welcome as Welcome;
+					({ maxMessageBytes } = welcome as { maxMessageBytes: number });
 					log(`port ${config.port} is taken — proxying to the primary Gizmo`);
 					resolve({
 						list: async () => (await request("proxy/list", {}) as { tools: Tool[] }).tools,
 						call: async (name, args, onProgress, limits, asked?: AskedCall) => {
-							// An older bridge would run it a second time.
-							if (asked?.again && !bridge.keepsNames) throw new Error(lostMessage("the next one is an older build"));
 							const params = { name, arguments: args, remainingMs: limits && limits.deadline - Date.now(), asked };
 							return (await request("proxy/call", params, onProgress, limits?.signal) as { result: CallToolResult }).result;
 						},
@@ -122,7 +113,7 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 			const message = lostMessage(reason);
 			for (const waiter of pending.values()) {
 				waiter.unlisten?.();
-				waiter.reject(bridge.keepsNames ? new LostError(message) : new Error(message));
+				waiter.reject(new LostError(message));
 			}
 			pending.clear();
 			if (ready) onClose();

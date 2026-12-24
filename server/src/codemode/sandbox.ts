@@ -327,7 +327,7 @@ export class Sandbox {
 		const line = (level === "log" || level === "info" ? "" : `[${level}] `) + args.map(renderLogArg).join(" ");
 		this.logsFull ||= this.logChars + line.length > MAX_LOG_CHARS;
 		if (this.logsFull) return this.state.dropLog(line.length);
-		this.logChars += line.length + 1;
+		this.logChars += line.length;
 		this.send({ log: line });
 	}
 

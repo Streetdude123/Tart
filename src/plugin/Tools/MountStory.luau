@@ -25,7 +25,6 @@ local STYLE_RESOLVE_WAIT = 0.2 -- a StyleLink reads class defaults for a frame a
 type Result = {
 	content: { { type: "text", text: string } },
 	isError: boolean?,
-	postProcess: { [string]: any }?,
 }
 
 local Tool = {}
@@ -45,7 +44,7 @@ Tool.Definition = {
 		properties = {
 			story = {
 				type = "string",
-				description = "Dotted path to the component module or folder, e.g. StarterPlayer.StarterPlayerScripts.Client.UI.HexStat; its *.story child is mounted. A dotted path can't name the story itself (its name has a dot).",
+				description = "Dotted path to the *.story module, or to the component or folder that holds it, e.g. StarterPlayer.StarterPlayerScripts.Client.UI.HexStat.",
 			},
 			controls = {
 				type = "object",
@@ -232,22 +231,28 @@ function Tool.Run(arguments: {
 	scale: number?,
 	audit: boolean?,
 	screenshot: boolean?,
-}): Result
+}): (Result, { [string]: any }?)
 	teardown()
 
 	local container, problem = Path.Resolve(arguments.story)
 	if not container then
 		return fail(problem :: string)
 	end
-	local found: ModuleScript? = nil
-	for _, child in container:GetChildren() do
-		if child:IsA("ModuleScript") and string.match(child.Name, "%.story$") then
-			found = child
-			break
-		end
+	local function isStory(instance: Instance): boolean
+		return instance:IsA("ModuleScript") and string.match(instance.Name, "%.story$") ~= nil
 	end
+	local stories: { ModuleScript } = {}
+	local candidates: { Instance } = if isStory(container) then { container } else container:GetChildren()
+	for _, child in candidates do
+		if isStory(child) then table.insert(stories, child :: ModuleScript) end
+	end
+	local found: ModuleScript? = stories[1]
 	if not found then
 		return fail(`{container:GetFullName()} has no *.story ModuleScript child`)
+	end
+	local background: Color3? = parseColor(arguments.background)
+	if arguments.background and not background then
+		return fail(`background must be "r,g,b" 0-255, not "{arguments.background}"`)
 	end
 
 	local load = newLoader()
@@ -257,15 +262,22 @@ function Tool.Run(arguments: {
 	end
 
 	local values: { [string]: any } = {}
-	if type(story) == "table" and type(story.controls) == "table" then
-		for name, entry in story.controls do
-			values[name] = controlDefault(entry)
-		end
+	local controls: { [string]: any }? = if type(story) == "table" and type(story.controls) == "table" then story.controls else nil
+	local controlNames: { string } = {}
+	for name, entry in controls or {} :: { [string]: any } do
+		values[name] = controlDefault(entry)
+		table.insert(controlNames, name)
 	end
+	table.sort(controlNames)
 	local overrides: { [string]: any } = arguments.controls or {}
 	for name, value in overrides do
+		if controls and controls[name] == nil then
+			return fail(`the story has no control "{name}"; it has {table.concat(controlNames, ", ")}`)
+		end
 		if typeof(values[name]) == "Color3" and type(value) == "string" then
-			values[name] = parseColor(value) or values[name]
+			local color = parseColor(value)
+			if not color then return fail(`control {name} is a colour: give "r,g,b" 0-255, not "{value}"`) end
+			values[name] = color
 		else
 			values[name] = value
 		end
@@ -286,7 +298,7 @@ function Tool.Run(arguments: {
 	target.AnchorPoint = Vector2.new(0.5, 0.5)
 	target.Position = UDim2.fromScale(0.5, 0.5)
 	target.BorderSizePixel = 0
-	target.BackgroundColor3 = parseColor(arguments.background)
+	target.BackgroundColor3 = background
 		or (
 			if type(story) == "table" and typeof(story.background) == "Color3"
 				then story.background
@@ -312,22 +324,29 @@ function Tool.Run(arguments: {
 	task.wait(STYLE_RESOLVE_WAIT)
 
 	local mountPath = `StarterGui.{GUI_NAME}`
-	local result: Result = { content = {} }
+	local result: Result, job: { [string]: any }? = { content = {} }, nil
 	if arguments.screenshot ~= false then
-		result = ScreenshotUi.Run({
+		result, job = ScreenshotUi.Run({
 			root = mountPath,
 			scale = arguments.scale,
-			name = `story-{string.gsub(found.Name, "[^%w_-]", "")}`,
+			name = `story-{string.gsub(string.gsub(found.Name, "%.story$", ""), "[^%w_-]", "")}`,
 		})
 	end
 	if arguments.audit then
-		local auditResult = AuditUi.Run({ root = mountPath })
+		local auditResult = AuditUi.Run({ root = `{mountPath}.{target.Name}` })
 		for _, item in auditResult.content do
 			table.insert(result.content, item)
 		end
 	end
 
 	local summary = { `mounted {found:GetFullName()} at {size[1]}x{size[2]}` }
+	if #stories > 1 then
+		local others: { string } = {}
+		for index = 2, #stories do
+			table.insert(others, stories[index].Name)
+		end
+		table.insert(summary, `other stories there, by their own path: {table.concat(others, ", ")}`)
+	end
 	local names = {}
 	for name, value in values do
 		table.insert(names, `{name}={tostring(value)}`)
@@ -338,12 +357,12 @@ function Tool.Run(arguments: {
 	end
 	if arguments.keep then
 		callOff()
-		table.insert(summary, `kept as StarterGui.{GUI_NAME} -- call mount_story again or run_luau to remove it`)
+		table.insert(summary, `kept as StarterGui.{GUI_NAME} until the next mount_story`)
 	end
 
 	local header: { type: "text", text: string } = { type = "text", text = table.concat(summary, "\n") }
 	table.insert(result.content, 1, header)
-	return result
+	return result, job
 end
 
 return Tool

@@ -102,6 +102,13 @@ local function hasUnsavedEdits(instance: Instance, source: string): boolean
 end
 
 local function start(replacements: { Replacement }, players: number): (string?, boolean)
+	-- The second one would keep the first as its original, and that is what would be put back.
+	local given: { [Instance]: boolean } = {}
+	for _, replacement in replacements do
+		if given[replacement.instance] then return `{replacement.instance:GetFullName()} is given twice`, false end
+		given[replacement.instance] = true
+	end
+
 	local restarted = false
 	if Session.IsRunning() then
 		local failure: string? = Session.Stop()
@@ -115,23 +122,32 @@ local function start(replacements: { Replacement }, players: number): (string?, 
 	if left then return left, restarted end
 	local restore = Scope.Owe(putBack)
 
-	for _, replacement in replacements do
-		local instance: any = replacement.instance
+	-- Before anything is written.
+	local texts: { string } = {}
+	for index, replacement in replacements do
+		local instance = replacement.instance
 		local current, why = Swap.ReadSource(instance)
 		local isUnsaved = current ~= nil and hasUnsavedEdits(instance, current)
-		local carried = if current and not isUnsaved then Original.Attach(replacement.source, current) else nil
+		local carried: string? = nil
+		local excess: string? = nil
+		if current and not isUnsaved then carried, excess = Original.Attach(replacement.source, current) end
 		if isUnsaved then
 			why = `{instance:GetFullName()} has edits in the script editor that aren't in its Source, so it wasn't touched. Ask the user to commit or discard them`
 		elseif current and not carried then
-			why = `{instance:GetFullName()} and its replacement don't fit in one script together, so it couldn't be put back safely`
+			why = `{instance:GetFullName()} can't be replaced and safely put back: {excess}. Nothing was changed`
 		end
-		local written = carried ~= nil and pcall(function()
+		if not carried then return restore() or why, restarted end
+		texts[index] = carried
+	end
+	for index, replacement in replacements do
+		local instance: any = replacement.instance
+		local written = pcall(function()
 			CollectionService:AddTag(instance, TAG)
-			instance.Source = carried
+			instance.Source = texts[index]
 		end)
 		if not written then
 			left = restore()
-			return left or why or `couldn't write {instance:GetFullName()}`, restarted
+			return left or `couldn't write {instance:GetFullName()}`, restarted
 		end
 	end
 

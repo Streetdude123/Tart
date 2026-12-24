@@ -37,6 +37,8 @@ test("a window keeps one handle whatever else opens or closes, and it works ever
 	assert.match(await run('return gizmo.place("Nowhere").get_tree({});'), /No open place "Nowhere"\. Open: /);
 
 	await other.close();
+	// A window hears of its own close before the server does.
+	while ((await run("return gizmo.places();")).includes("Other")) await new Promise((resolve) => setTimeout(resolve, 20));
 	assert.deepEqual(JSON.parse(await run("return gizmo.places();")), [handle]);
 	assert.equal(await reach(), "from game");
 });

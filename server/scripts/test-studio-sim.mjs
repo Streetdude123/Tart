@@ -30,7 +30,7 @@ async function until(what, check, ms = 10_000) {
 	}
 }
 
-async function openStudio(t, windows, { sockets: ownSockets = true, oldServer = false } = {}) {
+async function openStudio(t, windows, { sockets: ownSockets = true } = {}) {
 	config.port = 0;
 	const registry = new SessionRegistry(new Manifest());
 	const service = localService(registry);
@@ -39,12 +39,6 @@ async function openStudio(t, windows, { sockets: ownSockets = true, oldServer = 
 	const studio = spawn("lune", ["run", "tests/sim/Studio", JSON.stringify(setup)], { cwd: root });
 	const warnings = [];
 	const sockets = new Map();
-	if (oldServer) {
-		bridge.prependListener("connection", (socket) => {
-			const send = socket.send.bind(socket);
-			socket.send = (text) => send(text.replace(',"relay":true', ""));
-		});
-	}
 	bridge.on("connection", (socket, { url }) => sockets.set(url, socket));
 	let errors = "";
 	createInterface({ input: studio.stdout }).on("line", (line) => {
@@ -335,13 +329,4 @@ describe("either way", together, () => {
 		assert.deepEqual(answers.map(([got]) => got), answers.map(([, wanted]) => wanted));
 	});
 
-	it("a server from before the relay is named, not waited for", async (t) => {
-		const { call, warnings } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }], { oldServer: true });
-		for (const action of ["status", "start", "stop"]) {
-			const reply = await call(0, "playtest", { action });
-			assert.match(reply.text, /server is older than this plugin; restart it/);
-			assert.equal(reply.isError, true);
-		}
-		assert.equal(warnings.length, 1);
-	});
 });

@@ -71,8 +71,7 @@ test("a direct tool call is cancelled too, and so are the calls of a client that
 
 test("a tool called by a running tool has the time that one has left, and ends with it or its connection", async (t) => {
 	const { box, studio } = await withClients(t);
-	const peer = await connectPlugin(box, { role: "server", linkId: studio.sessionId });
-	assert.equal(studio.welcome.cancelInvoke, true);
+	const peer = await studio.playtest({ role: "server" });
 	const invoke = (from, remainingMs) => from.request("tool/invoke", { name: "run_luau", arguments: { code: "slow", context: "plugin" }, remainingMs });
 	assert.equal((await invoke(peer, 5_000)).result.result.content[0].text, "ok");
 	const [child] = studio.calls;

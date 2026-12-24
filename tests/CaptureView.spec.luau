@@ -224,19 +224,19 @@ local CAMERAS = {
 
 function Spec.AClientWithNothingAskedShowsWhatThePlayerSees()
 	local world = studio({ running = true })
-	local result = world.Tool.Run({ context = "client" })
+	local result, resultJob = world.Tool.Run({ context = "client" })
 	assert(not result.isError, result.content[1].text)
 	expect("one shot", #world.seen, 1)
 	expect("HUD in it", world.seen[1].ui, "all")
 	expect("never held", world.camera.CFrame.Y, 2)
-	expect("unmarked", result.postProcess.plain, true)
+	expect("unmarked", resultJob.plain, true)
 end
 
 function Spec.PosedViewsOfARunningGameLeaveTheHudOutAndGiveTheCameraBack()
 	local world = studio({ running = true })
-	local result = world.Tool.Run({ context = "client", cameras = CAMERAS })
+	local result, resultJob = world.Tool.Run({ context = "client", cameras = CAMERAS })
 	assert(not result.isError, result.content[1].text)
-	expect("repeated name", table.concat(result.postProcess.angles, "|"), "door|door 2")
+	expect("repeated name", table.concat(resultJob.angles, "|"), "door|door 2")
 	for index, height in { 5, 50 } do
 		expect(`shot {index} HUD`, world.seen[index].ui, "none")
 		expect(`shot {index} selection`, world.seen[index].selected, 0)
@@ -261,8 +261,8 @@ function Spec.AnErrorMidwayStillRestoresTheView()
 	expect("nothing left bound", world.bindings(), 0)
 
 	-- The view must be free for the next caller too.
-	local retry = world.Tool.Run({ context = "client", cameras = CAMERAS })
-	expect("second run", #retry.postProcess.angles, 2)
+	local retry, retryJob = world.Tool.Run({ context = "client", cameras = CAMERAS })
+	expect("second run", #retryJob.angles, 2)
 end
 
 function Spec.ACancelledCaptureStopsBetweenShotsAndGivesTheViewBack()
@@ -306,15 +306,15 @@ function Spec.EveryAngleItKnowsIsOffered()
 	local offered = world.Tool.Definition.inputSchema.properties.angles.items.enum
 	expect("offered", table.concat(offered, " "), "back front iso left ne nw right top")
 	for _, angle in offered do
-		expect(angle, world.Tool.Run({ angles = { angle } }).postProcess.angles[1], angle)
+		expect(angle, select(2, world.Tool.Run({ angles = { angle } })).angles[1], angle)
 	end
 end
 
 function Spec.TheEditCameraComesBackAsItWas()
 	local world = studio({})
-	local result = world.Tool.Run({})
-	expect("four angles", table.concat(result.postProcess.angles, "|"), "iso|front|left|back")
-	expect("sheet width", result.postProcess.maxSide, 1568)
+	local result, resultJob = world.Tool.Run({})
+	expect("four angles", table.concat(resultJob.angles, "|"), "iso|front|left|back")
+	expect("sheet width", resultJob.maxSide, 1568)
 	expect("camera", world.camera.CFrame, CFrame.new(1, 2, 3))
 	expect("type", world.camera.CameraType, "Custom")
 end
@@ -344,8 +344,6 @@ function Spec.NoViewIsOneClearLine()
 	assert(server.isError and string.find(server.content[1].text, "use context client"), server.content[1].text)
 	local covered = studio({ still = true }).Tool.Run({})
 	assert(covered.isError and string.find(covered.content[1].text, "playtest is running"), covered.content[1].text)
-	local old = studio({ method = "pixels" }).Tool.Run({})
-	assert(old.isError and string.find(old.content[1].text, "newer Gizmo server"), old.content[1].text)
 end
 
 function Spec.AFrameGoesWholeAndARefusalIsPassedOn()

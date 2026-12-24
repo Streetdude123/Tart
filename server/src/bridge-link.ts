@@ -42,6 +42,7 @@ export class BridgeLink implements ToolService {
 	private current: Promise<ToolService>;
 	/** Why the last attempt to attach failed. */
 	private problem = GONE;
+	private readonly waiting = new Set<() => void>();
 
 	constructor(
 		private readonly attach: (attempt: Attempt) => Promise<ToolService>,
@@ -53,17 +54,25 @@ export class BridgeLink implements ToolService {
 	}
 
 	async ready(): Promise<ToolService> {
+		const asked = Date.now();
 		let timer: NodeJS.Timeout | undefined;
+		let wait!: () => void;
 		const timeout = new Promise<never>((_resolve, reject) => {
-			// One that refused is asked again every time, but it isn't on its way back.
-			const waitMs = this.problem instanceof RefusedError ? 2 * this.retryMs : this.readyTimeoutMs;
-			timer = setTimeout(() => {
-				reject(new NoBridgeError(`Gizmo couldn't reach its bridge for ${waitMs / 1000}s: ${this.problem.message}. Nothing was sent to Studio.`));
-			}, waitMs);
+			wait = () => {
+				clearTimeout(timer);
+				// One that refused is asked again every time, but it isn't on its way back.
+				const waitMs = this.problem instanceof RefusedError ? 2 * this.retryMs : this.readyTimeoutMs;
+				timer = setTimeout(() => {
+					reject(new NoBridgeError(`Gizmo couldn't reach its bridge for ${waitMs / 1000}s: ${this.problem.message}. Nothing was sent to Studio.`));
+				}, asked + waitMs - Date.now());
+			};
+			wait();
 		});
+		this.waiting.add(wait);
 		try {
 			return await Promise.race([this.current, timeout]);
 		} finally {
+			this.waiting.delete(wait);
 			clearTimeout(timer);
 		}
 	}
@@ -132,6 +141,8 @@ export class BridgeLink implements ToolService {
 				}
 			} catch (err) {
 				this.problem = err as Error;
+				// The refusal may come only once a call is already waiting.
+				for (const wait of this.waiting) wait();
 				log("couldn't attach to a bridge:", this.problem.message);
 			}
 			again = true;

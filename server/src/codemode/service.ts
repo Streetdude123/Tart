@@ -29,7 +29,7 @@ const HYBRID_USAGE = "For two or more steps; direct tools suit one. ";
 
 const HYBRID_DIRECT_TOOLS = new Set(["run_luau", "query", "playtest"]);
 /** Served by the Gizmo server itself, so they are listed even while no Studio is connected. */
-const SERVER_TOOLS = new Set(["gizmo_status", "define", "libs"]);
+export const SERVER_TOOLS = new Set(["gizmo_status", "define", "libs"]);
 const ANSWERS_AS_DATA = new Set(["run_luau", "query"]);
 
 /** Replies shown when a script forgets to return, each cut to an equal share. */
@@ -71,14 +71,10 @@ function unknownTool(base: string, known: readonly string[]): Error {
 
 type Ask = (handle: string) => string;
 
+const NO_WINDOWS: Windows = { open: [], returning: [], settlesAt: 0 };
+
 function handlesOf(windows: readonly OpenWindow[]): string {
 	return windows.map((window) => window.handle).join(", ");
-}
-
-/** A bridge from before windows were listed names them only in its tools' prefixes, and takes only those names. */
-function windowsFromNames({ baseTools, places }: Catalog): Windows {
-	const names = places.length > 0 ? places : baseTools.some((tool) => !SERVER_TOOLS.has(tool.name)) ? [""] : [];
-	return { open: names.map((name) => ({ handle: name, name, placeId: name, prefix: name })), returning: [], settlesAt: 0 };
 }
 
 function errorResult(text: string): CallToolResult {
@@ -165,7 +161,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		// Listing changes nothing, so losing the bridge halfway through is no reason to fail the script.
 		const tools = await list().catch(list);
 		const catalog = parseCatalog(tools.filter((tool) => !disabled.has(baseNameOf(tool.name))));
-		return { ...catalog, windows: windowsIn(tools) ?? windowsFromNames(catalog) };
+		return { ...catalog, windows: windowsIn(tools) ?? NO_WINDOWS };
 	};
 	const readLive = (): Promise<Live> => {
 		if (live) return live;
@@ -235,7 +231,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		return printed.text + marker + sections;
 	};
 
-	const nameIn = ({ window }: Target, base: string) => (window.handle ? `${window.handle}__${base}` : base);
+	const nameIn = ({ window }: Target, base: string) => `${window.handle}__${base}`;
 
 	const runExecute = async (
 		code: string,

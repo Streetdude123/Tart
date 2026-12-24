@@ -1,0 +1,134 @@
+// Stands between Studio and the server, so a run can see which sockets are open and cut any of them, as a bad network would.
+
+import { createServer } from "node:net";
+import WebSocket, { WebSocketServer } from "ws";
+import { sleep } from "./studio.mjs";
+
+const OFFER = /^peer (\d+) socket (ws:\/\/127\.0\.0\.1):\d+(\/playtest\/\S+)$/;
+const CALL = '"method":"tool/call"';
+/** No offer or first message is longer. */
+const HEAD_BYTES = 200;
+
+async function freePort() {
+	const probe = createServer();
+	await new Promise((resolve) => probe.listen(0, "127.0.0.1", resolve));
+	const { port } = probe.address();
+	await new Promise((resolve) => probe.close(resolve));
+	return port;
+}
+
+/** One connection of Studio's: the edit window's, or a playtest DataModel's own. */
+class Tapped {
+	isOpen = true;
+	role;
+	player;
+	answered = false;
+	/** Calls the server sent over it, those it only passes on to a DataModel's link included. */
+	calls = 0;
+
+	constructor(own, down, up) {
+		Object.assign(this, { own, down, up });
+	}
+
+	/** Ends it without a goodbye, on both sides. */
+	cut() {
+		this.isOpen = false;
+		this.down.terminate();
+		this.up.terminate();
+	}
+}
+
+export class Wiretap {
+	/** Every connection there has been, in order. */
+	#all = [];
+	#listener;
+
+	/** Listens where Studio expects the server, which then listens on `serverPort` instead. */
+	static async open(port) {
+		const tap = new Wiretap();
+		tap.port = port;
+		tap.serverPort = await freePort();
+		tap.#listener = new WebSocketServer({ host: "127.0.0.1", port, maxPayload: 0, verifyClient: ({ req }, answer) => tap.#dial(req, answer) });
+		tap.#listener.on("connection", (down, request) => tap.#join(down, request));
+		await new Promise((resolve, reject) => tap.#listener.once("listening", resolve).once("error", reject));
+		return tap;
+	}
+
+	/** Studio gets in only when the server lets it, and is refused when no server is there. */
+	#dial(request, answer) {
+		const up = new WebSocket(`ws://127.0.0.1:${this.serverPort}${request.url}`, { maxPayload: 0 });
+		up.once("open", () => {
+			request.up = up;
+			answer(true);
+		});
+		up.once("error", () => answer(false, 502));
+	}
+
+	#join(down, { url, up }) {
+		const tapped = new Tapped(url.startsWith("/playtest/"), down, up);
+		this.#all.push(tapped);
+		const over = () => tapped.cut();
+		for (const side of [down, up]) side.on("close", over).on("error", over);
+		down.on("message", (data, isBinary) => {
+			if (!tapped.role) this.#meet(tapped, data);
+			up.send(data, { binary: isBinary });
+		});
+		up.on("message", (data, isBinary) => {
+			const offer = data.length < HEAD_BYTES && OFFER.exec(data.toString());
+			if (!isBinary && data.includes(CALL)) tapped.calls += 1;
+			// The answer to a client's hello, which comes first, says which one it is.
+			if (tapped.own && !tapped.answered) {
+				tapped.answered = true;
+				tapped.player = JSON.parse(data.toString()).result?.player;
+			}
+			// Studio must come back through here with it.
+			down.send(offer ? `peer ${offer[1]} socket ${offer[2]}:${this.port}${offer[3]}` : data, { binary: isBinary });
+		});
+	}
+
+	#meet(tapped, data) {
+		const { params = {} } = JSON.parse(data.toString());
+		tapped.role = params.role ?? "window";
+	}
+
+	#open(isWanted) {
+		return this.#all.filter((tapped) => tapped.isOpen && tapped.role && isWanted(tapped));
+	}
+
+	window() {
+		return this.#open((tapped) => tapped.role === "window").at(-1);
+	}
+
+	/** The sockets that playtest DataModels opened for themselves. */
+	own(role, player) {
+		return this.#open((tapped) => tapped.own && (!role || tapped.role === role) && (!player || tapped.player === player));
+	}
+
+	get everOwn() {
+		return this.#all.filter((tapped) => tapped.own).length;
+	}
+
+	/** What `find` finds once it finds something, or undefined when time is over. */
+	async until(find, withinMs = 10_000) {
+		for (const deadline = Date.now() + withinMs; Date.now() < deadline; await sleep(20)) {
+			const found = find();
+			if (found) return found;
+		}
+		return undefined;
+	}
+
+	/** Cuts the edit window off, and gives back its next connection. */
+	async cutWindow() {
+		const gone = this.window();
+		gone?.cut();
+		return { back: this.until(() => this.window() !== gone && this.window(), 20_000) };
+	}
+
+	close() {
+		for (const { down, up } of this.#all) {
+			down.terminate();
+			up.terminate();
+		}
+		this.#listener.close();
+	}
+}

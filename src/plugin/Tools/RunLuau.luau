@@ -25,7 +25,6 @@ type Result = {
 	content: { { type: "text", text: string } },
 	structuredContent: { [string]: any }?,
 	isError: boolean?,
-	postProcess: { [string]: any }?,
 }
 
 local Tool = {}
@@ -43,8 +42,8 @@ Tool.Definition = {
 		.. "where a property is missing; Count(instances) counts by ClassName; Grep(scriptOrSource, "
 		.. "luaPattern) returns \"line: text\" matches; Tool(name, args) calls another Gizmo tool. "
 		.. "Example: return gizmo.Rows(gizmo.Find(nil, \"LuaSourceContainer\"), {\"path\", \"ClassName\", "
-		.. "\"lines\"}). To get bytes onto disk without printing them, return { postProcess = { kind = "
-		.. "\"file\", name = \"x\", ext = \"bin\", data = <base64 string> } } and the server writes "
+		.. "\"lines\"}). To get bytes onto disk without printing them, call gizmo.Render({ kind = "
+		.. "\"file\", ext = \"bin\", data = <base64 string> }, \"x\"), which writes "
 		.. "~/.gizmo/files/x.bin (ext: bin, json, txt, csv, obj, glb, gltf, rbxm).",
 	inputSchema = {
 		type = "object",
@@ -154,13 +153,11 @@ local function run(arguments: Arguments): Result
 	end
 	local ok: boolean = outcome.ok
 	local rendered: string = outcome.text or ""
-	-- It rides back untouched: work for the Gizmo server, like writing a Canvas out as a PNG.
-	local directive = outcome.directive
 
 	local cappedLines, logsTruncated = excerpt(logged, gone)
 
 	-- The server writes the text for a structured result, so a success doesn't send its value twice.
-	if ok and wantsJson and not directive then
+	if ok and wantsJson then
 		local structuredOnly: any = {
 			structuredContent = {
 				ok = true,
@@ -179,7 +176,7 @@ local function run(arguments: Arguments): Result
 	end
 
 	local structured: { [string]: any }? = nil
-	if wantsJson and not directive then
+	if wantsJson then
 		structured = {
 			ok = false,
 			value = rendered,
@@ -192,7 +189,6 @@ local function run(arguments: Arguments): Result
 		content = { { type = "text", text = table.concat(parts, "\n\n") } },
 		structuredContent = structured,
 		isError = not ok,
-		postProcess = directive,
 	}
 end
 

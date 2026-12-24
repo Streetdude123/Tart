@@ -357,7 +357,7 @@ local function planShots(arguments: Arguments, camera: Camera): ({ ShotPlan }?, 
 	return shots, ` of {target:GetFullName()} (size {math.floor(size.X)}x{math.floor(size.Y)}x{math.floor(size.Z)})`
 end
 
-function Tool.Run(arguments: Arguments): { [string]: any }
+function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 	if RunService:IsRunning() and not RunService:IsClient() then
 		return problem("The test server has no view to capture; use context client.")
 	end
@@ -373,12 +373,10 @@ function Tool.Run(arguments: Arguments): { [string]: any }
 		return problem(if not RunService:IsRunning() and Session.IsRunning() then PLAYTEST_HAS_VIEW else VIEW_FROZEN)
 	end
 
-	local okMethod, method: string = Bridge.Post({ kind = "capture_method", tiles = true })
+	local okMethod, method: string = Bridge.Post({ kind = "capture_method" })
 	local grabsWindow = okMethod and method == "window"
 	if not grabsWindow then
-		if not (okMethod and string.sub(method, 1, 5) == "tiles") then
-			return problem("capture_view needs a newer Gizmo server than the one running; update it from the Gizmo panel and restart it.")
-		end
+		if not okMethod then return problem(method) end
 		local refused = permissionProblem()
 		if refused then
 			return problem(refused)
@@ -454,14 +452,12 @@ function Tool.Run(arguments: Arguments): { [string]: any }
 	end
 	return {
 		content = { { type = "text", text = summary } },
-		postProcess = {
-			kind = "view",
-			batchId = batchId,
-			angles = captured,
-			maxSide = maxSide,
-			name = arguments.name,
-			plain = asSeen,
-		},
+	}, {
+		batchId = batchId,
+		angles = captured,
+		maxSide = maxSide,
+		name = arguments.name,
+		plain = asSeen,
 	}
 end
 

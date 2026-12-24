@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it, mock } from "node:test";
 import type { WebSocket } from "ws";
 import type { Manifest } from "../manifest.js";
+import { LinkedSocket } from "./links.js";
 import { SessionRegistry } from "./registry.js";
 import { Playtest } from "./playtest.js";
 import { Session } from "./session.js";
@@ -23,11 +24,12 @@ it("isBusy while a call is in flight or a playtest is attached, so the bridge wo
 
 	const peer = new Session(socket, "peer", "1", "Place", []);
 	peer.role = "server";
-	peer.linkId = "studio";
-	const attached = registry.attachPeer(peer);
-	assert.ok("test" in attached);
+	const link = new LinkedSocket(1, studio, socket, registry.openTest(studio));
+	link.test.link(link);
+	const test = registry.attachLinked(peer, link, 0);
 	assert.equal(registry.isBusy(), true);
-	attached.test.leave(peer);
+	test.leave(peer);
+	link.drop(true);
 	assert.equal(registry.isBusy(), false);
 
 	registry.beginTest(studio, true);
@@ -37,7 +39,7 @@ it("isBusy while a call is in flight or a playtest is attached, so the bridge wo
 it("everyone waiting on a playtest shares its deadline, which a dropped DataModel extends", async (t) => {
 	t.after(() => mock.timers.reset());
 	mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
-	const peer = (role: "server" | "client") => Object.assign(new Session(socket, role, "1", "Place", []), { role });
+	const peer = (role: "server" | "client") => Object.assign(new Session(socket, role, "1", "Place", []), { role, player: 1 });
 	const test = new Playtest(true);
 	test.expect(2);
 	const [server, client] = [peer("server"), peer("client")];
@@ -58,36 +60,14 @@ it("everyone waiting on a playtest shares its deadline, which a dropped DataMode
 	assert.deepEqual(await back, { ready: true, player: 1 });
 });
 
-const client = (sessionId: string, numbers: { player?: number; studioPlayer?: number } = {}) =>
-	Object.assign(new Session(socket, sessionId, "1", "Place", []), { role: "client", ...numbers });
-
-function* orders<T>(items: T[]): Generator<T[]> {
-	if (items.length === 0) yield [];
-	for (const [index, item] of items.entries()) for (const rest of orders(items.filter((_, other) => other !== index))) yield [item, ...rest];
-}
-
-it("a client keeps its number whatever order they come back to a new bridge in, and no other gets it or that of one that left", () => {
-	const come = [
-		() => client("a", { player: 1, studioPlayer: 1 }),
-		() => client("b", { player: 4, studioPlayer: 2 }),
-		() => client("c", { studioPlayer: 2 }),
-		() => client("d"),
-	];
-	for (const order of orders([0, 1, 2, 3])) {
-		const test = new Playtest(false);
-		test.resume([1, 2, 4]);
-		const clients: Record<number, Session> = {};
-		for (const index of order) test.join((clients[index] = come[index]!()), 0);
-		assert.deepEqual([clients[0]!.player, clients[1]!.player], [1, 4], `order ${order}`);
-		assert.deepEqual([clients[2]!.player, clients[3]!.player].sort(), [5, 6], `order ${order}`);
-	}
-});
+const client = (sessionId: string, player: number) =>
+	Object.assign(new Session(socket, sessionId, "1", "Place", []), { role: "client", player });
 
 it("a number belongs to the client that has it: one that left takes it along, and names who is open", async () => {
 	const test = new Playtest(false);
 	test.resume([]);
-	test.join(Object.assign(client("server"), { role: "server" as const }), 0);
-	const [one, two, three] = [client("one"), client("two"), client("three")];
+	test.join(Object.assign(client("server", 0), { role: "server" as const }), 0);
+	const [one, two, three] = [client("one", 1), client("two", 2), client("three", 3)];
 	for (const joining of [one, two, three]) test.join(joining, 0);
 	test.linked();
 	test.leave(two, true);
@@ -97,14 +77,8 @@ it("a number belongs to the client that has it: one that left takes it along, an
 	assert.match(test.describe(), /2 clients \(1, 3\)/);
 	test.leave(one, true);
 	assert.equal(await test.peer("client"), three);
-	const next = client("next", { studioPlayer: 2 });
-	test.join(next, 0);
-	assert.equal(next.player, 4);
-
-	const reloaded = client("three, reloaded");
-	test.succeed(three, reloaded);
+	const reloaded = client("three, reloaded", 3);
 	test.join(reloaded, 0);
-	assert.equal(reloaded.player, 3);
 	assert.equal(await test.peer("client", 3), reloaded);
 });
 
@@ -114,7 +88,7 @@ it("a call for a client on its way back waits as long as the test does, or until
 	const test = new Playtest(false);
 	test.resume([1, 2]);
 	const [asked, unnamed] = [test.peer("client", 2), test.peer("client")];
-	const two = client("two", { player: 2 });
+	const two = client("two", 2);
 	test.join(two, 0);
 	assert.equal(await asked, two);
 	const caller = new AbortController();

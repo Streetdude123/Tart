@@ -15,8 +15,6 @@ export interface Catalog {
 	byName: ReadonlyMap<string, Tool>;
 	/** One entry per tool, whatever place it came from, in name order. */
 	baseTools: readonly Tool[];
-	/** Prefixes in use; empty while fewer than two places are open. */
-	places: readonly string[];
 }
 
 export function baseNameOf(toolName: string): string {
@@ -24,19 +22,16 @@ export function baseNameOf(toolName: string): string {
 	return separator > 0 ? toolName.slice(separator + 2) : toolName;
 }
 
-/** Splits place-prefixed names (`PlaceA__run_luau`) into unique places and deduplicated base tools. */
+/** Splits place-prefixed names (`PlaceA__run_luau`) into deduplicated base tools. */
 export function parseCatalog(tools: readonly Tool[]): Catalog {
-	const places = new Set<string>();
 	const baseByName = new Map<string, Tool>();
 	for (const tool of tools) {
 		const name = baseNameOf(tool.name);
-		if (name !== tool.name) places.add(tool.name.slice(0, -name.length - 2));
 		if (!baseByName.has(name)) baseByName.set(name, name === tool.name ? tool : { ...tool, name });
 	}
 	return {
 		byName: new Map(tools.map((tool) => [tool.name, tool])),
 		baseTools: [...baseByName.values()].sort((a, b) => a.name.localeCompare(b.name)),
-		places: [...places].sort(),
 	};
 }
 

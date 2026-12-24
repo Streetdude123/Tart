@@ -4,9 +4,8 @@
  * docs/protocol.md is written from this file — keep them in step.
  */
 
-export const PROTOCOL_VERSION = 3;
-/** Bump this only when a change actually breaks older plugins. */
-export const MIN_PROTOCOL_VERSION = 3;
+/** The plugin and the server ship together, so they only talk when this is the same in both. Bump it with any change to what crosses. */
+export const PROTOCOL_VERSION = 4;
 
 /**
  * Hints about what a tool does. Mapped onto MCP's annotations at advertise time —
@@ -62,20 +61,12 @@ export interface HelloParams {
 	protocolVersion?: number;
 	/** Optional starting revision, so the first call doesn't report a change that isn't one. */
 	revision?: number;
-	/** Defaults to "plugin". */
-	role?: SessionRole;
-	/** Play Solo is one DataModel that is both server and client, so it registers as both. */
-	alsoClient?: boolean;
-	/** A peer sends the edit session's sessionId, which is what pairs the two. */
-	linkId?: string;
-	/** The playtest a peer belongs to, or that an edit session is in the middle of running. */
+	/** Left out by an edit session. */
+	role?: "proxy";
+	/** The playtest an edit session is in the middle of running. */
 	testId?: string;
-	/** From an edit session with a playtest's DataModels linked, which it names next: every number a client of it has had. */
+	/** From one with a playtest's DataModels linked, which it names next: every number a client of it has had. */
 	players?: number[];
-	/** Seconds a peer's DataModel has been running, so a reconnect doesn't reset the playtest's age. */
-	uptime?: number;
-	/** The plugin knows which calls it was sent before, so one sent `again` doesn't run twice. */
-	remembersCalls?: boolean;
 }
 
 export interface ToolsChangedParams {
@@ -97,7 +88,7 @@ export interface ProgressParams {
 
 export type ToolResultContent =
 	| { type: "text"; text: string }
-	// Only the server makes these, when it finishes a `postProcess` job -- the plugin sends text.
+	// Only the server makes these, when it finishes a `job` -- the plugin sends text.
 	| { type: "image"; data: string; mimeType: string };
 
 // A type alias, not an interface: only aliases get the implicit index signature
@@ -106,8 +97,8 @@ export type ToolResult = {
 	content: ToolResultContent[];
 	structuredContent?: Record<string, unknown>;
 	isError?: boolean;
-	/** Work the plugin can't do itself and is asking this side to finish. See postprocess.ts. */
-	postProcess?: Record<string, unknown>;
+	/** Work the plugin's own tool left for this side, never read from the reply's `result`. See postprocess.ts. */
+	job?: Record<string, unknown>;
 	/** The plugin stored the `_libs` and `_libsDeleted` that came with this call, whether or not the call then failed. */
 	libsSynced?: boolean;
 };
@@ -155,6 +146,8 @@ export interface JsonRpcResponse<R = unknown> {
 	jsonrpc: "2.0";
 	id: number | string;
 	result?: R;
+	/** Beside the result, because the result may hold anything the game or a snippet returned. */
+	job?: unknown;
 	error?: JsonRpcError;
 }
 
@@ -168,8 +161,6 @@ export function isResponse(msg: IncomingMessage): msg is JsonRpcResponse {
 }
 
 const NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
-// Older plugins and offline manifests can still advertise these names.
-const RETIRED_TOOLS = new Set(["apply_build", "get_build", "render_anim", "render_build", "review_remotes"]);
 
 /** The argument the server adds to idempotent tools so a retry doesn't repeat the work. */
 export const RETRY_KEY = "retryKey";
@@ -276,7 +267,7 @@ export function validateToolDefinitions(value: unknown): ToolDefinition[] {
 		if (tags) definition.tags = tags;
 		if (tool.timeoutMs !== undefined) definition.timeoutMs = tool.timeoutMs;
 		return definition;
-	}).filter((tool) => !RETIRED_TOOLS.has(tool.name));
+	});
 }
 
 /** A plugin reply is trusted but not blindly forwarded — coerce it into a ToolResult. */
@@ -290,11 +281,6 @@ export function coerceToolResult(value: unknown): ToolResult {
 				? candidate.structuredContent
 				: undefined;
 
-		const directive =
-			typeof candidate.postProcess === "object" && candidate.postProcess !== null
-				? (candidate.postProcess as Record<string, unknown>)
-				: undefined;
-
 		if (Array.isArray(candidate.content)) {
 			const content = (candidate.content as { text?: unknown }[])
 				.filter((item) => typeof item?.text === "string")
@@ -304,7 +290,6 @@ export function coerceToolResult(value: unknown): ToolResult {
 				const result: ToolResult = { content };
 				if (structured) result.structuredContent = structured;
 				if (candidate.isError) result.isError = true;
-				if (directive) result.postProcess = directive;
 				if (candidate.libsSynced === true) result.libsSynced = true;
 				return result;
 			}

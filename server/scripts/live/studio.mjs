@@ -10,6 +10,7 @@ const PROBES = join(dirname(fileURLToPath(import.meta.url)), "probes");
 const GONE_WITHIN_MS = 20_000;
 const MARK = "@@live@@";
 
+export const ms = (value) => `${Math.round(value)} ms`;
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The smallest sample that `share` of them don't exceed. */
@@ -38,15 +39,17 @@ export function probe(name, args = {}) {
 
 export class Refused extends Error {}
 
+/** A bridge that outlives this run would hold its port, and git must not mistake .local for a checkout. */
+export const serverEnv = ({ home, port }) =>
+	({ ...process.env, GIZMO_HOME: home, GIZMO_PORT: String(port), GIZMO_NO_DAEMON: "1", GIZMO_MODE: "", GIZMO_PLUGINS_DIR: home });
+
 export class Studio {
 	#client;
 	#handle;
 	mayBeRunning = false;
 
 	constructor({ home, port, dist }) {
-		// A bridge that outlives this run would hold its port, and git must not mistake .local for a checkout.
-		const env = { ...process.env, GIZMO_HOME: home, GIZMO_PORT: String(port), GIZMO_NO_DAEMON: "1", GIZMO_MODE: "", GIZMO_PLUGINS_DIR: home };
-		this.#client = startClient({ env }, { dist });
+		this.#client = startClient({ env: serverEnv({ home, port }) }, { dist });
 	}
 
 	/** Resolves once the fixture answers. Refuses when anything else is what's connected. */

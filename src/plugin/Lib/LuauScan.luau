@@ -132,25 +132,40 @@ local function functionName(tokens: { Token }, at: number): string
 	return name
 end
 
--- The signal an anonymous function is connected to, when it's the first argument of `:Connect(`
--- / `:Once(` / `:ConnectParallel(`: the name just before the `:`.
-local function connectedTo(tokens: { Token }, at: number): string?
-	local paren = tokens[at - 1]
-	local method = tokens[at - 2]
-	local colon = tokens[at - 3]
-	local signal = tokens[at - 4]
-	if not (paren and paren.text == "(" and colon and colon.text == ":" and signal) then
-		return nil
-	end
-	if
-		method.text == "Connect"
-		or method.text == "Once"
-		or method.text == "ConnectParallel"
-		or method.text == "BindToRenderStep"
-	then
-		return signal.text
+-- How far back a function's own call is looked for, so a long table of functions stays cheap to read.
+local CALL_REACH = 60
+
+-- The bracket that opens what token `at` is inside of, reading backwards.
+local function openerBefore(tokens: { Token }, at: number): number?
+	local depth = 0
+	for index = at, math.max(at - CALL_REACH, 1), -1 do
+		local text = tokens[index].text
+		if text == ")" or text == "}" or text == "]" then
+			depth += 1
+		elseif text == "(" or text == "{" or text == "[" then
+			if depth == 0 then return index end
+			depth -= 1
+		end
 	end
 	return nil
+end
+
+-- What runs the callback at token `at`, when that is an argument of `:Connect(` / `:Once(` / `:ConnectParallel(`
+-- (the signal's name, or the name of the method that gave the signal) or of `:BindToRenderStep(`.
+function LuauScan.ConnectedTo(tokens: { Token }, at: number): string?
+	local before = tokens[at - 1]
+	if not before or before.text ~= "(" and before.text ~= "," then return nil end
+	local paren = openerBefore(tokens, at - 1)
+	local method = if paren then tokens[paren - 1] else nil
+	local colon = if paren then tokens[paren - 2] else nil
+	if not paren or not method or not colon or colon.text ~= ":" then return nil end
+	if method.text == "BindToRenderStep" then return method.text end
+	if method.text ~= "Connect" and method.text ~= "Once" and method.text ~= "ConnectParallel" then return nil end
+	local signal = paren - 3
+	if tokens[signal] and tokens[signal].text == ")" then
+		signal = (openerBefore(tokens, signal - 1) or 1) - 1
+	end
+	return if tokens[signal] then tokens[signal].text else nil
 end
 
 function LuauScan.Blocks(tokens: { Token }): Scan
@@ -185,7 +200,7 @@ function LuauScan.Blocks(tokens: { Token }): Scan
 			local next = tokens[index + 1]
 			if next and next.text == "(" then
 				block.name = ""
-				block.connect = connectedTo(tokens, index)
+				block.connect = LuauScan.ConnectedTo(tokens, index)
 				block.body = bodyStart(tokens, index + 1)
 			else
 				block.name = functionName(tokens, index)

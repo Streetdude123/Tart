@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clicks } from "./clicks.mjs";
-import { editConnections, leavesNothing, soloConnections, twoConnections } from "./connections.mjs";
+import { editConnections, leavesNothing, serverOff, soloConnections, twoConnections } from "./connections.mjs";
 import { swapTwo, swapWith, toolsEngine, touch } from "./engine.mjs";
 import { withSink } from "./facts.mjs";
 import { otherTart } from "./neighbour.mjs";
@@ -393,11 +393,27 @@ async function picture(run, name, args) {
 	return { path, ...measurePicture(path) };
 }
 
+const NOT_DRAWING = "Studio isn't drawing (is the display off?)";
+
+/** Input goes nowhere either while Studio draws nothing, which only a picture tells. */
+function needsDrawing(check) {
+	return {
+		...check,
+		async run(run) {
+			const result = await check.run(run);
+			if (result.ok) return result;
+			const seen = await run.studio.tool("capture_view", { context: "client" }).catch((err) => err.message);
+			return typeof seen === "string" && seen.includes(NOT_DRAWING) ? { skip: NOT_DRAWING } : result;
+		},
+	};
+}
+
 function needsView(check) {
 	return {
 		...check,
 		run: (run) =>
 			check.run(run).catch((err) => {
+				if (err.message.includes(NOT_DRAWING)) return { skip: NOT_DRAWING };
 				if (!/needs the user's OK/.test(err.message)) throw err;
 				return { skip: "Studio asks before a plugin may take pictures: pass --allow-capture and accept its prompt" };
 			}),
@@ -731,7 +747,7 @@ export const phases = [
 		opens: "Play Solo in the fixture window, started and stopped once per --starts",
 		prepare: (run) => startWith(run, 1),
 		checks: [
-			...solo, ...screenshots, touch, clicks, ...soloConnections,
+			...solo, ...screenshots, needsDrawing(touch), needsDrawing(clicks), ...soloConnections,
 			factsSolo, stopTruth, bootOrder("server"), bootOrder("client"), leavesNothing("solo-leaves-nothing"),
 		],
 	},
@@ -746,5 +762,6 @@ export const phases = [
 		checks: [swapTwo, ...twoClients.slice(0, -1), ...twoConnections, twoClients.at(-1), leavesNothing("two-leaves-nothing")],
 	},
 	{ name: "errors", opens: "Play Solo three times, once with a script of the check's own that throws", checks: runErrors },
+	{ name: "server-off", opens: "Play Solo four times, each losing the server on the way", checks: [serverOff] },
 	{ name: "by-hand", opens: "whatever you start: it asks you to press Play", onRequest: true, checks: byHand },
 ];

@@ -8,7 +8,7 @@ import { ms, sleep } from "./studio.mjs";
 
 const run = promisify(execFile);
 const REOPENED_WITHIN_MS = 90_000;
-// Studio saves the mode within 0.2 s, and the note when it likes.
+// Studio saves the mode within 0.2 s.
 const SAVED_MS = 1_500;
 
 /** The one Studio that has the fixture open. Anyone else's stays out of it. */
@@ -24,7 +24,7 @@ async function fixtureStudio() {
 export const recovery = {
 	name: "break-mode-back",
 	seconds: 40,
-	proves: "when Studio's process ends in a test with variables: true, the plugin sets break on errors back to never the next time it loads",
+	proves: "when Studio's process ends in a test with variables: true, break on errors is back to never the next time the place connects",
 	async run({ studio, build, tell }) {
 		if ((await breakMode(build)) !== "never") return { skip: NOT_HERE };
 		const { id, path } = await fixtureStudio();
@@ -35,10 +35,9 @@ export const recovery = {
 		await sleep(SAVED_MS);
 		const left = await breakMode(build);
 		spawn(path, [FIXTURE_FILE], { detached: true, stdio: "ignore" }).unref();
-		while (!(await studio.luau("return true").catch(() => false))) {
-			if (performance.now() - reopenedAt > REOPENED_WITHIN_MS) throw new Error("the fixture never came back; open it, and set Studio's break on errors to never yourself");
-			await sleep(500);
-		}
+		await studio.find(REOPENED_WITHIN_MS).catch((err) => {
+			throw new Error(`${err.message}; open it, and see that Studio's break on errors is never`);
+		});
 		studio.mayBeRunning = false;
 		await sleep(SAVED_MS);
 		const now = await breakMode(build);

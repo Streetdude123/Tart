@@ -18,7 +18,7 @@ const { Manifest } = await import("../dist/manifest.js");
 const { SessionRegistry } = await import("../dist/bridge/registry.js");
 const { localService } = await import("../dist/mcp.js");
 const { startBridge } = await import("../dist/bridge/server.js");
-const { studioSettings } = await import("../dist/studio-settings.js");
+const { breakModeNote, studioSettings } = await import("../dist/studio-settings.js");
 
 studioSettings.breakMode = async () => "never";
 /** What follows an error whose variables nobody asked for. */
@@ -399,6 +399,25 @@ describe("either way", together, () => {
 
 // By itself, since what it changes is everyone's.
 describe("with a break mode of the person's own", { skip }, () => {
+	it("the first window to connect puts back what a dead Studio left, and one that comes back in the middle of its test doesn't", async (t) => {
+		breakModeNote.write();
+		const { registry, sessions, call, dropEdit } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
+		await until("the note to go", () => !breakModeNote.read());
+		await call(0, "playtest", { action: "start", variables: true });
+		assert.ok(breakModeNote.read());
+		const { sessionId } = sessions[0];
+		dropEdit();
+		await until("the window", () => ![undefined, sessions[0]].includes(registry.get(sessionId)));
+		sessions[0] = registry.get(sessionId);
+		await until("its test", () => attached(sessions[0]) === 2);
+		await pause(200);
+		assert.ok(breakModeNote.read());
+		assert.equal((await call(0, "hands", { press: "break mode" })).text, "Unhandled");
+		await call(0, "playtest", { action: "stop" });
+		await until("the note to go", () => !breakModeNote.read());
+		assert.equal((await call(0, "hands", { press: "break mode" })).text, "Never");
+	});
+
 	it("the debugger is left alone when the person breaks on errors, nobody can tell, or nobody asked", async (t) => {
 		const never = studioSettings.breakMode;
 		t.after(() => (studioSettings.breakMode = never));

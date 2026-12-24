@@ -67,6 +67,11 @@ export class Studio {
 	/** Resolves once the fixture answers. Refuses when anything else is what's connected. */
 	async connect(waitMs, onWaiting) {
 		await this.#client.initialize();
+		return this.find(waitMs, onWaiting);
+	}
+
+	/** Also for a window that was closed and opened again, which may go by another name than before. */
+	async find(waitMs, onWaiting) {
 		const deadline = Date.now() + waitMs;
 		let told = false;
 		for (;;) {

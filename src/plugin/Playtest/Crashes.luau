@@ -6,6 +6,7 @@
 -- everyone's, so the edit session turns it on last, once both sides of the test are listening:
 -- https://create.roblox.com/docs/reference/engine/classes/ScriptDebuggerService
 
+local Bridge = require(script.Parent.Parent.Bridge)
 local Buffer = require(script.Parent.Parent.Log.Buffer)
 local Locals = require(script.Parent.Locals)
 local Path = require(script.Parent.Parent.Path)
@@ -17,17 +18,12 @@ local MAX_STOPS = 10
 -- The published types lack the debugger's.
 local Enums: any = Enum
 
--- Kept with the plugin while the break mode is on. Studio saves the mode as if the person chose it, so one that dies in
--- the middle of a test would break on errors from then on.
-local NOTE = "breakModeIsOurs"
-
 type Stop = { Reason: any, ThreadIds: { number }?, ExceptionText: string? }
 
 local Crashes = {}
 
 local debugger: any = nil
 local isListening, isOn = false, false
-local note: (isOurs: boolean?) -> () = function() end
 local seen: { [string]: boolean } = {}
 local errors, stops = 0, 0
 
@@ -105,15 +101,20 @@ function Crashes.Listen(): boolean
 	return isListening
 end
 
+-- Studio saves the mode as if the person chose it, so one that dies in the middle of a test would break on errors from then
+-- on. The server keeps a note of that: what a plugin saves with SetSetting isn't on disk while Studio runs.
+local function note(isOurs: boolean): boolean
+	return (Bridge.Test("noteBreakMode", { ours = isOurs })) ~= nil
+end
+
 -- For the edit session, once both sides of the test listen. Says whether it's on.
 function Crashes.Watch(): boolean
-	if not Crashes.Listen() then return false end
-	note(true)
+	if not Crashes.Listen() or not note(true) then return false end
 	isOn = pcall(function()
 		debugger:SetExceptionBreakMode(Enums.DebugBreakModeType.Unhandled)
 	end)
-	-- Again, since another window that loaded in between has cleared it.
-	note(if isOn then true else nil)
+	-- Again, since another window that connected in between has cleared it.
+	note(isOn)
 	return isOn
 end
 
@@ -123,22 +124,17 @@ function Crashes.Stop()
 	quiet()
 	isListening = false
 	debugger.OnStopped = nil
-	if isOn then note(nil) end
+	if isOn then task.spawn(note, false) end
 	isOn = false
 end
 
--- As the plugin loads, in every DataModel, since a client of a test with more players has a Studio of its own. The note may
--- also be another window's whose test is still running: that one keeps its mode, and what Studio saved is right again.
-function Crashes.Recover(settings: { GetSetting: (any, string) -> any, SetSetting: (any, string, any) -> () })
-	note = function(isOurs)
-		settings:SetSetting(NOTE, isOurs)
-	end
-	if not settings:GetSetting(NOTE) then return end
-	-- Cleared first: a window that turns its mode on after this leaves its own.
-	note(nil)
-	pcall(function()
+-- For the edit session, when the server has a note. Says whether the mode is the person's again. The note may also be of
+-- another window whose test is still running: that one keeps its mode, and what Studio saved is right again.
+function Crashes.PutBack(): boolean
+	if isOn then return false end
+	return (pcall(function()
 		game:GetService("ScriptDebuggerService" :: any):SetExceptionBreakMode(Enums.DebugBreakModeType.Never)
-	end)
+	end))
 end
 
 return Crashes

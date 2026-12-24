@@ -27,7 +27,7 @@ import { CARRY, LinkedPeers, LinkedSocket, mayOpen, openedAt, type LinkedHello }
 import { PartJoiner, sendInFrames } from "./parts.js";
 import type { Playtest } from "./playtest.js";
 import { routeFor, ownerOf } from "./routing.js";
-import { studioSettings } from "../studio-settings.js";
+import { breakModeNote, studioSettings } from "../studio-settings.js";
 import { Session, type ProgressUpdate } from "./session.js";
 import type { SessionRegistry } from "./registry.js";
 import type { ToolService } from "../mcp.js";
@@ -449,6 +449,7 @@ async function handleHello(
 	replyOk(socket, msg, welcome());
 	catchUp(session, session);
 	dropped.giveBack(session);
+	void putBreakModeBack(session);
 
 	// Report, never install: the panel shows what's available and the person decides. The same
 	// state answers `updates/check` whenever the panel asks again.
@@ -457,6 +458,15 @@ async function handleHello(
 	if (state.server) log(`upstream is ${state.server.commits} commit(s) ahead; reported to ${session.placeName}`);
 	if (state.plugin) log(`a different plugin build is bundled (${state.plugin.sha256.slice(0, 12)}); reported to ${session.placeName}`);
 	socket.send(JSON.stringify({ jsonrpc: "2.0", method: "updates/state", params: state }));
+}
+
+/** A Studio that died in a test left the break mode saved as the person's own. The next window to connect puts it back. */
+async function putBreakModeBack(window: Session): Promise<void> {
+	const note = breakModeNote.read();
+	if (!note) return;
+	const reply = await window.call("peer", { action: "put back" }).catch(() => undefined);
+	// Another window's test may have made a new one meanwhile.
+	if (reply && !reply.isError && breakModeNote.read() === note) breakModeNote.clear();
 }
 
 // Whoever connects can't see this process's settings, so it is told how much one message may hold.
@@ -525,7 +535,7 @@ async function updatesState() {
 
 /** The edit session starting, asking about, or reporting the end of its window's playtest — see bridge/playtest.ts. */
 async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Session, registry: SessionRegistry): Promise<void> {
-	const { method, params } = msg as JsonRpcRequest<{ id?: unknown; reason?: unknown; players?: unknown; variables?: unknown; clients?: unknown; named?: unknown }>;
+	const { method, params } = msg as JsonRpcRequest<{ id?: unknown; reason?: unknown; players?: unknown; variables?: unknown; clients?: unknown; named?: unknown; ours?: unknown }>;
 	if (window.role !== "plugin") {
 		replyError(socket, msg, TartErrorCode.InvalidRequest, "only the edit session runs playtests");
 		return;
@@ -566,6 +576,11 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 			return;
 		case "test/breakMode":
 			replyOk(socket, msg, { mode: await studioSettings.breakMode() });
+			return;
+		case "test/noteBreakMode":
+			if (params?.ours === true) breakModeNote.write();
+			else breakModeNote.clear();
+			replyOk(socket, msg);
 			return;
 		case "test/stop":
 			replyOk(socket, msg, { problem: await test?.stop() });

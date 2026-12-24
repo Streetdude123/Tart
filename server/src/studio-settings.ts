@@ -1,5 +1,9 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { promisify } from "node:util";
+import { config } from "./config.js";
 
 const run = promisify(execFile);
 const KEY = "Software\\Roblox\\RobloxStudio";
@@ -12,6 +16,21 @@ const SCRIPT = `$ErrorActionPreference = 'SilentlyContinue'
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 (Get-ItemProperty 'HKCU:\\${KEY}').${NAME}
 (Invoke-CimMethod -Namespace root/default -ClassName StdRegProv -MethodName GetDWORDValue -Arguments @{ hDefKey = [uint32]2147483651; sSubKeyName = "$user\\${KEY}"; sValueName = '${NAME}' }).uValue`;
+
+const notePath = join(config.stateDir, "break-mode-is-ours");
+
+/** Which of Tart's changes to the break mode may still be saved as the person's choice. */
+export const breakModeNote = {
+	read(): string | undefined {
+		try {
+			return readFileSync(notePath, "utf8");
+		} catch {
+			return undefined;
+		}
+	},
+	write: (): void => writeFileSync(notePath, randomUUID()),
+	clear: (): void => rmSync(notePath, { force: true }),
+};
 
 /** What the person last chose under "break on errors" in Studio, which has no API to ask. */
 export type BreakMode = "never" | "other";

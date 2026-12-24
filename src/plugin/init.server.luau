@@ -23,7 +23,6 @@ local unloading: any = (plugin :: any).Unloading
 unloading:Connect(Scope.CleanAll)
 -- Before the callback goes with the plugin, or the next error would freeze the DataModel.
 unloading:Connect(Crashes.Stop)
-Crashes.Recover(plugin)
 
 -- An unsaved place reports PlaceId 0, which the server refuses. This GUID stands in for it and is
 -- stored per-machine so the place keeps its identity across sessions.

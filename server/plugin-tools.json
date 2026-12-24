@@ -522,7 +522,8 @@
         "action": {
           "enum": [
             "stop",
-            "watch"
+            "watch",
+            "put back"
           ],
           "type": "string"
         },

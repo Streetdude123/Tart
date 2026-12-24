@@ -9,7 +9,8 @@ local CONTEXTS = { "server", "client" }
 local ROUNDS = 500
 -- Rounds whose code waits first, half on task.wait and half on an answer from the server.
 local WAITING_ROUNDS = 100
-local QUIET_ROUNDS = 50
+-- Rounds timed, of each kind, one after another: calls that race each other also wait for each other.
+local TIMED_ROUNDS = 50
 -- Calls in flight at once in each context.
 local LANES = 3
 
@@ -50,8 +51,9 @@ local function check(context)
 		`tart.Tool("run_luau", \{ code = "return 1", context = "{context}", _quiet = true }) `,
 	}
 	local loud, quiet = {}, {}
-	for _ = 1, QUIET_ROUNDS do
+	for round = 1, TIMED_ROUNDS do
 		table.insert(quiet, (call(context, "return nil", true)))
+		table.insert(loud, (call(context, string.gsub(CODE, "TAG", `timed-{context}-{round}-`), nil)))
 	end
 
 	local nextRound, running = 1, LANES
@@ -61,8 +63,7 @@ local function check(context)
 			nextRound += 1
 			local tag = `settle-{context}-{round}-`
 			local wait = if round > ROUNDS then waits[round % 2 + 1] else ""
-			local elapsed, logs = call(context, wait .. string.gsub(CODE, "TAG", tag), nil)
-			if round <= ROUNDS then table.insert(loud, elapsed) end
+			local _, logs = call(context, wait .. string.gsub(CODE, "TAG", tag), nil)
 			report.rounds += 1
 			for _, line in LINES do
 				report.lines += 1

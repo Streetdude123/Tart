@@ -6,6 +6,9 @@
 -- when that was if there were none. What a deferred thread defers runs a round later, and a message from the Tart
 -- server never lands inside a round. So this waits out as many rounds as deferred events may nest, then asks the
 -- server for a message, and once that is here the lines are too.
+--
+-- After a message Studio holds task.defer's threads until the next frame, so this takes one. Answering before it loses
+-- lines: they came 2 to 4 ms after the print, often behind the server's answer.
 
 local RunService = game:GetService("RunService")
 

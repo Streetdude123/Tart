@@ -61,7 +61,7 @@ const edit = [
 		name: "nested-prints",
 		proves: "LogService.MessageOut has fired for every print, even ones inside nested task.defer, by the time run_luau answers",
 		async run({ studio }) {
-			const quick = settleRounds({ ROUNDS: SETTLE_ROUNDS, WAITING_ROUNDS: SETTLE_ROUNDS, QUIET_ROUNDS: SETTLE_ROUNDS })
+			const quick = settleRounds({ ROUNDS: SETTLE_ROUNDS, WAITING_ROUNDS: SETTLE_ROUNDS, TIMED_ROUNDS: SETTLE_ROUNDS })
 				.replace(/^local CONTEXTS = .*$/m, 'local CONTEXTS = { "plugin" }');
 			const { failure, lost, lines, settleMs } = (await studio.luau(quick, { timeoutSeconds: 60 })).plugin;
 			if (failure) throw new Error(failure);

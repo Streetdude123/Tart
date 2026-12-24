@@ -65,6 +65,21 @@ async function live(t, args, { name = "TartLiveFixture.rbxl", onLine, broken } =
 const statuses = (results) => Object.fromEntries(Object.entries(results).map(([name, { status }]) => [name, status]));
 
 describe("the live runner", { concurrency: 4 }, () => {
+// The sim can't mount a story, has no second plugin, and has no frames worth timing.
+const UNDO_CHECKS = ["facts", "step", "read", "rollback", "waited", "overlap", "redo", "late", "try-scripts"].map((name) => `undo-${name}`);
+
+test("the undo checks pass where the history works as measured", { skip }, async (t) => {
+	const { output, results } = await live(t, ["--only", UNDO_CHECKS.join(",")]);
+	assert.deepEqual(statuses(results), Object.fromEntries([...UNDO_CHECKS, "clean after the run"].map((name) => [name, "pass"])), output);
+});
+
+test("the undo checks notice a history that keeps a step for a read", { skip }, async (t) => {
+	const { output, results } = await live(t, ["--only", "undo-facts,undo-read"], { broken: ["empty recordings leave a step"] });
+	assert.equal(results["undo-facts"].status, "FAIL", output);
+	assert.match(output, /CHANGE +emptyLeavesStep: true, not false -> reads would fill/);
+	assert.equal(results["undo-read"].status, "FAIL", output);
+});
+
 test("the live runner checks edit and a solo test, starts it as often as asked, and leaves nothing running", { skip }, async (t) => {
 	const only = "nested-prints,list-5000,log-bad-byte,message-context,both-answer,module-state,game-errors,remote-functions,"
 		+ "profile-counts,candidate-swap,captured-arguments,big-string,shared-ctx,timeout,cancel-story,settle-in-test,cancel-plugin-vm,cancel-game-vm,cancel-by-agent,paused,player-view,stop-is-true,boot-order-server,boot-order-client";

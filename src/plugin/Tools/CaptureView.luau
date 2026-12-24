@@ -153,7 +153,7 @@ local function waitUntil(seconds: number, ready: () -> boolean): boolean
 end
 
 -- Looked up per call, so a Studio without it still loads the plugin.
-local function captureService(): any
+local function pixelService(): any
 	local found, service = pcall(game.GetService, game, "StudioCaptureService")
 	return if found then service else nil
 end
@@ -161,7 +161,7 @@ end
 -- Whether StudioCaptureService can be used, or why nothing may be captured. Studio remembers the user's answer, so only
 -- the first capture ever asks. A refusal is final: only a Studio that can't ask at all leaves it to CaptureService.
 local function permission(): (boolean, string?)
-	local service = captureService()
+	local service = pixelService()
 	if not service then
 		return false, nil
 	elseif service:CanCaptureScreenshot() then
@@ -197,10 +197,14 @@ local function finished(capture: any): any
 	return capture
 end
 
+local function uiMode(withUi: boolean): Enum.UICaptureMode
+	return if withUi then Enum.UICaptureMode.All else Enum.UICaptureMode.None
+end
+
 local function shoot(withUi: boolean): any
-	return finished(captureService():CaptureScreenshot({
+	return finished(pixelService():CaptureScreenshot({
 		Format = (Enum :: any).StudioCaptureScreenshotFormat.RGBA8,
-		UICaptureMode = if withUi then Enum.UICaptureMode.All else Enum.UICaptureMode.None,
+		UICaptureMode = uiMode(withUi),
 	}))
 end
 
@@ -216,7 +220,7 @@ local function shootToFile(batchId: string, name: string, withUi: boolean): stri
 		local asked = DateTime.now().UnixTimestampMillis
 		CaptureService:TakeScreenshotCaptureAsync(function(outcome)
 			result, ready = outcome, DateTime.now().UnixTimestampMillis
-		end, { UICaptureMode = if withUi then Enum.UICaptureMode.All else Enum.UICaptureMode.None })
+		end, { UICaptureMode = uiMode(withUi) })
 		waitUntil(FRAME_TIMEOUT, function()
 			return result ~= nil
 		end)

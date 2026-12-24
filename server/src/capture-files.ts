@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { type Frame, fileFrame } from "./capture-pixels.js";
+import { type Frame, fail, fileFrame } from "./capture-pixels.js";
 import { decodePng } from "./image.js";
 
 // CaptureService gives scripts no pixels in a running client, but Studio writes each picture here as a PNG first.
@@ -9,8 +9,6 @@ const folder = join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Loca
 // Named after the Studio process that took it, then that process's count of them.
 const PICTURE = /^wob-(\d+)\d{6}$/;
 const CLOCK_SLACK_MS = 2;
-
-const fail = (why: string) => `[capture_frame failed: ${why}]`;
 
 /**
  * Files the picture Studio wrote between `asked` and `ready`, and answers `ok:<process>`. A plugin can't know its own

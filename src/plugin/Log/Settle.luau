@@ -46,8 +46,8 @@ local function delivered()
 	coroutine.yield()
 end
 
--- Returns what `run` returned, the lines logged since it started, and how many earlier ones the buffer let go. Raises what it raised. Work it leaves for
--- a later frame, such as task.delay(0), isn't waited for.
+-- Returns what `run` returned, the lines logged since it started, and how many the buffer let go. Raises what it raised.
+-- Work it leaves for a later frame, such as task.delay(0), isn't waited for.
 function Settle.Run<T>(run: () -> T): (T, { Buffer.Entry }, number)
 	local cursor: number = Buffer.written
 	local ok: boolean, result: any = pcall(run)

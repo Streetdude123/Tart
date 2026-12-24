@@ -45,8 +45,8 @@ function Part.Run(request: Request): (boolean, string)
 				ok, raised = pcall(run, ...)
 			end
 			if ok then return end
-			local note: string? = if step then step.note else nil
-			error(if note then `{Failure.Text(raised)}. {note}` else Failure.Text(raised), 0)
+			local text: string = Failure.Text(raised)
+			error(if step and step.note then `{text}. {step.note}` else text, 0)
 		end
 		table.insert(compiled, { at = spec.at, blocking = spec.blocking, label = spec.label, run = start })
 	end

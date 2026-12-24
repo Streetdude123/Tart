@@ -9,20 +9,20 @@ import { swapTwo, swapWith, toolsEngine, touch } from "./engine.mjs";
 import { withSink } from "./facts.mjs";
 import { otherTart } from "./neighbour.mjs";
 import { measurePicture } from "./pictures.mjs";
-import { median, ms, sleep } from "./studio.mjs";
+import { IN_PLUGIN_VM, SERVER, client, firstLine, median, ms, sleep } from "./studio.mjs";
 import { runErrors } from "./run-errors.mjs";
 import { styles } from "./styles.mjs";
+import { undo } from "./undo.mjs";
 
 const BIG_STRING_CHUNKS = 196_608;
 const HAND_START_WAIT_MS = 30_000;
 const SETTLE_ROUNDS = 8;
-// To the next frame, where the code starts, and one more for its lines.
+// The code starts on the next frame and its lines come within that one, so a second frame would be one too many.
 const MOST_CALL_FRAMES = 1.9;
 const LATE_BY_AT_MOST_MS = 1_500;
 const CANCELLED_WITHIN_SECONDS = 1;
 const RAN_OUT = /time.?out|timed out|still running|took longer/i;
-const PLAYER = { context: "client", player: 1 };
-const IN_PLUGIN_VM = { vm: "plugin" };
+const PLAYER = client(1);
 
 const percent = (share) => `${(share * 100).toFixed(1)}%`;
 
@@ -155,7 +155,7 @@ async function starts(run) {
 	for (let round = 0; round < run.starts; round++) {
 		// The first round uses the test the checks before this one ran in.
 		started.push(round === 0 && studio.mayBeRunning ? run.startMs : await studio.start());
-		sides.server.push(await studio.probe("boot_order", { context: "server", ...IN_PLUGIN_VM }));
+		sides.server.push(await studio.probe("boot_order", { ...SERVER, ...IN_PLUGIN_VM }));
 		sides.client.push(await studio.probe("boot_order", { ...PLAYER, ...IN_PLUGIN_VM }));
 		stops.push(await studio.stop());
 		if (stops.at(-1).gone === undefined) break;
@@ -184,7 +184,7 @@ const solo = [
 		proves: "the plugin is loaded into the solo test's server and client, as separate DataModels",
 		async run({ studio, startMs }) {
 			const [server, client] = await Promise.all([
-				studio.probe("where", { context: "server" }),
+				studio.probe("where", SERVER),
 				studio.probe("where", PLAYER),
 			]);
 			const links = await studio.links();
@@ -201,7 +201,7 @@ const solo = [
 			const logs = await studio.tool("get_logs", { context: "server", match: "%[fixture%] token" });
 			const printed = (logs.text ?? "").match(/token ([\w-]+)/)?.[1];
 			const read = await studio.probe("live_state", { context: "server", vm: "game" });
-			const byDefault = await studio.probe("live_state", { context: "server" });
+			const byDefault = await studio.probe("live_state", SERVER);
 			return {
 				ok: printed !== undefined && read.token === printed && byDefault.token === printed && read.advanced > 0,
 				value: `read ${read.token}, printed ${printed}; without vm it's ${byDefault.token === printed ? "live too" : "a copy"}`,
@@ -214,7 +214,7 @@ const solo = [
 		async run({ studio }) {
 			const values = [];
 			let ok = true;
-			for (const [side, where] of [["server", { context: "server" }], ["client", PLAYER]]) {
+			for (const [side, where] of [["server", SERVER], ["client", PLAYER]]) {
 				const { seen, got, above, edit, why } = await studio.probe("snoop", { ...where, vm: "game" });
 				const gains = [got, above, edit].filter(Boolean);
 				ok &&= seen !== "" && gains.length === 0 && /can't call run_luau/.test(why);
@@ -236,7 +236,7 @@ const solo = [
 		name: "captured-arguments",
 		proves: "a remote hands a buffer, an Instance, a nil hole and a 500-item table back to a client unchanged",
 		async run({ studio }) {
-			const { ticket, signature } = await studio.probe("odd_offer", { context: "server", ...IN_PLUGIN_VM });
+			const { ticket, signature } = await studio.probe("odd_offer", { ...SERVER, ...IN_PLUGIN_VM });
 			const { count, expected, changed } = await studio.probe("odd_take", { args: { ticket }, ...PLAYER, ...IN_PLUGIN_VM });
 			return {
 				ok: count === expected && changed.length === 0,
@@ -271,7 +271,7 @@ const solo = [
 				assertion: "return ctx.fromServer == 41 and ctx.fromClient == 42 and ctx.back == 42",
 			});
 			const text = reply.text ?? JSON.stringify(reply.data);
-			return { ok: text.startsWith("PASS"), value: text.split("\n")[0] };
+			return { ok: text.startsWith("PASS"), value: firstLine(text) };
 		},
 	},
 	{
@@ -282,7 +282,7 @@ const solo = [
 			const startedAt = performance.now();
 			const problem = await studio.luau("task.wait(20) return 1", { context: "server", timeoutSeconds: limitMs / 1000 }).then(
 				(value) => `returned ${value}`,
-				(err) => err.message.split("\n").find((line) => RAN_OUT.test(line)) ?? err.message.split("\n")[0],
+				(err) => err.message.split("\n").find((line) => RAN_OUT.test(line)) ?? firstLine(err.message),
 			);
 			const took = performance.now() - startedAt;
 			const onTime = took >= limitMs - 100 && took <= limitMs + LATE_BY_AT_MOST_MS;
@@ -294,7 +294,7 @@ const solo = [
 const cancelIn = (vm) => ({
 	name: `cancel-${vm}-vm`,
 	proves: `a cancel ends run_luau in the test server's ${vm} VM during task.wait, RequestAsync and BindableFunction:Invoke, says whether the code stopped, and tart.OnEnd ran`,
-	run: ({ studio }) => cancelEach(studio, { context: "server", ...IN_PLUGIN_VM }, { vm }, ["wait", "request", "invoke"]),
+	run: ({ studio }) => cancelEach(studio, { ...SERVER, ...IN_PLUGIN_VM }, { vm }, ["wait", "request", "invoke"]),
 });
 
 const AGENT_CODE_SECONDS = 4;
@@ -309,7 +309,7 @@ solo.push(
 			const reports = await studio.luau(source, { timeoutSeconds: 60 });
 			const values = [];
 			let ok = true;
-			for (const [side, where] of [["server", { context: "server" }], ["client", PLAYER]]) {
+			for (const [side, where] of [["server", SERVER], ["client", PLAYER]]) {
 				const { failure, lost, lines, rounds, missing, callMs } = reports[side];
 				if (failure) throw new Error(`${side}: ${failure}`);
 				const frame = await studio.probe("frame", { ...where, ...IN_PLUGIN_VM });
@@ -327,7 +327,7 @@ solo.push(
 		async run({ studio }) {
 			const mark = async (wanted) => {
 				const startedAt = performance.now();
-				while ((await studio.luau(readMark, { context: "server", ...IN_PLUGIN_VM })) !== wanted) {
+				while ((await studio.luau(readMark, { ...SERVER, ...IN_PLUGIN_VM })) !== wanted) {
 					if (performance.now() - startedAt > 10_000) return undefined;
 					await sleep(50);
 				}
@@ -341,7 +341,7 @@ solo.push(
 			if (took === undefined) return { ok: false, value: "not cleaned up 10 s after the cancel" };
 			// Cleaned up isn't stopped: only the code going quiet past its wait says that.
 			await sleep(AGENT_CODE_SECONDS * 1000 + 500);
-			const wentOn = (await studio.luau(readMark, { context: "server", ...IN_PLUGIN_VM })) !== "cleaned up";
+			const wentOn = (await studio.luau(readMark, { ...SERVER, ...IN_PLUGIN_VM })) !== "cleaned up";
 			return { ok: !wentOn, value: `cleaned up within ${ms(took)} of the cancel${wentOn ? ", but the code went on" : ""}` };
 		},
 	},
@@ -351,7 +351,7 @@ solo.push(
 		async run({ studio }) {
 			const values = [];
 			let ok = true;
-			for (const [side, where] of [["server", { context: "server" }], ["client", PLAYER]]) {
+			for (const [side, where] of [["server", SERVER], ["client", PLAYER]]) {
 				const inPlugin = { ...where, ...IN_PLUGIN_VM };
 				try {
 					if (await studio.probe("pause", { args: { pause: true }, ...inPlugin })) {
@@ -363,7 +363,7 @@ solo.push(
 						const startedAt = performance.now();
 						const problem = await studio.luau("print('paused') return 1", { ...where, vm, timeoutSeconds: 5 }).then(
 							(value) => (value === 1 ? undefined : `returned ${value}`),
-							(err) => err.message.split("\n")[0],
+							(err) => firstLine(err.message),
 						);
 						ok &&= problem === undefined;
 						values.push(`${side}'s ${vm} VM ${problem === undefined ? `answered in ${ms(performance.now() - startedAt)}` : `didn't: ${problem}`}`);
@@ -513,13 +513,13 @@ const factsSolo = {
 	async run(run) {
 		const { studio, facts } = run;
 		if (!studio.mayBeRunning) await run.start();
-		const marks = [await studio.probe("boot_order", { context: "server", ...IN_PLUGIN_VM }), await studio.probe("boot_order", { ...PLAYER, ...IN_PLUGIN_VM })];
+		const marks = [await studio.probe("boot_order", { ...SERVER, ...IN_PLUGIN_VM }), await studio.probe("boot_order", { ...PLAYER, ...IN_PLUGIN_VM })];
 		const ask = (only, where) => withSink((url) => studio.probe("facts", { args: { only, url }, timeoutSeconds: 30, ...where }));
 		const answers = {
 			linkCountSolo: String(await studio.links()),
 			linkArrival: howLinksArrived(run.arrivals),
 			editModeDuringSolo: await editMode(studio),
-			...(await ask(["scriptStart", "streamClients"], { context: "server", ...IN_PLUGIN_VM })),
+			...(await ask(["scriptStart", "streamClients"], { ...SERVER, ...IN_PLUGIN_VM })),
 			...(await ask(["clientRequest"], { ...PLAYER, ...IN_PLUGIN_VM })),
 			...(await ask(["gameWritesSource"], { context: "server", vm: "game" })),
 		};
@@ -532,7 +532,7 @@ const factsSolo = {
 		const [seconds] = await Promise.all([
 			studio.probe("link_loss", { timeoutSeconds: 30 }),
 			// The test can be gone before it answers.
-			studio.probe("end_test", { context: "server", ...IN_PLUGIN_VM }).catch(() => {}),
+			studio.probe("end_test", { ...SERVER, ...IN_PLUGIN_VM }).catch(() => {}),
 		]);
 		if (seconds >= 0) studio.mayBeRunning = false;
 		answers.linkLoss = seconds < 0 ? "never" : seconds < 0.2 ? "at once" : seconds <= 1.5 ? "0.2 to 1.5 s after EndTest" : "later than 1.5 s after EndTest";
@@ -577,7 +577,7 @@ const byTools = [
 		async run({ studio }) {
 			studio.mayBeRunning = true;
 			const said = await studio.luau("return tart.Remotes.Playtest()", { timeoutSeconds: 60 });
-			const { named, anonymous, plain } = await studio.probe("remote_calls", { context: "server" });
+			const { named, anonymous, plain } = await studio.probe("remote_calls", SERVER);
 			const show = (call) => call ?? "not seen";
 			return {
 				ok: Boolean(named && anonymous && plain),
@@ -656,9 +656,9 @@ const twoClients = [
 		proves: "run_luau with player 1 and player 2 lands in two different clients of the same server",
 		async run({ studio }) {
 			const [server, one, two] = await Promise.all([
-				studio.probe("where", { context: "server" }),
-				studio.probe("where", { context: "client", player: 1 }),
-				studio.probe("where", { context: "client", player: 2 }),
+				studio.probe("where", SERVER),
+				studio.probe("where", client(1)),
+				studio.probe("where", client(2)),
 			]);
 			const both = [one.player, two.player];
 			return {
@@ -679,22 +679,23 @@ const twoClients = [
 			};
 		},
 	}),
-	{
-		name: "two-stop",
-		proves: "ending a multiplayer test closes the server's and both clients' windows",
-		async run({ studio, windowsBefore, studioWindows }) {
-			// By id, because the person may open or close a window of their own meanwhile.
-			const opened = studioWindows()?.filter((id) => !windowsBefore?.includes(id)) ?? [];
-			const left = () => (studioWindows() ?? []).filter((id) => opened.includes(id)).length;
-			const { answered, leftOver, gone } = await studio.stop();
-			const deadline = Date.now() + 10_000;
-			while (left() > 0 && Date.now() < deadline) await sleep(250);
-			const links = `answered in ${ms(answered)} with ${leftOver} links left${gone === undefined ? " that never went" : ""}`;
-			if (leftOver === 0 && opened.length === 0) return { skip: `${links}; no Studio process was seen starting, so nothing says the windows closed` };
-			return { ok: leftOver === 0 && left() === 0, value: `${links}; of the ${opened.length} Studio processes it opened, ${left()} still run` };
-		},
-	},
 ];
+
+const twoStop = {
+	name: "two-stop",
+	proves: "ending a multiplayer test closes the server's and both clients' windows",
+	async run({ studio, windowsBefore, studioWindows }) {
+		// By id, because the person may open or close a window of their own meanwhile.
+		const opened = studioWindows()?.filter((id) => !windowsBefore?.includes(id)) ?? [];
+		const left = () => (studioWindows() ?? []).filter((id) => opened.includes(id)).length;
+		const { answered, leftOver, gone } = await studio.stop();
+		const deadline = Date.now() + 10_000;
+		while (left() > 0 && Date.now() < deadline) await sleep(250);
+		const links = `answered in ${ms(answered)} with ${leftOver} links left${gone === undefined ? " that never went" : ""}`;
+		if (leftOver === 0 && opened.length === 0) return { skip: `${links}; no Studio process was seen starting, so nothing says the windows closed` };
+		return { ok: leftOver === 0 && left() === 0, value: `${links}; of the ${opened.length} Studio processes it opened, ${left()} still run` };
+	},
+};
 
 const byHand = [
 	{
@@ -723,7 +724,7 @@ const byHand = [
 /** Has try_scripts start the two-client test, which saves a start of its own. */
 async function startBySwap(run) {
 	const startedAt = performance.now();
-	run.swapped = await swapWith(run.studio, 2).catch((err) => ({ ok: false, value: err.message.split("\n")[0] }));
+	run.swapped = await swapWith(run.studio, 2).catch((err) => ({ ok: false, value: firstLine(err.message) }));
 	const status = async () => (await run.studio.tool("playtest", { action: "status" })).text;
 	if (!/^Running/.test(await status())) return run.studio.start({ players: 2 });
 	while (!/2 clients/.test(await status()) && performance.now() - startedAt < 90_000) await sleep(200);
@@ -759,9 +760,10 @@ export const phases = [
 			run.windowsBefore = run.studioWindows();
 			return startWith(run, 2, run.wants("swap-two") ? () => startBySwap(run) : undefined);
 		},
-		checks: [swapTwo, ...twoClients.slice(0, -1), ...twoConnections, twoClients.at(-1), leavesNothing("two-leaves-nothing")],
+		checks: [swapTwo, ...twoClients, ...twoConnections, twoStop, leavesNothing("two-leaves-nothing")],
 	},
 	{ name: "errors", opens: "Play Solo three times, once with a script of the check's own that throws", checks: runErrors },
 	{ name: "server-off", opens: "Play Solo four times, each losing the server on the way", checks: [serverOff] },
+	{ name: "undo", opens: "nothing, but it makes and undoes steps in the fixture window", onRequest: true, checks: undo },
 	{ name: "by-hand", opens: "whatever you start: it asks you to press Play", onRequest: true, checks: byHand },
 ];

@@ -2,7 +2,7 @@
 
 import { setTimeout as delay } from "node:timers/promises";
 import { COMPARING } from "./build.mjs";
-import { median, percentile, sleep } from "./studio.mjs";
+import { SERVER, client, firstLine, median, percentile, sleep } from "./studio.mjs";
 
 const SOLO_STARTS = 3;
 const HUNG_MS = 20_000;
@@ -33,8 +33,8 @@ const EDIT = {
 	"capture_view, 2 views": tool("capture_view", { angles: ["front", "iso"] }, 3),
 };
 const LIVE = {
-	...everywhere("server", { context: "server" }),
-	...everywhere("client", { context: "client", player: 1 }),
+	...everywhere("server", SERVER),
+	...everywhere("client", client(1)),
 	"3-second timeline": tool(
 		"run_timeline",
 		{
@@ -77,7 +77,7 @@ async function measure(builds, jobs, usual) {
 				build.samples.push(performance.now() - startedAt);
 				build.chars = text.length;
 			} catch (err) {
-				build.rows[name] = { problem: err.message.split("\n")[0].slice(0, 100) };
+				build.rows[name] = { problem: firstLine(err.message).slice(0, 100) };
 			}
 		};
 		// The first call of a kind pays for loading, which an agent meets once.
@@ -94,7 +94,7 @@ async function measure(builds, jobs, usual) {
 /** The build that didn't start the playtest hears of its server and client a little later. */
 async function answersInTest(studio) {
 	const until = Date.now() + 15_000;
-	for (const where of [{ context: "server" }, { context: "client", player: 1 }]) {
+	for (const where of [SERVER, client(1)]) {
 		while (!(await studio.luau("return true", where).catch(() => false)) && Date.now() < until) await sleep(250);
 	}
 }
@@ -140,7 +140,7 @@ export async function bench(studios, say, rounds = ROUNDS) {
 			say(`${clean ? "pass" : "FAIL"}  clean  ${detail}`);
 			if (!clean) process.exitCode = 1;
 		}
-		await compare(false).catch((err) => say(`FAIL  the place still says it is comparing: ${err.message.split("\n")[0]}`));
+		await compare(false).catch((err) => say(`FAIL  the place still says it is comparing: ${firstLine(err.message)}`));
 	}
 	return builds.map(({ label, rows }) => [label, rows]);
 }

@@ -180,12 +180,20 @@ async function main() {
 	}
 	const chosen = selectedPhases();
 	const build = chosenBuild("this");
+	const usual = chosen.filter((phase) => !phase.byOriginal);
+	const passed = usual.length === 0 || await checkThrough(build, usual);
+	const apart = chosen.filter((phase) => phase.byOriginal);
+	const original = apart.length > 0 && chosenBuild("original");
+	const alsoPassed = !original || await withStudio(original, (studio) => runChecks(studio, apart, build, {}));
+	if (!passed || !alsoPassed) process.exitCode = 1;
+}
+
+async function checkThrough(build, chosen) {
 	const bridge = await Bridge.open(build);
-	const passed = await withStudio(build, async (studio) => {
+	return withStudio(build, async (studio) => {
 		if (options["allow-capture"]) say(`screenshots allowed: ${await studio.probe("ask_capture", { timeoutSeconds: 60 })}`);
 		return runChecks(studio, chosen, build, bridge);
 	}, bridge);
-	if (!passed) process.exitCode = 1;
 }
 
 await main().catch((err) => {

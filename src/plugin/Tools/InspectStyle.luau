@@ -116,6 +116,7 @@ function Tool.Run(arguments: { root: string, properties: { string }? }): Result
 		local default: any = if onInstance and defaults then defaults[name] else nil
 		local fits: { string } = {}
 		local misses: { string } = {}
+		local phantoms: { string } = {}
 		for index = #rules, 1, -1 do
 			local selected = rules[index]
 			local value = selected.rule:GetProperty(name)
@@ -124,6 +125,7 @@ function Tool.Run(arguments: { root: string, properties: { string }? }): Result
 				table.insert(misses, selected.selector)
 				continue
 			end
+			if selected.phantom and not table.find(phantoms, selected.phantom) then table.insert(phantoms, selected.phantom) end
 			local resolved = Style.Resolve(value, sheets)
 			local meaning = if value == resolved then show(value) else `{value} ({if resolved == nil then "NO SUCH TOKEN" else show(resolved)})`
 			local risk = if defaults and resolved == default and onInstance then " (class default: may not reach a client)" else ""
@@ -131,10 +133,12 @@ function Tool.Run(arguments: { root: string, properties: { string }? }): Result
 		end
 
 		if not onInstance then
-			if asked then
-				table.insert(lines, `{name}: not a property of {instance.ClassName}{if #fits > 0 then "; phantoms that set it:" else ""}`)
+			if not asked then continue end
+			if #fits == 0 then table.insert(lines, `{name}: not a property of {instance.ClassName}, and no phantom that fits sets it`) end
+			for _, phantom in phantoms do
+				local isThere, value = pcall((instance :: any).GetStyled, instance, name, `::{phantom}`)
+				table.insert(lines, `{name} {if isThere then show(value) else "not in effect"}, on ::{phantom}`)
 			end
-			if not asked or #fits == 0 then continue end
 		else
 			local okStyled, styled = pcall(function()
 				return (instance :: any):GetStyled(name)

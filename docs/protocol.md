@@ -514,12 +514,16 @@ disagreements.
   "id": 7,
   "method": "source/drift",
   "params": {
+    "root": ["ReplicatedStorage"],
     "scripts": [
-      { "path": "ReplicatedStorage.Shared.Hello", "className": "ModuleScript", "hash": 1709500481 }
+      { "path": ["ReplicatedStorage", "Shared", "Hello"], "className": "ModuleScript", "hash": 1709500481 }
     ]
   }
 }
 ```
+
+`path` and `root` are lists of names, because a name can hold a dot. `root` is what the plugin looked
+under, empty for the whole place, so files that belong elsewhere aren't reported missing.
 
 `hash` is FNV-1a 32-bit over the source with CRLF normalised to LF and trailing whitespace stripped.
 The server hashes the file the same way, so the two only differ when the content really does.
@@ -551,7 +555,7 @@ in the repo. Refused when the server can't see a Rojo project or Rojo has no fil
 
 ```json
 { "jsonrpc": "2.0", "id": 9, "method": "source/write",
-  "params": { "path": "ServerScriptService.Combat", "className": "ModuleScript", "source": "..." } }
+  "params": { "path": ["ServerScriptService", "Combat"], "className": "ModuleScript", "source": "..." } }
 ```
 
 The reply is `{ "file": "<absolute path>", "previous": "<what the file held before>" }`, so the
@@ -599,8 +603,9 @@ A tool result can carry a `postProcess` object alongside `content` for rendering
 and Open Cloud uploads. The relay supports these kinds.
 
 - `png` replays a Canvas recording into a PNG.
-- `ui` renders a serialized GUI with `rur-native` when available and falls back to the GUI node
-  list. The fallback can draw images mapped to a local PNG in `~/.gizmo/images/assets.json`.
+- `ui` draws a GUI from `rbxm` with `rur-native`, or from `nodes` with the built-in rasterizer. The
+  plugin sends one of them: `ui/renderer {}` answers `{ drawsModels }`, which is false without
+  `rur-native` and once it has failed. The built-in one can draw images mapped to a local PNG in `~/.gizmo/images/assets.json`.
 - `gprx` writes base64 `data` to `~/.gizmo/profiles/<name>.gprx`.
 - `file` writes base64 `data` to `~/.gizmo/files/<name>.<ext>` for supported data formats.
 - `upload` publishes a PNG from `file` under `~/.gizmo/images` or from `pixels` as a Roblox

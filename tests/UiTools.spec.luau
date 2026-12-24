@@ -36,7 +36,19 @@ local function node(class: string, name: string, parent: any, fields: { [string]
 		GetFullName = function(): string
 			return if parent then `{parent:GetFullName()}.{name}` else name
 		end,
-		GetStyled = function(_: any, property: string): any
+		FindFirstChildOfClass = function(_: any, asked: string): any
+			for _, child in children do
+				if child.ClassName == asked then return child end
+			end
+			return nil
+		end,
+		GetStyled = function(_: any, property: string, phantom: string?): any
+			if phantom then
+				-- What Studio says of one that isn't there: devforum.roblox.com/t/4817784
+				local made: any = own.phantoms and own.phantoms[phantom]
+				assert(made, "GetStyled: Selector segment not found (pseudo-instance does not exist)")
+				return made[property]
+			end
 			local given: any = own.styled and own.styled[property]
 			return if given ~= nil then given else self[property]
 		end,
@@ -135,13 +147,25 @@ Spec["a nested rule carries its outer selector, and each side of a comma counts"
 	local gui, sheet = screen()
 	rule(rule(sheet, "Frame.Card, Frame.Row", {}), "::UICorner", { CornerRadius = UDim.new(0, 4) })
 	rule(rule(sheet, "Frame.Card", {}), ":Hover", { BackgroundTransparency = 0.5 })
-	local card = node("Frame", "A", gui, { tags = { "Card" } })
-	node("Frame", "B", gui, { tags = { "Row" } })
-	node("Frame", "C", gui)
+	local card = node("Frame", "A", gui, { tags = { "Card" }, phantoms = { ["::UICorner"] = { CornerRadius = UDim.new(0, 4) } } })
 	contains(run("InspectStyle", card, { root = "x" }), "[0] Frame.Card:Hover = 0.5")
-	contains(run("InspectStyle", card, { root = "x", properties = { "CornerRadius" } }), "phantoms that set it:\n  [0] Frame.Card::UICorner = ")
-	rule(sheet, "Frame.Card::UIStroke", { Color = Color3.new(0, 0, 0) })
-	contains(run("AuditUi", gui, {}), "FAIL strokeAndCorner 0.33 (limit 0.25) -- 1 of 3 boxes: A")
+	contains(run("InspectStyle", card, { root = "x", properties = { "CornerRadius" } }), "CornerRadius UDim.new(0, 4), on ::UICorner\n  [0] Frame.Card::UICorner = ")
+	local row = node("Frame", "B", gui, { tags = { "Row" } })
+	contains(run("InspectStyle", row, { root = "x", properties = { "CornerRadius" } }), "CornerRadius not in effect, on ::UICorner")
+end
+
+Spec["audit_ui sees real modifiers and phantoms alike, and none that is off"] = function()
+	local gui = screen()
+	local corner = { CornerRadius = UDim.new(0, 4) }
+	local stroke = { Color = Color3.new(0, 0, 0), Transparency = 0, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Enabled = true }
+	node("Frame", "Styled", gui, { phantoms = { ["::UICorner"] = corner, ["::UIStroke"] = stroke } })
+	local real = node("Frame", "Real", gui)
+	node("UICorner", "UICorner", real, corner)
+	node("UIStroke", "UIStroke", real, stroke)
+	local off = table.clone(stroke)
+	off.Enabled = false
+	node("Frame", "Off", gui, { phantoms = { ["::UICorner"] = corner, ["::UIStroke"] = off } })
+	contains(run("AuditUi", gui, {}), "FAIL strokeAndCorner 0.67 (limit 0.25) -- 2 of 3 boxes: Styled, Real")
 end
 
 Spec["audit_ui leaves out whatever is inside something hidden"] = function()
@@ -164,12 +188,40 @@ Spec["audit_ui names each kind of offender once, and says how many it leaves out
 	contains(run("AuditUi", gui, {}), "19 of 19 boxes with no gradient or shadow: Plate x12, Box1, Box2, Box3, Box4, 3 more")
 end
 
-Spec["a higher priority phantom wins whatever order the rules are in"] = function()
-	local gui, sheet = screen()
-	rule(sheet, "Frame::UIStroke", { Color = Color3.new(1, 1, 1) }, 9)
-	rule(sheet, "Frame::UIStroke", { Color = Color3.new(0, 0, 0) }, 1)
-	node("Frame", "A", gui, { BackgroundColor3 = Color3.new(0, 0, 0) })
-	contains(run("AuditUi", gui, { limits = { lightRim = 0 } }), "FAIL lightRim 1")
+-- What screenshot_ui sends for `root`, and how many styled reads it made.
+local function shoot(root: any, drawsModels: boolean, canSerialize: boolean): (any, string)
+	local services: any = {
+		SerializationService = { SerializeInstancesAsync = function(): buffer
+			assert(canSerialize, "not here")
+			return buffer.create(4)
+		end },
+		EncodingService = { Base64Encode = function(): buffer return buffer.fromstring("AAAA") end },
+	}
+	local globals: any = { Enum = Enum, Vector2 = Vector2, game = { GetService = function(_: any, name: string): any return services[name] or {} end } }
+	local reply = loadPlugin("Tools/ScreenshotUi", {
+		modules = {
+			Bridge = { Request = function(): (boolean, any) return true, { drawsModels = drawsModels } end },
+			Canvas = {}, Path = { Resolve = function(): any return root end }, Style = loadPlugin("Lib/Style", { globals = globals }),
+		},
+		globals = globals,
+	}).Run({ root = "Hud" })
+	assert(not reply.isError, reply.content[1].text)
+	return reply.postProcess, reply.content[1].text
+end
+
+Spec["screenshot_ui sends the model or the elements, never both"] = function()
+	local gui = screen()
+	local place = { AbsolutePosition = Vector2.new(0, 0), AbsoluteRotation = 0, ZIndex = 1, ClipsDescendants = false }
+	local fields: { [string]: any } = table.clone(place)
+	fields.phantoms = { ["::UICorner"] = { CornerRadius = UDim.new(0, 6) } }
+	node("Frame", "Card", gui, fields)
+	local hud = setmetatable({ AbsolutePosition = Vector2.new(0, 0), ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, { __index = gui })
+	local model = shoot(hud, true, true)
+	assert(model.rbxm == "AAAA" and model.nodes == nil)
+	for _, case in { { false, true }, { true, false } } do
+		local described = shoot(hud, case[1], case[2])
+		assert(described.rbxm == nil and #described.nodes == 1 and described.nodes[1].corner == 6)
+	end
 end
 
 return Spec

@@ -3,23 +3,16 @@
 -- Counts the tells of generated-looking UI on a mounted tree, so "it looks generic" is a number
 -- that fails a pass before the critique runs: a stroke on every rounded box, one corner radius
 -- everywhere, an outline lighter than its fill, flat fills with no depth cue, bold on every label.
--- Strokes, corners, gradients and shadows mostly arrive as `::` phantoms from rules and never
--- exist as children, so each rule's selector is matched against the tree by class, tag and name.
--- What it says about ancestors isn't checked, which makes the counts approximate.
+-- Strokes, corners, gradients and shadows mostly come from rules as `::` phantoms, which aren't children but which
+-- GetStyled reads by their selector.
 
+local Style = require(script.Parent.Parent.Lib.Style)
 local Path = require(script.Parent.Parent.Path)
 local Scope = require(script.Parent.Parent.Exec.Scope)
-local Style = require(script.Parent.Parent.Lib.Style)
 
 type Result = {
 	content: { { type: "text", text: string } },
 	isError: boolean?,
-}
-
-type PhantomRule = {
-	compound: Style.Compound,
-	modifier: string,
-	properties: { [string]: any },
 }
 
 type Surface = {
@@ -52,7 +45,7 @@ Tool.Definition = {
 		.. "radiusTiers (one corner radius on every rounded box), flatShare (boxes with no gradient, shadow "
 		.. "or painted plate), heavyText (share of labels at Bold or heavier), heavySmallText (bold on the "
 		.. "smaller half of the text), fontFamilies, centeredBody (multi-line text centred). Reads styled "
-		.. "values and `::` phantom rules from the linked sheets. Run after mount_story keep=true, or with "
+		.. "values, `::` phantoms included. Run after mount_story keep=true, or with "
 		.. "context client on a playtest. Limits are defaults; pass the ones refs/spec.md sets.",
 	inputSchema = {
 		type = "object",
@@ -95,7 +88,6 @@ local DEFAULT_ROOT = "StarterGui.GizmoStory.Target"
 local MIN_SURFACE_PIXELS = 4
 local LIGHT_RIM_MARGIN = 0.08 -- luminance a stroke has to clear its fill by to read as a highlight rim
 local OFFENDERS_SHOWN = 5
-local MODIFIERS = { "UIStroke", "UICorner", "UIGradient", "UIShadow" }
 
 local function luminance(color: Color3): number
 	return 0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B
@@ -106,69 +98,19 @@ local function styled(instance: Instance, property: string): any
 	return if ok then value else nil
 end
 
--- The phantoms that show at rest: a hover rule isn't the resting look.
-local function collectPhantoms(sheets: { StyleSheet }): { PhantomRule }
-	local phantoms: { PhantomRule } = {}
-	for _, selected in Style.Rules(sheets) do
-		-- A second stroke is told apart by a name after it ("UIStroke #Outer").
-		local modifier = string.match(selected.phantom or "", "^(%w+)%s*#?[%w_%-]*$")
-		if not modifier or not table.find(MODIFIERS, modifier) or selected.compound.isConditional then continue end
-		local properties = {}
-		for propertyName, propertyValue in selected.rule:GetProperties() do
-			properties[propertyName] = Style.Resolve(propertyValue, sheets)
-		end
-		table.insert(phantoms, { compound = selected.compound, modifier = modifier, properties = properties })
-	end
-	return phantoms
-end
-
--- Real modifier children first, then the phantoms that fit, property by property as the cascade does.
-local function modifiersOf(instance: GuiObject, phantoms: { PhantomRule }): { [string]: { [string]: any } }
-	local found: { [string]: { [string]: any } } = {}
-	for _, child in instance:GetChildren() do
-		local className = child.ClassName
-		if not table.find(MODIFIERS, className) then
-			continue
-		end
-		local enabled = styled(child, "Enabled")
-		if enabled == false then
-			continue
-		end
-		found[className] = {
-			Color = if className == "UIStroke" then styled(child, "Color") else nil,
-			Transparency = if className == "UIStroke" then styled(child, "Transparency") else nil,
-			ApplyStrokeMode = if className == "UIStroke" then styled(child, "ApplyStrokeMode") else nil,
-			CornerRadius = if className == "UICorner" then styled(child, "CornerRadius") else nil,
-		}
-	end
-	for _, phantom in phantoms do
-		if not Style.Fits(phantom.compound, instance) then continue end
-		local properties = found[phantom.modifier] or {}
-		for name, value in phantom.properties do
-			properties[name] = value
-		end
-		found[phantom.modifier] = properties
-	end
-	for modifier, properties in found do
-		if properties.Enabled == false then found[modifier] = nil end
-	end
-	return found
-end
-
 local function isTextObject(instance: GuiObject): boolean
 	return instance:IsA("TextLabel") or instance:IsA("TextButton") or instance:IsA("TextBox")
 end
 
-local function readSurface(instance: GuiObject, phantoms: { PhantomRule }): Surface?
+local function readSurface(instance: GuiObject): Surface?
 	local backgroundTransparency: number = styled(instance, "BackgroundTransparency") or 1
 	local image: string = if instance:IsA("ImageLabel") or instance:IsA("ImageButton") then styled(instance, "Image") or "" else ""
 	local isPlate: boolean = image ~= ""
-	local modifiers = modifiersOf(instance, phantoms)
-	local stroke = modifiers.UIStroke
+	local strokes, corners = Style.Modifiers(instance, "UIStroke"), Style.Modifiers(instance, "UICorner")
+	local stroke, corner = strokes[#strokes], corners[#corners]
 	local strokeIsTextOutline = stroke ~= nil
 		and isTextObject(instance)
-		and stroke.ApplyStrokeMode ~= Enum.ApplyStrokeMode.Border
-	local corner = modifiers.UICorner
+		and stroke("ApplyStrokeMode") ~= Enum.ApplyStrokeMode.Border
 	local isOutlineOnly = stroke ~= nil and not strokeIsTextOutline -- a see-through box with a border still draws a box
 	if backgroundTransparency >= 0.95 and image == "" and not isOutlineOnly then
 		return nil
@@ -178,11 +120,11 @@ local function readSurface(instance: GuiObject, phantoms: { PhantomRule }): Surf
 		instance = instance,
 		fill = if backgroundTransparency < 0.95 then styled(instance, "BackgroundColor3") else nil,
 		isPlate = isPlate,
-		cornerRadius = if corner then corner.CornerRadius or UDim.new(0, 8) else nil, -- 8px is UICorner's default
-		borderStroke = if stroke and not strokeIsTextOutline then stroke.Color or Color3.new(0, 0, 0) else nil,
-		borderStrokeTransparency = if stroke then stroke.Transparency or 0 else 1,
-		hasGradient = modifiers.UIGradient ~= nil,
-		hasShadow = modifiers.UIShadow ~= nil,
+		cornerRadius = if corner then corner("CornerRadius") else nil,
+		borderStroke = if stroke and not strokeIsTextOutline then stroke("Color") else nil,
+		borderStrokeTransparency = if stroke then stroke("Transparency") else 1,
+		hasGradient = #Style.Modifiers(instance, "UIGradient") > 0,
+		hasShadow = #Style.Modifiers(instance, "UIShadow") > 0,
 	}
 end
 
@@ -205,7 +147,6 @@ local function collectShown(parent: Instance, shown: { GuiObject })
 end
 
 local function audit(root: Instance, limits: { [string]: number }): ({ Check }, string)
-	local phantoms = collectPhantoms(Style.Sheets(root))
 	local surfaces: { Surface } = {}
 	local texts: { GuiObject } = {}
 	local shown: { GuiObject } = {}
@@ -215,7 +156,7 @@ local function audit(root: Instance, limits: { [string]: number }): ({ Check }, 
 		if guiObject.AbsoluteSize.X < MIN_SURFACE_PIXELS or guiObject.AbsoluteSize.Y < MIN_SURFACE_PIXELS then
 			continue
 		end
-		local surface = readSurface(guiObject, phantoms)
+		local surface = readSurface(guiObject)
 		if surface then
 			table.insert(surfaces, surface)
 		end

@@ -272,7 +272,7 @@ Every tool is callable as `await gizmo.<name>(args)` in Code Mode (or directly i
 | `export_rbxm` | Saves instances to `~/.gizmo/files/<name>.rbxm` for use outside Studio, like headless runs. |
 | **UI** · `gizmo-ui`, `gizmo-styling`, `gizmo-visual-loop`, `gizmo-polish`, `gizmo-icons` | |
 | `mount_story` | Mounts a UI Labs `*.story` into `StarterGui.GizmoStory`, with optional audit and screenshot. |
-| `screenshot_ui` | Renders a `ScreenGui` or `GuiObject` to PNG (`rur-native` when installed, built-in rasterizer fallback). |
+| `screenshot_ui` | Renders a `ScreenGui` or `GuiObject` to PNG (with `rur-native` when installed, else the built-in rasterizer). |
 | `audit_ui` | Checks a mounted UI tree against spacing, stroke, corner, typography, and alignment rules. |
 | `inspect_style` | Explains which `StyleSheet` rules matched (or missed) an instance. |
 | `upload_image` | Uploads a PNG to Roblox via Open Cloud and returns its `rbxassetid://`. |

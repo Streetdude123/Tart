@@ -34,7 +34,7 @@ export class Refused extends Error {}
 
 export class Studio {
 	#client;
-	#place;
+	#handle;
 	mayBeRunning = false;
 
 	constructor({ home, port, dist }) {
@@ -49,14 +49,14 @@ export class Studio {
 		const deadline = Date.now() + waitMs;
 		let told = false;
 		for (;;) {
-			const open = await this.#run("return gizmo.places();");
+			const { open, prefixed } = await this.#places();
 			const ours = open.filter((name) => name.startsWith(FIXTURE));
 			if (ours.length > 1) throw new Refused(`${FIXTURE} is open in ${ours.length} windows; close all but one`);
 			if (ours.length === 1) {
 				const handle = ours[0];
-				const name = await this.#run(`return (await gizmo.place(${JSON.stringify(handle)}).run_luau({ code: "return game.Name" })).data.value;`);
+				this.#handle = prefixed ? `gizmo.place(${JSON.stringify(handle)})` : "gizmo";
+				const name = await this.run('return (await studio.run_luau({ code: "return game.Name" })).data.value;');
 				if (!new RegExp(`^${FIXTURE}(\\.rbxlx?)?$`).test(name)) throw new Refused(`the connected place is "${name}", not ${FIXTURE}`);
-				this.#place = handle;
 				return name;
 			}
 			if (open.length > 0) throw new Refused(`the connected place is ${open.join(", ")}, not ${FIXTURE}`);
@@ -65,6 +65,14 @@ export class Studio {
 			told = true;
 			await sleep(500);
 		}
+	}
+
+	async #places() {
+		const open = await this.#run("return gizmo.places();");
+		if (open.length > 0) return { open, prefixed: true };
+		// The original names places only when there are two or more, and then its status lists the one.
+		const status = await this.#run("return (await gizmo.status()).text;");
+		return { open: [...status.matchAll(/^connected: "(.*?)" placeId/gm)].map(([, name]) => name), prefixed: false };
 	}
 
 	async #run(code, luau) {
@@ -79,12 +87,12 @@ export class Studio {
 
 	/** `code` is what an agent would send, with `studio` for the fixture in place of `gizmo`. */
 	run(code, luau) {
-		return this.#run(`const studio = gizmo.place(${JSON.stringify(this.#place)}); ${code}`, luau);
+		return this.#run(`const studio = ${this.#handle}; ${code}`, luau);
 	}
 
 	/** The reply exactly as an agent gets it, pictures included. */
 	async raw(code, luau) {
-		const reply = await this.#client.execute({ code: `const studio = gizmo.place(${JSON.stringify(this.#place)}); ${code}`, luau });
+		const reply = await this.#client.execute({ code: `const studio = ${this.#handle}; ${code}`, luau });
 		if (reply.isError) throw new Error(reply.content.map((block) => block.text ?? "").join("\n"));
 		return {
 			text: reply.content.filter((block) => block.type === "text").map((block) => block.text).join("\n"),

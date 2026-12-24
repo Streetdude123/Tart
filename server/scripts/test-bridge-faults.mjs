@@ -236,11 +236,14 @@ test("a client whose link goes before its number came is cut off, not refused", 
 	assert.deepEqual(own.heard, []);
 });
 
-test("an address Studio didn't use is worth nothing once its DataModel says hello over the link", async (t) => {
+test("an address Studio didn't use is worth nothing once its DataModel says it stays on the link", async (t) => {
 	const { box } = await withBridge(t);
 	const { window, address, hello } = await linkedWindow(t, box);
 	window.socket.send(`peer 1 ${hello}`);
 	await window.next("welcome", /^peer 1 .*"ok":true/);
+	window.socket.send("peer 1 stay");
+	window.socket.send('{"jsonrpc":"2.0","id":"after","method":"echo"}');
+	await window.next("echo", /"after"/);
 	const late = new WebSocket(address);
 	const [outcome] = await Promise.race([once(late, "error"), once(late, "open")]);
 	late.terminate();

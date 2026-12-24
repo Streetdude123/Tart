@@ -28,9 +28,11 @@ local function relayOver(service: any): any
 	return loadPlugin("Bridge/Relay", { modules = { Links = linksOver(service) } })
 end
 
--- What the server does with a window's frames: it keeps them in `into`, and offers each DataModel a socket.
+-- What the server does with a window's frames: it keeps them in `into`, and offers each DataModel a socket. One that
+-- stays on its link says so, which only the server cares about.
 local function hearing(relay: any, into: { string }): (frame: string) -> ()
 	return function(frame: string)
+		if string.match(frame, "^peer %d+ stay$") then return end
 		table.insert(into, frame)
 		local number: string? = string.match(frame, "^peer (%d+) ready")
 		if number then clock.delay(0, relay.Receive, `peer {number} socket ws://own/{number}`) end
@@ -88,7 +90,7 @@ local function same(got: { string }, expected: { string })
 	assert(a == b, `got {string.sub(a, 1, 200)}, expected {string.sub(b, 1, 200)}`)
 end
 
-Spec["a DataModel talks over a socket of its own, and its link only says when"] = function()
+Spec["a DataModel says hello over its link and goes on over a socket of its own, and nothing overtakes"] = function()
 	local edit = PluginLinks.Edit(clock.delay)
 	local service, link = PluginLinks.Spawn(edit)
 	local frames: { string } = {}
@@ -97,15 +99,21 @@ Spec["a DataModel talks over a socket of its own, and its link only says when"] 
 	relay.Up(hearing(relay, frames))
 	local peer = dial(service, true)
 	clock.wait(A_WHILE)
-	assert(#peer.sockets == 1 and peer.sockets[1].url == "ws://own/1" and peer.opened == 0)
-	assert(peer.say("too soon") == false, "a message went before the hello")
+	assert(#peer.sockets == 1 and peer.sockets[1].url == "ws://own/1")
+	same(frames, { "peer 1 +", "peer 1 ready", "peer 1 hello 1" })
 	peer.sockets[1].handlers.opened()
 	assert(peer.say("m1"))
-	peer.sockets[1].handlers.received("m2")
-	clock.wait(A_WHILE * 2)
-	same(peer.sockets[1].sent, { "hello 1", "m1" })
+	peer.sockets[1].handlers.received("m3")
+	relay.Receive("peer 1 m2")
+	clock.wait(A_WHILE)
 	same(peer.received, { "m2" })
-	same(frames, { "peer 1 +", "peer 1 ready" })
+	relay.Receive("peer 1 moved")
+	clock.wait(A_WHILE)
+	peer.sockets[1].handlers.received("m4")
+	same(peer.received, { "m2", "m3", "m4" })
+	same(peer.sockets[1].sent, { "carry", "m1" })
+	same(frames, { "peer 1 +", "peer 1 ready", "peer 1 hello 1", "peer 1 moved" })
+	assert(peer.opened == 1 and peer.closed == 0, "the move looked like a new connection")
 
 	relay.Down()
 	clock.wait(A_WHILE)
@@ -115,13 +123,13 @@ Spec["a DataModel talks over a socket of its own, and its link only says when"] 
 	assert(#peer.sockets == 2, "it wasn't offered another")
 	relay.Down()
 	clock.wait(TOO_LONG)
-	assert(peer.sockets[2].closed and peer.opened == 1, "it said hello to nobody")
+	assert(peer.sockets[2].closed and peer.opened == 2 and peer.closed == 2, "it kept a socket that was still opening")
 	relay.Up(hearing(relay, frames))
 	clock.wait(A_WHILE)
 	peer.sockets[3].handlers.opened()
 	link.lose()
 	clock.wait()
-	assert(peer.sockets[3].closed and peer.closed == 2, "it outlived its link")
+	assert(peer.sockets[3].closed and peer.closed == 3, "it outlived its link")
 end
 
 Spec["a DataModel whose window has no server opens no socket, not even at an address from before"] = function()
@@ -167,8 +175,8 @@ Spec["a socket that drops or never opens leaves the link, and no other is tried"
 		-- One that opens after all is too late.
 		socket.handlers.opened()
 		clock.wait(A_WHILE)
-		local hello: string = if opens then "hello 2" else "hello 1"
-		same(frames, { "peer 1 +", "peer 1 ready", `peer 1 {hello}`, "peer 1 m1" })
+		local moved: string = if opens then "|peer 1 moved|peer 1 hello 2" else ""
+		same(frames, string.split(`peer 1 +|peer 1 ready|peer 1 hello 1{moved}|peer 1 m1`, "|"))
 		assert(socket.closed and #peer.sockets == 1 and peer.closed == (if opens then 1 else 0))
 	end
 end

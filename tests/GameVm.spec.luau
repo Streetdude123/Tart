@@ -744,6 +744,16 @@ Spec["an assertion may use a library that takes a while to load, and an error ob
 	expectContains(assertion("return { left = 3 }"), "left = 3")
 end
 
+Spec["every call that waited for the game to start is answered"] = function()
+	local world = fakePlaytest({ startsAfter = 0.2 })
+	local answers = {}
+	for index = 1, 3 do
+		task.spawn(function() answers[index] = run(world, `return {index}`).value end)
+	end
+	task.wait(0.6)
+	assert(table.concat(answers, ",") == "1,2,3", table.concat(answers, ","))
+end
+
 Spec["a game that is slow to start is waited for again, not started over"] = function()
 	local world = fakePlaytest({ startsAfter = 1.4 })
 	local early = run(world, "return 1", { timeoutSeconds = 1 })

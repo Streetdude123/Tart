@@ -23,7 +23,7 @@ import { isNames, rojoMap, type ScriptHash } from "../rojo.js";
 import { readLedger, writeLedger } from "../ledger.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { callWithLibs } from "../lib-ship.js";
-import { LinkedPeers, LinkedSocket, mayOpen, openedAt, type LinkedHello } from "./links.js";
+import { CARRY, LinkedPeers, LinkedSocket, mayOpen, openedAt, type LinkedHello } from "./links.js";
 import { PartJoiner, sendInFrames } from "./parts.js";
 import type { Playtest } from "./playtest.js";
 import { routeFor, ownerOf } from "./routing.js";
@@ -75,8 +75,9 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 	let session: Session | undefined;
 	let playtest: Playtest | undefined;
 	let proxied = false;
-	const joiner = new PartJoiner(config.maxMessageBytes);
+	let joiner = new PartJoiner(config.maxMessageBytes);
 	let greeted = false;
+	let carries = false;
 	const link = origin instanceof LinkedSocket ? origin : undefined;
 	const overLink = Object.is(link, socket);
 
@@ -86,6 +87,13 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 	}, HANDSHAKE_TIMEOUT_MS);
 
 	socket.on("message", (raw) => {
+		if (carries) return;
+		if (link && !overLink && !greeted && raw.toString() === CARRY) {
+			carries = true;
+			clearTimeout(handshakeTimer);
+			link.carry(socket);
+			return;
+		}
 		if (session?.links?.take(raw as Buffer)) return;
 		const whole = session || proxied ? joiner.take(raw as Buffer) : raw;
 		if (!whole) return;
@@ -112,7 +120,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 			return;
 		}
 
-		if (!session) {
+		if (!session || !greeted) {
 			clearTimeout(handshakeTimer);
 			if (greeted) {
 				reject(socket, "wait for the session/hello reply");
@@ -344,6 +352,14 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		// Its answers went to this connection, so whoever asked has been told it is lost.
 		cancelAllAsked(socket);
 	});
+	if (overLink) {
+		socket.on("dropped", () => cancelAllAsked(socket));
+		socket.on("again", () => {
+			cancelAllAsked(socket);
+			joiner = new PartJoiner(config.maxMessageBytes);
+			greeted = false;
+		});
+	}
 	// A DataModel whose own socket drops says hello again over its link, and until then its calls wait where they are.
 	(link ?? socket).on("close", () => {
 		teardown("the Studio connection closed");
@@ -468,7 +484,7 @@ function handleLinkedHello(
 		reject(socket, "a client without a number");
 		return;
 	}
-	link.withdrawSocket();
+	if (socket !== (link as unknown)) link.withdrawSocket();
 	const session = new Session(socket, params.sessionId, window.placeId, window.placeName, window.tools);
 	session.role = params.role;
 	session.alsoClient = params.alsoClient === true;

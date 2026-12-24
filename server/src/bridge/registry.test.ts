@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { it, mock } from "node:test";
 import type { WebSocket } from "ws";
 import type { Manifest } from "../manifest.js";
@@ -9,6 +10,48 @@ import { Session } from "./session.js";
 
 const socket = { OPEN: 1, readyState: 1, send: () => {}, close: () => {} } as unknown as WebSocket;
 const manifest = { record: () => {}, places: () => [], load: () => {} } as unknown as Manifest;
+
+it("a DataModel's session moves from its link to its own socket, and back when that drops, with every message in order", () => {
+	for (const socketFirst of [true, false]) {
+		const relayed: string[] = [];
+		const relay = { ...socket, send: (text: string) => relayed.push(text) } as unknown as WebSocket;
+		const registry = new SessionRegistry(manifest);
+		const window = new Session(relay, "studio", "1", "Place", []);
+		const link = new LinkedSocket(1, window, relay, registry.openTest(window));
+		const sent: string[] = [];
+		const own = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: (text: string) => sent.push(text), close: () => {}, terminate: () => {} });
+		const heard: string[] = [];
+		link.on("message", (frame) => heard.push(String(frame)));
+		for (const event of ["dropped", "again"]) link.on(event, () => heard.push(event));
+		const over = (text: string) => own.emit("message", Buffer.from(text));
+
+		if (socketFirst) {
+			link.carry(own as unknown as WebSocket);
+			over("m2");
+		}
+		link.take(Buffer.from("m1"));
+		link.send("a");
+		link.take(Buffer.from("moved"));
+		if (!socketFirst) {
+			link.send("b");
+			link.carry(own as unknown as WebSocket);
+			over("m2");
+		}
+		link.send("c");
+		over("m3");
+		assert.deepEqual(heard.splice(0), ["m1", "m2", "m3"]);
+		assert.deepEqual(relayed.splice(0), socketFirst ? ["peer 1 a", "peer 1 moved"] : ["peer 1 a", "peer 1 b", "peer 1 moved"]);
+		assert.deepEqual(sent, ["c"]);
+
+		own.readyState = 3;
+		own.emit("close");
+		assert.equal(link.readyState, link.CLOSED, "a call would have been sent to nobody");
+		link.take(Buffer.from("hello"));
+		link.send("d");
+		assert.deepEqual(heard, ["dropped", "again", "hello"]);
+		assert.deepEqual(relayed, ["peer 1 d"]);
+	}
+});
 
 it("isBusy while a call is in flight or a playtest is attached, so the bridge won't restart then", async () => {
 	const registry = new SessionRegistry(manifest);

@@ -18,8 +18,9 @@ const { loadOrCreateToken } = await import("../dist/auth.js");
 const { Manifest } = await import("../dist/manifest.js");
 const { SessionRegistry } = await import("../dist/bridge/registry.js");
 const { localService } = await import("../dist/mcp.js");
+const { CARRY, peerFrame, readPeerFrame, say } = await import("../dist/bridge/peer-frames.js");
 const { startBridge } = await import("../dist/bridge/server.js");
-const { until, wait } = await import("./harness.mjs");
+const { PLAYTEST, until, wait } = await import("./harness.mjs");
 const { breakModeNote, studioSettings } = await import("../dist/studio-settings.js");
 
 studioSettings.breakMode = async () => "never";
@@ -74,6 +75,27 @@ const together = { skip, concurrency: 12 };
 
 const server = (code, at = 0) => ({ at, context: "server", code });
 const client = (code, player = 1, at = 0) => ({ at, context: "client", player, code });
+
+test("the plugin and the server write and read the same peer frames", { skip }, () => {
+	const payload = '{"text":"two\\nlines"}\n';
+	const url = "ws://127.0.0.1:1/playtest/x";
+	const frames = [say.gone, say.moved, say.socket(url), payload].map((body) => peerFrame(12, body)).concat(payload);
+	const { stdout, stderr } = spawnSync("lune", ["run", "tests/sim/PeerFrames", JSON.stringify({ test: PLAYTEST, payload, frames })], { cwd: root, encoding: "utf8" });
+	assert.equal(stderr, "");
+	const { written, read } = JSON.parse(stdout);
+	const { carry, ...relayed } = written;
+	assert.equal(carry, CARRY);
+	assert.deepEqual(Object.fromEntries(Object.entries(relayed).map(([name, frame]) => {
+		const { number, kind, test, player, body } = readPeerFrame(frame);
+		return [name, kind === "payload" ? [number, kind, String(body)] : kind === "ready" ? [number, kind, test, player] : [number, kind]];
+	})), {
+		opened: [1, "opened"], gone: [1, "gone"], moved: [1, "moved"], stay: [1, "stay"],
+		server: [1, "ready", PLAYTEST, undefined], client: [12, "ready", PLAYTEST, 3], payload: [1, "payload", payload],
+	});
+	assert.deepEqual(read, [
+		{ number: 12, body: say.gone }, { number: 12, body: say.moved }, { number: 12, body: say.socket(url), url }, { number: 12, body: payload }, { body: "" },
+	]);
+});
 
 describe("simulated Studios", { concurrency: 3 }, () => {
 	for (const sockets of [true, false]) {

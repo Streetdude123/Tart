@@ -51,7 +51,6 @@ export class Playtests {
 
 	/** It has said so. */
 	place(socket: LinkedSocket, id: string): void {
-		socket.isNamed = true;
 		const known = this.get(id);
 		if (known) return known.link(socket);
 		if (socket.test.live && socket.test.id === undefined) socket.test.id = id;
@@ -61,30 +60,14 @@ export class Playtests {
 
 	/** It says hello. */
 	join(socket: LinkedSocket, peer: Session, uptimeSeconds = 0): void {
-		const { test, isNamed } = socket;
-		// One that already said hello has only lost its own socket.
-		if (peer.role === "server" && !isNamed && !socket.peer && (test.server || test.closing)) this.replace(test, socket);
 		socket.peer = peer;
 		peer.link = socket;
 		socket.test.join(peer, uptimeSeconds);
 	}
 
-	/** A plugin that can't name its test takes a window to run one at a time, so with a second server the one before is over. Clients are linked after theirs. */
-	private replace(before: Playtest, server: LinkedSocket): void {
-		const next = (this.latest = this.begin(false));
-		for (const socket of before.linkedFrom(server)) {
-			const { peer } = socket;
-			if (peer) before.leave(peer);
-			next.link(socket);
-			if (peer) next.join(peer, 0);
-		}
-		before.end("a newer playtest took its place");
-	}
-
-	/** The window is back, and has yet to name the DataModels it has linked. `used` is what Relay.Players gives for each test. */
+	/** The window is back, and has yet to name the DataModels it has linked. `used` is what Relay.Players gives for each test, which is empty while none has been named. */
 	resume(used: Record<string, number[]> | []): void {
-		// A plugin from before 2026-12-25 sends one list, and Luau an empty table as one.
-		const tests = Object.entries(Array.isArray(used) ? {} : used).map(([id, players]) => ({ test: this.get(id) ?? this.begin(false, id), players }));
+		const tests = Object.entries(used).map(([id, players]) => ({ test: this.get(id) ?? this.begin(false, id), players }));
 		for (const { test, players } of tests.length > 0 ? tests : [{ test: this.arriving(), players: [] }]) test.resume(players);
 	}
 

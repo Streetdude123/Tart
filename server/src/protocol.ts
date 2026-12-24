@@ -63,7 +63,7 @@ export interface HelloParams {
 	role?: "proxy";
 	/** The playtest an edit session is in the middle of running. */
 	testId?: string;
-	/** From one with a playtest's DataModels linked, which it names next: every number a client of it has had. */
+	/** From one with playtest DataModels linked, which it names next: every number a client of each playtest has had. Luau sends none as `[]`. */
 	players?: Record<string, number[]> | [];
 }
 

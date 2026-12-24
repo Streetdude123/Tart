@@ -391,7 +391,8 @@ So a `test/stop` that succeeds has left nothing of that test behind.
 
 Studio links every playtest DataModel to the window that spawned it, over
 [`PluginConnectionService`](https://create.roblox.com/docs/reference/engine/classes/PluginConnectionService). That link
-says which window the DataModel belongs to and when it's gone, but not which playtest. Over its own socket, the edit session passes on what crosses it, unread:
+says which window the DataModel belongs to and when it's gone, but not which playtest. Over its own socket, the edit session passes on what crosses it, unread
+(`bridge/peer-frames.ts`, and `Bridge/PeerFrames.luau` in the plugin):
 
 | frame | direction | meaning |
 |---|---|---|
@@ -414,14 +415,15 @@ Tart passes `{ tart = <id> }` as the test's start arguments, which the test's se
 its plugin reloads. `CoreGui` is the copy it trusts: a place file saved from inside a test can hold the attribute of an old one.
 
 Until `ready` the server only guesses: it counts the DataModel with the current playtest, or with a new one when that is over
-or closing, so that waiting calls know something is coming. `ready` moves it if the guess was wrong.
+or closing, so that waiting calls know something is coming. `ready` moves it if the guess was wrong. After a `ready` that
+doesn't name a playtest the DataModel's hello is refused, with the reason, which the plugin prints in that DataModel.
 
 A client's number is its own for the whole test, and each playtest counts its own. The window gives it, because the window outlives every connection and
 the server: the number Studio gave its player, or, when another client has had that one, one above the highest ever used.
 It goes with `ready`. The address goes out before that, at `peer <number> +`, so a hello there waits for the number, and its reply passes it on as `player`.
 The window's own hello has every number given, by playtest id (`players`, `{ "<test>": [1, 2] }`), so a server that is new
-can still tell a client that left from one that never was. Luau sends an empty table as `[]`, and an older plugin sends one
-plain list, so the server takes any list as "DataModels are linked, their playtests not known yet". A call for a number reaches that client or nobody: it waits while the client may still
+can still tell a client that left from one that never was. It is there whenever
+DataModels are linked, and empty while none has named its playtest, which Luau sends as `[]`. A call for a number reaches that client or nobody: it waits while the client may still
 come, then says that it left and which ones are open. A call that names none reaches the lowest open number.
 
 The conversation starts over the link, hello included, and moves to the DataModel's own socket once that is open. That

@@ -1,17 +1,20 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { ToolResult } from "../protocol.js";
-import { GameErrors, errorsDuring, hintOnce } from "./game-errors.js";
-import type { Session } from "./session.js";
+import { errorsDuring, hintOnce } from "./game-errors.js";
+import { openSession } from "./stand-ins.testing.js";
 
-const server = { role: "server" } as Session;
+const server = Object.assign(openSession("server"), { role: "server" as const });
 const boom = { text: "ServerScriptService.Shop:12: boom", count: 2 };
 const text = (value: string): ToolResult => ({ content: [{ type: "text", text: value }] });
 
 function windowWith(live = true, couldShowVariables = false) {
-	const errors = new GameErrors();
-	const test = { live, errors, couldShowVariables };
-	return { errors, window: { test, tests: { current: test } } as unknown as Session };
+	const window = openSession("window");
+	const test = window.tests.start();
+	// Only Windows can show them.
+	Object.defineProperty(test, "couldShowVariables", { value: couldShowVariables });
+	if (!live) test.end("it was stopped");
+	return { errors: test.errors, window };
 }
 
 it("a snippet's data says there are new game errors, once, and stopping still says it", () => {

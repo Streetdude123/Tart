@@ -11,8 +11,7 @@ process.env.TART_NO_DAEMON = "1";
 
 const { config } = await import("../dist/config.js");
 const { loadOrCreateToken } = await import("../dist/auth.js");
-const { Session } = await import("../dist/bridge/session.js");
-const { SessionRegistry } = await import("../dist/bridge/registry.js");
+const { fakeSocket, openRegistry, openSession } = await import("../dist/bridge/stand-ins.testing.js");
 const { startBridge } = await import("../dist/bridge/server.js");
 const { LibStore, defaultLibStore } = await import("../dist/libs.js");
 const { localService } = await import("../dist/mcp.js");
@@ -26,14 +25,12 @@ const ok = { content: [{ type: "text", text: "ok" }] };
 
 // Answers every tool call with `reply(params)` and records what it was sent.
 function editSession(id, calls, reply) {
-	let session;
-	const send = raw => {
+	const session = openSession(id, fakeSocket(raw => {
 		const msg = JSON.parse(raw);
 		if (msg.method !== "tool/call") return;
 		calls.push(msg.params);
 		queueMicrotask(() => session.handleReply({ jsonrpc: "2.0", id: msg.id, result: reply(msg.params) }));
-	};
-	session = new Session({ readyState: 1, OPEN: 1, send }, id, id, id, tools);
+	}), tools);
 	return session;
 }
 
@@ -41,9 +38,8 @@ test("a timeline part gets the libraries, which count as sent only once the plug
 	defaultLibStore.set("place", "Kit", "return {}");
 	const calls = [];
 	let synced = false;
-	const registry = new SessionRegistry({ record() {}, all: () => new Map() });
+	const registry = openRegistry(editSession("place", calls, () => (synced ? { ...ok, libsSynced: true } : ok)));
 	const service = localService(registry);
-	registry.add(editSession("place", calls, () => (synced ? { ...ok, libsSynced: true } : ok)));
 
 	const server = await startBridge(registry, service);
 	const socket = await openAsPeer(registry, "place", server.address().port);
@@ -73,8 +69,7 @@ test("a failing snippet that took its libraries isn't sent them again, and a ref
 	const calls = [];
 	let acknowledges = true;
 	const failed = { content: [{ type: "text", text: "error: nil index" }], isError: true };
-	const registry = new SessionRegistry({ record() {}, all: () => new Map() });
-	registry.add(editSession("fail", calls, ({ arguments: args }) => (acknowledges && args._libs ? { ...failed, libsSynced: true } : failed)));
+	const registry = openRegistry(editSession("fail", calls, ({ arguments: args }) => (acknowledges && args._libs ? { ...failed, libsSynced: true } : failed)));
 	const service = localService(registry);
 	const shipped = async () => {
 		const reply = await service.call("run_luau", { code: "error('x')" });
@@ -90,8 +85,7 @@ test("a failing snippet that took its libraries isn't sent them again, and a ref
 });
 
 test("define names every library it dropped to make room, and those it kept before one failed", async () => {
-	const registry = new SessionRegistry({ record() {}, all: () => new Map() });
-	registry.add(editSession("full", [], ({ arguments: args }) => ({ content: [], structuredContent: { value: { name: args._defineLib?.name, exports: [] } } })));
+	const registry = openRegistry(editSession("full", [], ({ arguments: args }) => ({ content: [], structuredContent: { value: { name: args._defineLib?.name, exports: [] } } })));
 	const define = async args => (await localService(registry).call("define", args)).content[0].text;
 	for (let index = 0; index < 32; index++) assert.doesNotMatch(await define({ name: `Lib${index}`, source: "return {}" }), /dropped/);
 	assert.deepEqual(JSON.parse(await define({ name: "Extra", source: "return {}" })).dropped, ["Lib0"]);
@@ -104,8 +98,7 @@ test("define names every library it dropped to make room, and those it kept befo
 test("run_timeline sends libraries ahead for an assertion once, however the assertion names them", async () => {
 	defaultLibStore.set("assert", "Kit", "return {}");
 	const calls = [];
-	const registry = new SessionRegistry({ record() {}, all: () => new Map() });
-	registry.add(editSession("assert", calls, () => ({ ...ok, libsSynced: true })));
+	const registry = openRegistry(editSession("assert", calls, () => ({ ...ok, libsSynced: true })));
 	const service = localService(registry);
 	const names = () => calls.splice(0).map(call => [call.name, Object.keys(call.arguments._libs ?? {})]);
 

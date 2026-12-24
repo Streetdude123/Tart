@@ -10,6 +10,7 @@ local task = require("@lune/task")
 -- Pure helpers, which no test has a reason to stand in for.
 local SHARED: { [string]: any } = {
 	Fnv = require("../src/plugin/Lib/Fnv"),
+	PeerFrames = require("../src/plugin/Bridge/PeerFrames"),
 	Reply = require("../src/plugin/Exec/Reply"),
 }
 

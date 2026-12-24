@@ -2,22 +2,12 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { WebSocket } from "ws";
 import type { SessionRole } from "../protocol.js";
+import { peerFrame, readPeerFrame, say, type PeerFrame } from "./peer-frames.js";
 import type { Playtest } from "./playtest.js";
 import type { Session } from "./session.js";
 
-const PREFIX = "peer ";
-const OPENED = "+";
-const GONE = "-";
-/** Its plugin has heard its window: the playtest it is part of, which a plugin from before 2026-12-25 leaves out, and which client it is, if it is one. */
-const READY = /^ready(?: ([\w-]{36}))?(?: (\d+))?$/;
-const LONGEST_WORD = 64;
 const SOCKETS = "/playtest/";
-/** The last frame a DataModel, and then the server, sends over its link: the rest goes over the socket it opened. */
-const MOVED = "moved";
-/** Its plugin gave up on the socket it was offered. */
-const STAY = "stay";
-/** The first frame over a socket that takes over from a link which has already said hello. */
-export const CARRY = "carry";
+const UNNAMED = "its window didn't say which playtest it is part of: update the plugin and the server from the same clone";
 
 /**
  * Where a DataModel may open a socket of its own. Whoever opens one is that DataModel, without a token, so each works
@@ -65,16 +55,15 @@ export class LinkedSocket extends EventEmitter {
 	private early: Buffer[] = [];
 	/** Which client of its playtest it is, as its window numbers them. */
 	player?: number;
-	private settle!: () => void;
-	/** Its window has said which client it is, if any, or the link is gone. A hello over its own socket can come first. */
-	readonly numbered = new Promise<void>((resolve) => (this.settle = resolve));
+	private settle!: (problem?: string) => void;
+	/** Its window has said who it is, or the link is gone. Gives why it can't be let in, if so. A hello over its own socket can come first. */
+	readonly introduced = new Promise<string | undefined>((resolve) => (this.settle = resolve));
 	/** Set once it has said hello. */
 	peer?: Session;
 	/** The DataModel itself is gone, not just the way to it. */
 	lost = false;
-	/** A guess until it is named. */
+	/** A guess until its window has introduced it. */
 	test: Playtest;
-	isNamed = false;
 
 	constructor(
 		/** The order Studio linked it in. The window keeps it across reconnects. */
@@ -97,13 +86,12 @@ export class LinkedSocket extends EventEmitter {
 	}
 
 	/** Something the DataModel sent over its link. */
-	take(frame: Buffer): void {
-		const word = frame.length <= CARRY.length ? frame.toString("latin1") : "";
-		if (word === STAY) {
+	take({ kind, body }: PeerFrame): void {
+		if (kind === "stay") {
 			this.withdrawSocket();
 			return;
 		}
-		if (word === MOVED) {
+		if (kind === "moved") {
 			this.moved = true;
 			this.move();
 			return;
@@ -116,7 +104,7 @@ export class LinkedSocket extends EventEmitter {
 			own?.terminate();
 			this.emit("again");
 		}
-		this.emit("message", frame);
+		this.emit("message", body);
 	}
 
 	/** Its own socket is open. */
@@ -140,19 +128,20 @@ export class LinkedSocket extends EventEmitter {
 	/** Both halves of the move are in, in whichever order. */
 	private move(): void {
 		if (!this.isCarried) return;
-		this.tell(MOVED);
+		this.tell(say.moved);
 		for (const frame of this.early.splice(0)) this.emit("message", frame);
 	}
 
-	ready(player?: number): void {
+	introduce(test?: string, player?: number): void {
+		if (test) this.window.tests.place(this, test);
 		this.player = player;
-		this.settle();
+		this.settle(test ? undefined : UNNAMED);
 	}
 
 	offerSocket(port: number): void {
 		this.address = `${SOCKETS}${randomUUID()}`;
 		addresses.set(this.address, this);
-		this.tell(`socket ws://127.0.0.1:${port}${this.address}`);
+		this.tell(say.socket(`ws://127.0.0.1:${port}${this.address}`));
 	}
 
 	withdrawSocket(): void {
@@ -165,11 +154,11 @@ export class LinkedSocket extends EventEmitter {
 	}
 
 	private tell(data: string): void {
-		if (!this.closed && this.relay.readyState === this.OPEN) this.relay.send(`${PREFIX}${this.number} ${data}`);
+		if (!this.closed && this.relay.readyState === this.OPEN) this.relay.send(peerFrame(this.number, data));
 	}
 
 	close(): void {
-		this.tell(GONE);
+		this.tell(say.gone);
 		this.drop();
 	}
 
@@ -185,7 +174,7 @@ export class LinkedSocket extends EventEmitter {
 	}
 }
 
-/** The playtest DataModels one window relays for. Each frame of theirs arrives as `peer <number> <frame>`. */
+/** The playtest DataModels one window relays for. */
 export class LinkedPeers {
 	private readonly sockets = new Map<number, LinkedSocket>();
 
@@ -197,37 +186,28 @@ export class LinkedPeers {
 	) {}
 
 	/** Hands on a frame that belongs to a DataModel, and says whether it did. */
-	take(frame: Buffer): boolean {
-		if (frame.toString("latin1", 0, PREFIX.length) !== PREFIX) return false;
+	take(raw: Buffer): boolean {
+		const frame = readPeerFrame(raw);
+		if (!frame) return false;
 		// A replaced connection can still bring frames, and nothing would close what they open.
 		if (!this.window.isOpen) return true;
-		const space = frame.indexOf(" ", PREFIX.length);
-		if (space < 0) return true;
-		const number = Number(frame.toString("latin1", PREFIX.length, space));
-		const body = frame.subarray(space + 1);
-		const word = body.length <= LONGEST_WORD ? body.toString("latin1") : "";
-
-		if (word === OPENED) {
-			this.sockets.get(number)?.drop();
-			const socket = new LinkedSocket(number, this.window, this.relay);
-			socket.once("close", () => this.sockets.delete(number));
-			this.sockets.set(number, socket);
-			this.attach(socket);
-			socket.test.link(socket);
-			// Before its plugin has said anything, since each turn in a DataModel that is starting up takes a long frame.
-			socket.offerSocket(this.port);
-			return true;
-		}
-		const ready = READY.exec(word);
-		const socket = this.sockets.get(number);
-		if (!socket) return true;
-		if (ready) {
-			const [, test, player] = ready;
-			if (test) this.window.tests.place(socket, test);
-			socket.ready(player === undefined ? undefined : Number(player));
-		} else if (word === GONE) socket.drop(true);
-		else socket.take(body);
+		const { number } = frame;
+		if (frame.kind === "opened") this.open(number);
+		else if (frame.kind === "ready") this.sockets.get(number)?.introduce(frame.test, frame.player);
+		else if (frame.kind === "gone") this.sockets.get(number)?.drop(true);
+		else this.sockets.get(number)?.take(frame);
 		return true;
+	}
+
+	private open(number: number): void {
+		this.sockets.get(number)?.drop();
+		const socket = new LinkedSocket(number, this.window, this.relay);
+		socket.once("close", () => this.sockets.delete(number));
+		this.sockets.set(number, socket);
+		this.attach(socket);
+		socket.test.link(socket);
+		// Before its plugin has said anything, since each turn in a DataModel that is starting up takes a long frame.
+		socket.offerSocket(this.port);
 	}
 
 	/** The window's own connection ended, so nothing reaches them until it's back. */

@@ -9,8 +9,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { LinkedSocket } from "../dist/bridge/links.js";
 import { PartJoiner } from "../dist/bridge/parts.js";
+import { peerFrame, readPeerFrame, say } from "../dist/bridge/peer-frames.js";
 import { PROTOCOL_VERSION } from "../dist/protocol.js";
 
 /** The playtest that a DataModel is part of unless it says another. */
@@ -156,12 +156,12 @@ export async function agentOf(service, options = {}) {
  * TART_HOME has to be set before anything of dist/ is imported, this file included, or it would use the person's own.
  */
 export async function serveHere(t, options) {
-	const names = ["config", "auth", "bridge/registry", "mcp", "bridge/server"];
-	const [{ config }, { loadOrCreateToken }, { SessionRegistry }, { localService }, { startBridge }] = await Promise.all(names.map((name) => import(`../dist/${name}.js`)));
+	const names = ["config", "auth", "bridge/stand-ins.testing", "mcp", "bridge/server"];
+	const [{ config }, { loadOrCreateToken }, { openRegistry }, { localService }, { startBridge }] = await Promise.all(names.map((name) => import(`../dist/${name}.js`)));
 	if (config.stateDir !== process.env.TART_HOME) throw new Error("TART_HOME was set too late");
 	config.port = 0;
 	loadOrCreateToken();
-	const registry = new SessionRegistry({ record() {}, all: () => new Map() });
+	const registry = openRegistry();
 	const service = localService(registry);
 	const bridge = await startBridge(registry, service);
 	t.after(() => {
@@ -201,16 +201,16 @@ export async function connectPlugin(box, { placeName, placeId, tools = pluginToo
 	let links = 0;
 	const addresses = new Map();
 	const window = await connectSession(() => openSocket(box), params, onCall, (frame) => {
-		const [, number, url] = /^peer (\d+) socket (.+)$/.exec(frame) ?? [];
-		addresses.get(number)?.(url);
-		return frame.startsWith("peer ");
+		const relayed = readPeerFrame(frame);
+		if (relayed?.kind === "socket") addresses.get(relayed.number)?.(relayed.url);
+		return relayed !== undefined;
 	});
 	const playtest = async ({ onCall: answer, player = 1, test = PLAYTEST, ...hello }) => {
-		const number = String(++links);
+		const number = ++links;
 		const url = await new Promise((resolve) => {
 			addresses.set(number, resolve);
-			window.send(`peer ${number} +`);
-			window.send(`peer ${number} ready ${test}${hello.role === "client" || hello.alsoClient ? ` ${player}` : ""}`);
+			window.send(peerFrame(number, say.opened));
+			window.send(peerFrame(number, say.ready(test, hello.role === "client" || hello.alsoClient ? player : undefined)));
 		});
 		const open = () => new Promise((resolve, reject) => {
 			const socket = new WebSocket(url);
@@ -218,7 +218,7 @@ export async function connectPlugin(box, { placeName, placeId, tools = pluginToo
 			socket.once("error", reject);
 		});
 		const peer = await connectSession(open, () => hello, answer);
-		return { ...peer, close: () => window.send(`peer ${number} -`) };
+		return { ...peer, close: () => window.send(peerFrame(number, say.gone)) };
 	};
 	return { ...window, playtest };
 }
@@ -312,13 +312,11 @@ async function connectSession(open, hello, onCall, takes = () => false) {
 
 /** For a bridge in this process: opens a socket as a playtest DataModel of the registry's window `id`. */
 export async function openAsPeer(registry, id, port) {
-	const window = registry.get(id);
-	let url;
-	const relay = { OPEN: 1, readyState: 1, send: (frame) => (url = frame.split(" ")[3]) };
-	const link = new LinkedSocket(1, window, relay);
-	link.test.link(link);
-	link.ready(1);
-	link.offerSocket(port);
+	const { fakeSocket, relayFor } = await import("../dist/bridge/stand-ins.testing.js");
+	const relay = fakeSocket();
+	const { hear } = relayFor(registry.get(id), relay, port);
+	for (const said of [say.opened, say.ready(PLAYTEST, 1)]) hear(1, said);
+	const { url } = readPeerFrame(relay.sent[0]);
 	const socket = new WebSocket(url);
 	await once(socket, "open");
 	return socket;

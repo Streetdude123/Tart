@@ -23,7 +23,8 @@ import { isNames, rojoMap, type ScriptHash } from "../rojo.js";
 import { readLedger, writeLedger } from "../ledger.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { callWithLibs } from "../lib-ship.js";
-import { CARRY, LinkedPeers, LinkedSocket, mayOpen, openedAt, type LinkedHello } from "./links.js";
+import { LinkedPeers, LinkedSocket, mayOpen, openedAt, type LinkedHello } from "./links.js";
+import { CARRY } from "./peer-frames.js";
 import { PartJoiner, sendInFrames } from "./parts.js";
 import { routeFor, ownerOf } from "./routing.js";
 import { breakModeNote, studioSettings } from "../studio-settings.js";
@@ -381,10 +382,15 @@ async function handleHello(
 
 	const params = (msg.params ?? {}) as HelloParams;
 	if (origin instanceof LinkedSocket) {
-		await origin.numbered;
+		const problem = await origin.introduced;
 		// Its window went first. It comes back with another address, and an error would make the plugin give up.
 		if (origin.readyState !== origin.OPEN) {
 			socket.close();
+			return;
+		}
+		if (problem) {
+			replyError(socket, msg, TartErrorCode.InvalidRequest, problem);
+			reject(socket, problem);
 			return;
 		}
 		handleLinkedHello(socket, origin, msg, params as unknown as LinkedHello, registry, dropped, accept);

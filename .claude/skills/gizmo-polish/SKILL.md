@@ -68,7 +68,7 @@ Prompts and dispatch recipes, word for word: `references/critic-panel.md`.
 
 - **Stills:** frame `screenshot_ui` like the main ref, then `python -I scripts/pass-sheet.py compare <out> <renders...> --ref <main ref>` for grayscale, phone and side-by-side copies.
 - **Size sweep:** mount at each size, screenshot, then `pass-sheet.py strip <out> <files...> --vertical`.
-- **Motion:** make the effect deterministic (pass the clock in, or expose `Render(view, t)`), draw 6–10 frames, and `pass-sheet.py strip` them labelled with times. Live, use `run_timeline` with screenshots at fixed delays. `capture_video` fails when the place title doesn't match.
+- **Motion:** make the effect deterministic (pass the clock in, or expose `Render(view, t)`), draw 6–10 frames, and `pass-sheet.py strip` them labelled with times. Live, use `run_timeline` with screenshots at fixed delays.
 - Save under `refs/passes/` with the pass number.
 
 ## Lessons
@@ -76,7 +76,6 @@ Prompts and dispatch recipes, word for word: `references/critic-panel.md`.
 - **Users cut effects more than they add them.** A chromatic rim scored well as a still, and in motion the user only kept the text glitch. Show motion early.
 - **Show choices as pictures.** A font sheet (same text in 5–6 fonts) settled the font in one turn.
 - **A public decal id isn't an image id.** `InsertService:LoadAsset` the decal and read `Decal.Texture`. Upload your own copy before launch.
-- Sizing and gradient traps (fixed-pixel stage plus one `UIScale`, `UIGradient` multiplying, `UIAspectRatioConstraint` shrinking) are in gizmo-ui "Things that bite".
 
 ## Keep this current
 

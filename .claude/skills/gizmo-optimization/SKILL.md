@@ -13,7 +13,7 @@ Find the workload that misses the target, measure it, and compare the smallest u
 2. **Baseline under that load.** Idle measures idle cost. `profile_scripts` with `observe` when the flow is already running. If it needs setup, input or coordination, schedule those plus `gizmo.Profile.Observe` in one `run_timeline`, capturing once players and controllers are ready. Record flow, client count and capture settings. Unknown hotspots or startup problems: [full-game sweep](references/full-game-sweep.md).
 3. **Rank and measure.** Self time, p95, worst frames. Check what else ran in a slow frame before blaming the named function. `count_lines` and `lint_hotpaths` shortlist scripts; the baseline says what's worth fixing. Read Rojo source from disk and trace every affected caller. Both modes list the busiest Luau functions unasked; `autoSections` adds exact call counts; `targets` and `sections` when you know what to measure.
 4. **One candidate.** Prefer cutting how often or how much work runs. Trace return shapes, state, side-effect order, timing and errors. Changes crossing functions or files, altering data shapes or replacing a system get explained and agreed before writing. Compare in one `run_timeline`: stage in the playtest, warm both, `gizmo.Profile.Hammer` and `Compare`, check `gizmo.Equiv.Check`, drift and server errors. Same inputs and load for both. Report any difference.
-5. **Hand over, then verify the real workload.** Report cost, change, before/after numbers, behavior and risk. All replacement scripts go in one `try_scripts` call for the user. Once approved, `apply_fix` with a game-VM check comparing old and new; it rolls back if the check, sync or server logs fail. Re-observe at the same load. Revert a candidate whose gain disappears under real load, and write the outcome to the ledger.
+5. **Hand over, then verify the real workload.** Report cost, change, before/after numbers, behavior and risk. All replacement scripts go in one `try_scripts` call for the user. Once approved, `apply_fix` with a game-VM check comparing old and new; it rolls back if anything fails. Re-observe at the same load. Revert a candidate whose gain disappears under real load, and write the outcome to the ledger.
 
 ## Batching
 
@@ -63,4 +63,4 @@ Find the workload that misses the target, measure it, and compare the smallest u
 | Missing labels, failed sync, odd numbers | [Gotchas](references/gotchas.md) |
 | LibMP API, profiler scopes, standalone example | [guide](references/libmp-guide.md), [API](references/libmp-api.md), [scopes](references/scopes/INDEX.md), [examples](references/examples/) |
 
-Cross-context events: gizmo-timeline. Live module state: gizmo-debugging. Add newly verified pitfalls to the matching reference.
+Cross-context events: gizmo-timeline. Live module state: gizmo-debugging.

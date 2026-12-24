@@ -85,7 +85,7 @@ upload_image file=cp-badge
 
 - `npm install` at the repo root sets up `openpencil-headless/` and patches core's Windows canvaskit path.
 - Open Cloud key once: `upload_image apiKey=...` saves it to `~/.gizmo/roblox-api-key`. The owner is the Studio user unless a group id is passed. A key pasted in chat gets stored, tested, and the user told to rotate it.
-- Core export quirks, why we run our own server, and the history are in `references/openpencil-notes.md`. Read it when an export comes out cropped, the wrong size or blank.
+- Core export quirks and why we run our own server are in `references/openpencil-notes.md`. Read it when an export comes out cropped, the wrong size or blank.
 
 ## Canvas, pixel data only
 

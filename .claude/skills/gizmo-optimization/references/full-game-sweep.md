@@ -77,8 +77,8 @@ One timeline:
 }
 ```
 
-(`marker = false` when the game has no markers.) Read it like any report (Step 6, "Reading a
-report"). What you want out of it: the base frame time and p95, every `Script_<Name>` / `::label`
+(`marker = false` when the game has no markers.) Read it like any report ("Reading the
+report" in the howto). What you want out of it: the base frame time and p95, every `Script_<Name>` / `::label`
 / `$Script` row in the top 30, `Lua/GC` and heap, and the time to ready. A slow ready (> 5 s, or
 the user mentioned join lag) gets a second capture of the load window itself: an `Observe` with
 `frameLimit = 256` started at `at = 0` without waiting. In that capture the `::GizmoClientReady` /
@@ -205,18 +205,18 @@ user. Idle observation is only a baseline of the idle game. In order of preferen
    loops actually hurt.
 
 Exploration is active: if reaching a state means calling the game's own module functions from a
-`server` event (`Rounds.Start()`, `Spawner.Spawn("Boss", cf)`), do it — that's what `vm = "game"`
-is for. Tell the user what you triggered, since a spawned boss in a test is still a spawned boss.
+`server` event (`Rounds.Start()`, `Spawner.Spawn("Boss", cf)`), do it: events run in the game's own
+VM. Tell the user what you triggered, since a spawned boss in a test is still a spawned boss.
 
 **When a real load isn't possible** — the state can't be reached from a timeline, it needs
 something external (a DataStore full of real saves, a Discord bot, a live economy), or the user
 can't play right now — fall back to hammering with the **most realistic fake data you can build**:
 captured remote arguments (`Remotes.Shapes()`), rigs cloned from `ServerStorage`, tables shaped
-like the real module state read via `vm = "game"`, and call rates matching what the game does
+like the live module's state, and call rates matching what the game does
 (per-frame handler → `perFrame = 1`; a remote → how often a player fires it). Say in the report
 that the numbers are synthetic and why.
 
-Read the baseline the way "Reading the report" below describes. What you're looking for: user
+Read the baseline the way "Reading the report" in the howto describes. What you're looking for: user
 labels or `$Script` in the top rows (script work), a `Lua/GC` row with a heap climbing (allocation),
 and whether the worst frames are script-shaped or engine-shaped (`Physics/stepWorld`,
 `Render`, `MegaReplicator`). If the top of the list is engine work your scripts don't drive,

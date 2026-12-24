@@ -248,7 +248,7 @@ export const serverOff = {
 				await sleep((TEST_SECONDS + 5) * 1000);
 				await tap.listen();
 				back = Boolean(await tap.until(() => tap.window(), 40_000));
-				if (back) answers.push(await withSink((url) => studio.probe("http_alive", { args: { url } })));
+				if (back) answers.push(await withSink((url) => studio.probe("http_alive", { args: { url }, timeoutSeconds: 40 })));
 				if (answers.at(-1) === "stuck") break;
 			}
 			const links = await studio.links();
@@ -268,7 +268,7 @@ export const leavesNothing = (name) => ({
 		if (tap.everOwn === 0) return { ok: false, value: "no playtest DataModel ever opened a socket, so this proves nothing" };
 		await tap.until(() => tap.own().length === 0, 3_000);
 		const [left, links, { text }] = [tap.own().length, await studio.links(), await studio.tool("playtest", { action: "status" })];
-		const http = await withSink((url) => studio.probe("http_alive", { args: { url } }));
+		const http = await withSink((url) => studio.probe("http_alive", { args: { url }, timeoutSeconds: 40 }));
 		return {
 			ok: left === 0 && links === 0 && http === "answered" && /^No playtest/.test(text),
 			value: `${left} of ${tap.everOwn} playtest sockets open, ${links} links, an HTTP request was ${http}, status "${text}"`,

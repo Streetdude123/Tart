@@ -9,7 +9,7 @@ import { editConnections, leavesNothing, serverOff, soloConnections, twoConnecti
 import { swapTwo, swapWith, toolsEngine, touch } from "./engine.mjs";
 import { withSink } from "./facts.mjs";
 import { input } from "./input.mjs";
-import { otherTart } from "./neighbour.mjs";
+import { otherTart, STREAMS } from "./neighbour.mjs";
 import { measurePicture } from "./pictures.mjs";
 import { IN_PLUGIN_VM, SERVER, client, firstLine, median, ms, sleep } from "./studio.mjs";
 import { runErrors } from "./run-errors.mjs";
@@ -84,10 +84,12 @@ const edit = [
 		name: "log-bad-byte",
 		proves: "a printed byte that isn't UTF-8 reaches the log and doesn't break the message that carries it",
 		async run({ studio }) {
-			await studio.luau('print("live byte [\\255] end")');
-			const reply = await studio.tool("get_logs", { match: "live byte", count: 5 });
+			// A line printed by an earlier run too would come back as a reference to that one.
+			const mark = `live byte ${Date.now()}`;
+			await studio.luau(`print("${mark} [\\255] end")`);
+			const reply = await studio.tool("get_logs", { match: mark, count: 5 });
 			const line = (reply.text ?? JSON.stringify(reply.data)).split("\n").at(-1);
-			return { ok: /live byte \[.+\] end/.test(line), value: line };
+			return { ok: /live byte \d+ \[.+\] end/.test(line), value: line };
 		},
 	},
 	{
@@ -527,9 +529,10 @@ const factsSolo = {
 			...(await ask(["clientRequest"], { ...PLAYER, ...IN_PLUGIN_VM })),
 			...(await ask(["gameWritesSource"], { context: "server", vm: "game" })),
 		};
-		// Another plugin's streams come out of the same four, so then this says nothing about Studio.
-		if (facts.neighbour) delete answers.streamClients;
-		const needed = NEEDS_TEST.filter((name) => name !== "streamClients" || !facts.neighbour);
+		// Other plugins' streams come out of the same four, so fewer says nothing about Studio.
+		const crowded = Number.parseInt(answers.streamClients, 10) < STREAMS;
+		if (crowded) delete answers.streamClients;
+		const needed = NEEDS_TEST.filter((name) => name !== "streamClients" || !crowded);
 		if (marks.every((mark) => mark.plugin)) {
 			answers.bootOrder = marks.some((mark) => mark.sawPlugin) ? "the plugin can start before the game's scripts" : "the game's scripts start before the plugin";
 		}

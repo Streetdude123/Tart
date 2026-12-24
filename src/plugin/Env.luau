@@ -1,9 +1,10 @@
 --!strict
 
 -- What a snippet sees as `gizmo`. Built once and handed to every snippet and every timeline event,
--- so they all have the same vocabulary whichever DataModel they happen to be running in.
+-- so they all have the same vocabulary whichever DataModel and VM they happen to be running in.
 
 local Bridge = require(script.Parent.Bridge)
+local Host = require(script.Parent.Exec.Host)
 local Libs = require(script.Parent.Exec.Libs)
 local Query = require(script.Parent.Lib.Query)
 local Scene = require(script.Parent.Lib.Scene)
@@ -39,13 +40,15 @@ end
 
 -- General 1-line Instance builder: sets properties first, Parent last.
 function Env.Make(className: string, props: { [string]: any }?, parent: Instance?): Instance
-	local inst: any = Instance.new(className)
+	-- Only a plugin may write Source, so scripts are made where that's allowed.
+	local source: string? = if props then props.Source else nil
+	local inst: any = if source then Host.NewScript(className, source) else Instance.new(className)
 	local targetParent: Instance? = parent
 	if props then
 		for key, value in props do
 			if key == "Parent" then
 				targetParent = value
-			else
+			elseif key ~= "Source" then
 				inst[key] = value
 			end
 		end
@@ -74,10 +77,7 @@ function Env.Render(canvas: any, name: string?, options: { upload: boolean?, gro
 	if serverUpload then
 		recording.upload = true
 		recording.groupId = options and options.groupId
-		local ok, userId = pcall(function()
-			return game:GetService("StudioService"):GetUserId()
-		end)
-		recording.userId = if ok then userId else nil
+		recording.userId = Host.UserId()
 	end
 	return Bridge.Post(recording)
 end

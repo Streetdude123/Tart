@@ -1,155 +1,181 @@
 --!strict
 
-local luau = require("@lune/luau")
-local serde = require("@lune/serde")
+-- Code sent to a running game, end to end: the plugin's tools on one side, the game's VM on the other.
+
+local fakePlaytest = require("./fakePlaytest")
+
 local task = require("@lune/task")
-
-local LibCache = require("../src/plugin/Exec/LibCache")
-local Query = require("../src/plugin/Lib/Query")
-local Roblox = require("@lune/roblox")
-local Serialize = require("../src/plugin/Exec/Serialize")
-local loadPlugin = require("./loadPlugin")
-
-local Runner = loadPlugin("Exec/Runner")
-local createBridge = loadPlugin("Exec/GameBridge")
 
 local Spec = {}
 
-local function snippet(source: string): any
-	local module = Roblox.Instance.new("ModuleScript")
-	module.Source = `return function(gizmo) {source}\nend`
-	return module
-end
-
-local function bridge(libs: { [string]: any }?): any
-	return createBridge({
-		LibCache = LibCache,
-		Query = Query,
-		Runner = Runner,
-		Serialize = Serialize,
-		Load = function(module: any): any
-			return luau.load(module.Source, { environment = { task = task } } :: any)()
-		end,
-		Encode = function(value: any): string
-			return serde.encode("json", value)
-		end,
-		Libs = function(): { [string]: any }
-			return libs or {}
-		end,
-	})
-end
+local SHOP = "local Shop = { night = 1, queue = { { total = 9 } } } return Shop"
+local LOAD_SHOP = "local Shop = require(game:FindFirstChild('PlayerScripts').Shop) "
 
 local function expectContains(text: any, expected: string)
 	assert(type(text) == "string" and string.find(text, expected, 1, true), `expected {expected} in: {text}`)
 end
 
-Spec["a sparse mixed table comes back as data"] = function()
-	local reply = bridge()(snippet("return { 1, 2, [5] = 'five', name = 'x' }"), { format = "json" })
-	assert(reply.ok, reply.text)
-	assert(reply.text == nil, "json shouldn't build the text")
-	local value = serde.decode("json", reply.data).value
-	assert(value["1"] == 1 and value["5"] == "five" and value.name == "x", reply.data)
+local function run(world: any, code: string, more: { [string]: any }?): any
+	local arguments: any = more or {}
+	arguments.code = code
+	arguments.format = "json"
+	arguments._quiet = true
+	local reply = world.tool("RunLuau", arguments)
+	return reply.structuredContent or reply
 end
 
-Spec["text skips the data, and no format sends both"] = function()
-	local invoke = bridge()
-	assert(invoke(snippet("return 1"), { format = "text" }).data == nil)
-	local both = invoke(snippet("return 1"))
-	assert(both.text == "1" and serde.decode("json", both.data).value == 1)
+for side, isServer in { server = true, client = false } do
+	Spec[`run_luau on the {side} changes the module the game holds, and leaves nothing to find`] = function()
+		local world = fakePlaytest({ isServer = isServer })
+		world.module("Shop", SHOP)
+		assert(run(world, `{LOAD_SHOP} Shop.night = 5`).ok)
+		assert(run(world, `{LOAD_SHOP} return Shop.night`).value == 5)
+		assert(run(world, `{LOAD_SHOP} return Shop.night`, { vm = "plugin" }).value == 1, "vm = plugin has its own copy")
+
+		assert(#world.container.children == 2, "only the module and the bridge should be there")
+		local bridge = world.container:FindFirstChild("__GIZMO_GameBridge")
+		assert(bridge and #bridge.children == 0, "Gizmo's modules or a snippet stayed in the game")
+	end
 end
 
-Spec["a yielding snippet stops at its timeout"] = function()
-	local reply = bridge()(snippet("while true do task.wait() end"), { timeout = 0.05 })
-	assert(not reply.ok)
-	expectContains(reply.text, "still running after 0.05s")
+Spec["edit mode runs in the plugin, and vm = game says why it can't"] = function()
+	local world = fakePlaytest({ isEdit = true })
+	assert(run(world, "return 7").value == 7 and #world.container.children == 0)
+	expectContains(run(world, "return 1", { vm = "game" }).value, "no game VM in edit mode")
 end
 
-Spec["waitUntil holds the snippet back, and says when the code never ran"] = function()
-	local invoke = bridge()
-	local ready = snippet("gizmo.state.polls = (gizmo.state.polls or 0) + 1 return gizmo.state.polls >= 3")
-	local reply = invoke(snippet("return gizmo.state.polls"), { timeout = 2, waitUntil = ready })
-	assert(reply.ok and reply.text == "3", reply.text)
-
-	local late = invoke(snippet("gizmo.state.ran = true"), { timeout = 0.05, waitUntil = snippet("return false") })
-	expectContains(late.text, "Code did not run")
-	assert(invoke(snippet("return gizmo.state.ran")).text == "nil")
+Spec["a game snippet has every helper the plugin has"] = function()
+	local world = fakePlaytest()
+	local names = "local names = {} for name in getmetatable(gizmo).__index do table.insert(names, name) end table.sort(names) return names"
+	local inGame, inPlugin = run(world, names).value, run(world, names, { vm = "plugin" }).value
+	assert(#inGame > 15 and table.concat(inGame, " ") == table.concat(inPlugin, " "), table.concat(inGame, " "))
 end
 
-Spec["a broken library only fails the snippet that uses it"] = function()
-	local invoke = bridge({
-		Bad = { hash = "1", module = snippet("error('boom')") },
-		Good = { hash = "1", module = snippet("task.wait() return { value = 7 }") },
+Spec["what only the plugin may do is forwarded"] = function()
+	local world = fakePlaytest()
+	world.module("Shop", SHOP)
+	assert(run(world, "return select(2, gizmo.Tool('get_logs', { context = 'server' }))").value == "ran get_logs")
+	assert(world.bridgeCalls[1].arguments.context == "server")
+	expectContains(run(world, "return gizmo.Tool('broken')").value, "the socket is gone")
+
+	local shop = "game:FindFirstChild('PlayerScripts').Shop"
+	assert(run(world, `return gizmo.Grep({shop}, 'unsaved')`).value[1] == "2: -- unsaved edit")
+	local row = run(world, `return gizmo.Rows(\{ {shop} \}, \{ 'Name', 'lines' \})`).value[1]
+	assert(row.Name == "Shop" and row.lines == 2)
+
+	local made = run(world, "return require(gizmo.Make('ModuleScript', { Name = 'New', Source = 'return 3' }, game:FindFirstChild('PlayerScripts')))")
+	assert(made.value == 3, tostring(made.value))
+
+	run(world, "gizmo.Render({ Upload = function() end, Recording = function() return { kind = 'png' } end }, 'icon', { upload = true })")
+	assert(world.bridgeCalls[2].name == "icon" and world.bridgeCalls[2].userId == 77)
+end
+
+Spec["an error only a plugin could avoid names the one thing to change"] = function()
+	local world = fakePlaytest()
+	expectContains(run(world, "Instance.new('ModuleScript').Source = 'x'").value, 'gizmo.Make("ModuleScript"')
+	expectContains(run(world, "game:GetService('StudioService')").value, 'vm = "plugin"')
+end
+
+Spec["a postProcess job and odd tables come back whole"] = function()
+	local world = fakePlaytest()
+	local job = world.tool("RunLuau", { code = "return { postProcess = { kind = 'file', data = 'QQ==' } }", _quiet = true })
+	assert(job.postProcess.data == "QQ==")
+	local value = run(world, "return { 1, 2, [5] = 'five', name = 'x' }").value
+	assert(value["1"] == 1 and value["5"] == "five" and value.name == "x")
+end
+
+Spec["a hung snippet gives the call back, and waitUntil says when code never ran"] = function()
+	local world = fakePlaytest()
+	expectContains(run(world, "while true do task.wait() end", { timeoutSeconds = 1 }).value, "still running")
+	expectContains(run(world, "return 1", { timeoutSeconds = 1, waitUntil = "return false" }).value, "Code did not run")
+	assert(run(world, "return gizmo.state.n", {
+		waitUntil = "gizmo.state.n = (gizmo.state.n or 0) + 1 return gizmo.state.n >= 3",
+	}).value == 3)
+end
+
+Spec["libraries reach the game once, update by hash, keep their state, and fail alone"] = function()
+	local world = fakePlaytest()
+	local function ship(hash: string, source: string): any
+		return { Kit = { hash = hash, source = source }, Bad = { hash = "1", source = "error('boom')" } }
+	end
+	assert(run(world, "gizmo.lib.Kit.n += 1 return gizmo.lib.Kit.n", { _libs = ship("1", "return { n = 1 }") }).value == 2)
+	assert(run(world, "return gizmo.lib.Kit.n").value == 2)
+	assert(run(world, "return gizmo.lib.Kit.n", { _libs = ship("2", "return { n = 10 }") }).value == 10)
+	expectContains(run(world, "return gizmo.lib.Bad").value, "boom")
+	assert(run(world, "return gizmo.lib.Kit", { _libsDeleted = { "Kit" } }).value == nil)
+end
+
+Spec["gizmo.Game reads the live module from either VM"] = function()
+	local world = fakePlaytest()
+	world.module("Shop", SHOP)
+	for _, vm in { "plugin", "game" } do
+		assert(run(world, "return select(3, gizmo.Game.Require('PlayerScripts.Shop', 'queue.1.total'))", { vm = vm }).value == 9)
+		assert(run(world, "return select(3, gizmo.Game.Run('return 4'))", { vm = vm }).value == 4)
+		assert(run(world, "return select(2, gizmo.Game.Require('PlayerScripts.Gone'))", { vm = vm }).value == "nothing at PlayerScripts.Gone")
+	end
+end
+
+Spec["a module that can't load in the game says so"] = function()
+	local world = fakePlaytest()
+	world.plugin("Exec/GameVm")
+	world.breakGame()
+	expectContains(run(world, "return 1").value, "couldn't load in the game's VM")
+end
+
+local function timeline(world: any, events: { any }, more: { [string]: any }?): any
+	local arguments: any = more or {}
+	arguments.events = events
+	arguments.origin = "server"
+	return world.tool("TimelinePart", arguments)
+end
+
+Spec["timeline events share the game's modules, and ctx goes both ways"] = function()
+	local world = fakePlaytest()
+	world.module("Shop", SHOP)
+	world.tool("TimelinePart", { events = {} })
+	world.hear("price", 12)
+	local reply = timeline(world, {
+		{ at = 0, blocking = true, code = `{LOAD_SHOP} Shop.night = ctx.price ctx.seen = \{ ctx.price, gizmo.Count ~= nil \} ctx.n = 1 ctx.n = ctx.n + 1` },
+		{ at = 0, blocking = true, code = "ctx:Note(`n is {ctx:Await('n')}`)" },
 	})
-	local request = { libs = { "Bad", "Good" } }
-	local fine = invoke(snippet("return gizmo.lib.Good.value"), request)
-	assert(fine.ok and fine.text == "7", fine.text)
-	local broken = invoke(snippet("return gizmo.lib.Bad.value"), request)
-	assert(not broken.ok)
-	expectContains(broken.text, "lib Bad: ")
-	expectContains(broken.text, "boom")
+	assert(not reply.isError, reply.content[1].text)
+	assert(world.ctx.seen[1] == 12 and world.ctx.seen[2] == true and world.ctx.n == 2)
+	assert(world.notes[1] == "[server] n is 2", world.notes[1])
+	timeline(world, { { at = 0, blocking = true, code = "ctx.last = 'written'" } })
+	assert(world.ctx.last == "written", "the part answered before its last write arrived")
+	world.hear(nil)
+	timeline(world, { { at = 0, blocking = true, code = "ctx.kept = ctx.n ~= nil" } })
+	assert(world.ctx.kept == false, "a new run saw the last one's ctx")
+	assert(run(world, `{LOAD_SHOP} return Shop.night`).value == 12)
 end
 
-Spec["a library loads once, again when its hash changes, and goes when removed"] = function()
-	local libs: { [string]: any } = { Kit = { hash = "1", module = snippet("return { version = 1, id = {} }") } }
-	local invoke = bridge(libs)
-	assert(invoke(snippet("gizmo.state.id = gizmo.lib.Kit.id return gizmo.lib.Kit.version")).text == "1")
-	assert(invoke(snippet("return gizmo.state.id == gizmo.lib.Kit.id")).text == "true")
-	libs.Kit = { hash = "2", module = snippet("return { version = 2 }") }
-	assert(invoke(snippet("return gizmo.lib.Kit.version")).text == "2")
-	libs.Kit = nil
-	assert(invoke(snippet("return gizmo.lib.Kit")).text == "nil")
+Spec["a value another context writes mid-run is readable without Await"] = function()
+	local world = fakePlaytest()
+	world.tool("TimelinePart", { events = {} })
+	world.hear("stale", 1)
+	world.hear(nil)
+	task.delay(0.05, world.hear, "door", "open")
+	timeline(world, { { at = 0.15, blocking = true, code = "ctx.seen = `{ctx.stale} {ctx.door}`" } })
+	assert(world.ctx.seen == "nil open", tostring(world.ctx.seen))
 end
 
-Spec["mentioned libraries come dependencies first, by whole word, cycles included"] = function()
-	local names = LibCache.Mentioned("local kit = gizmo.lib.Kit", {
-		Kit = "return gizmo.lib.Zed",
-		Zed = "return gizmo.lib.Kit",
-		Ki = "",
-		Other = "",
+Spec["a client event presses real keys and lets go of them"] = function()
+	local world = fakePlaytest({ isServer = false })
+	timeline(world, { { at = 0, blocking = true, code = "input:Hold('W')" } })
+	assert(table.concat(world.notes, ",") == "key W true,key W false", table.concat(world.notes, ","))
+end
+
+Spec["an event that fails or doesn't compile fails the part, and libraries are still acknowledged"] = function()
+	local world = fakePlaytest()
+	local failed = timeline(world, { { at = 0, blocking = true, label = "pay", code = "error('no money')" } })
+	assert(failed.isError)
+	expectContains(world.notes[1], "no money")
+	local broken = timeline(world, { { at = 0, label = "typo", code = "return +" } }, {
+		_libs = { Kit = { hash = "1", source = "return {}" } },
 	})
-	assert(table.concat(names, ",") == "Zed,Kit", table.concat(names, ","))
-end
-
-Spec["libraries that need each other fail with a reason"] = function()
-	local cache
-	cache = LibCache.new(function(name: string): any
-		return cache.Table[if name == "A" then "B" else "A"]
-	end)
-	cache.Set("A", "1", "")
-	cache.Set("B", "1", "")
-	local ok, problem = pcall(function()
-		return cache.Table.A
-	end)
-	assert(not ok)
-	expectContains(problem, "lib A is still loading, or needs itself")
-end
-
-Spec["a library that failed to preload isn't run again to report it"] = function()
-	local loads = 0
-	local cache = LibCache.new(function(): any
-		loads += 1
-		error(`failure {loads}`, 0)
-	end)
-	cache.Set("Kit", "1", "")
-	cache.Preload({ "Kit" })
-	local _, problem = pcall(function()
-		return cache.Table.Kit
-	end)
-	assert(problem == "lib Kit: failure 1" and loads == 1, tostring(problem))
-	cache.Preload({ "Kit" })
-	assert(loads == 2, "the next call should try again")
-end
-
-Spec["unloading keeps the source, so a library comes back"] = function()
-	local loads = 0
-	local cache = LibCache.new(function(): any
-		loads += 1
-		return { count = loads }
-	end)
-	cache.Set("Kit", "1", "")
-	assert(cache.Table.Kit.count == 1 and cache.Table.Kit.count == 1)
-	cache.Unload()
-	assert(cache.Table.Kit.count == 2)
+	assert(broken.isError and broken.structuredContent.libsSynced == true)
+	expectContains(broken.content[1].text, "typo didn't compile")
+	assert(failed.structuredContent == nil)
 end
 
 return Spec

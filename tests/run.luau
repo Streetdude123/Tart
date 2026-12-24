@@ -8,8 +8,8 @@ type Spec = { [string]: () -> () }
 
 local SPECS: { [string]: Spec } = {
 	GameVm = require("./GameVm.spec"),
-	GameVmInstall = require("./GameVmInstall.spec"),
 	JsonAndScene = require("./JsonAndScene.spec"),
+	LibCache = require("./LibCache.spec"),
 	Query = require("./Query.spec"),
 	SceneLint = require("./SceneLint.spec"),
 	Serialize = require("./Serialize.spec"),

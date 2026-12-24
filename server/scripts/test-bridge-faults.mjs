@@ -96,6 +96,15 @@ test("a call too large for one frame, but not for the bridge, reaches Studio onc
 	assert.match(textOf(tooLarge), /It is \d+ MB and Tart's bridge takes 10 MB, so nothing was sent to Studio/);
 });
 
+test("whatever the server sends Studio past what one frame takes comes in parts", async (t) => {
+	const { box } = await withBridge(t);
+	const text = "x".repeat(5_000_000);
+	const studio = await connectPlugin(box, { onCall: () => ({ content: [{ type: "text", text }] }) });
+	const { result } = await studio.request("tool/invoke", { name: "run_luau", arguments: { code: "x" } });
+	assert.equal(result.result.content[0].text, text);
+	assert.ok(studio.largestFrame() < 4.1 * 1024 * 1024, `a frame of ${studio.largestFrame()} bytes`);
+});
+
 test("a call that costs Studio its connection each time it is sent ends at its own timeoutSeconds, not at the tool's limit", { timeout: 60_000 }, async (t) => {
 	const { box } = await withBridge(t);
 	const { close } = await connectPlugin(box, { placeName: "Other" });

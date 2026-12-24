@@ -24,7 +24,7 @@ import { readLedger, writeLedger } from "../ledger.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { callWithLibs } from "../lib-ship.js";
 import { LinkedPeers, LinkedSocket, mayOpen, openedAt, type LinkedHello } from "./links.js";
-import { PartJoiner } from "./parts.js";
+import { PartJoiner, sendInFrames } from "./parts.js";
 import type { Playtest } from "./playtest.js";
 import { routeFor, ownerOf } from "./routing.js";
 import { Session, type ProgressUpdate } from "./session.js";
@@ -730,8 +730,11 @@ async function handleProxy(socket: WebSocket, msg: IncomingMessage, service: Too
 	if (isResponse(msg)) return;
 	const request = msg as JsonRpcRequest<{ id?: number; name?: string; arguments?: Record<string, unknown>; remainingMs?: number; asked?: AskedCall }>;
 
+	// A session takes a message of any size whole.
+	const answer = (result: object) => socket.send(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { ok: true, ...result } }));
+
 	if (request.method === "proxy/list") {
-		replyOk(socket, request, { tools: await service.list() });
+		answer({ tools: await service.list() });
 		return;
 	}
 	if (request.method === "proxy/cancel") {
@@ -743,7 +746,7 @@ async function handleProxy(socket: WebSocket, msg: IncomingMessage, service: Too
 		const onProgress = (update: ProgressUpdate) =>
 			socket.send(JSON.stringify({ jsonrpc: "2.0", method: "proxy/progress", params: { id: request.id, ...update } }));
 		const result = await whileAsked(socket, request.id, remainingMs, (limits) => service.call(String(name), args ?? {}, onProgress, limits, asked));
-		replyOk(socket, request, { result });
+		answer({ result });
 		return;
 	}
 	replyError(socket, msg, TartErrorCode.MethodNotFound, `unknown method "${request.method}"`);
@@ -752,7 +755,7 @@ async function handleProxy(socket: WebSocket, msg: IncomingMessage, service: Too
 function replyOk(socket: WebSocket, msg: IncomingMessage, extra: Record<string, unknown> = {}): void {
 	const id = (msg as JsonRpcRequest).id;
 	if (id === undefined) return;
-	socket.send(JSON.stringify({ jsonrpc: "2.0", id, result: { ok: true, ...extra } }));
+	sendInFrames(socket, JSON.stringify({ jsonrpc: "2.0", id, result: { ok: true, ...extra } }));
 }
 
 function replyError(socket: WebSocket, msg: IncomingMessage, code: TartErrorCode, message: string): void {

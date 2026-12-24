@@ -36,6 +36,8 @@ local function signal(): any
 	}
 end
 
+PluginLinks.signal = signal
+
 -- One DataModel's end of a link. `frozen` holds whatever arrives, as a DataModel stopped in a debugger does, and
 -- `mute` sends nothing either, as one that has ended does.
 local function connectionEnd(kind: string): any

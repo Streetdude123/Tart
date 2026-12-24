@@ -3,9 +3,12 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { editConnections, leavesNothing, soloConnections, twoConnections } from "./connections.mjs";
+import { swapTwo, swapWith, toolsEngine, touch } from "./engine.mjs";
 import { withSink } from "./facts.mjs";
+import { otherGizmo } from "./neighbour.mjs";
 import { measurePicture } from "./pictures.mjs";
-import { median, sleep } from "./studio.mjs";
+import { median, ms, sleep } from "./studio.mjs";
 
 const BIG_STRING_CHUNKS = 196_608;
 const HAND_START_WAIT_MS = 30_000;
@@ -17,7 +20,6 @@ const RAN_OUT = /time.?out|timed out|still running|took longer/i;
 const PLAYER = { context: "client", player: 1 };
 const IN_PLUGIN_VM = { vm: "plugin" };
 
-const ms = (value) => `${Math.round(value)} ms`;
 const percent = (share) => `${(share * 100).toFixed(1)}%`;
 
 function luauSet(source, name) {
@@ -469,6 +471,8 @@ const factsSolo = {
 			...(await ask(["clientRequest"], { ...PLAYER, ...IN_PLUGIN_VM })),
 			...(await ask(["gameWritesSource"], { context: "server", vm: "game" })),
 		};
+		// Another plugin's streams come out of the same four.
+		if (facts.neighbour) delete answers.streamClients;
 		if (marks.every((mark) => mark.plugin)) {
 			answers.bootOrder = marks.some((mark) => mark.sawPlugin) ? "the plugin can start before the game's scripts" : "the game's scripts start before the plugin";
 		}
@@ -654,33 +658,46 @@ const byHand = [
 	},
 ];
 
+/** Has try_scripts start the two-client test, which saves a start of its own. */
+async function startBySwap(run) {
+	const startedAt = performance.now();
+	run.swapped = await swapWith(run.studio, 2).catch((err) => ({ ok: false, value: err.message.split("\n")[0] }));
+	const status = async () => (await run.studio.tool("playtest", { action: "status" })).text;
+	if (!/^Running/.test(await status())) return run.studio.start({ players: 2 });
+	while (!/2 clients/.test(await status()) && performance.now() - startedAt < 90_000) await sleep(200);
+	return performance.now() - startedAt;
+}
+
 /** Starts the phase's test while watching its links arrive. */
-async function startWith(run, players) {
+async function startWith(run, players, start = () => run.studio.start(players > 1 ? { players } : {})) {
 	run.start = async () => {
 		const watching = run.studio.probe("link_arrival", { args: { links: players + 1 }, timeoutSeconds: 60 }).catch(() => []);
-		run.startMs = await run.studio.start(players > 1 ? { players } : {});
+		run.startMs = await start();
 		run.arrivals = await watching;
 	};
 	await run.start();
 }
 
 export const phases = [
-	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: edit },
+	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherGizmo, ...edit, ...editConnections] },
 	{
 		name: "solo",
 		opens: "Play Solo in the fixture window, started and stopped once per --starts",
 		prepare: (run) => startWith(run, 1),
-		checks: [...solo, ...screenshots, factsSolo, stopTruth, bootOrder("server"), bootOrder("client")],
+		checks: [
+			...solo, ...screenshots, touch, ...soloConnections,
+			factsSolo, stopTruth, bootOrder("server"), bootOrder("client"), leavesNothing("solo-leaves-nothing"),
+		],
 	},
-	{ name: "tools", opens: "Play Solo twice more, started by Remotes.Playtest and try_scripts", checks: byTools },
+	{ name: "tools", opens: "Play Solo a few times more, started by Remotes.Playtest and try_scripts", checks: [...toolsEngine, ...byTools] },
 	{
 		name: "two",
 		opens: "one multiplayer test: three extra Studio windows, a server and two clients",
 		prepare(run) {
 			run.windowsBefore = studioWindows();
-			return startWith(run, 2);
+			return startWith(run, 2, run.wants("swap-two") ? () => startBySwap(run) : undefined);
 		},
-		checks: twoClients,
+		checks: [swapTwo, ...twoClients.slice(0, -1), ...twoConnections, twoClients.at(-1), leavesNothing("two-leaves-nothing")],
 	},
-	{ name: "by-hand", opens: "whatever you start: it asks you to press Play", checks: byHand },
+	{ name: "by-hand", opens: "whatever you start: it asks you to press Play", onRequest: true, checks: byHand },
 ];

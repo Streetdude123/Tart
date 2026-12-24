@@ -30,7 +30,7 @@ async function listening(port) {
 }
 
 /** Runs the runner with `args` against one simulated window. `onLine` sees each line it prints. */
-async function live(t, args, { name = "GizmoLiveFixture.rbxl", onLine } = {}) {
+async function live(t, args, { name = "GizmoLiveFixture.rbxl", onLine, broken } = {}) {
 	const box = await sandbox();
 	const token = randomBytes(32).toString("hex");
 	writeFileSync(join(box.home, "token"), token);
@@ -51,7 +51,7 @@ async function live(t, args, { name = "GizmoLiveFixture.rbxl", onLine } = {}) {
 	const exited = new Promise((resolve) => runner.once("close", resolve));
 
 	await listening(box.port);
-	const setup = { root, port: String(box.port), token, links: true, windows: [{ name, placeId: 0 }] };
+	const setup = { root, port: String(box.port), token, sockets: true, patience: 20, broken, windows: [{ name, placeId: 0 }] };
 	studio = spawn("lune", ["run", "tests/sim/Studio", JSON.stringify(setup)], { cwd: root });
 	// The plugin's own warnings say why a connection dropped, such as this machine being out of ports.
 	let warnings = "";
@@ -69,9 +69,7 @@ test("the live runner checks edit and a solo test, starts it as often as asked, 
 	const { code, output, results } = await live(t, ["--starts", "3", "--rounds", "50", "--only", only]);
 	assert.deepEqual(statuses(results), {
 		...Object.fromEntries(only.split(",").map((name) => [name, "pass"])),
-		"remote-functions": "skip",
 		"profile-counts": "skip",
-		"candidate-swap": "skip",
 		"captured-arguments": "skip",
 		"player-view": "skip",
 		"cancel-by-agent": results["cancel-by-agent"]?.status === "skip" ? "skip" : "pass",
@@ -116,6 +114,37 @@ test("two clients are told apart, and a test started by hand is found and stoppe
 	assert.match(results["hand-started"].value, /started outside Gizmo/);
 	assert.equal(code, 0);
 });
+
+const statusOf = async (t, only, broken) => {
+	const { output, results } = await live(t, ["--only", only.join(","), "--starts", "1"], { broken });
+	const found = statuses(results);
+	return { output, found: Object.fromEntries(only.map((name) => [name, found[name]])) };
+};
+const all = (names, status) => Object.fromEntries(names.map((name) => [name, status]));
+
+const CONNECTIONS = [
+	"other-plugins", "refused-stream", "big-code", "touch", "own-sockets", "cancel-nested", "socket-cut", "slots-full", "solo-leaves-nothing",
+	"remotes-both-ways", "logpoints-gone", "swap-one", "swap-two", "two-sockets", "window-cut", "bridge-killed", "two-leaves-nothing",
+];
+
+test("the connection and engine checks pass against a Studio that works", { skip }, async (t) => {
+	const { output, found } = await statusOf(t, CONNECTIONS);
+	assert.deepEqual(found, all(CONNECTIONS, "pass"), output);
+});
+
+// Each check meets a Studio broken in the one way it is there to notice.
+for (const [broken, only] of [
+	// "drops on 9 MB" fails big-code too, but only after two minutes.
+	[["errors name the URL", "taps press nothing", "the server can't cancel", "runs a call again"], ["refused-stream", "touch", "cancel-nested", "socket-cut"]],
+	[["no own sockets", "streams are taken"], ["other-plugins", "own-sockets", "slots-full", "solo-leaves-nothing", "two-sockets", "two-leaves-nothing"]],
+	[["clients get no logpoints", "breakpoints stay", "Source comes back changed"], ["remotes-both-ways", "logpoints-gone", "swap-one", "swap-two"]],
+	[["clients swap numbers", "runs a call again"], ["window-cut", "bridge-killed"]],
+]) {
+	test(`checks fail in a Studio where ${broken.join(", ")}`, { skip }, async (t) => {
+		const { output, found } = await statusOf(t, only, broken);
+		assert.deepEqual(found, all(only, "FAIL"), output);
+	});
+}
 
 test("any other place is refused before anything runs in it", { skip }, async (t) => {
 	const { code, output, results } = await live(t, ["--only", "edit"], { name: "Burritos.rbxl" });

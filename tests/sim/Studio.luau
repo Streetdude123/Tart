@@ -14,6 +14,8 @@ local luau = require("@lune/luau")
 local DataModel = require("./DataModel")
 local PluginLinks = require("./PluginLinks")
 local Snippets = require("./Snippets")
+local World = require("./World")
+local broken = require("./broken")
 
 type Config = {
 	root: string,
@@ -22,6 +24,10 @@ type Config = {
 	-- False for a Studio that refuses its playtests a socket.
 	sockets: boolean,
 	windows: { { name: string, placeId: number } },
+	-- How long a window goes on dialling a server that is gone, in seconds. It gives up at once without.
+	patience: number?,
+	-- See broken.luau.
+	broken: { string }?,
 }
 
 local config: Config = serde.decode("json", process.args[1])
@@ -33,7 +39,9 @@ local LINKED_AT = {
 }
 -- How long after that the plugin in it runs. Not measured, except that it isn't there yet.
 local LOADS_AFTER = 0.05
-local TOOLS = { "Peer", "Playtest", "RunTimeline", "TimelinePart" }
+local TOOLS = { "Peer", "Playtest", "RunTimeline", "TimelinePart", "TryScripts" }
+-- What "drops on 9 MB" can't take.
+local SMALL_FRAME = 8 * 1024 * 1024
 
 local socketCount = 0
 
@@ -41,11 +49,11 @@ local function say(event: { [string]: any })
 	stdio.write(serde.encode("json", event) .. "\n")
 end
 
-type Life = { dead: boolean, edit: boolean, close: any, streams: { open: number } }
+type Life = { dead: boolean, lastOpen: number, opens: number, edit: boolean, close: any, streams: { open: number } }
 
 local function transport(life: Life): (options: any) -> any
 	return function(options: any): any
-		assert(life.edit or config.sockets, "Too many stream clients")
+		assert(life.edit or config.sockets and not broken("no own sockets"), "Too many stream clients")
 		local client = {
 			Opened = DataModel.Event(),
 			MessageReceived = DataModel.Event(),
@@ -54,7 +62,7 @@ local function transport(life: Life): (options: any) -> any
 		}
 		local socket: any = nil
 		function client.Send(_: any, data: string)
-			task.spawn(socket.send, socket, data)
+			task.spawn(pcall, socket.send, socket, data)
 		end
 		socketCount += 1
 		-- A DataModel's own address is used once; the window's is always the same.
@@ -68,7 +76,7 @@ local function transport(life: Life): (options: any) -> any
 		task.spawn(function()
 			local ok, opened = pcall((net :: any).socket, if own then options.Url else options.Url .. id)
 			if not ok then
-				if life.edit then
+				if life.edit and os.clock() - life.lastOpen > (config.patience or 0) then
 					-- The server under test is gone, and killing a tool shim leaves this process behind.
 					process.exit(0)
 				end
@@ -76,12 +84,19 @@ local function transport(life: Life): (options: any) -> any
 				return
 			end
 			socket = opened
+			life.lastOpen = os.clock()
+			life.opens += 1
 			client.Opened.Fire()
 			while true do
 				local message = socket:next()
 				if message == nil then
 					break
 				end
+				if broken("drops on 9 MB") and #message > SMALL_FRAME then
+					socket:close()
+					break
+				end
+				if broken("the server can't cancel") then message = string.gsub(message, '"cancelInvoke":true', '"cancelInvoke":false') end
 				if not life.dead then
 					client.MessageReceived.Fire(message)
 				end
@@ -94,19 +109,19 @@ local function transport(life: Life): (options: any) -> any
 	end
 end
 
-local compiler = {
-	Compile = function(source: string, parameters: string): (any, string?)
-		local ok, run = pcall(function()
-			return luau.load(`return function({parameters}) {source}\nend`, {
-				environment = { task = task, os = os, error = error, tostring = tostring },
-			})()
-		end)
-		return if ok then run else nil, if ok then nil else tostring(run)
-	end,
-	WatchedRequire = function(): (any, () -> string?)
-		return nil, function() return nil end
-	end,
-}
+local function compiler(environment: { [string]: any }): any
+	return {
+		Compile = function(source: string, parameters: string): (any, string?)
+			local ok, run = pcall(function()
+				return luau.load(`return function({parameters}) {source}\nend`, { environment = environment } :: any)()
+			end)
+			return if ok then run else nil, if ok then nil else tostring(run)
+		end,
+		WatchedRequire = function(): (any, () -> string?)
+			return nil, function() return nil end
+		end,
+	}
+end
 
 -- Sim only: answers from any DataModel, as slowly and as much as asked.
 local function replyTool(number: number): any
@@ -122,43 +137,57 @@ local function replyTool(number: number): any
 end
 
 local function boot(window: any, role: string, test: any?, extraTools: { any }, links: any, number: number?): any
-	local life: Life = { dead = false, edit = role == "edit", close = nil, streams = { open = 0 } }
+	local life: Life = { dead = false, edit = role == "edit", close = nil, lastOpen = os.clock(), opens = 0, streams = { open = if role == "edit" and broken("streams are taken") then 3 else 0 } }
+	local world = World.new(window, role, test, number, life)
+	-- What Snippets.Tools gives snippets, once it has been called.
+	local forSnippets: { [string]: any } = { task = task }
+	local kept: { [string]: any } = {}
 	local studio = {
 		EditModeActive = role == "edit",
 		EndTest = function()
 			(test :: any).endTest()
 		end,
 	}
+	local services: { [string]: any } = table.clone(world.services)
+	services.StudioTestService = if role == "edit" then window.testService else studio
+	services.Players = { LocalPlayer = world.player }
+	if role == "edit" then window.life = life end
+	if number and broken("clients swap numbers") then
+		services.Players.LocalPlayer = setmetatable({}, { __index = function(_: any, key: string): any
+			return if key == "UserId" and window.life.opens > 1 then number - 3 else world.player[key]
+		end })
+	end
+	services.PluginConnectionService = links
 	local load: (path: string) -> any
 	load = DataModel.new({
 		root = config.root,
 		name = window.name,
 		placeId = window.placeId,
 		isServer = role ~= "client",
-		isClient = role == "edit",
+		isClient = role ~= "server",
 		openSocket = transport(life),
 		streams = life.streams,
-		services = {
-			StudioTestService = if role == "edit" then window.testService else studio,
-			Players = { LocalPlayer = if number then { UserId = -number } else nil },
-			PluginConnectionService = links,
-		},
+		services = services,
+		globals = world.game.G,
 		overrides = {
-			["Exec/Inject"] = compiler,
-			["Env"] = {},
+			["Exec/Inject"] = compiler(forSnippets),
+			["Env"] = { Proxy = { state = kept } },
+			["Lib/Query"] = { Find = world.find },
 			["Exec/Libs"] = {
 				Preload = function() end,
 				Answer = function(_: any, run: () -> any): any
 					return run()
 				end,
 			},
-			["Log/Buffer"] = { written = 0, Since = function() return {} end },
+			["Log/Buffer"] = { OWN = "[own]", written = 0, Since = function() return {} end },
 			["Exec/Host"] = { Explain = function(problem: string): string return problem end },
 			-- The game's VM is this one, so a timeline's context needs no second copy.
 			["Exec/GameVm"] = {
-				Call = function(_: any, operation: string, request: any): ...any
+				Call = function(_: any, operation: string, request: any, ...: any): ...any
 					if operation == "Timeline" then
 						return load("Timeline/Part").Run(request)
+					elseif operation == "Marks" then
+						return load("Lib/Marks")[request](...)
 					end
 				end,
 			},
@@ -168,7 +197,7 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 		end,
 	})
 
-	local snippets: { any } = Snippets.Tools(window, role, life, load)
+	local snippets: { any } = Snippets.Tools(window, role, life, load, world, forSnippets, kept)
 	local Registry = load("Bridge/Registry")
 	Registry.Collect = function()
 		table.clear(Registry.definitions)
@@ -184,6 +213,20 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 			end
 		end
 	end
+	if broken("runs a call again") then
+		local Dispatch = load("Bridge/Dispatch")
+		local handle = Dispatch.Handle
+		function Dispatch.Handle(send: any, message: any)
+			if message.method ~= "tool/call" or not message.params.again then return handle(send, message) end
+			local id = message.id
+			message.params.again = nil
+			message.id = `again-{id}`
+			handle(function(reply: any): ...any
+				if reply.id == message.id then reply.id = id end
+				return send(reply)
+			end, message)
+		end
+	end
 	local Bridge = load("Bridge")
 	Bridge.Init({}, { GetPlaceGuid = function() return "machine-guid" end })
 	return { life = life, load = load, Bridge = Bridge }
@@ -191,10 +234,11 @@ end
 
 local function runTest(window: any, players: number, multiplayer: boolean): ()
 	local members: { any } = {}
-	window.members, window.clients = members, 0
+	window.members = members
 	local done = false
 	local thread = coroutine.running()
-	local test = {} :: any
+	local test = World.test(window, players, multiplayer)
+	window.test = test
 	function test.finish()
 		if done then
 			return
@@ -211,7 +255,7 @@ local function runTest(window: any, players: number, multiplayer: boolean): ()
 			link.toEdit.frozen, link.toEdit.mute = true, true
 			local late = if #window.linked > 1 then (index - 1) / (#window.linked - 1) else 1
 			local span = PluginLinks.LOST_AFTER
-			task.delay(span.first + (span.last - span.first) * late, link.lose)
+			if not broken("links stay") then task.delay(span.first + (span.last - span.first) * late, link.lose) end
 		end
 		window.linked = {}
 		task.spawn(thread)
@@ -234,7 +278,7 @@ local function runTest(window: any, players: number, multiplayer: boolean): ()
 			if done then
 				return
 			end
-			local member = boot(window, role, test, { replyTool(number or 0) }, service, if multiplayer then number else nil)
+			local member = boot(window, role, test, { replyTool(number or 0) }, service, number)
 			table.insert(members, member)
 			link.life = member.life
 			member.load("Playtest/Attach").Start()
@@ -250,6 +294,8 @@ end
 
 for _, spec in config.windows do
 	local window: any = { name = spec.name, placeId = spec.placeId, links = PluginLinks.Edit(), linked = {} }
+	window.isFixture = string.find(spec.name, "^GizmoLiveFixture") ~= nil
+	window.place = World.place(config.root, window.isFixture)
 	window.testService = {
 		EditModeActive = true,
 		ExecutePlayModeAsync = function(self: any)

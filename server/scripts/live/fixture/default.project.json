@@ -29,7 +29,7 @@
         "$properties": { "Size": [32, 18, 1], "Position": [80, 9, 80], "Anchored": true, "Color": [0.08, 0.09, 0.11] }
       }
     },
-    "ReplicatedFirst": { "First": { "$path": "first/First.client.luau" } },
+    "ReplicatedFirst": { "$path": "first" },
     "ReplicatedStorage": {
       "OddValues": { "$path": "shared/OddValues.luau" },
       "TextSamples": { "$path": "shared/TextSamples.luau" },
@@ -39,7 +39,8 @@
         "Plain": { "$className": "RemoteEvent" },
         "Odd": { "$className": "RemoteEvent" },
         "Named": { "$className": "RemoteFunction" },
-        "Anonymous": { "$className": "RemoteFunction" }
+        "Anonymous": { "$className": "RemoteFunction" },
+        "Ask": { "$className": "RemoteFunction" }
       }
     },
     "HttpService": { "$properties": { "HttpEnabled": true } },

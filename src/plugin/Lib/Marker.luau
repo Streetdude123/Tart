@@ -31,7 +31,7 @@ local function inGame(method: string, ...: any): any
 end
 
 local function read(path: string): (any, string)
-	local instance, why = Path.ResolveRunning(path)
+	local instance: any, why = Path.ResolveRunning(path)
 	if not instance then error(why, 0) end
 	if not instance:IsA("LuaSourceContainer") then error(`{path} is a {instance.ClassName}, not a script`, 0) end
 	if instance:GetActor() then error(`{path} runs in an Actor, whose VM Gizmo can't count in; its functions are still sampled`, 0) end

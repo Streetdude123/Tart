@@ -30,18 +30,9 @@ end
 Bridge.Init(script.Tools, { GetPlaceGuid = getPlaceGuid })
 
 if not RunService:IsEdit() then
-	-- A playtest DataModel. It needs the edit session's id to attach to, which the edit session
-	-- writes to plugin settings as it connects -- nothing inside a running DataModel can work out
-	-- which Studio window spawned it.
-	local linkId = plugin:GetSetting("linkId")
 	local token = plugin:GetSetting("token")
-	if linkId and token and token ~= "" then
-		Bridge.Connect(plugin:GetSetting("port") or DEFAULT_PORT, token, {
-			role = if RunService:IsServer() then "server" else "client",
-			linkId = linkId,
-			-- Play Solo is one DataModel wearing both hats, so it answers as client 1 as well.
-			alsoClient = RunService:IsServer() and RunService:IsClient(),
-		})
+	if token and token ~= "" then
+		require(script.Playtest.Attach).Start(plugin:GetSetting("port") or DEFAULT_PORT, token)
 		-- studio caps live WebStreamClients per process and an unclosed one keeps its slot after the test ends
 		plugin.Unloading:Connect(Bridge.Disconnect)
 	end
@@ -49,6 +40,7 @@ if not RunService:IsEdit() then
 end
 
 local Panel = require(script.Panel)
+local Session = require(script.Playtest.Session)
 
 local PLUGIN_ICON = "rbxassetid://83198744986041"
 
@@ -84,9 +76,6 @@ local function connect()
 		Panel.SetTokenOpen(true)
 		return
 	end
-	-- Left where a playtest DataModel can find it. Two Studio windows share plugin settings, so
-	-- the last one to connect owns the playtests; one test per Studio instance anyway.
-	plugin:SetSetting("linkId", Bridge.Connection().sessionId)
 	Bridge.Connect(port, token)
 end
 
@@ -203,3 +192,5 @@ end)
 if token and token ~= "" then
 	connect()
 end
+
+Session.Watch()

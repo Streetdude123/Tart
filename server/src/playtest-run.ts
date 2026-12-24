@@ -86,8 +86,8 @@ export async function runPlaytestOnce(
 	if (players !== undefined) startArgs.players = players;
 
 	const startResult = await service.call(playtestName, startArgs, onProgress);
-	if (startResult.isError) return startResult;
 	const startText = textOf(startResult);
+	// Checked before isError: this start left a test open, while any other failed start opened none.
 	if (startText.includes("hasn't connected")) {
 		const stopAfterFail = await service.call(playtestName, { action: "stop" }, onProgress);
 		return {
@@ -95,6 +95,7 @@ export async function runPlaytestOnce(
 			isError: true,
 		};
 	}
+	if (startResult.isError) return startResult;
 
 	const sections: string[] = [];
 	let finishedSteps = 0;
@@ -135,7 +136,7 @@ export async function runPlaytestOnce(
 	}
 
 	if (stopResult.isError) hadError = true;
-	sections.push(textOf(stopResult));
+	if (stopResult.isError || sections.length === 0) sections.push(textOf(stopResult));
 	return {
 		content: [{ type: "text", text: sections.join("\n\n") }],
 		...(hadError ? { isError: true } : {}),

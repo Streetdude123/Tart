@@ -82,17 +82,32 @@ local function connect(server: any): Session
 	local registry = { definitions = {}, Collect = function() end, byName = {} }
 	local dispatch = loadPlugin("Bridge/Dispatch", { modules = { Registry = registry }, globals = { task = task } })
 	session.bridge = loadPlugin("Bridge/init", {
-		modules = { Dispatch = dispatch, Registry = registry, Serialize = Serialize, Wire = Wire },
+		modules = {
+			ContextStore = loadPlugin("Bridge/ContextStore", {}),
+			Dispatch = dispatch,
+			PlaceIdentity = loadPlugin("Bridge/PlaceIdentity", {}),
+			Registry = registry,
+			Serialize = Serialize,
+			Wire = Wire,
+		},
 		globals = {
 			task = task,
 			game = { PlaceId = 1, Name = "Place", GetService = function(): any return http end },
 			warn = function() end,
+			time = function(): number return 0 end,
 		},
 	})
 	session.bridge.Init({}, {})
-	session.bridge.Connect("1", "token", { role = "server", linkId = "edit" })
+	session.bridge.Connect("1", "token", { role = "server" })
 	session.registry = registry
 	return session
+end
+
+local function runDeferred(session: Session)
+	while #session.deferred > 0 do
+		local call: any = table.remove(session.deferred, 1)
+		resume(table.unpack(call, 1, call.n))
+	end
 end
 
 local function request(session: Session, params: any): { any }
@@ -100,9 +115,7 @@ local function request(session: Session, params: any): { any }
 	resume(function()
 		answer = { session.bridge.Request("post/process", params) }
 	end)
-	for _, call in session.deferred do
-		resume(table.unpack(call, 1, call.n))
-	end
+	runDeferred(session)
 	return answer
 end
 
@@ -130,6 +143,7 @@ Spec["a tool whose result can't be sent still answers, with why"] = function()
 	session.registry.byName.big = { Run = function(): string return string.rep("a", 2 * MB) end }
 	local call: string = serde.encode("json", { jsonrpc = "2.0", id = "c1", method = "tool/call", params = { name = "big" } })
 	resume(session.poll, { StatusCode = 200, Body = serde.encode("json", { messages = { call } }) })
+	runDeferred(session)
 	local reply: any = serde.decode("json", session.sent[2])
 	assert(reply.id == "c1" and reply.result.isError)
 	assert(string.find(reply.result.content[1].text, "big ran, but its result couldn't be sent: it is 2.1 MB", 1, true), session.sent[2])

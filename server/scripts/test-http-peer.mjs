@@ -131,6 +131,33 @@ test("HTTP peer attaches to edit session, handles tool calls via long-poll, and 
 	const toolResult = await callPromise;
 	assert.equal(toolResult.content[0].text, text);
 
+	// Several messages in one request, answered in that request's own response, leaving a waiting poll alone
+	let pollEnded = false;
+	const dropped = new AbortController();
+	const waiting = fetch(`${base}/peer/poll?session=peer-1`, {
+		headers: { "X-GIZMO-Token": token },
+		signal: dropped.signal,
+	}).then(() => (pollEnded = true), () => {});
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	const lines = ["ctx/set", "ctx/get", "ctx/snapshot"].map((method, index) =>
+		JSON.stringify({ jsonrpc: "2.0", id: 10 + index, method, params: { key: "k", value: 5 } }));
+	const batchRes = await fetch(`${base}/peer/send`, {
+		method: "POST",
+		headers: { "X-GIZMO-Token": token, "X-GIZMO-Session": "peer-1" },
+		body: lines.join("\n"),
+	});
+	const answers = (await batchRes.json()).messages.map((raw) => JSON.parse(raw));
+	assert.deepEqual(answers.map((message) => message.id ?? message.method), [10, 11, 12]);
+	assert.equal(answers[1].result.value, 5);
+	assert.equal(pollEnded, false);
+
+	// A peer whose poll drops is gone at once
+	assert.ok(registry.get("edit-1").peers.server);
+	dropped.abort();
+	await waiting;
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	assert.equal(registry.get("edit-1").peers.server, undefined);
+
 	// Close peer cleanly
 	const closeRes = await fetch(`${base}/peer/close?session=peer-1`, {
 		method: "POST",

@@ -7,7 +7,6 @@ local MAX_PLAYERS = 8
 type Result = {
 	content: { { type: "text", text: string } },
 	isError: boolean?,
-	postProcess: { kind: "awaitPeers", players: number }?,
 }
 
 local Tool = {}
@@ -50,17 +49,13 @@ function Tool.Run(arguments: { action: string?, players: number? }): Result
 	local action = arguments.action
 
 	if action == "status" then
-		local status = Session.Status()
-		if not status.running then
-			return text("No playtest is running.")
-		end
-		local whose = if status.ours then "" else " (started outside Gizmo)"
-		return text(`A playtest has been running for {status.seconds}s{whose}.`)
+		local running = Session.Running()
+		return text(if running then `Running: {running}.` else "No playtest is attached to this window.")
 	end
 
 	if action == "stop" then
 		if not Session.IsRunning() then
-			return text("No playtest is running.")
+			return text("No playtest is attached to this window.")
 		end
 		local stopFailure: string? = Session.Stop()
 		if stopFailure then return text(stopFailure, true) end
@@ -77,10 +72,11 @@ function Tool.Run(arguments: { action: string?, players: number? }): Result
 		return text(failure, true)
 	end
 
-	-- the peers register with the Gizmo server, not with this plugin, so the server does the waiting
-	local result = text("Playtest started. run_luau with context server or client runs inside it.")
-	result.postProcess = { kind = "awaitPeers", players = players }
-	return result
+	local missing = Session.Await(players)
+	if missing then
+		return text(`Playtest started, but {missing}. Studio's Output has any [Gizmo] warnings.`, true)
+	end
+	return text(`Playtest started. Server and {players} client(s) are connected.`)
 end
 
 return Tool

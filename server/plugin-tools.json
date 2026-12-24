@@ -514,12 +514,11 @@
     }
   },
   {
-    "description": "Internal. Reports on, or ends, the DataModel it runs in.",
+    "description": "Internal. Ends the playtest it runs in.",
     "inputSchema": {
       "properties": {
         "action": {
           "enum": [
-            "ping",
             "stop"
           ],
           "type": "string"
@@ -531,10 +530,6 @@
             "client"
           ],
           "type": "string"
-        },
-        "player": {
-          "minimum": 1,
-          "type": "integer"
         }
       },
       "required": [

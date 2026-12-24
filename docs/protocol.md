@@ -131,7 +131,8 @@ names.
 
 `placeId` and `placeName` are for display and caching — how tools are named and grouped for
 Claude. `placeId` must be a non-empty string; `tostring(game.PlaceId)` works, but an unsaved
-place has a `PlaceId` of `0`, so fall back to a GUID stored in `plugin:GetSetting` for those.
+place has a `PlaceId` of `0`. Gizmo derives an id from the file name for a local file, and falls back to a
+GUID stored in `plugin:GetSetting` for a place that has neither.
 
 ## 2. Tool definitions
 
@@ -323,7 +324,7 @@ hot-reload path while you're iterating.
 
 Omit `id` if you don't want a reply.
 
-## 7. `role` and `linkId` — one plugin, several DataModels
+## 7. `role` and `test/*` — one plugin, several DataModels
 
 The plugin doesn't only run in the edit DataModel. Studio loads it into a playtest's server and
 into each test client too, so one Studio window opens several sessions on this bridge — the same
@@ -333,11 +334,8 @@ code, detecting its own role:
 local role = if RunService:IsEdit() then "plugin" elseif RunService:IsServer() then "server" else "client"
 ```
 
-A playtest session sends that as `role`, plus `linkId` set to the **edit** session's `sessionId`.
-That pairing is the whole point: it tells the server which Studio window the running game belongs
-to. The edit session leaves both out and defaults to `"plugin"`.
-
-Play Solo is one DataModel that is both server and client, so it sends `role: "server"` with
+A playtest session (a *peer*) sends that as `role`. The edit session leaves it out and defaults to
+`"plugin"`. A test that is one DataModel wearing both hats sends `role: "server"` with
 `alsoClient: true` and stands in as client 1 as well.
 
 Only the edit session's tool list is advertised — a peer knows the same tools, and listing them
@@ -345,11 +343,48 @@ again would offer everything twice. What a peer gets instead is routing: a `tool
 arguments carry `"context": "server"` or `"client"` goes to that DataModel rather than to the edit
 session. `context: "plugin"`, or no context at all, stays with the edit session.
 
-The reply to a peer's `session/hello` carries `peerIndex`: `0` for the server, 1-based for each
-client. Nothing inside a client DataModel can work out which player it is on its own.
+### The playtest
 
-A peer whose `linkId` matches nothing is refused with `-32003` and closed. An edit session
-disconnecting closes its peers with `4000` — those DataModels die with the window anyway.
+The server keeps each window's playtest as one object with an id, a start time, its peers and, once
+it's over, why it ended (`bridge/playtest.ts`). Everything about a playtest is a question to it. The
+edit session drives it:
+
+| method | params | result |
+|---|---|---|
+| `test/start` | `players` | `id`, or an error describing the one already running |
+| `test/ended` | `id?`, `reason?` | `ok`. Without an `id` it means one a person started |
+| `test/status` | — | `running`: its age and clients as text, absent when there isn't one |
+| `test/await` | `clients` | `ready`, and `reason` when it isn't. The playtest knows how long its DataModels may take |
+| `test/stop` | — | once it's over: `problem` when it couldn't be ended |
+
+Only the window can see its own test end, so it calls `test/ended` when the call that started the test
+returns. A test a person started ends when its last peer is gone.
+
+### Which window a peer belongs to
+
+A window has to be certain, because attaching to the wrong one runs code in someone else's test.
+
+1. A test started through `test/start` carries `linkId` (the edit session's `sessionId`) and `testId`
+   in its test arguments. Only the test server reads those reliably, so it leaves them in a replicated
+   attribute for its clients. A peer sends both in `session/hello`.
+2. A peer that knows neither is placed by the operating system (`bridge/processes.ts`): the process on
+   the other end of its connection is its window's own, or was launched by that window or by another peer.
+3. Otherwise it's refused with `-32003`. That refusal is the one a peer retries, since its window may
+   still be reconnecting. A peer of a playtest that's over is refused with `-32002` and stops.
+
+The hello reply carries `peerIndex` (`0` for the server, 1-based for each client, since nothing inside
+a client DataModel can tell it), and the `linkId` and `testId` to send when reconnecting. A peer also
+sends `uptime`, seconds since its DataModel started, so a reconnect doesn't reset the playtest's age.
+An edit session that reconnects mid-test sends its `testId`.
+
+An edit session disconnecting closes its peers with `4000`; they come back if it does.
+
+### Peers over HTTP
+
+A test server uses HTTP instead of a WebSocket, to leave Studio's few stream slots free: `POST
+/peer/send` with messages, and `GET /peer/poll` for messages the other way. `X-GIZMO-Session` names one
+connection, so use a new value for each hello. When the hello reply says `batch: true`, one POST can
+carry several messages, one per line. Replies that are ready come back in the POST's own response.
 
 ## 8. `tool/invoke` and `ctx/*` — tools calling tools, and shared state
 
@@ -377,18 +412,21 @@ advertised to the MCP client.
 
 | method | params | result |
 |---|---|---|
-| `ctx/set` | `key`, `value`, `from` | `ok` |
+| `ctx/set` | `key`, `value`, `from` | `seq` |
 | `ctx/get` | `key` | `value` |
 | `ctx/note` | `text` | `ok` |
 | `ctx/clear` | — | `ok` |
 | `ctx/snapshot` | — | `values`, `writes`, `notes` |
 
-Values cross as JSON. The plugin sends a `ctx/set` notification before its event reply on the
-same socket. The server records writes in arrival order and broadcasts `ctx/set` and `ctx/clear`
-to the edit session and its peers, once per connection. Requests with an id still receive a reply.
+A write is broadcast to every session but its writer, whose reply carries its `seq` instead. `seq` only grows,
+and says which of two writes is newer: an HTTP peer can receive them out of order, and a writer can hear another's
+while its own is on the way. Values cross as JSON. The plugin sends `ctx/set` before its event's reply on the same connection, and
+`ctx/note` as a notification, so neither holds an event up. The server records writes in arrival order. A
+`ctx/clear` is broadcast to every session, whoever asked for it.
 
 Luau table access cannot yield. Field reads use the local copy, which includes the calling
-peer's own writes immediately. Use `ctx:Await` for a cross-peer dependency. The final assertion
+peer's own writes immediately. Use `ctx:Await` for a cross-peer dependency; it wakes on the broadcast.
+A session that connects late is sent the same broadcasts it missed. The final assertion
 reads `ctx/snapshot` after every context returns.
 
 ## 9. `source/drift` — the plugin asking the server

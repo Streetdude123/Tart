@@ -5,15 +5,17 @@
 -- messages to Dispatch.
 --
 -- Bridge.Init(toolFolder, settings)   settings: { GetPlaceGuid: () -> string }
--- Bridge.Connect(port, token, as)     as: { role, linkId, alsoClient } -- the edit session omits it
+-- Bridge.Connect(port, token, as)     as: { role, alsoClient, claim, onLinked } -- the edit session omits it
 -- Bridge.Disconnect()                 deliberate; stops retrying
 -- Bridge.OnStatus(fn)                 fn(signal, word, line) -- drives the Panel
 -- Bridge.OnUpdates(fn)               fn(state) -- what the server can update, pushed on connect
 -- Bridge.CheckUpdates()              asks again; same state comes back
 -- Bridge.ApplyUpdate(kind, id)       the person clicked Update; applies only the commit / sha named
 -- Bridge.Invoke(name, arguments)      call another tool, in any context, through the server
+-- Bridge.Test(action, params)         starts, asks about or ends this window's playtest, which the server keeps
 -- Bridge.Ping()                       one empty round trip; false when it didn't complete
 -- Bridge.Ctx*                         the timeline's shared context, which the server holds
+-- Bridge.OnContext(fn)                fn(key, value) for each change another DataModel makes to it, nil when cleared
 --
 -- One Studio window runs several of these. The plugin loads into the edit DataModel and, while a
 -- playtest is on, into the test server and every test client as well -- same code, different role
@@ -29,7 +31,9 @@
 
 local HttpService = game:GetService("HttpService")
 
+local ContextStore = require(script.ContextStore)
 local Dispatch = require(script.Dispatch)
+local PlaceIdentity = require(script.PlaceIdentity)
 local Registry = require(script.Registry)
 local Serialize = require(script.Parent.Exec.Serialize)
 local Wire = require(script.Wire)
@@ -37,6 +41,12 @@ local Wire = require(script.Wire)
 local PROTOCOL_VERSION = 3
 local BACKOFF_START = 1
 local BACKOFF_MAX = 30
+-- A playtest doesn't last long enough to sit out a long backoff.
+local PEER_BACKOFF_MAX = 5
+-- The one refusal worth retrying: the window this playtest belongs to isn't connected, or isn't clear, yet.
+local NO_SESSION = -32003
+-- Keeps one request well short of any limit HttpService puts on a body.
+local MAX_BATCH_BYTES = 512 * 1024
 -- A supersede (close 4000) also lands after a good handshake, so two Studio windows sharing a
 -- sessionId would retry each other forever. Dropping out after a few near-instant closes ends
 -- that without needing the close code we can't read.
@@ -44,13 +54,19 @@ local FLAP_WINDOW = 10
 local FLAP_LIMIT = 4
 
 local Bridge = {}
-local contextValues: { [string]: any } = {}
+
+-- Which playtest a DataModel is in, and which window runs it.
+export type Link = { linkId: string, testId: string }
 
 local state = {
 	socket = nil :: any,
 	httpMode = false,
 	httpGeneration = 0,
 	httpSending = false,
+	-- Names one HTTP connection. The server takes a hello only as a connection's first message, so each needs its own.
+	httpKey = "",
+	-- An older server reads one message per request.
+	canBatch = false,
 	sessionId = HttpService:GenerateGUID(false),
 	port = nil :: string?,
 	token = nil :: string?,
@@ -65,8 +81,14 @@ local state = {
 	connectedAt = 0,
 	flaps = 0,
 	role = "plugin",
-	linkId = nil :: string?,
+	link = nil :: Link?,
 	alsoClient = false,
+	claim = nil :: (() -> Link?)?,
+	onLinked = nil :: ((link: Link) -> ())?,
+	refusals = 0,
+	refusedForNow = false,
+	-- On the edit session: the playtest it is in the middle of running.
+	testId = nil :: string?,
 	-- Assigned by the server: 0 for a test server, 1+ for each test client.
 	peerIndex = nil :: number?,
 	server = {} :: Wire.Server,
@@ -99,7 +121,7 @@ local function httpRequest(method: string, path: string, body: string?): (boolea
 	end
 	local headers: { [string]: string } = {
 		["X-GIZMO-Token"] = token,
-		["X-GIZMO-Session"] = state.sessionId,
+		["X-GIZMO-Session"] = state.httpKey,
 	}
 	if body ~= nil then
 		headers["Content-Type"] = "application/json"
@@ -120,16 +142,30 @@ local function httpRequest(method: string, path: string, body: string?): (boolea
 	return true, response
 end
 
-local function deliverHttpPayload(responseBody: string)
+-- Returns whether the server still holds this connection open.
+local function deliverHttpPayload(responseBody: string): boolean
 	local ok, parsed = pcall(HttpService.JSONDecode, HttpService, responseBody)
 	if not ok or type(parsed) ~= "table" or type(parsed.messages) ~= "table" then
-		return
+		return true
 	end
 	for _, raw in parsed.messages do
 		if type(raw) == "string" then
 			handleRawMessage(raw)
 		end
 	end
+	return parsed.open ~= false
+end
+
+-- One message per line: JSONEncode never writes a raw newline.
+local function takeHttpBatch(): string
+	local batch = { table.remove(httpOutbox, 1) :: string }
+	local size = #batch[1]
+	while state.canBatch and #httpOutbox > 0 and size + #httpOutbox[1] < MAX_BATCH_BYTES do
+		local encoded = table.remove(httpOutbox, 1) :: string
+		size += #encoded + 1
+		table.insert(batch, encoded)
+	end
+	return table.concat(batch, "\n")
 end
 
 local function settleFrames(body: string, lostTo: string?)
@@ -149,16 +185,20 @@ function flushHttpOutbox()
 	end
 	state.httpSending = true
 	local gen = state.httpGeneration
-	task.spawn(function()
+	-- Deferred, so everything one event sends leaves in one request.
+	task.defer(function()
 		while state.httpMode and state.wantConnected and state.httpGeneration == gen and #httpOutbox > 0 do
-			local encoded = table.remove(httpOutbox, 1) :: string
-			local ok, response = httpRequest("POST", "/peer/send", encoded)
+			local body = takeHttpBatch()
+			local ok, response = httpRequest("POST", "/peer/send", body)
 			if ok and response and response.StatusCode == 200 then
-				settleFrames(encoded)
+				settleFrames(body)
 				deliverHttpPayload(response.Body)
 			else
-				settleFrames(encoded, if response then `the server answered {response.StatusCode}` else "the request failed; Studio's output says why")
+				settleFrames(body, if response then `the server answered {response.StatusCode}` else "the request failed; Studio's output says why")
 			end
+		end
+		if state.httpGeneration ~= gen then
+			return
 		end
 		state.httpSending = false
 		if state.httpMode and state.wantConnected and state.httpGeneration == gen and #httpOutbox > 0 then
@@ -206,20 +246,12 @@ local function send(message: { [string]: any }, lost: ((reason: string) -> ())?)
 	end
 
 	for _, frame in frames do
-		socket:Send(frame)
+		local sent, failure = pcall(socket.Send, socket, frame)
+		if not sent then
+			return false, tostring(failure)
+		end
 	end
 	return true, nil
-end
-
--- An unsaved place has a PlaceId of 0, which the server refuses, so those fall back to a GUID
--- stored in plugin settings -- stable across sessions the way a real PlaceId would be.
-local function placeIdentity(): (string, string)
-	local id = game.PlaceId
-	if id ~= 0 then
-		return tostring(id), if game.Name ~= "" then game.Name else "Unsaved Place"
-	end
-	local getGuid = state.getPlaceGuid
-	return (if getGuid then getGuid() else "0"), "Unsaved Place"
 end
 
 local function closeSocket()
@@ -230,13 +262,13 @@ local function closeSocket()
 		state.httpSending = false
 		local port = state.port
 		local token = state.token
-		local sessionId = state.sessionId
+		local key = state.httpKey
 		if port and token then
 			task.spawn(function()
 				pcall(HttpService.RequestAsync, HttpService, {
-					Url = `http://localhost:{port}/peer/close?session={sessionId}`,
+					Url = `http://localhost:{port}/peer/close?session={key}`,
 					Method = "POST",
-					Headers = { ["X-GIZMO-Token"] = token, ["X-GIZMO-Session"] = sessionId },
+					Headers = { ["X-GIZMO-Token"] = token, ["X-GIZMO-Session"] = key },
 					Body = "",
 				})
 			end)
@@ -255,6 +287,18 @@ local function closeSocket()
 end
 
 local scheduleRetry: () -> ()
+
+local function nextDelay(): number
+	local delay = state.backoff
+	state.backoff = math.min(delay * 2, if state.role == "plugin" then BACKOFF_MAX else PEER_BACKOFF_MAX)
+	return delay
+end
+
+local function dropPending()
+	for _, waiting in pending do
+		waiting(false, "the connection to the Gizmo server dropped")
+	end
+end
 
 function handleRawMessage(raw: string)
 	local decoded, message = pcall(HttpService.JSONDecode, HttpService, raw)
@@ -275,8 +319,18 @@ function handleRawMessage(raw: string)
 
 	if message.id == state.helloId and not state.handshakeOk then
 		if message.error then
-			-- Wrong token or wrong protocol version. Retrying can't fix either.
 			report("Fault", "refused", message.error.message)
+			local forNow = state.role ~= "plugin" and message.error.code == NO_SESSION
+			state.refusals += 1
+			-- Coming up a moment before its window or its test server is ordinary; a second refusal isn't.
+			if state.role ~= "plugin" and state.refusals == (if forNow then 2 else 1) then
+				warn(`[Gizmo] this playtest isn't attached: {message.error.message}.`)
+			end
+			if forNow then
+				state.refusedForNow = true
+				return
+			end
+			-- Wrong token or wrong protocol version. Retrying can't fix either.
 			state.wantConnected = false
 			closeSocket()
 			return
@@ -284,10 +338,20 @@ function handleRawMessage(raw: string)
 		state.handshakeOk = true
 		state.backoff = BACKOFF_START
 		state.flaps = 0
-		state.peerIndex = if message.result then message.result.peerIndex else nil
-		state.server = message.result or {}
+		state.refusals = 0
+		local result = message.result or {}
+		state.peerIndex = result.peerIndex
+		state.canBatch = result.batch == true
+		state.server = result
+		if result.linkId and result.testId then
+			state.link = { linkId = result.linkId, testId = result.testId }
+			if state.onLinked then
+				state.onLinked(state.link :: Link)
+			end
+		end
 		local count = #Registry.definitions
-		report("Live", "connected", `{count} tool{if count == 1 then "" else "s"} registered.`)
+		-- The same four characters the server adds to tool names when two windows share a name.
+		report("Live", "connected", `{count} tool{if count == 1 then "" else "s"} registered. Window {string.sub(state.sessionId, -4)}.`)
 		return
 	end
 
@@ -300,11 +364,11 @@ function handleRawMessage(raw: string)
 	end
 
 	if message.method == "ctx/clear" then
-		table.clear(contextValues)
+		ContextStore.Clear(message.params and message.params.seq)
 		return
 	end
 	if message.method == "ctx/set" then
-		contextValues[message.params.key] = message.params.value
+		ContextStore.Set(message.params.key, message.params.value, message.params.seq)
 		return
 	end
 
@@ -318,9 +382,10 @@ local function buildHello(): { [string]: any }?
 		return nil
 	end
 	Registry.Collect(folder)
-	local placeId, placeName = placeIdentity()
+	local placeId, placeName = PlaceIdentity.For(game.PlaceId, game.Name, state.getPlaceGuid)
 	state.helloId = state.nextId
 	state.nextId += 1
+	local link = state.link or (state.claim and state.claim())
 	return {
 		jsonrpc = "2.0",
 		id = state.helloId,
@@ -333,7 +398,9 @@ local function buildHello(): { [string]: any }?
 			placeName = placeName,
 			tools = Registry.definitions,
 			role = state.role,
-			linkId = state.linkId,
+			linkId = if link then link.linkId else nil,
+			testId = if link then link.testId else state.testId,
+			uptime = if state.role == "plugin" then nil else time(),
 			alsoClient = state.alsoClient,
 		},
 	}
@@ -358,6 +425,9 @@ local function openHttpPeer()
 			if not okEnc then
 				return
 			end
+			state.httpKey = `{state.sessionId}:{state.helloId}`
+			state.canBatch = false
+			table.clear(httpOutbox)
 			local ok, response = httpRequest("POST", "/peer/send", encoded)
 			if not state.wantConnected or state.httpGeneration ~= gen then
 				return
@@ -368,28 +438,26 @@ local function openHttpPeer()
 				deliverHttpPayload(response.Body)
 				if state.handshakeOk then
 					while state.wantConnected and state.httpMode and state.httpGeneration == gen and state.handshakeOk do
-						local pollOk, pollRes = httpRequest("GET", `/peer/poll?session={state.sessionId}`, nil)
+						local pollOk, pollRes = httpRequest("GET", `/peer/poll?session={state.httpKey}`, nil)
 						if not state.wantConnected or state.httpGeneration ~= gen then
 							return
 						end
 						if not pollOk or not pollRes or pollRes.StatusCode ~= 200 then
 							break
 						end
-						deliverHttpPayload(pollRes.Body)
+						if not deliverHttpPayload(pollRes.Body) then
+							break
+						end
 					end
 					state.handshakeOk = false
 					state.opened = false
-					for _, waiting in pending do
-						waiting(false, "the connection to the Gizmo server dropped")
-					end
+					dropPending()
 				end
 			end
 			if not state.wantConnected or state.httpGeneration ~= gen then
 				return
 			end
-			local delay = state.backoff
-			state.backoff = math.min(delay * 2, BACKOFF_MAX)
-			task.wait(delay)
+			task.wait(nextDelay())
 		end
 	end)
 end
@@ -398,6 +466,7 @@ local function openSocket()
 	closeSocket()
 	state.opened = false
 	state.handshakeOk = false
+	state.refusedForNow = false
 
 	local port = state.port
 	local token = state.token
@@ -462,9 +531,7 @@ local function openSocket()
 
 		local wasOpen, wasLive = state.opened, state.handshakeOk
 		state.socket = nil
-		for _, waiting in pending do
-			waiting(false, "the connection to the Gizmo server dropped")
-		end
+		dropPending()
 		state.opened = false
 		state.handshakeOk = false
 
@@ -474,7 +541,7 @@ local function openSocket()
 		end
 		-- Never opened: nothing was listening. Common and temporary -- Node restarts constantly
 		-- during development -- so back off and keep trying.
-		if not wasOpen then
+		if not wasOpen or state.refusedForNow then
 			scheduleRetry()
 			return
 		end
@@ -500,8 +567,7 @@ local function openSocket()
 end
 
 function scheduleRetry()
-	local delay = state.backoff
-	state.backoff = math.min(delay * 2, BACKOFF_MAX)
+	local delay = nextDelay()
 	report("Work", "reconnecting", `Lost the server. Retrying in {delay}s.`)
 
 	task.delay(delay, function()
@@ -514,20 +580,18 @@ end
 -- Asks the server a question and waits for the answer. The server can reach the filesystem and
 -- the plugin can't, which is the only reason this direction exists.
 --
--- Yields, so it can only be called from a tool's own thread -- Dispatch spawns one per call, so
--- blocking here holds up that call and nothing else on the socket.
-function Bridge.Request(method: string, params: { [string]: any }, timeout: number?): (boolean, any)
+-- Calls `answered` once, with the reply or with why there won't be one.
+local function ask(method: string, params: { [string]: any }, timeout: number?, answered: (ok: boolean, payload: any) -> ())
 	if not state.handshakeOk then
-		return false, "not connected to the Gizmo server"
+		answered(false, "not connected to the Gizmo server")
+		return
 	end
 
 	local id = state.nextId
 	state.nextId += 1
-	local thread = coroutine.running()
-
 	pending[id] = function(ok: boolean, payload: any)
 		pending[id] = nil
-		task.spawn(thread, ok, payload)
+		answered(ok, payload)
 	end
 
 	local sent, failure = send({ jsonrpc = "2.0", id = id, method = method, params = params }, function(reason)
@@ -537,18 +601,43 @@ function Bridge.Request(method: string, params: { [string]: any }, timeout: numb
 		end
 	end)
 	if not sent then
-		pending[id] = nil
-		return false, `couldn't send {method}: {failure}`
+		pending[id](false, `couldn't send {method}: {failure}`)
+		return
 	end
 
-	task.delay(timeout or 15, function()
+	if not timeout then
+		return
+	end
+	task.delay(timeout, function()
 		local waiting = pending[id]
 		if waiting then
 			waiting(false, `the server didn't answer {method} in time`)
 		end
 	end)
+end
 
+-- Yields, so it can only be called from a tool's own thread -- Dispatch spawns one per call, so
+-- blocking here holds up that call and nothing else on the socket.
+local function request(method: string, params: { [string]: any }, timeout: number?): (boolean, any)
+	local thread = coroutine.running()
+	local early: { any }? = nil
+	local waiting = false
+	ask(method, params, timeout, function(ok: boolean, payload: any)
+		if waiting then
+			task.spawn(thread, ok, payload)
+		else
+			early = { ok, payload }
+		end
+	end)
+	if early then
+		return early[1], early[2]
+	end
+	waiting = true
 	return coroutine.yield()
+end
+
+function Bridge.Request(method: string, params: { [string]: any }, timeout: number?): (boolean, any)
+	return request(method, params, timeout or 15)
 end
 
 -- Not asked over HTTP: whether that answers within a frame hasn't been measured.
@@ -597,13 +686,24 @@ function Bridge.ApplyUpdate(kind: "server" | "plugin", id: string): (boolean, st
 end
 
 -- `as` is how a playtest DataModel says which one it is. The edit session leaves it out.
-function Bridge.Connect(port: string, token: string, as: { role: string, linkId: string, alsoClient: boolean? }?)
+-- `claim` gives what it already knows of where it belongs, and `onLinked` hears what the server settled on.
+function Bridge.Connect(
+	port: string,
+	token: string,
+	as: {
+		role: string,
+		alsoClient: boolean?,
+		claim: (() -> Link?)?,
+		onLinked: ((link: Link) -> ())?,
+	}?
+)
 	state.port = port
 	state.token = token
 	if as then
 		state.role = as.role
-		state.linkId = as.linkId
+		state.claim = as.claim
 		state.alsoClient = as.alsoClient == true
+		state.onLinked = as.onLinked
 	end
 	state.wantConnected = true
 	state.backoff = BACKOFF_START
@@ -623,14 +723,39 @@ function Bridge.Disconnect()
 	report("Idle", "not connected", "Disconnected.")
 end
 
-function Bridge.Connection(): { port: string?, token: string?, sessionId: string, role: string, peerIndex: number? }
+function Bridge.Connection(): {
+	port: string?,
+	token: string?,
+	sessionId: string,
+	role: string,
+	peerIndex: number?,
+	transport: "http" | "websocket",
+}
 	return {
 		port = state.port,
 		token = state.token,
 		sessionId = state.sessionId,
 		role = state.role,
 		peerIndex = state.peerIndex,
+		transport = if state.httpMode then "http" else "websocket",
 	}
+end
+
+-- Which playtest this window is running, so a reconnect can tell the server it still is.
+function Bridge.SetTest(testId: string?)
+	state.testId = testId
+end
+
+-- Waits as long as the server does: it holds the playtest's deadline, and a dropped connection ends the wait.
+function Bridge.Test(action: string, params: { [string]: any }?): (any?, string?)
+	local ok, payload = request(`test/{action}`, params or {})
+	if ok then
+		return payload, nil
+	end
+	if string.find(payload, "unknown method", 1, true) then
+		return nil, "the running Gizmo server is older than this plugin; restart it"
+	end
+	return nil, payload
 end
 
 -- Calls another tool, in whatever context `arguments.context` names, through the server. This is
@@ -664,33 +789,59 @@ function Bridge.CtxSet(key: string, value: any, from: string): ()
 	if not state.handshakeOk then error("timeline disconnected") end
 	if type(key) ~= "string" then error("timeline keys must be strings") end
 
-	-- metamethods cannot yield. this notification precedes the event reply on the same socket
-	local sent: boolean, failure: string? = send({
-		jsonrpc = "2.0";
-		method = "ctx/set";
-		params = { key = key, value = value, from = from };
-	})
-	if not sent then error(`couldn't set ctx.{key}: {failure}`) end
-	contextValues[key] = value
+	local settle = ContextStore.Write(key, value)
+	local refused: string? = nil
+	-- Nothing may yield inside a metamethod, so the write's place in the order is learned later.
+	ask("ctx/set", { key = key, value = value, from = from }, 15, function(ok: boolean, payload: any)
+		if not ok then refused = payload end
+		settle(if ok then payload.seq else nil)
+	end)
+	if refused then error(`couldn't set ctx.{key}: {refused}`) end
 end
 
 function Bridge.CtxRead(key: string): any
-	return contextValues[key]
+	return ContextStore.values[key]
 end
 
-function Bridge.CtxGet(key: string): any
-	local ok: boolean, payload: any = Bridge.Request("ctx/get", { key = key }, 5)
-	if not ok then return nil end
-	contextValues[key] = payload.value
-	return payload.value
+-- Everything this DataModel knows of the context, its own writes included.
+function Bridge.CtxValues(): { [string]: any }
+	return ContextStore.values
 end
 
+function Bridge.OnContext(fn: (key: string, value: any) -> ())
+	ContextStore.OnChange(fn)
+end
+
+-- Asks the server nothing: every write arrives here, and so does whatever came before this connection.
+function Bridge.CtxAwait(key: string, timeout: number): any
+	local value = ContextStore.values[key]
+	if value ~= nil then
+		return value
+	end
+
+	local thread = coroutine.running()
+	local cancel: () -> ()
+	local settled = false
+	local function settle(result: any)
+		if settled then
+			return
+		end
+		settled = true
+		cancel()
+		task.spawn(thread, result)
+	end
+	cancel = ContextStore.OnNext(key, settle)
+	task.delay(timeout, settle, nil)
+	return coroutine.yield()
+end
+
+-- A notification: it reaches the server ahead of the event's own reply, so nothing has to wait for it.
 function Bridge.CtxNote(text: string): boolean
-	return (Bridge.Request("ctx/note", { text = text }, 5))
+	return (send({ jsonrpc = "2.0", method = "ctx/note", params = { text = text } }))
 end
 
 function Bridge.CtxClear(): boolean
-	table.clear(contextValues)
+	ContextStore.Clear()
 	return (Bridge.Request("ctx/clear", {}, 5))
 end
 

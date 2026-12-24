@@ -208,13 +208,20 @@ local function connectedBridge(role: string, answer: any): (any, { string })
 	}
 	local bridge = loadPlugin("Bridge/init", {
 		modules = {
+			ContextStore = {},
 			Dispatch = {},
+			PlaceIdentity = {
+				For = function(): (string, string)
+					return "1", "Place"
+				end,
+			},
 			Registry = { definitions = {}, Collect = function() end },
 			Serialize = Serialize,
 			Wire = loadPlugin("Bridge/Wire", { modules = { Serialize = Serialize } }),
 		},
 		globals = {
 			task = { spawn = resume, delay = function() end },
+			time = os.clock,
 			game = {
 				PlaceId = 1,
 				Name = "Place",
@@ -227,7 +234,7 @@ local function connectedBridge(role: string, answer: any): (any, { string })
 		},
 	})
 	bridge.Init({}, {})
-	bridge.Connect("1", "token", { role = role, linkId = "edit" })
+	bridge.Connect("1", "token", { role = role })
 	if handlers.Opened then
 		handlers.Opened()
 		handlers.reply()

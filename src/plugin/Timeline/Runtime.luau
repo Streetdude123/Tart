@@ -18,9 +18,6 @@ export type Event = {
 }
 
 local DEFAULT_AWAIT = 5
--- Await polls instead of waiting on a signal, because what it's waiting for may be set in another
--- process entirely. Every tick is a round trip, so this is deliberately slower than a frame.
-local AWAIT_POLL = 0.05
 
 local Methods = {}
 
@@ -33,16 +30,10 @@ end
 -- because the value never arrived says so, instead of quietly reading nil.
 function Methods.Await(self: any, key: string, timeout: number?): any
 	local limit = timeout or DEFAULT_AWAIT
-	local deadline = os.clock() + limit
-
-	repeat
-		local value = Bridge.CtxGet(key)
-		if value ~= nil then
-			return value
-		end
-		task.wait(AWAIT_POLL)
-	until os.clock() >= deadline
-
+	local value = Bridge.CtxAwait(key, limit)
+	if value ~= nil then
+		return value
+	end
 	Bridge.CtxNote(`[{origin(self)}] Await("{key}") gave up after {limit}s`)
 	return nil
 end
@@ -94,8 +85,11 @@ function Runtime.Run(events: { Event }, ctx: any, input: any, gizmo: any, durati
 	end)
 
 	local started = os.clock()
+	local unfinished = 0
 	local function fire(event: Event)
+		unfinished += 1
 		local ok, err = pcall(event.run, ctx, input, gizmo)
+		unfinished -= 1
 		if not ok then
 			succeeded = false
 			local label = if event.label then ` ({event.label})` else ""
@@ -121,6 +115,9 @@ function Runtime.Run(events: { Event }, ctx: any, input: any, gizmo: any, durati
 	local remaining = duration - (os.clock() - started)
 	if remaining > 0 then
 		task.wait(remaining)
+	end
+	if unfinished > 0 then
+		note(`{unfinished} event(s) still running at the end, so what they do next isn't here; raise duration`)
 	end
 	return succeeded
 end

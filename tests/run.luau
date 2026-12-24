@@ -7,12 +7,15 @@ local process = require("@lune/process")
 type Spec = { [string]: () -> () }
 
 local SPECS: { [string]: Spec } = {
+	ContextStore = require("./ContextStore.spec"),
 	CameraHold = require("./CameraHold.spec"),
 	CaptureView = require("./CaptureView.spec"),
 	GameVm = require("./GameVm.spec"),
 	GameVmInstall = require("./GameVmInstall.spec"),
 	JsonAndScene = require("./JsonAndScene.spec"),
+	PlaceIdentity = require("./PlaceIdentity.spec"),
 	Query = require("./Query.spec"),
+	Report = require("./Report.spec"),
 	ReadTools = require("./ReadTools.spec"),
 	SceneLint = require("./SceneLint.spec"),
 	Serialize = require("./Serialize.spec"),

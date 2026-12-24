@@ -1,9 +1,10 @@
 import type { WebSocket } from "ws";
 import { config, log } from "../config.js";
-import type { CallLimits } from "../limits.js";
+import { withinOwnTime, type CallLimits } from "../limits.js";
 import { GizmoError, OpenCall, OpenCalls, nextCallId, settleCall, type AskedCall } from "./calls.js";
 import { SharedContext } from "./context.js";
 import type { LinkedPeers } from "./links.js";
+import { framesOf } from "./parts.js";
 import type { Playtest } from "./playtest.js";
 import {
 	GizmoCloseCode,
@@ -32,6 +33,8 @@ export class Session {
 	readonly cancelled = new Set<string>();
 	/** Whether this DataModel can say what became of a call it was sent before. An older plugin would run it again. */
 	remembersCalls = false;
+	/** Whether a message too large for one frame may be cut for it. */
+	takesParts = false;
 
 	/** Bumped by the plugin whenever it changes the place. */
 	revision?: number;
@@ -97,8 +100,9 @@ export class Session {
 			return Promise.reject(limits.signal.reason as Error);
 		}
 
-		const timeoutMs = this.getTool(name)?.timeoutMs ?? config.callTimeoutMs;
-		const within = limits ?? { signal: new AbortController().signal, deadline: Date.now() + config.maxCallMs };
+		const tool = this.getTool(name);
+		const timeoutMs = tool?.timeoutMs ?? config.callTimeoutMs;
+		const within = withinOwnTime(limits ?? { signal: new AbortController().signal, deadline: Date.now() + config.maxCallMs }, tool, args);
 		return new Promise<ToolResult>((resolve, reject) => {
 			const call = new OpenCall(asked?.id ?? nextCallId(), name, args, timeoutMs, within, this.pending, resolve, reject, onProgress);
 			call.sent = asked?.again === true;
@@ -113,7 +117,8 @@ export class Session {
 		if (this.socket.readyState !== this.socket.OPEN) return;
 		call.sent = true;
 		const params = { name: call.name, arguments: call.args, remainingMs: Math.max(0, call.deadline - Date.now()), again };
-		this.socket.send(JSON.stringify({ jsonrpc: "2.0", id: call.id, method: "tool/call", params }));
+		const message = JSON.stringify({ jsonrpc: "2.0", id: call.id, method: "tool/call", params });
+		for (const frame of this.takesParts ? framesOf(Buffer.from(message)) : [message]) this.socket.send(frame.toString());
 	}
 
 	/** Tells the DataModel nobody waits for this call any more. */
@@ -167,7 +172,9 @@ export class Session {
 		const revision = (response.result as { revision?: unknown })?.revision;
 		if (typeof revision === "number") this.revision = revision;
 
-		call.succeed(coerceToolResult(response.result));
+		const result = coerceToolResult(response.result);
+		if (typeof response.job === "object" && response.job !== null) result.job = response.job as Record<string, unknown>;
+		call.succeed(result);
 	}
 
 	/** Rejects in-flight calls immediately rather than letting them ride out their timeouts. */

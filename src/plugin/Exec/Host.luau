@@ -5,6 +5,8 @@
 
 local CoreGui = game:GetService("CoreGui")
 
+local Source = require(script.Parent.Source)
+
 local FOLDER_NAME = "GIZMO_Exec"
 
 local Host = {}
@@ -35,7 +37,7 @@ end
 
 function Host.NewScript(className: string, source: string): Instance
 	local created: any = Instance.new(className)
-	created.Source = source
+	Source.Write(created, source)
 	return created
 end
 

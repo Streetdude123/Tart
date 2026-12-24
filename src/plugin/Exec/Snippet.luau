@@ -29,8 +29,6 @@ export type Outcome = {
 	text: string?,
 	-- The result as plain JSON-safe data.
 	data: any,
-	-- Work the snippet left for the Gizmo server, by returning a table with a postProcess field.
-	directive: { [string]: any }?,
 }
 
 local function failed(problem: any): Outcome
@@ -65,15 +63,6 @@ function Snippet.Run(request: Request): Outcome
 	local ok: boolean, produced: any =
 		Runner.Run(chunk, { deadline = request.deadline, waitUntil = predicate }, request.env or Libs.Env)
 	if not ok then return failed(produced) end
-
-	local directive: any = if type(produced) == "table" then produced.postProcess else nil
-	if directive then
-		return {
-			ok = true,
-			text = `a {tostring(directive.kind)} job for the Gizmo server to finish`,
-			directive = directive,
-		}
-	end
 
 	return Snippet.Answer(produced, request.format)
 end

@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { connectPlugin, sandbox, startClient } from "./harness.mjs";
+import { connectPlugin, pluginTools, sandbox, startClient } from "./harness.mjs";
 
 const entry = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "index.js");
 const textOf = (reply) => reply.content.map((block) => block.text).join("\n");
@@ -94,6 +94,37 @@ test("a call too large for one frame, but not for the bridge, reaches Studio onc
 	assert.equal(studio.calls.length, 1);
 	const tooLarge = await run(LARGE + 2_000_000);
 	assert.match(textOf(tooLarge), /It is \d+ MB and Gizmo's bridge takes 10 MB, so nothing was sent to Studio/);
+});
+
+test("a call that costs Studio its connection each time it is sent ends at its own timeoutSeconds, not at the tool's limit", { timeout: 60_000 }, async (t) => {
+	const { box } = await withBridge(t);
+	const { close } = await connectPlugin(box, { placeName: "Other" });
+	await close();
+	const params = { token: readFileSync(join(box.home, "token"), "utf8").trim(), protocolVersion: 3, sessionId: "fragile", placeId: "9", placeName: "Fragile", tools: pluginTools, remembersCalls: true };
+	let drops = 0;
+	const dial = () => {
+		if (t.signal.aborted) return;
+		const socket = new WebSocket(`ws://127.0.0.1:${box.port}`);
+		t.after(() => socket.terminate());
+		socket.on("error", () => {});
+		socket.on("open", () => socket.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "session/hello", params })));
+		socket.on("message", (raw) => {
+			if (!raw.toString().includes('"tool/call"')) return;
+			drops += 1;
+			socket.terminate();
+			setTimeout(dial, 1_000);
+		});
+	};
+	dial();
+	const session = startClient(box);
+	t.after(() => session.stop());
+	await session.initialize();
+	const startedAt = Date.now();
+	const answer = await session.execute({ code: 'return gizmo.run_luau({ code: "fatal", timeoutSeconds: 1, format: "text" })' });
+	const took = Date.now() - startedAt;
+	assert.match(textOf(answer), /did not finish before its deadline/);
+	assert.ok(took < 30_000, `it took ${took} ms`);
+	assert.ok(drops > 1, "the connection never dropped twice, so this proves nothing");
 });
 
 test("a request past the SDK's own 10 MB runs, and one past Gizmo's limit is refused and the next still answered", { timeout: 60_000 }, async (t) => {

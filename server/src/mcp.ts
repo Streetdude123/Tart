@@ -20,6 +20,7 @@ import { RequestLimits, type CallLimits } from "./limits.js";
 import { LIB_NAME_RE, defaultLibStore, hashSource } from "./libs.js";
 import { RETRY_KEY, type ToolDefinition, type ToolResult } from "./protocol.js";
 import { settle } from "./postprocess.js";
+import { storeApiKey } from "./upload.js";
 import { StdinMessages } from "./stdin-messages.js";
 import { RetryCache } from "./retry-cache.js";
 import { DEFAULT_MAX_RETURN_CHARS, defaultSpillStore } from "./spill.js";
@@ -422,8 +423,13 @@ async function callLocal(
 	}
 
 	try {
-		const reply = await callWithLibs(session, target, exposed.tool.name, conditional ? readArgs : args, onProgress, limits, asked && { ...asked, here: registry.windowNamed(name.split("__")[0]!) === target });
-		const settled = await settle(await awaitPeers(registry, session, reply));
+		const { apiKey, ...withoutKey } = args;
+		// Stored here: it's the caller's secret, which Studio has no use for.
+		const stored = exposed.tool.name === "upload_image" && typeof apiKey === "string" && apiKey.trim() !== "" ? `[remembered the API key in ${storeApiKey(apiKey)}]` : undefined;
+		if (stored && !args.file && !args.root) return { content: [{ type: "text", text: stored }] };
+		const reply = await callWithLibs(session, target, exposed.tool.name, stored ? withoutKey : conditional ? readArgs : args, onProgress, limits, asked && { ...asked, here: registry.windowNamed(name.split("__")[0]!) === target });
+		const settled = await settle(exposed.tool.name, reply);
+		if (stored) settled.content.push({ type: "text", text: stored });
 		const result = withRevisionNotice(
 			conditional ? validateRead(exposed, readArgs, ifRevision, settled) : settled,
 			session,
@@ -434,29 +440,6 @@ async function callLocal(
 	} catch (err) {
 		return errorResult((err as Error).message);
 	}
-}
-
-/**
- * A plugin from before test/start hands back before Studio has launched anything, and asks for the wait
- * here. A current one starts and awaits its playtest itself.
- */
-async function awaitPeers(registry: SessionRegistry, session: Session, reply: ToolResult): Promise<ToolResult> {
-	if (reply.postProcess?.kind !== "awaitPeers") return reply;
-	const { postProcess, ...rest } = reply;
-	const players = typeof postProcess.players === "number" ? postProcess.players : 1;
-	const test = session.test?.live ? session.test : registry.beginTest(session, false);
-	test.expect(players);
-	const { ready, reason } = await test.ready(players);
-	if (!ready) rest.isError = true;
-	const note = ready
-		? `Server and ${players} client(s) are connected.`
-		: `But ${reason}, so server and client calls may fail. Studio's output has any [Gizmo] warnings.`;
-	// some clients join text blocks with nothing between them
-	const last = rest.content[rest.content.length - 1];
-	if (last?.type === "text") {
-		return { ...rest, content: [...rest.content.slice(0, -1), { ...last, text: `${last.text} ${note}` }] };
-	}
-	return { ...rest, content: [...rest.content, { type: "text", text: note }] };
 }
 
 /**

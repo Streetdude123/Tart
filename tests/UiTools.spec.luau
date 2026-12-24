@@ -189,7 +189,7 @@ Spec["audit_ui names each kind of offender once, and says how many it leaves out
 end
 
 -- What screenshot_ui sends for `root`, and how many styled reads it made.
-local function shoot(root: any, drawsModels: boolean, canSerialize: boolean): (any, string)
+local function shoot(root: any, drawsModels: boolean, canSerialize: boolean): any
 	local services: any = {
 		SerializationService = { SerializeInstancesAsync = function(): buffer
 			assert(canSerialize, "not here")
@@ -198,7 +198,7 @@ local function shoot(root: any, drawsModels: boolean, canSerialize: boolean): (a
 		EncodingService = { Base64Encode = function(): buffer return buffer.fromstring("AAAA") end },
 	}
 	local globals: any = { Enum = Enum, Vector2 = Vector2, game = { GetService = function(_: any, name: string): any return services[name] or {} end } }
-	local reply = loadPlugin("Tools/ScreenshotUi", {
+	local reply, job = loadPlugin("Tools/ScreenshotUi", {
 		modules = {
 			Bridge = { Request = function(): (boolean, any) return true, { drawsModels = drawsModels } end },
 			Canvas = {}, Path = { Resolve = function(): any return root end }, Style = loadPlugin("Lib/Style", { globals = globals }),
@@ -206,7 +206,7 @@ local function shoot(root: any, drawsModels: boolean, canSerialize: boolean): (a
 		globals = globals,
 	}).Run({ root = "Hud" })
 	assert(not reply.isError, reply.content[1].text)
-	return reply.postProcess, reply.content[1].text
+	return job
 end
 
 Spec["screenshot_ui sends the model or the elements, never both"] = function()

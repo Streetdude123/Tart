@@ -36,6 +36,20 @@ Spec["a message is cut only when one frame can't take it"] = function()
 	assert(#Wire.Frames(string.rep("a", 3 * MB), NEW_SERVER) == 1)
 end
 
+Spec["what a server sends in parts arrives whole, and one with a part missing doesn't"] = function()
+	local message: string = string.rep("a\u{3042}", 3 * MB)
+	local join = Wire.Joiner()
+	local got: string? = nil
+	local frames: { string } = Wire.Frames(message, NEW_SERVER)
+	for index, frame in frames do
+		got = join(frame)
+		assert((got ~= nil) == (index == #frames))
+	end
+	assert(got == message)
+	assert(join("part 7 1 3 a") == nil and join("part 7 3 3 c") == nil and join("part 7 2 3 b") == nil)
+	assert(join('{"id":1}') == '{"id":1}')
+end
+
 Spec["an older server gets whole messages, or the reason there can't be one"] = function()
 	assert(#Wire.Frames(string.rep("a", 7 * MB), {}) == 1)
 	local frames, why = Wire.Frames(string.rep("a", 9 * MB), {})
@@ -129,6 +143,20 @@ Spec["a big message crosses in parts, up to the size the server named"] = functi
 	local answer = request(session, { data = string.rep("a", 8 * MB) })
 	assert(answer[1] == false and string.find(answer[2], "takes 7 MB", 1, true), tostring(answer[2]))
 	assert(#session.sent == sentBefore, "part of a message that can't fit was sent")
+end
+
+Spec["a call that came in parts is run once it is whole"] = function()
+	local session = connect(NEW_SERVER)
+	local seen: number = 0
+	session.registry.byName.big = { Run = function(arguments: any): string
+		seen = #arguments.code
+		return "ok"
+	end }
+	for _, frame in Wire.Frames(serde.encode("json", { jsonrpc = "2.0", id = "c1", method = "tool/call", params = { name = "big", arguments = { code = string.rep("a", 9 * MB) } } }), NEW_SERVER) do
+		session.receive(frame)
+	end
+	runDeferred(session)
+	assert(seen == 9 * MB, tostring(seen))
 end
 
 Spec["a request that never reaches the server fails at once and says so"] = function()
@@ -275,6 +303,19 @@ Spec["a call asked for twice runs once, and the second gets the first answer"] =
 	plugin.runHeld()
 	assert(runs == 1 and #plugin.sent == 1 and plugin.sent[1].result.content[1].text == "first")
 
+end
+
+Spec["a tool's job travels beside its result, and comes along when the call is asked for again"] = function()
+	local plugin = dispatcher(function(): (any, any)
+		return { content = {}, job = { name = "returned" } }, { name = "own" }
+	end)
+	for _, again in { false, true } do
+		plugin.call("a-1", { again = again })
+		plugin.runHeld()
+		local reply: any = plugin.sent[#plugin.sent]
+		assert(reply.job.name == "own" and reply.result.job.name == "returned")
+	end
+	assert(#plugin.sent == 2)
 end
 
 Spec["a call asked for again runs only if it never got here"] = function()

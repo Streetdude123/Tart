@@ -45,4 +45,24 @@ function Wire.Frames(message: string, server: Server): ({ string }?, string?)
 	return pieces, nil
 end
 
+-- Puts the messages of one connection back together. Gives nil while more of one is on the way.
+function Wire.Joiner(): (frame: string) -> string?
+	local open: { [string]: { string } } = {}
+	return function(frame: string): string?
+		if string.sub(frame, 1, 5) ~= "part " then return frame end
+		local name, index, count, from = string.match(frame, "^part (%w+) (%d+) (%d+) ()")
+		if not name then return frame end
+		if index == "1" then open[name] = {} end
+		local pieces: { string }? = open[name]
+		if not pieces or #pieces ~= (tonumber(index) :: number) - 1 then
+			open[name] = nil
+			return nil
+		end
+		table.insert(pieces, string.sub(frame, from :: any))
+		if index ~= count then return nil end
+		open[name] = nil
+		return table.concat(pieces)
+	end
+end
+
 return Wire

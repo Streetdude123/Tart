@@ -29,7 +29,7 @@ export function openedAt(path = "/"): LinkedSocket | undefined {
 }
 
 /** All a DataModel says of itself, because its window has already said the rest. */
-export type LinkedHello = Pick<HelloParams, "sessionId" | "role" | "alsoClient" | "uptime" | "remembersCalls"> & {
+export type LinkedHello = Pick<HelloParams, "sessionId" | "role" | "alsoClient" | "uptime" | "remembersCalls" | "parts"> & {
 	/** The number a client was given in this playtest, once it has one. */
 	player?: number;
 	/** Which of a multiplayer test's players a client is, when Studio numbered them. */

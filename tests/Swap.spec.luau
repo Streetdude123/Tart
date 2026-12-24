@@ -7,7 +7,7 @@ local loadPlugin = require("./loadPlugin")
 
 local Spec = {}
 
-local Original = loadPlugin("Playtest/Original")
+local Original = loadPlugin("Playtest/Original", { modules = { Source = loadPlugin("Exec/Source") } })
 local Deadline = loadPlugin("Exec/Deadline")
 local Scope = loadPlugin("Exec/Scope")
 
@@ -25,7 +25,8 @@ Spec["an original comes back exactly, whatever it holds"] = function()
 		assert(Original.Read(carried) == source, carried)
 	end
 	assert(Original.Read("return 1") == nil)
-	assert(Original.Attach(string.rep("a", 150_000), string.rep("b", 60_000)) == nil)
+	local carried, why = Original.Attach(string.rep("a", 150_000), string.rep("b", 60_000))
+	assert(carried == nil and string.find(why, "150000", 1, true) and string.find(why, "60000", 1, true) and string.find(why, "199999", 1, true), why)
 end
 
 -- `links` is whether the test ever gets its copy of the place.
@@ -33,7 +34,7 @@ local function newWorld(links: boolean): any
 	local tagged: { [any]: boolean } = {}
 	local listeners: { any } = {}
 	local fields: any = { Source = "return 'old'" }
-	local state: any = { atStart = nil, atLink = nil, writable = true, starts = 0, listening = 0, tagged = tagged }
+	local state: any = { atStart = nil, atLink = nil, writable = true, starts = 0, writes = 0, listening = 0, tagged = tagged }
 	local instance = setmetatable({}, {
 		__index = function(_: any, key: string): any
 			if key == "IsA" then
@@ -50,6 +51,7 @@ local function newWorld(links: boolean): any
 		end,
 		__newindex = function(_: any, key: string, value: any)
 			assert(state.writable, "Team Create has this script")
+			state.writes += 1
 			fields[key] = value
 		end,
 	}) :: any
@@ -437,8 +439,9 @@ Spec["when one script can't be replaced, none is and no test starts"] = function
 		["ServerScriptService.Stuff is a Folder, not a script"] = function(state)
 			return { { instance = state.instance, source = "return 'new'" }, { instance = folder, source = "return 1" } }
 		end,
-		["don't fit in one script together"] = function(state)
-			return { { instance = state.instance, source = string.rep("a", 199_990) } }
+		["Studio takes 199999 in one script's Source. Nothing was changed"] = function(state)
+			local second = setmetatable({}, { __index = state.instance })
+			return { { instance = state.instance, source = "return 'new'" }, { instance = second, source = string.rep("a", 199_990) } }
 		end,
 		["couldn't write ServerScriptService.Shop"] = function(state)
 			state.writable = false
@@ -450,6 +453,7 @@ Spec["when one script can't be replaced, none is and no test starts"] = function
 		local problem = state.Swap.Start(replacements(state), 1)
 		assert(problem and string.find(problem, expected, 1, true), `{expected}: {problem}`)
 		assert(state.fields.Source == "return 'old'" and next(state.tagged) == nil and state.starts == 0, expected)
+		assert(state.writes == 0, "a script was written before all were known to fit")
 	end
 end
 

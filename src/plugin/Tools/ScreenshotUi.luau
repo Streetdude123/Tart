@@ -22,7 +22,6 @@ local DEFAULT_MAX_SIDE = 1024
 type Result = {
 	content: { { type: "text", text: string } },
 	isError: boolean?,
-	postProcess: { [string]: any }?,
 }
 
 type Rect = { x: number, y: number, w: number, h: number }
@@ -282,7 +281,7 @@ local function modelOf(root: Instance): string?
 	return if ok then encoded else nil
 end
 
-function Tool.Run(arguments: { root: string?, scale: number?, name: string? }): Result
+function Tool.Run(arguments: { root: string?, scale: number?, name: string? }): (Result, { [string]: any }?)
 	local root: Instance
 	if type(arguments.root) == "string" and arguments.root ~= "" then
 		local found, problem = Path.Resolve(arguments.root)
@@ -343,10 +342,10 @@ function Tool.Run(arguments: { root: string?, scale: number?, name: string? }): 
 
 	local scale = arguments.scale or math.min(1, DEFAULT_MAX_SIDE / math.max(size.X, size.Y))
 	local described = `{root:GetFullName()}, {math.round(size.X)}x{math.round(size.Y)} at {string.format("%.2f", scale)}x`
-	local directive: { [string]: any } = { kind = "ui", name = arguments.name, width = size.X, height = size.Y, scale = scale }
-	directive.rbxm = modelOf(root)
-	if directive.rbxm then
-		return { content = { { type = "text", text = described } }, postProcess = directive }
+	local job: { [string]: any } = { name = arguments.name, width = size.X, height = size.Y, scale = scale }
+	job.rbxm = modelOf(root)
+	if job.rbxm then
+		return { content = { { type = "text", text = described } } }, job
 	end
 
 	table.clear(pixelCache)
@@ -386,12 +385,11 @@ function Tool.Run(arguments: { root: string?, scale: number?, name: string? }): 
 	end
 	table.clear(pixelCache)
 
-	directive.nodes = state.nodes
+	job.nodes = state.nodes
 	local note = if state.skipped > 0 then `, stopped after {MAX_NODES} elements` else ""
 	return {
 		content = { { type = "text", text = `{state.count} element(s) under {described}{note}` } },
-		postProcess = directive,
-	}
+	}, job
 end
 
 return Tool

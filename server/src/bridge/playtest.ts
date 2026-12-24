@@ -41,9 +41,7 @@ export class Playtest {
 	/** When whoever is still missing isn't coming. The one deadline for everyone who waits on this test. */
 	private upBy = Date.now() + BOOT_MS.solo;
 	private launching?: number;
-	/** Each client's number, by session. */
-	private readonly numbers = new Map<string, number>();
-	/** Every number a client of it has had, some of them perhaps on an earlier connection of its window. None goes to another client. */
+	/** Every number a client of it has had, some of them perhaps on an earlier connection of its window. */
 	private readonly used = new Set<number>();
 	/** Those whose DataModel is gone. */
 	private readonly left = new Set<number>();
@@ -86,10 +84,6 @@ export class Playtest {
 		this.upBy = Math.max(this.upBy, Date.now() + REJOIN_MS);
 	}
 
-	get players(): number[] {
-		return [...this.used];
-	}
-
 	linked(): void {
 		this.linking = false;
 		this.settle();
@@ -123,28 +117,12 @@ export class Playtest {
 			this.hadServer = true;
 		}
 		if (peer.role === "client" || peer.alsoClient) {
-			peer.player = this.numberFor(peer);
-			this.numbers.set(peer.sessionId, peer.player);
-			this.used.add(peer.player);
-			this.left.delete(peer.player);
+			this.used.add(peer.player!);
 			const earlier = this.clients.findIndex((client) => client.player === peer.player);
 			this.clients[earlier >= 0 ? earlier : this.clients.length] = peer;
 			this.clients.sort((a, b) => a.player! - b.player!);
 		}
 		this.changed();
-	}
-
-	/** `peer` is the DataModel that `earlier` was, whatever its plugin remembers of it. */
-	succeed(earlier: Session, peer: Session): void {
-		if (earlier.player !== undefined) this.numbers.set(peer.sessionId, earlier.player);
-	}
-
-	private numberFor({ sessionId, player, studioPlayer }: Session): number {
-		const known = this.numbers.get(sessionId);
-		if (known !== undefined) return known;
-		if (player !== undefined && !this.clients.some((client) => client.player === player)) return player;
-		if (studioPlayer !== undefined && !this.used.has(studioPlayer)) return studioPlayer;
-		return Math.max(0, ...this.used) + 1;
 	}
 
 	leave(peer: Session, isGone = false): void {

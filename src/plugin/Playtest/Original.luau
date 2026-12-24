@@ -3,20 +3,22 @@
 -- Carries a script's own text inside the text that replaces it, as a comment at the end. Whatever keeps the
 -- replacement (an autosave, a Team Create sync, a crash recovery file) keeps the way back with it.
 
+local Source = require(script.Parent.Parent.Exec.Source)
+
 local MARK = "GIZMO_ORIGINAL"
--- Studio refuses a longer Source from a plugin.
-local MAX_SOURCE = 199999
 
 local Original = {}
 
--- Returns nil when both don't fit in one script.
-function Original.Attach(replacement: string, original: string): string?
+-- Returns nil and why when both don't fit in one script. Source.Write could take more, but it yields, and putting an
+-- original back must not.
+function Original.Attach(replacement: string, original: string): (string?, string?)
 	local level = ""
 	while string.find(original, `]{level}]`, 1, true) or string.sub(original, -#level - 1) == `]{level}` do
 		level ..= "="
 	end
 	local carried = `{replacement}\n--[{level}[{MARK}\n{original}]{level}]`
-	return if #carried <= MAX_SOURCE then carried else nil
+	if #carried <= Source.MAX then return carried, nil end
+	return nil, `the replacement ({#replacement}) and the original it has to carry ({#original}) are {Source.Sized(#carried)}`
 end
 
 -- Whether `source` was made by Attach, even if someone has edited it since.

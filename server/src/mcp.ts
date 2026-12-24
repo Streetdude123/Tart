@@ -221,7 +221,6 @@ function handleLibs(registry: SessionRegistry, args: Record<string, unknown>): C
 	return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data };
 }
 
-/** `_meta.places` is for sessions from an older build, which can share this bridge and route with it. */
 function statusReport(registry: SessionRegistry): CallToolResult {
 	const lines = [`gizmo pid ${process.pid} on port ${config.port}`, ...registry.describe()];
 	if (!registry.hasSessions()) {
@@ -231,7 +230,7 @@ function statusReport(registry: SessionRegistry): CallToolResult {
 				"'not connected' means Connect wasn't pressed, 'connecting' that never ends means nothing listens on that port.",
 		);
 	}
-	return { content: [{ type: "text", text: lines.join("\n") }], _meta: { places: registry.windows().open } };
+	return { content: [{ type: "text", text: lines.join("\n") }] };
 }
 
 export function localService(registry: SessionRegistry): ToolService {

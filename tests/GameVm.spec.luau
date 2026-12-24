@@ -645,6 +645,8 @@ Spec["a game script that puts its own bindable in the way learns nothing it can 
 		local reply = run(world, "return 1", { timeoutSeconds = 2 })
 		assert(not reply.ok and world.gameGlobals.secret ~= nil, "it never got in the way")
 		expectContains(reply.value, "another script in this game")
+		-- Its own attempt may end after the call does.
+		task.wait(0.2)
 		assert(world.gameGlobals.home == nil, "the secret opened the door")
 	end
 end
@@ -664,6 +666,20 @@ Spec["nothing Gizmo leaves in _G leads to its other modules"] = function()
 		return nil
 	]])
 	assert(world.gameGlobals.name == "Marks" and world.gameGlobals.above == nil, "a function of Gizmo's leads to the rest of it")
+end
+
+Spec["the game's VM can ask the plugin only for what Gizmo's own code there needs"] = function()
+	local world = fakePlaytest()
+	run(world, "return 1")
+	local Host: any = nil
+	for module, value in world.gameModules do
+		if module.Name == "Host" then Host = value end
+	end
+	for _, asked in { { "Bridge", "Request" }, { "Bridge", "Connection" }, { "Host", "Scratch" }, { "Libs", "Sync" } } do
+		local ok, problem = pcall(Host.Ask, asked[1], asked[2], '{"count":0,"values":{}}')
+		assert(not ok, asked[2])
+		expectContains(problem, "may not ask for")
+	end
 end
 
 Spec["a tool called from the game's VM says so, and one called from the plugin's doesn't"] = function()

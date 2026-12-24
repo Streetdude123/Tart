@@ -111,12 +111,10 @@ export class OpenCall {
 /**
  * What becomes of a call whose connection dropped, whoever held it since. Only the plugin knows whether a call ran, so
  * it is asked: it gives the answer it had, waits for the one to come, or runs what never got to it. "May or may not have
- * run" is left for when it has forgotten, or is too old to be asked. `here` as in AskedCall.
+ * run" is left for when it has forgotten. `here` as in AskedCall.
  */
 export function settleCall(session: Session, call: OpenCall, here: boolean): void {
-	if (!call.sent) session.resume(call);
-	else if (session.remembersCalls) session.resume(call, here ? "here" : true);
-	else call.fail(GizmoErrorCode.SessionClosed, unsure(call.name, "the Studio connection dropped"));
+	session.resume(call, call.sent ? (here ? "here" : true) : undefined);
 }
 
 interface Away {
@@ -152,7 +150,7 @@ export class DroppedCalls {
 		this.away.delete(session.sessionId);
 		clearTimeout(back.giveUp);
 
-		if (session.remembersCalls) for (const id of back.cancelled) session.cancel(id);
+		for (const id of back.cancelled) session.cancel(id);
 		for (const call of [...back.calls.values()]) settleCall(session, call, true);
 	}
 }

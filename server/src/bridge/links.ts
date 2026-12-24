@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { WebSocket } from "ws";
-import type { HelloParams } from "../protocol.js";
+import type { SessionRole } from "../protocol.js";
 import type { Playtest } from "./playtest.js";
 import type { Session } from "./session.js";
 
 const PREFIX = "peer ";
 const OPENED = "+";
 const GONE = "-";
+/** Its plugin is running, and which client it is, if it is one. */
+const READY = /^ready(?: (\d+))?$/;
 const SOCKETS = "/playtest/";
 
 /**
@@ -29,12 +31,14 @@ export function openedAt(path = "/"): LinkedSocket | undefined {
 }
 
 /** All a DataModel says of itself, because its window has already said the rest. */
-export type LinkedHello = Pick<HelloParams, "sessionId" | "role" | "alsoClient" | "uptime" | "remembersCalls"> & {
-	/** The number a client was given in this playtest, once it has one. */
-	player?: number;
-	/** Which of a multiplayer test's players a client is, when Studio numbered them. */
-	studioPlayer?: number;
-};
+export interface LinkedHello {
+	sessionId: string;
+	role: SessionRole;
+	/** Play Solo is one DataModel that is both server and client, so it registers as both. */
+	alsoClient?: boolean;
+	/** Seconds the DataModel has been running, so a reconnect doesn't reset the playtest's age. */
+	uptime?: number;
+}
 
 /**
  * One playtest DataModel's link to the Studio window that spawned it, looking like a socket. It exists from when Studio
@@ -47,6 +51,8 @@ export class LinkedSocket extends EventEmitter {
 	readonly CLOSED = 3;
 	private closed = false;
 	private address = "";
+	/** Which client of its playtest it is, as its window numbers them. */
+	player?: number;
 	/** Set once it has said hello. */
 	peer?: Session;
 	/** The DataModel itself is gone, not just the way to it. */
@@ -118,7 +124,7 @@ export class LinkedPeers {
 		if (space < 0) return true;
 		const number = Number(frame.toString("latin1", PREFIX.length, space));
 		const body = frame.subarray(space + 1);
-		const word = body.length === 1 ? body.toString("latin1") : "";
+		const word = body.length <= 16 ? body.toString("latin1") : "";
 
 		if (word === OPENED) {
 			this.sockets.get(number)?.drop();
@@ -127,7 +133,14 @@ export class LinkedPeers {
 			this.sockets.set(number, socket);
 			this.attach(socket);
 			socket.test.link(socket);
-			socket.offerSocket(this.port);
+			return true;
+		}
+		const ready = READY.exec(word);
+		if (ready) {
+			const socket = this.sockets.get(number);
+			// Only now, so its hello can't get here before its number does.
+			if (socket) socket.player = ready[1] === undefined ? undefined : Number(ready[1]);
+			socket?.offerSocket(this.port);
 		} else if (word === GONE) this.sockets.get(number)?.drop(true);
 		else this.sockets.get(number)?.emit("message", body);
 		return true;

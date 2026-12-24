@@ -22,6 +22,7 @@ class Tapped {
 	isOpen = true;
 	role;
 	player;
+	answered = false;
 	/** Calls the server sent over it, those it only passes on to a DataModel's link included. */
 	calls = 0;
 
@@ -75,6 +76,11 @@ export class Wiretap {
 		up.on("message", (data, isBinary) => {
 			const offer = data.length < HEAD_BYTES && OFFER.exec(data.toString());
 			if (!isBinary && data.includes(CALL)) tapped.calls += 1;
+			// The answer to a client's hello, which comes first, says which one it is.
+			if (tapped.own && !tapped.answered) {
+				tapped.answered = true;
+				tapped.player = JSON.parse(data.toString()).result?.player;
+			}
 			// Studio must come back through here with it.
 			down.send(offer ? `peer ${offer[1]} socket ${offer[2]}:${this.port}${offer[3]}` : data, { binary: isBinary });
 		});
@@ -83,8 +89,6 @@ export class Wiretap {
 	#meet(tapped, data) {
 		const { params = {} } = JSON.parse(data.toString());
 		tapped.role = params.role ?? "window";
-		// Its first hello has no number yet, and the server gives it Studio's.
-		tapped.player = params.player ?? params.studioPlayer;
 	}
 
 	#open(isWanted) {

@@ -58,7 +58,7 @@ export const editConnections = [
 	{
 		name: "big-code",
 		seconds: 6,
-		proves: "run_luau with 5 MB and 9 MB of code is answered, and Studio's connection survives it",
+		proves: "run_luau runs 5 MB and 9 MB of code, more than one script's Source or one frame takes, and Studio's connection survives it",
 		async run({ studio, tap }) {
 			const before = tap.window();
 			const values = [];
@@ -70,8 +70,7 @@ export const editConnections = [
 					.then((value) => (value === 7 ? "ran" : `returned ${value}`), firstLine);
 				const lost = tap.window() !== before;
 				const next = await studio.luau("return 8").catch(firstLine);
-				// Studio may refuse a script this long. Losing the connection over it is Gizmo's fault.
-				ok &&= !lost && next === 8 && !/may or may not have run|did not respond|connection/i.test(said);
+				ok &&= !lost && next === 8 && said === "ran";
 				values.push(`${size} MB: ${said} in ${ms(performance.now() - startedAt)}${lost ? ", and the window's connection dropped" : ""}${next === 8 ? "" : `, and the next call said ${next}`}`);
 				if (lost) await tap.until(() => tap.window(), 10_000);
 			}
@@ -81,6 +80,19 @@ export const editConnections = [
 ];
 
 export const soloConnections = [
+	{
+		name: "long-code-in-test",
+		seconds: 2,
+		proves: "code longer than one script's Source takes runs in a playtest too, in the server's and the client's own VM",
+		async run({ studio }) {
+			const said = [];
+			for (const where of [SERVER, client(1)]) {
+				const value = await studio.luau(`--[[${"x".repeat(300_000)}]] return 7`, where).catch(firstLine);
+				said.push(`${where.context}: ${value === 7 ? "ran" : value}`);
+			}
+			return { ok: said.every((each) => each.endsWith(": ran")), value: said.join("; ") };
+		},
+	},
 	{
 		name: "own-sockets",
 		seconds: 1,

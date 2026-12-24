@@ -90,7 +90,7 @@ Must be your **first** message, within 5 seconds of connecting, or the socket cl
   "method": "session/hello",
   "params": {
     "token": "…the token you pasted…",
-    "protocolVersion": 3,
+    "protocolVersion": 4,
     "sessionId": "b1e7…",
     "placeId": "1234567890",
     "placeName": "My Game",
@@ -103,18 +103,15 @@ Must be your **first** message, within 5 seconds of connecting, or the socket cl
 The server replies:
 
 ```json
-{ "jsonrpc": "2.0", "id": 1, "result": { "ok": true, "protocolVersion": 3, "maxMessageBytes": 67108864, "parts": true } }
+{ "jsonrpc": "2.0", "id": 1, "result": { "ok": true, "protocolVersion": 4, "maxMessageBytes": 67108864 } }
 ```
 
-`maxMessageBytes` is the largest message this server takes. `parts` says it can be sent in pieces, which it must be past
-8 MB on a WebSocket. Send the pieces in order, each as its own
+`maxMessageBytes` is the largest message this server takes. Past 8 MB it must be sent in pieces. Send the pieces in order, each as its own
 frame: `part <name> <index> <count> <text>`, with a `name` of up to 32 letters and digits that no other unfinished message
-uses, and `index` counting from 1. The texts joined are the message. An older server sends neither field and takes 8 MB.
+uses, and `index` counting from 1. The texts joined are the message. The server sends messages past 4 MB the same way.
 
-**`protocolVersion` is required and must be `3`.** A mismatch is refused at the handshake
-with an error naming both versions (`plugin speaks v2, this server speaks v3`) rather than
-letting it turn into strange behaviour halfway through a session. Bump it in your plugin
-when this doc's version changes.
+**`protocolVersion` is required and must be `4`.** The plugin and the server ship together, so any other version is
+refused at the handshake, with an error that names both and says to update both from the same clone.
 
 **`sessionId` identifies this Studio window**, and it's what the server keys sessions on.
 Generate one when your plugin loads and reuse it for every reconnect in that window:
@@ -231,7 +228,7 @@ failure still retries for real.
 ```
 
 `remainingMs` is how long the caller can still wait for it, whatever progress it reports. Don't start a call,
-or a further step of one, once that has passed. An older server doesn't send it.
+or a further step of one, once that has passed.
 
 Reply with the **same `id`**:
 
@@ -269,15 +266,14 @@ If the tool declared an `outputSchema`, add `structuredContent` alongside the te
 Always send the text block too — some clients ignore structured output entirely. If you send
 only `structuredContent`, the server fills the text in for you with its JSON.
 
-`id` is a string that names one call for good: no connection or server process hands the same one out again. (An older
-server counts from 1 on every connection.) Calls can overlap, so match on the `id`, and don't assume replies go out in
+`id` is a string that names one call for good: no connection or server process hands the same one out again. Calls can overlap, so match on the `id`, and don't assume replies go out in
 the order the calls came in. If a call takes longer than its timeout the server gives up on it; a late reply is
 discarded, not misrouted.
 
 ### When the connection drops during a call
 
-Only the plugin knows whether a call ran, so it remembers the last 50 by `id`, says `"remembersCalls": true` in
-`session/hello`, and is asked. The server holds a dropped DataModel's open calls for a few seconds (`bridge/calls.ts`),
+Only the plugin knows whether a call ran, so it remembers the last 50 by `id`, and is
+asked. The server holds a dropped DataModel's open calls for a few seconds (`bridge/calls.ts`),
 then sends each again with the same `id` and `"again"`:
 
 | The plugin | answers with |
@@ -291,12 +287,10 @@ Ids are `<process>-<number>`, numbered as calls are made. With `"again": "here"`
 to, so an unknown id above the newest one forgotten from its process never got here. With `"again": true` the server isn't
 sure of that, so only an id above the newest one that arrived from its process counts as new.
 
-A plugin that doesn't say `remembersCalls` would run a call twice, so the server fails the call instead, saying it may or
-may not have run. A call the server never sent is simply sent.
+A call the server never sent is simply sent.
 
 The bridge can go away as well. A session that shares it names each call itself (`asked: { id, again }` in `proxy/call`),
-so it can ask through the next bridge, which waits up to 15 seconds for the window. That takes a bridge whose hello reply
-says `keepsNames`.
+so it can ask through the next bridge, which waits up to 15 seconds for the window.
 
 ## 4. `tool/progress` — say you're still working
 
@@ -413,28 +407,26 @@ says who the DataModel is and when it's gone. Over its own socket, the edit sess
 | frame | direction | meaning |
 |---|---|---|
 | `peer <number> +` | to the server | Studio linked a DataModel. Its plugin may not be running yet |
+| `peer <number> ready [<client>]` | to the server | its plugin is running, and which client of the playtest it is, if it is one |
 | `peer <number> socket <url>` | to the plugin | where the DataModel may open a socket of its own. It works once, until the DataModel says hello here instead |
 | `peer <number> <frame>` | both | one frame of that DataModel's own conversation, JSON or a `part …` |
 | `peer <number> -` | both | the DataModel is gone, or the server is done with it |
 
 `number` is the window's own count, never reused. Each one is a connection of its own to everything above
 (`bridge/links.ts`), and belongs to its window because it came through it. Its hello needs only `sessionId`, `role`,
-`alsoClient?`, `player?`, `studioPlayer?`, `uptime?` and `remembersCalls?`: the token, place and tools are the window's.
+`alsoClient?` and `uptime?`: the token, place and tools are the window's.
 
-A client's number is its own for the whole test. The hello reply gives it as `player`, and the client says it back in every
-later hello. The first time that is the number Studio gave its player (`studioPlayer`), or, when another client has had
-that one, one above the highest ever used. After each hello the server sends the window every number used
-(`test/numbered`, `players`), and the window says them in its own hello, so the next connection or bridge gives none of them
-to anyone new, whoever returns first. A call for a number reaches that client or nobody: it waits while the client may still
+A client's number is its own for the whole test. The window gives it, because the window outlives every connection and
+the server: the number Studio gave its player, or, when another client has had that one, one above the highest ever used.
+It goes with `ready`, before the address that the DataModel says hello at, and the hello reply passes it on as `player`.
+The window's own hello lists every number given (`players`), so a server that is new can still tell a client that left
+from one that never was. A call for a number reaches that client or nobody: it waits while the client may still
 come, then says that it left and which ones are open. A call that names none reaches the lowest open number.
 
 The conversation runs over the DataModel's own socket, which saves the edit window's frame: 6–10 ms there and back
 instead of 13–14. The address stands in for a token, since only that link ever carries it. When Studio refuses the
 socket, or it drops, the DataModel says hello over the link instead and stays there. Its session keeps its calls and its
 place in the playtest meanwhile, because those end with the link and not with the socket.
-
-A server that can do this says `relay: true` in the edit session's hello reply. With one that doesn't, `test/*` fails
-in the plugin, naming the server as too old.
 
 Between the two plugins, the edit session sends `up <greeting>` when it has a server and `down` when it doesn't. The
 test side returns the greeting before its hello, so anything it sent to an earlier connection is told apart and dropped.
@@ -444,17 +436,6 @@ An edit session that reconnects mid-test sends the `testId` it was given and the
 then `test/linked`. Until that one, a DataModel that hasn't been named may still be coming, so calls for it wait.
 
 A Studio without the service can't be reached in a playtest, and the plugin says so.
-
-### Plugins from before the links
-
-They connect each DataModel by itself: clients over a WebSocket and the test server over HTTP. They send `linkId` (the
-edit session's `sessionId`) and `testId` in `session/hello`, which they got from the test's arguments. One that knows
-neither is refused with `-32003`, which it retries, and one of a playtest that's over with `-32002`. The hello reply
-carries the `linkId` and `testId` to send when reconnecting.
-
-`POST /peer/send` takes messages and `GET /peer/poll` brings the ones going the other way. `X-GIZMO-Session` names one
-connection. When the hello reply says `batch: true`, one POST can carry several messages, one per line. Replies that are
-ready come back in the POST's own response.
 
 ## 8. `tool/invoke` and `ctx/*` — tools calling tools, and shared state
 
@@ -472,12 +453,11 @@ thing they all reach.
 }
 ```
 
-`remainingMs` is what's left of the calling tool's own time. A server whose hello reply says `cancelInvoke: true` also
+`remainingMs` is what's left of the calling tool's own time. The server also
 takes `tool/cancel { "id": 9 }` from the plugin, a notification naming the request, when that tool was cancelled or ran
-out of time: it then cancels the tool it called. A plugin doesn't send it to a server that hasn't said so.
+out of time: it then cancels the tool it called.
 
-The server resolves the name against the **edit** session's tools (peers resolve through their
-`linkId`), routes on `arguments.context` exactly as an MCP call would, and replies with
+The server resolves the name against the **edit** session's tools (a peer's calls through its window), routes on `arguments.context` exactly as an MCP call would, and replies with
 `{ "ok": true, "result": <tool result> }`. `depth` counts how deep the chain is; past 4 it's
 refused as a loop. `fromGame: true` marks a call that code in the running game's VM made. The game's own scripts run in
 that VM, so such a call may only read (tools tagged `readOnly`) or run code in a game's VM. A call whose caller's connection drops is cancelled too. Internal tools — anything tagged
@@ -589,11 +569,6 @@ The server re-reads the bundled file and writes it only if its sha still matches
 nothing is pending, or the request didn't come from the edit session. See
 [`plugin-updates.md`](plugin-updates.md).
 
-## 9d. `bridge/ping` — an empty round trip
-
-`bridge/ping {}` is answered with `{ "ok": true }` and does nothing else. Plugins that waited for a snippet's last
-output by round trips ask for it; the current one doesn't (`src/plugin/Log/Settle.luau`).
-
 ## 10. Work the server does for the plugin
 
 The plugin has no filesystem and no Open Cloud access, so the server writes files, draws pictures and uploads.
@@ -694,7 +669,7 @@ failure into an `isError` result.
 |---|---|---|
 | `1001` | The bridge was asked to stop. Only the connection that sent `bridge/stop` sees it; others just drop | Yes |
 | `1008` | Bad token, bad handshake, wrong version, or non-JSON | **No** — fix it first |
-| `1009` | A single frame went over the size cap (8MB, `GIZMO_MAX_MESSAGE_MB`) | No — send it in parts |
+| `1009` | A single frame went over the size cap (8 MB) | No — send it in parts |
 | `4000` | Superseded by a newer connection for the same `sessionId` | No, that's the new one's job |
 | anything else | Server stopped, network blip | Yes, with backoff |
 

@@ -31,7 +31,7 @@ async function world(t, onCall) {
 	const run = async (code) => (await client.execute({ code })).content.map((block) => block.text ?? block.type).join("\n");
 	const written = () => ["files", "profiles", "images"].flatMap((folder) => (existsSync(join(box.home, folder)) ? readdirSync(join(box.home, folder)).map((name) => `${folder}/${name}`) : []));
 	const key = () => (existsSync(join(box.home, "roblox-api-key")) ? readFileSync(join(box.home, "roblox-api-key"), "utf8") : undefined);
-	const peer = () => connectPlugin(box, { role: "server", linkId: edit.sessionId, onCall });
+	const peer = () => edit.playtest({ role: "server", onCall });
 	return { box, edit, run, written, key, peer };
 }
 

@@ -344,8 +344,6 @@ function Spec.NoViewIsOneClearLine()
 	assert(server.isError and string.find(server.content[1].text, "use context client"), server.content[1].text)
 	local covered = studio({ still = true }).Tool.Run({})
 	assert(covered.isError and string.find(covered.content[1].text, "playtest is running"), covered.content[1].text)
-	local old = studio({ method = "pixels" }).Tool.Run({})
-	assert(old.isError and string.find(old.content[1].text, "newer Gizmo server"), old.content[1].text)
 end
 
 function Spec.AFrameGoesWholeAndARefusalIsPassedOn()

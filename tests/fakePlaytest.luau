@@ -368,6 +368,7 @@ return function(options: Options?): any
 
 	world.container = container
 	world.gameGlobals = running.globals
+	world.gameModules = running.required
 	world.replicated = replicated
 	function world.breakGame()
 		root.GameMain.Source = "error('main broke')"

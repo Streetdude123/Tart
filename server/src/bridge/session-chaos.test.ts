@@ -43,7 +43,7 @@ class Memory {
 	private readonly newestForgotten: Record<string, number> = {};
 	/** The DataModel closed, and what ran in it with it. */
 	gone = false;
-	/** The number a bridge gave it, when it's a client. */
+	/** The number the window gave it, when it's a client. */
 	player?: number;
 	/** Send on whatever connection there is by then. */
 	send?: (message: object) => void;
@@ -53,17 +53,12 @@ class Memory {
 		private readonly roll: () => number,
 		private readonly events: { ran(word: string, by: Memory): void; ended(word: string, cancelled: boolean, by: Memory): void; forgot(word: string): void },
 		/** The number Studio gave its player. */
-		readonly studioPlayer = number,
+		readonly studioPlayer: number,
 	) {}
-
-	hello(): string {
-		return JSON.stringify({ player: this.player, studioPlayer: this.studioPlayer });
-	}
 
 	receive({ id, method, params }: Message): void {
 		if (method === "welcome") {
-			assert.equal(params.player, this.player ?? params.player, "a client's number changed");
-			this.player = params.player;
+			assert.equal(params.player, this.player, "the bridge took a client for another");
 			return;
 		}
 		if (method === "tool/cancel") {
@@ -144,8 +139,8 @@ class Studio {
 	private readonly memories = new Map<number, Memory>();
 	private links?: LinkedPeers;
 	private test!: Playtest;
-	/** What the window remembers of the numbers given. */
-	private used: number[] = [];
+	/** Every number the window has given a client. */
+	private readonly used: number[] = [];
 	private linked = 0;
 	private relay = { readyState: 3 };
 	/** The test DataModels' own sockets, and how long one takes to cross. */
@@ -158,7 +153,8 @@ class Studio {
 	constructor(private readonly roll: () => number, private readonly events: ConstructorParameters<typeof Memory>[2]) {
 		this.delay = roll() * 60;
 		this.ownDelay = roll() * this.delay;
-		for (const number of [0, 1, 2]) this.memories.set(number, new Memory(number, roll, events));
+		// Linked last player first, as Studio may, so the order isn't their number.
+		for (const number of [0, 1, 2]) this.memories.set(number, new Memory(number, roll, events, 3 - number));
 		this.linked = 2;
 		this.connect();
 		this.link = new BridgeLink((attempt) => this.attach(attempt));
@@ -222,7 +218,7 @@ class Studio {
 		if (this.memories.size > 1) test.resume(this.used);
 		const { dropped } = this;
 		this.links = new LinkedPeers(window, relay as unknown as WebSocket, 1, () => test, (link: LinkedSocket) => {
-			link.once("message", (hello: Buffer) => this.greet(link, link, String(hello)));
+			link.once("message", () => this.greet(link, link));
 			// As attach() in server.ts: a DataModel's calls stay with it until its link goes.
 			link.on("close", () => {
 				if (link.lost) link.peer?.dispose("the playtest DataModel it ran in closed");
@@ -236,21 +232,35 @@ class Studio {
 			memory.send = number > 0 ? undefined : (message) => {
 				if (this.connection === connection) this.cross(() => this.toServer(number, message));
 			};
-			if (number > 0) this.cross(() => this.links!.take(Buffer.from(`peer ${number} +`)));
+			if (number > 0) this.introduce(number, memory);
 		}
 		this.cross(() => test.linked());
 	}
 
+	/** As Relay.luau: the bridge hears of a DataModel at once, and which client it is when that has answered. Its connections can all go in between. */
+	private introduce(number: number, memory: Memory): void {
+		const { connection } = this;
+		this.cross(() => this.links!.take(Buffer.from(`peer ${number} +`)));
+		setTimeout(() => {
+			if (this.connection !== connection || memory.gone) return;
+			if (memory.player === undefined) {
+				const { studioPlayer } = memory;
+				memory.player = this.used.includes(studioPlayer) ? Math.max(...this.used) + 1 : studioPlayer;
+				assert.ok(!this.used.includes(memory.player), "a number was given twice");
+				this.used.push(memory.player);
+			}
+			this.cross(() => this.links!.take(Buffer.from(`peer ${number} ready ${memory.player}`)));
+		}, this.roll() * 40);
+	}
+
 	/** As handleLinkedHello() in server.ts. */
-	private greet(link: LinkedSocket, over: object, hello: string): void {
+	private greet(link: LinkedSocket, over: object): void {
 		// Closing the link closed that socket too, and a hello on a closed one is ignored.
 		if (link.readyState === link.CLOSED) return;
 		if (link.peer) this.dropped.hold(link.peer, "its own socket dropped");
-		const session = Object.assign(this.open(link.number, over, `peer ${link.number}`), { role: "client", ...JSON.parse(hello) });
+		const session = Object.assign(this.open(link.number, over, `peer ${link.number}`), { role: "client", player: link.player });
 		link.peer = session;
 		this.test.join(session, 0);
-		const used = this.test.players;
-		this.cross(() => (this.used = used));
 		session.notify(JSON.stringify({ id: "", method: "welcome", params: { player: session.player } }));
 		this.dropped.giveBack(session);
 	}
@@ -276,8 +286,7 @@ class Studio {
 		};
 		this.own.set(number, socket);
 		memory.send = (message) => crossOwn(() => this.toServer(number, message));
-		const hello = memory.hello();
-		crossOwn(() => this.greet(link, socket, hello));
+		crossOwn(() => this.greet(link, socket));
 	}
 
 	private overLink(number: number, memory: Memory): void {
@@ -285,8 +294,7 @@ class Studio {
 		memory.send = (message) => {
 			if (this.connection === connection) this.cross(() => this.toServer(number, message));
 		};
-		const hello = memory.hello();
-		this.cross(() => this.links!.take(Buffer.from(`peer ${number} ${hello}`)));
+		this.cross(() => this.links!.take(Buffer.from(`peer ${number} {}`)));
 	}
 
 	/** Its socket drops, which it hears of a little later, and only then does it go on over its link. */
@@ -316,7 +324,6 @@ class Studio {
 	private open(number: number, socket: object, id: string): Session {
 		const tools = [{ name: "echo", description: "", inputSchema: {}, timeoutMs: TOOL_TIMEOUT_MS }];
 		const session = new Session(socket as WebSocket, id, "1", "Place", tools as never);
-		session.remembersCalls = true;
 		this.sessions.set(number, session);
 		this.upSince.set(number, Date.now());
 		return session;
@@ -385,8 +392,9 @@ class Studio {
 	join(): void {
 		if (!this.isUp) return;
 		const number = (this.linked += 1);
-		this.memories.set(number, new Memory(number, this.roll, this.events, this.roll() < 0.5 ? 2 : number));
-		this.cross(() => this.links!.take(Buffer.from(`peer ${number} +`)));
+		const memory = new Memory(number, this.roll, this.events, this.roll() < 0.5 ? 1 : number);
+		this.memories.set(number, memory);
+		this.introduce(number, memory);
 	}
 }
 
@@ -526,40 +534,32 @@ test("nothing is sent for a caller already gone, and a call on a closing socket 
 	await assert.rejects(session.call("echo", {}), /closed before echo was sent, so it didn't run$/);
 	socket.readyState = 1;
 	const after = new Session(socket as unknown as WebSocket, "window", "1", "Place", []);
-	dropped.giveBack(after); // even an older plugin, which remembers nothing, can't have run it
+	dropped.giveBack(after);
 	const { id } = JSON.parse(sent[0]!) as { id: string };
 	after.handleMessage({ jsonrpc: "2.0", id, result: { content: [] } } as IncomingMessage);
 	await waiting;
 });
 
-test("a plugin that remembers its calls is asked what became of one, and one that doesn't leaves it unsure", async () => {
+test("a plugin that comes back is asked what became of a call", async () => {
 	const sent: { id: string; params: { again?: string } }[] = [];
 	const socket = { OPEN: 1, readyState: 1, send: (text: string) => sent.push(JSON.parse(text)) } as unknown as WebSocket;
-	for (const remembersCalls of [true, false]) {
-		const before = new Session(socket, "window", "1", "Place", []);
-		const answer = before.call("echo", {});
-		const { id } = sent.pop()!;
-		const dropped = new DroppedCalls();
-		dropped.hold(before, "the connection closed");
-		const after = new Session(socket, "window", "1", "Place", []);
-		after.remembersCalls = remembersCalls;
-		dropped.giveBack(after);
-		if (remembersCalls) {
-			assert.deepEqual(sent.splice(0).map((message) => [message.id, message.params.again]), [[id, "here"]]);
-			after.handleMessage({ jsonrpc: "2.0", id, result: { content: [] } } as IncomingMessage);
-			await answer;
-		} else {
-			assert.deepEqual(sent, []);
-			await assert.rejects(answer, /may or may not have run/);
-		}
-		assert.equal(after.hasPendingCalls, false);
-	}
+	const before = new Session(socket, "window", "1", "Place", []);
+	const answer = before.call("echo", {});
+	const { id } = sent.pop()!;
+	const dropped = new DroppedCalls();
+	dropped.hold(before, "the connection closed");
+	const after = new Session(socket, "window", "1", "Place", []);
+	dropped.giveBack(after);
+	assert.deepEqual(sent.map((message) => [message.id, message.params.again]), [[id, "here"]]);
+	after.handleMessage({ jsonrpc: "2.0", id, result: { content: [] } } as IncomingMessage);
+	await answer;
+	assert.equal(after.hasPendingCalls, false);
 });
 
 test("a replaced connection that closes later doesn't lose the calls it left", async () => {
 	const sent: { method: string; id: string; params: { id: string } }[] = [];
 	const socket = { OPEN: 1, readyState: 1, send: (text: string) => sent.push(JSON.parse(text)) };
-	const open = () => Object.assign(new Session(socket as unknown as WebSocket, "window", "1", "Place", []), { remembersCalls: true });
+	const open = () => new Session(socket as unknown as WebSocket, "window", "1", "Place", []);
 	const before = open();
 	const caller = new AbortController();
 	const cancelled = before.call("echo", {}, undefined, { signal: caller.signal, deadline: Date.now() + 1_000 });

@@ -48,11 +48,16 @@ const MAX_HEADER = 64;
 const FRAME_BYTES = 4 * 1024 * 1024;
 let named = 0;
 
-/** A message as the frames a PartJoiner puts back together. */
+/** A message as the frames a PartJoiner, or Wire.Joiner in Studio, puts back together. */
 export function framesOf(message: Buffer): Buffer[] {
 	if (message.length <= FRAME_BYTES) return [message];
 	named += 1;
-	const count = Math.ceil(message.length / FRAME_BYTES);
-	return Array.from({ length: count }, (_, index) =>
-		Buffer.concat([Buffer.from(`${PREFIX}${named} ${index + 1} ${count} `), message.subarray(index * FRAME_BYTES, (index + 1) * FRAME_BYTES)]));
+	const pieces: Buffer[] = [];
+	for (let from = 0, to = 0; from < message.length; from = to) {
+		to = Math.min(from + FRAME_BYTES, message.length);
+		// Studio takes text, so no frame may end inside a character.
+		while (to < message.length && (message[to]! & 0xc0) === 0x80) to -= 1;
+		pieces.push(message.subarray(from, to));
+	}
+	return pieces.map((piece, index) => Buffer.concat([Buffer.from(`${PREFIX}${named} ${index + 1} ${pieces.length} `), piece]));
 }

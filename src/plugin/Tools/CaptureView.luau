@@ -373,12 +373,10 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 		return problem(if not RunService:IsRunning() and Session.IsRunning() then PLAYTEST_HAS_VIEW else VIEW_FROZEN)
 	end
 
-	local okMethod, method: string = Bridge.Post({ kind = "capture_method", tiles = true })
+	local okMethod, method: string = Bridge.Post({ kind = "capture_method" })
 	local grabsWindow = okMethod and method == "window"
 	if not grabsWindow then
-		if not (okMethod and string.sub(method, 1, 5) == "tiles") then
-			return problem("capture_view needs a newer Gizmo server than the one running; update it from the Gizmo panel and restart it.")
-		end
+		if not okMethod then return problem(method) end
 		local refused = permissionProblem()
 		if refused then
 			return problem(refused)

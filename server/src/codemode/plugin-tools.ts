@@ -22,7 +22,7 @@ const definitions = JSON.parse(readFileSync(SNAPSHOT, "utf8")) as ToolDefinition
 /**
  * The tools the plugin in this checkout registers, known before any Studio connects. What an agent
  * loads up front is built from these and never from the live list, so its bytes can't change when a
- * window opens, a playtest starts or an older plugin attaches. Live calls always use the live list.
+ * window opens or a playtest starts. Live calls always use the live list.
  */
 export const pluginTools: readonly Tool[] = withServerTools(
 	definitions

@@ -1,4 +1,5 @@
 import { config } from "./config.js";
+import type { ToolDefinition } from "./protocol.js";
 
 /** Long enough to stop a playtest, short enough that a caller who gave up isn't kept waiting. */
 export const CLEANUP_MS = 15_000;
@@ -62,4 +63,15 @@ export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<
 		else signal.addEventListener("abort", abort, { once: true });
 		work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
 	});
+}
+
+/**
+ * `limits`, ending no later than the `timeoutSeconds` a call was given and the room its tool has past the most one may
+ * ask for. The plugin keeps that time too, but not for a call that never reaches it.
+ */
+export function withinOwnTime(limits: CallLimits, tool: ToolDefinition | undefined, args: unknown): CallLimits {
+	const most = (tool?.inputSchema.properties as Record<string, { maximum?: number }> | undefined)?.timeoutSeconds?.maximum;
+	const asked = (args as { timeoutSeconds?: unknown } | undefined)?.timeoutSeconds;
+	if (typeof asked !== "number" || most === undefined || tool?.timeoutMs === undefined) return limits;
+	return { signal: limits.signal, deadline: Math.min(limits.deadline, Date.now() + tool.timeoutMs - (most - asked) * 1000) };
 }

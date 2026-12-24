@@ -8,6 +8,7 @@ import { runInNewContext } from "node:vm";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { capDirectResult, type ToolService } from "./mcp.js";
 import { codeModeService } from "./codemode/service.js";
+import { inWindows } from "./codemode/stand-in.js";
 import { pluginTools } from "./codemode/plugin-tools.js";
 import { renderReturn } from "./codemode/render.js";
 import { Envelope } from "./codemode/wire.js";
@@ -229,7 +230,7 @@ describe("codeModeService token efficiency", () => {
 					structuredContent: { ok: true, value: { echoed: args.code }, logs: [] },
 				};
 			});
-			const svc = codeModeService(inner, { spillStore: new SpillStore() });
+			const svc = codeModeService(inWindows(inner), { spillStore: new SpillStore() });
 			const trickyLuau = 'local s = `hi "quoted" \\\\ ${1}`\nreturn s';
 			const res = await svc.call("execute", { luau: trickyLuau });
 			assert.equal(res.isError, undefined);
@@ -256,7 +257,7 @@ describe("codeModeService token efficiency", () => {
 				}
 				return { content: [{ type: "text", text: "ok" }] };
 			});
-			const svc = codeModeService(inner, { spillStore: new SpillStore() });
+			const svc = codeModeService(inWindows(inner), { spillStore: new SpillStore() });
 
 			// Unreturned image is NOT attached
 			const r1 = await svc.call("execute", {
@@ -306,7 +307,7 @@ describe("codeModeService token efficiency", () => {
 			onChanged: () => {},
 			offChanged: () => {},
 		};
-		const service = codeModeService(inner);
+		const service = codeModeService(inWindows(inner));
 		const run = async (code: string, maxReturnChars?: number) => {
 			const result = await service.call("execute", { code, maxReturnChars });
 			return result.content.map((block) => (block.type === "text" ? block.text : block.type)).join("\n");
@@ -364,7 +365,7 @@ describe("codeModeService token efficiency", () => {
 	it("a failed call reports its own error, even when the tool list can't be read any more", async () => {
 		let lists = 0;
 		const listeners: (() => void)[] = [];
-		const service = codeModeService({
+		const service = codeModeService(inWindows({
 			list: async () => {
 				if (++lists > 1) throw new Error("the bridge went away");
 				return [...pluginTools];
@@ -375,14 +376,14 @@ describe("codeModeService token efficiency", () => {
 			},
 			onChanged: (listener) => void listeners.push(listener),
 			offChanged: () => {},
-		});
+		}));
 		const result = await service.call("execute", { code: "return gizmo.get_tree({});" });
 		assert.match(JSON.stringify(result.content), /error: nil index/);
 	});
 
 	it("asks for the list again when the bridge is lost while listing", async () => {
 		let lists = 0;
-		const service = codeModeService({
+		const service = codeModeService(inWindows({
 			list: async () => {
 				if (++lists === 1) throw new Error("the bridge went away");
 				return [...pluginTools];
@@ -390,7 +391,7 @@ describe("codeModeService token efficiency", () => {
 			call: async () => ok(),
 			onChanged: () => {},
 			offChanged: () => {},
-		});
+		}));
 		assert.deepEqual((await service.call("execute", { code: "return gizmo.get_tree({});" })).content, [{ type: "text", text: "ok" }]);
 	});
 
@@ -408,7 +409,7 @@ describe("codeModeService token efficiency", () => {
 
 	it("shows every console line or says exactly how many are missing", async () => {
 		const spillStore = new SpillStore();
-		const service = codeModeService({ list: async () => [...pluginTools], call: async () => ({ content: [] }), onChanged() {}, offChanged() {} }, { spillStore });
+		const service = codeModeService(inWindows({ list: async () => [...pluginTools], call: async () => ({ content: [] }), onChanged() {}, offChanged() {} }), { spillStore });
 		for (const [lines, length] of [[3, 20], [80, 49], [81, 50], [900, 30], [1, 9_000], [2, 60_000]] as const) {
 			const logged = Array.from({ length: lines }, (_, i) => `${i}: ${"x".repeat(length)}`);
 			const result = await service.call("execute", { code: `for (const line of ${JSON.stringify(logged)}) console.log(line);` });

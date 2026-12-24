@@ -7,7 +7,7 @@ import { test } from "node:test";
 process.env.GIZMO_HOME = mkdtempSync(join(tmpdir(), "gizmo-postprocess-"));
 const { settle } = await import("./postprocess.js");
 
-const upload = { kind: "upload", name: "coin", file: "no-such-image-here", userId: 1 };
+const upload = { name: "coin", file: "no-such-image-here", userId: 1 };
 
 test("an upload that didn't happen is an error, so code that awaits it stops", async () => {
 	const reply = await settle("upload_image", { content: [], job: upload });

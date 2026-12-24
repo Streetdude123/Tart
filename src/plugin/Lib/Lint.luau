@@ -190,6 +190,8 @@ local function literalArgs(tokens: { LuauScan.Token }, paren: number): boolean
 	return tokens[at] ~= nil
 end
 
+Lint.Rank = { high = 3, medium = 2, low = 1 }
+
 -- Returns why not when the source can't be read.
 function Lint.Script(source: string): ({ Finding }?, string?)
 	local scan, why = LuauScan.Scan(source)
@@ -369,7 +371,5 @@ function Lint.Script(source: string): ({ Finding }?, string?)
 
 	return findings
 end
-
-Lint.Rank = { high = 3, medium = 2, low = 1 }
 
 return Lint

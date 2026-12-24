@@ -74,8 +74,31 @@ Spec["lint_hotpaths accounts for every finding, and cuts the mildest first"] = f
 	assert(string.find(text, "wait() (use task.wait) 1,2,3,4,5,6", 1, true), text)
 end
 
-Spec["lint_hotpaths names a script too long to check"] = function()
-	assert(string.find(reply({ ["A.Huge"] = string.rep("\n", 15001) }, {}), "not checked: A.Huge", 1, true))
+Spec["a second look lints only the scripts that changed"] = function()
+	local linted = 0
+	local counted = table.clone(Lint)
+	function counted.Script(source: string): any
+		linted += 1
+		return Lint.Script(source)
+	end
+	local text = "wait()"
+	local scripts = {}
+	for _, name in { "A", "B" } do
+		table.insert(scripts, { GetFullName = function(): string return name end })
+	end
+	local tool = loadPlugin("Tools/LintHotpaths", {
+		modules = { Lint = counted, Path = {}, Query = { Scripts = function(): (any, number)
+			scripts[1].Source, scripts[2].Source = "spawn(f)", text
+			return scripts, 0
+		end } },
+		globals = { game = roblox.Instance.new("DataModel") },
+	})
+	local first = tool.Run({}).content[1].text
+	assert(tool.Run({}).content[1].text == first and linted == 2, tostring(linted))
+	text = "delay(1, f)"
+	assert(string.find(tool.Run({}).content[1].text, "delay()", 1, true) and linted == 3)
+	tool.Run({ minSeverity = "low" })
+	assert(linted == 3, "a milder look read them again")
 end
 
 return Spec

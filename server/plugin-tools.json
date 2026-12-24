@@ -36,7 +36,7 @@
     "timeoutMs": 240000
   },
   {
-    "description": "Scores a mounted UI tree for the tells of generated-looking UI and fails the ones over their limit: strokeAndCorner (share of boxes with both a border stroke and a corner), lightRim (border strokes lighter than their fill; the selected state is the only place for one), radiusTiers (one corner radius on every rounded box), flatShare (boxes with no gradient, shadow or painted plate), heavyText (share of labels at Bold or heavier), heavySmallText (bold on the smaller half of the text), fontFamilies, centeredBody (multi-line text centred). Reads styled values and `::` phantom rules from the linked sheets. Run after mount_story keep=true, or with context client on a playtest. Limits are defaults; pass the ones refs/spec.md sets.",
+    "description": "Scores a mounted UI tree for the tells of generated-looking UI and fails the ones over their limit: strokeAndCorner (share of boxes with both a border stroke and a corner), lightRim (border strokes lighter than their fill; the selected state is the only place for one), radiusTiers (one corner radius on every rounded box), flatShare (boxes with no gradient, shadow or painted plate), heavyText (share of labels at Bold or heavier), heavySmallText (bold on the smaller half of the text), fontFamilies, centeredBody (multi-line text centred). Reads styled values, `::` phantoms included. Run after mount_story keep=true, or with context client on a playtest. Limits are defaults; pass the ones refs/spec.md sets.",
     "inputSchema": {
       "properties": {
         "context": {

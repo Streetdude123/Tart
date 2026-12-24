@@ -9,6 +9,7 @@ import { withSink } from "./facts.mjs";
 import { otherGizmo } from "./neighbour.mjs";
 import { measurePicture } from "./pictures.mjs";
 import { median, ms, sleep } from "./studio.mjs";
+import { styles } from "./styles.mjs";
 
 const BIG_STRING_CHUNKS = 196_608;
 const HAND_START_WAIT_MS = 30_000;
@@ -682,7 +683,7 @@ async function startWith(run, players, start = () => run.studio.start(players > 
 }
 
 export const phases = [
-	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherGizmo, ...edit, ...editConnections] },
+	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherGizmo, ...edit, ...styles, ...editConnections] },
 	{
 		name: "solo",
 		opens: "Play Solo in the fixture window, started and stopped once per --starts",

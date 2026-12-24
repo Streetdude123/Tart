@@ -25,6 +25,18 @@ local function split(path: string): { string }
 	return segments
 end
 
+-- The names from the service down. What to send where a path is read by something other than Resolve, since a dotted
+-- one can't tell a dot in a name from a step.
+function Path.Names(instance: Instance): { string }
+	local names: { string } = {}
+	local at: Instance? = instance
+	while at and at ~= game do
+		table.insert(names, 1, at.Name)
+		at = at.Parent
+	end
+	return names
+end
+
 -- A name can hold dots of its own ("Card.story"), so a segment is also tried joined to the ones after it.
 -- Returns what the segments name, or else how far they led: the last instance found and the segment missing there.
 local function descend(from: Instance, segments: { string }, at: number): (Instance?, Instance, number)

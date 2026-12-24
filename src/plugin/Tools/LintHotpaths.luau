@@ -7,7 +7,6 @@ local Scope = require(script.Parent.Parent.Exec.Scope)
 
 local DEFAULT_MAX_RESULTS = 60
 local HARD_MAX_RESULTS = 400
-local MAX_LINES = 15000
 local EXCLUDE_TAG = "excludeLOC"
 
 type Result = {
@@ -51,6 +50,25 @@ Tool.Definition = {
 	timeoutMs = 60000,
 }
 
+-- What each script's text was found to hold, so a second look only reads the scripts that changed.
+type Known = { findings: { Lint.Finding }?, why: string? }
+local MAX_KNOWN = 4000
+local known: { [string]: Known } = {}
+local knownCount = 0
+
+local function lint(source: string): Known
+	local earlier: Known? = known[source]
+	if earlier then return earlier end
+	if knownCount >= MAX_KNOWN then
+		known, knownCount = {}, 0
+	end
+	local findings, why = Lint.Script(source)
+	local result: Known = { findings = findings, why = why }
+	known[source] = result
+	knownCount += 1
+	return result
+end
+
 type Row = { script: Instance, finding: Lint.Finding }
 
 -- One script's findings: a line per severity and context, with the lines each thing is on.
@@ -90,13 +108,13 @@ function Tool.Run(arguments: { root: string?, minSeverity: string?, maxResults: 
 		end
 		root = found
 	end
-	local floor = Lint.Rank[arguments.minSeverity or "medium"] or 2
+	local least: string = arguments.minSeverity or "medium"
+	local floor: number = Lint.Rank[least] or 2
 	local limit = math.clamp(arguments.maxResults or DEFAULT_MAX_RESULTS, 1, HARD_MAX_RESULTS)
 
 	local scripts: { Instance }, excluded: number = Query.Scripts(root, EXCLUDE_TAG)
 	local rows: { Row } = {}
 	local scanned, unreadable = 0, 0
-	local skipped: { string } = {}
 	local weights: { [Instance]: number } = {}
 	local broken: { string } = {}
 	for _, instance in scripts do
@@ -108,22 +126,16 @@ function Tool.Run(arguments: { root: string?, minSeverity: string?, maxResults: 
 			unreadable += 1
 			continue
 		end
-		local _, newlines = string.gsub(source, "\n", "")
-		if newlines > MAX_LINES then
-			table.insert(skipped, instance:GetFullName())
-			continue
-		end
-		local findings, why = Lint.Script(source)
-		if not findings then
-			table.insert(broken, `{instance:GetFullName()} ({why})`)
+		local result = lint(source)
+		if not result.findings then
+			table.insert(broken, `{instance:GetFullName()} ({result.why})`)
 			continue
 		end
 		scanned += 1
-		for _, finding in findings do
-			if Lint.Rank[finding.severity] >= floor then
-				table.insert(rows, { script = instance, finding = finding })
-				weights[instance] = (weights[instance] or 0) + Lint.Rank[finding.severity]
-			end
+		for _, finding in result.findings do
+			if Lint.Rank[finding.severity] < floor then continue end
+			table.insert(rows, { script = instance, finding = finding })
+			weights[instance] = (weights[instance] or 0) + Lint.Rank[finding.severity]
 		end
 	end
 
@@ -160,7 +172,7 @@ function Tool.Run(arguments: { root: string?, minSeverity: string?, maxResults: 
 	local place = if root == game then "the place" else root:GetFullName()
 	local order = if hitCount > 1 then ", heaviest first" else ""
 	local out = {
-		`{#rows} finding(s) at {arguments.minSeverity or "medium"} or worse in {hitCount} of {scanned} script(s) under {place}{order}`,
+		`{#rows} finding(s) at {least} or worse in {hitCount} of {scanned} script(s) under {place}{order}`,
 	}
 	for _, instance in shown do
 		table.insert(out, paths[instance])
@@ -173,12 +185,6 @@ function Tool.Run(arguments: { root: string?, minSeverity: string?, maxResults: 
 	end
 	if #broken > 0 then
 		table.insert(out, `-- {#broken} script(s) not checked, because their code is broken: {table.concat(broken, "; ", 1, math.min(8, #broken))}`)
-	end
-	if #skipped > 0 then
-		table.insert(
-			out,
-			`-- {#skipped} script(s) over {MAX_LINES} lines not checked: {table.concat(skipped, ", ", 1, math.min(8, #skipped))}`
-		)
 	end
 	if excluded > 0 then
 		table.insert(out, `-- {excluded} script(s) tagged {EXCLUDE_TAG} left out`)

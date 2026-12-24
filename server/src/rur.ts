@@ -18,6 +18,14 @@ export interface RurRenderResult {
 	note: string;
 }
 
+// Once it has failed here, the plugin is asked for what Gizmo's own renderer draws instead.
+let failure: string | undefined;
+
+/** Whether a serialized model can be drawn, or the plugin should describe the elements itself. */
+export function drawsModels(): boolean {
+	return failure === undefined && findRurBinary() !== null;
+}
+
 /** Resolves the installed rur-native binary, or null if not available. */
 function findRurBinary(): string | null {
 	const envBin = process.env.RUR_NATIVE_BIN;
@@ -38,16 +46,15 @@ function findRurBinary(): string | null {
  * Renders a serialized Roblox GUI `.rbxm` through `rur-native` (Anime-Vanguards/roblox-ui-renderer)
  * for 1:1 Roblox Studio parity: real fonts, real strokes/gradients, and real asset delivery.
  */
-export async function renderUiWithRur(directive: RurUiDirective): Promise<RurRenderResult | null> {
-	if (typeof directive.rbxm !== "string" || directive.rbxm.length === 0) return null;
+export async function renderUiWithRur(directive: RurUiDirective): Promise<RurRenderResult> {
 	const bin = findRurBinary();
-	if (!bin) return null;
+	if (!bin) throw new Error("rur-native is gone");
 
 	const workDir = mkdtempSync(join(tmpdir(), "gizmo-rur-"));
 	try {
 		const modelPath = join(workDir, "ui.rbxm");
 		const outDir = join(workDir, "out");
-		writeFileSync(modelPath, Buffer.from(directive.rbxm, "base64"));
+		writeFileSync(modelPath, Buffer.from(directive.rbxm ?? "", "base64"));
 
 		const w = Math.max(1, Math.round(typeof directive.width === "number" ? directive.width : 1920));
 		const h = Math.max(1, Math.round(typeof directive.height === "number" ? directive.height : 1080));
@@ -81,11 +88,12 @@ export async function renderUiWithRur(directive: RurUiDirective): Promise<RurRen
 		);
 
 		const pngPath = join(outDir, "render.png");
-		if (!existsSync(pngPath)) return null;
+		if (!existsSync(pngPath)) throw new Error("it wrote no picture");
 		const png = readFileSync(pngPath);
 		return { png, note: "rendered via rur-native (Studio parity)" };
-	} catch {
-		return null;
+	} catch (err) {
+		failure = (err as Error).message.split("\n")[0];
+		throw new Error(`rur-native failed (${failure}); run this again and Gizmo draws it itself`);
 	} finally {
 		try {
 			rmSync(workDir, { recursive: true, force: true });

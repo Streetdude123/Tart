@@ -1,6 +1,7 @@
 // The same jobs on whichever build is connected: how long an agent waits, and how much text it gets back.
 
 import { setTimeout as delay } from "node:timers/promises";
+import { COMPARING } from "./build.mjs";
 import { median, percentile, sleep } from "./studio.mjs";
 
 const SOLO_STARTS = 3;
@@ -98,10 +99,21 @@ async function answersInTest(studio) {
 	}
 }
 
+/** The original's test server can close before it has answered the stop. Then the test still ended, but untimed. */
+async function stopped(studio) {
+	try {
+		return await studio.stop();
+	} catch (err) {
+		if (!(await studio.cleanUp()).clean) throw err;
+	}
+}
+
 /** `studios` is one [label, Studio] for each build, all in the same window. Returns [label, rows] for each. */
 export async function bench(studios, say, rounds = ROUNDS) {
 	const builds = studios.map(([label, studio]) => ({ label, studio, rows: {}, starts: [], stops: [] }));
+	const compare = (on) => builds.at(-1).studio.luau(`workspace:SetAttribute("${COMPARING}", ${on ? "true" : "nil"})`);
 	try {
+		await compare(true);
 		await measure(builds, EDIT, rounds);
 		await builds.at(-1).studio.start();
 		for (const { studio } of builds) await answersInTest(studio);
@@ -110,14 +122,16 @@ export async function bench(studios, say, rounds = ROUNDS) {
 		for (let round = 0; round < SOLO_STARTS; round++) {
 			for (const { studio, starts, stops } of round % 2 ? builds.toReversed() : builds) {
 				starts.push(await studio.start());
-				stops.push(await studio.stop());
-				if (stops.at(-1).gone === undefined) throw new Error("a playtest wouldn't end, so the rest wasn't timed");
+				const stop = await stopped(studio);
+				if (stop) stops.push(stop);
+				if (stop && stop.gone === undefined) throw new Error("a playtest wouldn't end, so the rest wasn't timed");
 			}
 		}
 		for (const { rows, starts, stops } of builds) {
 			rows["playtest start"] = { p50: median(starts) };
-			rows["playtest stop, answered"] = { p50: median(stops.map((stop) => stop.answered)) };
-			rows["playtest stop, really gone"] = { p50: median(stops.map((stop) => stop.gone)) };
+			const row = (of) => (stops.length > 0 ? { p50: median(stops.map(of)) } : { problem: "it never said the test ended" });
+			rows["playtest stop, answered"] = row((stop) => stop.answered);
+			rows["playtest stop, really gone"] = row((stop) => stop.gone);
 		}
 	} finally {
 		for (const { studio } of builds) {
@@ -125,6 +139,7 @@ export async function bench(studios, say, rounds = ROUNDS) {
 			say(`${clean ? "pass" : "FAIL"}  clean  ${detail}`);
 			if (!clean) process.exitCode = 1;
 		}
+		await compare(false).catch((err) => say(`FAIL  the place still says it is comparing: ${err.message.split("\n")[0]}`));
 	}
 	return builds.map(({ label, rows }) => [label, rows]);
 }

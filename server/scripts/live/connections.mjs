@@ -235,15 +235,16 @@ export const twoConnections = [
 export const leavesNothing = (name) => ({
 	name,
 	seconds: 1,
-	proves: "a playtest that ended leaves no socket and no session behind",
+	proves: "a playtest that ended leaves no socket and no session behind, and HTTP requests still finish",
 	async run({ studio, tap }) {
 		if (studio.mayBeRunning) await studio.stop();
 		if (tap.everOwn === 0) return { ok: false, value: "no playtest DataModel ever opened a socket, so this proves nothing" };
 		await tap.until(() => tap.own().length === 0, 3_000);
 		const [left, links, { text }] = [tap.own().length, await studio.links(), await studio.tool("playtest", { action: "status" })];
+		const http = await withSink((url) => studio.probe("http_alive", { args: { url } }));
 		return {
-			ok: left === 0 && links === 0 && /^No playtest/.test(text),
-			value: `${left} of ${tap.everOwn} playtest sockets open, ${links} links, status "${text}"`,
+			ok: left === 0 && links === 0 && http === "answered" && /^No playtest/.test(text),
+			value: `${left} of ${tap.everOwn} playtest sockets open, ${links} links, an HTTP request was ${http}, status "${text}"`,
 		};
 	},
 });

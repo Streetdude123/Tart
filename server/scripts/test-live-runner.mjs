@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bench } from "./live/bench.mjs";
-import { renameShared, rewireEntry } from "./live/build.mjs";
+import { COMPARING, renameShared, rewireEntry } from "./live/build.mjs";
 import { styles } from "./live/styles.mjs";
 import { Facts, NOT_RECORDED, readFacts } from "./live/facts.mjs";
 import { sandbox, startClient } from "./harness.mjs";
@@ -242,6 +242,8 @@ test("the test plugin only wakes in the fixture, and keeps its own server and se
 	const entry = rewireEntry(source, 8801, "abc");
 	assert.ok(entry.indexOf("isFixture()") < entry.indexOf("require(script.Bridge)"));
 	assert.doesNotMatch(entry, /GetSetting\("(?!live_)|SetSetting\("(?!live_)/);
+	const compared = rewireEntry(source, 8802, "abc", true);
+	assert.ok(!entry.includes(COMPARING) && compared.indexOf(COMPARING) < compared.indexOf("require(script.Bridge)"));
 	assert.throws(() => rewireEntry(source.replaceAll('"token"', '"key"'), 8801, "abc"), /update rewireEntry/);
 });
 

@@ -15,6 +15,8 @@ export const OUT = join(REPO, ".local", "live");
 export const FIXTURE = "TartLiveFixture";
 export const FIXTURE_FILE = join(OUT, `${FIXTURE}.rbxl`);
 export const ORIGINAL = join(homedir(), "Gizmo");
+/** On the place while --bench runs, which is the only time the build to compare with has a server to reach. */
+export const COMPARING = "TartLiveComparing";
 const PORTS = { this: 8801, original: 8802 };
 
 const WAKE_ONLY_IN_FIXTURE = `
@@ -35,6 +37,12 @@ do
 end
 `;
 
+// A test that ends while a plugin is still dialling leaves that connection behind, and after three or four of them no HTTP
+// request of this Studio finishes: no character spawns in any later playtest.
+const WAKE_ONLY_COMPARED = `
+if not game:GetService("RunService"):IsEdit() and not workspace:GetAttribute("${COMPARING}") then return end
+`;
+
 const INIT = "Bridge.Init(script.Tools, { GetPlaceGuid = getPlaceGuid })\n";
 // So probes/cancel.luau can send a call and cancel it as the server does, and read what became of it.
 const SHOW_DISPATCH = `do
@@ -46,12 +54,12 @@ end
 `;
 
 /** The plugin's entry script, tied to one server and to the fixture. Throws if the script no longer has the parts it replaces. */
-export function rewireEntry(source, port, token) {
+export function rewireEntry(source, port, token, onlyCompared = false) {
 	const replace = (text, from, to) => {
 		if (!text.includes(from)) throw new Error(`src/plugin/init.server.luau no longer contains ${from}; update rewireEntry in build.mjs`);
 		return text.replaceAll(from, to);
 	};
-	let entry = replace(source, "--!strict\n", `--!strict\n${WAKE_ONLY_IN_FIXTURE}`);
+	let entry = replace(source, "--!strict\n", `--!strict\n${WAKE_ONLY_IN_FIXTURE}${onlyCompared ? WAKE_ONLY_COMPARED : ""}`);
 	entry = replace(entry, INIT, INIT + SHOW_DISPATCH);
 	entry = replace(entry, 'plugin:GetSetting("port")', `"${port}"`);
 	entry = replace(entry, 'plugin:GetSetting("token")', `"${token}"`);
@@ -101,7 +109,7 @@ function buildRepo(label, repo) {
 	const token = readFileSync(tokenPath, "utf8").trim();
 	const entry = join(dir, "plugin", "init.server.luau");
 	cpSync(join(repo, "src", "plugin"), join(dir, "plugin"), { recursive: true });
-	writeFileSync(entry, rewireEntry(readFileSync(entry, "utf8").replaceAll("\r\n", "\n"), PORTS[label], token));
+	writeFileSync(entry, rewireEntry(readFileSync(entry, "utf8").replaceAll("\r\n", "\n"), PORTS[label], token, label === "original"));
 	const product = productOf(repo);
 	writeFileSync(join(dir, "product"), product);
 	renameShared(join(dir, "plugin"), label, product);

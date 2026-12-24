@@ -85,6 +85,17 @@ interface Outcome {
 	failed?: boolean;
 }
 
+async function publish(png: Buffer, file: string, name: string, owner: Directive, description?: unknown): Promise<number> {
+	const id = await uploadImage(png, {
+		name,
+		description: typeof description === "string" ? description : undefined,
+		userId: typeof owner.userId === "number" ? owner.userId : undefined,
+		groupId: typeof owner.groupId === "number" ? owner.groupId : undefined,
+	});
+	rememberAsset(id, file);
+	return id;
+}
+
 /** Publishes a PNG as a Roblox Image asset: one Render wrote earlier, or pixels sent along. */
 async function uploadDirective(directive: Directive): Promise<Outcome> {
 	if (typeof directive.name !== "string") return { text: "[nothing to upload]", failed: true };
@@ -107,14 +118,7 @@ async function uploadDirective(directive: Directive): Promise<Outcome> {
 	if (small) return { text: `[not uploaded: ${small}]`, failed: true };
 
 	try {
-		const id = await uploadImage(png, {
-			name: directive.name,
-			description: typeof directive.description === "string" ? directive.description : undefined,
-			userId: typeof directive.userId === "number" ? directive.userId : undefined,
-			groupId: typeof directive.groupId === "number" ? directive.groupId : undefined,
-		});
-		rememberAsset(id, file);
-		return { text: `[uploaded as rbxassetid://${id}]` };
+		return { text: `[uploaded as rbxassetid://${await publish(png, file, directive.name, directive, directive.description)}]` };
 	} catch (err) {
 		return { text: `[upload failed: ${(err as Error).message}]`, failed: true };
 	}
@@ -169,12 +173,8 @@ async function draw(directive: Directive, kind: "ui" | "png"): Promise<Outcome> 
 		// The plugin asks this side to upload when Studio's own CreateAssetAsync isn't available.
 		if (directive.upload === true && !asset) {
 			const name = typeof directive.name === "string" ? directive.name : "gizmo-canvas";
-			const userId = typeof directive.userId === "number" ? directive.userId : undefined;
 			try {
-				const groupId = typeof directive.groupId === "number" ? directive.groupId : undefined;
-				const id = await uploadImage(png, { name, userId, groupId });
-				rememberAsset(id, path);
-				asset = ` (uploaded as rbxassetid://${id})`;
+				asset = ` (uploaded as rbxassetid://${await publish(png, path, name, directive)})`;
 			} catch (err) {
 				asset = ` (upload failed: ${(err as Error).message})`;
 			}

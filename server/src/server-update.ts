@@ -8,6 +8,7 @@ import { log } from "./config.js";
 
 const run = promisify(execFile);
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const isClone = () => existsSync(join(ROOT, ".git"));
 const GIT_TIMEOUT_MS = 15_000;
 
 // An MCP client can spawn this process with a bare PATH, so "git" alone often isn't found even
@@ -37,7 +38,7 @@ const gitBinary: Promise<string> = (async () => {
 
 /** Why git can't be used here, or undefined when it can. Shown in the panel instead of a silent "not a checkout". */
 export async function gitProblem(): Promise<string | undefined> {
-	if (!existsSync(join(ROOT, ".git"))) {
+	if (!isClone()) {
 		return `${ROOT} isn't a git clone (an npx cache?) -- install from a clone, see docs/plugin-updates.md`;
 	}
 	try {
@@ -55,12 +56,10 @@ export interface ServerUpdate {
 }
 
 /** The commit this process was started from, so a later checkout change can be reported as "restart needed". */
-export const runningCommit: Promise<string | undefined> = existsSync(join(ROOT, ".git"))
-	? git("rev-parse", "HEAD").catch(() => undefined)
-	: Promise.resolve(undefined);
+export const runningCommit = headCommit();
 
 export async function headCommit(): Promise<string | undefined> {
-	if (!existsSync(join(ROOT, ".git"))) return undefined;
+	if (!isClone()) return undefined;
 	return git("rev-parse", "HEAD").catch(() => undefined);
 }
 
@@ -75,7 +74,7 @@ async function git(...args: string[]): Promise<string> {
  * without `applyServerUpdate`, which only runs off a click in the Studio panel.
  */
 export async function pendingServerUpdate(): Promise<ServerUpdate | undefined> {
-	if (!existsSync(join(ROOT, ".git"))) return undefined;
+	if (!isClone()) return undefined;
 	try {
 		await git("fetch", "--quiet");
 		const [from, to] = await Promise.all([git("rev-parse", "HEAD"), git("rev-parse", "@{u}")]);

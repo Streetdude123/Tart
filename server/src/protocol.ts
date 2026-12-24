@@ -121,6 +121,7 @@ export const enum GizmoErrorCode {
 
 /** WebSocket close codes used on a rejected handshake. */
 export const enum GizmoCloseCode {
+	Stopping = 1001,
 	PolicyViolation = 1008,
 	Superseded = 4000,
 }

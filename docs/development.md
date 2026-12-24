@@ -4,7 +4,7 @@ Once per clone: `rokit install`, `npm ci` and `mise trust`. After that:
 
 ```bash
 mise run check       # builds and tests what your change affects, and skips the rest
-mise run -f check    # everything
+mise run -f check    # everything; add -c to go on after a failure
 ```
 
 Quicker still while you work on one thing:

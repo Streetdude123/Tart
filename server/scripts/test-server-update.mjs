@@ -147,9 +147,10 @@ describe("an update", { concurrency: true }, () => {
 		const it = await checkout();
 		const commit = it.publish("slow");
 		const killed = it.start(commit);
+		const ended = once(killed, "close");
 		while (it.builds().length === 0 && killed.exitCode === null) await wait(10);
 		killed.kill("SIGKILL");
-		await once(killed, "close");
+		await ended;
 		assert.deepEqual(it.installed(), all("old"));
 		assert.equal(await it.offered(), commit);
 		writeFileSync(it.go, "");

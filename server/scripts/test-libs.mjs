@@ -43,7 +43,7 @@ test("a timeline part gets the libraries, which count as sent only once the plug
 	let synced = false;
 	const registry = new SessionRegistry({ record() {}, all: () => new Map() });
 	const service = localService(registry);
-	registry.add(editSession("place", calls, () => (synced ? { ...ok, structuredContent: { libsSynced: true } } : ok)));
+	registry.add(editSession("place", calls, () => (synced ? { ...ok, libsSynced: true } : ok)));
 
 	const server = await startBridge(registry, service);
 	const socket = new WebSocket("ws://127.0.0.1:" + server.address().port);

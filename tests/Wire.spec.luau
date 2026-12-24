@@ -3,10 +3,11 @@
 -- What the Bridge does with a message that can't cross as it is.
 
 local serde = require("@lune/serde")
-local Deadline = require("../src/plugin/Exec/Deadline")
 local Serialize = require("../src/plugin/Exec/Serialize")
 local loadBridge = require("./loadBridge")
 local loadPlugin = require("./loadPlugin")
+
+local Deadline = loadPlugin("Exec/Deadline")
 
 local Wire = loadPlugin("Bridge/Wire", { modules = { Serialize = Serialize } })
 
@@ -41,7 +42,7 @@ Spec["an older server gets whole messages, or the reason there can't be one"] = 
 	assert(frames == nil and string.find(why, "9 MB", 1, true), why)
 end
 
-type Session = { bridge: any, sent: { string }, refuse: boolean, deferred: { any }, registry: any, receive: (raw: string) -> () }
+type Session = { bridge: any, scope: any, sent: { string }, refuse: boolean, deferred: { any }, registry: any, receive: (raw: string) -> () }
 
 local function resume(target: any, ...: any): thread
 	local thread: thread = if type(target) == "function" then coroutine.create(target) else target
@@ -59,7 +60,7 @@ end
 
 -- A connected Bridge, over the real WebSocket transport and a stand-in for the engine's socket.
 local function connect(server: any): Session
-	local session: Session = { bridge = nil, sent = {}, refuse = false, deferred = {}, registry = nil, receive = nil :: any }
+	local session: Session = { bridge = nil, scope = nil, sent = {}, refuse = false, deferred = {}, registry = nil, receive = nil :: any }
 	local handlers: { [string]: (...any) -> () } = {}
 	local socket: any = setmetatable({
 		Send = function(_: any, raw: string)
@@ -105,6 +106,7 @@ local function connect(server: any): Session
 	session.receive(serde.encode("json", { jsonrpc = "2.0", id = serde.decode("json", session.sent[1]).id, result = server }))
 	runDeferred(session)
 	session.registry = registry
+	session.scope = loadPlugin("Exec/Scope", { globals = { task = task } })
 	return session
 end
 
@@ -163,7 +165,13 @@ local function dispatcher(run: (arguments: any, call: any) -> any)
 		modules = { Deadline = Deadline, Registry = { byName = { tool = { Run = run } } } },
 		globals = { task = { defer = function(...: any) table.insert(held, table.pack(...)) end } },
 	})
+	local refusal: string? = nil
 	local function send(message: any): (boolean, string?, number?)
+		if refusal then
+			local why = refusal
+			refusal = nil
+			return false, why
+		end
 		local size: number = #serde.encode("json", message)
 		if not open then return false, "socket is closed", size end
 		table.insert(sent, message)
@@ -173,6 +181,7 @@ local function dispatcher(run: (arguments: any, call: any) -> any)
 		sent = sent,
 		dispatch = dispatch,
 		open = function(value: boolean) open = value end,
+		refuseNext = function(why: string) refusal = why end,
 		call = function(id: any, params: any?)
 			local full: any = table.clone(params or {})
 			full.name = "tool"
@@ -185,6 +194,63 @@ local function dispatcher(run: (arguments: any, call: any) -> any)
 			end
 		end,
 	}
+end
+
+Spec["ctx values cross as the game's side sends them, and one that can't says which key"] = function()
+	local session = connect(NEW_SERVER)
+	local odd = setmetatable({}, { __tostring = function(): string return "odd" end })
+	session.bridge.CtxSet("spot", { at = 0 / 0, [2] = "two", odd = odd }, "plugin")
+	runDeferred(session)
+	local sent: any = serde.decode("json", session.sent[2]).params.value
+	local expected: any = Serialize.ToJsonValue({ at = 0 / 0, [2] = "two", odd = odd })
+	assert(serde.encode("json", sent) == serde.encode("json", expected), session.sent[2])
+
+	local deep: any = {}
+	for _ = 1, 200 do deep = { deep } end
+	local ok, problem = pcall(session.bridge.CtxSet, "deep", deep, "plugin")
+	assert(not ok and string.find(problem, "couldn't set ctx.deep", 1, true), problem)
+end
+
+-- What `invoke` got back, and a function that cancels the call it is part of.
+local function invoking(session: Session): (any, () -> ())
+	local answer: any = {}
+	local deadline = Deadline.In(5)
+	resume(function()
+		session.scope.Adopt(session.scope.Root(deadline, 2))
+		answer.ok, answer.why = session.bridge.Invoke("get_tree", {}, 60)
+	end)
+	runDeferred(session)
+	return answer, function()
+		Deadline.Cancel(deadline)
+		runDeferred(session)
+	end
+end
+
+Spec["a tool called by a tool gets the time that is left, and is cancelled with it"] = function()
+	for _, server in { { cancelInvoke = true, parts = true }, NEW_SERVER } :: { any } do
+		local session = connect(server)
+		local answer, cancel = invoking(session)
+		local asked: any = serde.decode("json", session.sent[2])
+		assert(asked.params.depth == 2 and asked.params.remainingMs <= 5000 and asked.params.remainingMs > 4000)
+		cancel()
+		assert(answer.ok == false and string.find(answer.why, "cancelled", 1, true), tostring(answer.why))
+		-- An older server would answer a message it doesn't know.
+		assert(#session.sent == (if server.cancelInvoke then 3 else 2))
+		if server.cancelInvoke then
+			local told: any = serde.decode("json", session.sent[3])
+			assert(told.method == "tool/cancel" and told.params.id == asked.id and told.id == nil)
+		end
+	end
+end
+
+Spec["an answer that can't be sent still says the libraries arrived"] = function()
+	local plugin = dispatcher(function(): any
+		return { content = {}, libsSynced = true }
+	end)
+	plugin.refuseNext("too big")
+	plugin.call("a-1")
+	plugin.runHeld()
+	assert(plugin.sent[1].result.isError and plugin.sent[1].result.libsSynced == true)
 end
 
 Spec["a call asked for twice runs once, and the second gets the first answer"] = function()
@@ -265,7 +331,7 @@ Spec["a call cancelled before it starts never runs, and one that's running is ou
 	assert(deadlines[1].limit == 5 and not Deadline.Passed(deadlines[1]))
 	local before: number = #plugin.sent
 	plugin.cancel("a-2")
-	assert(Deadline.Passed(deadlines[1]) and #plugin.sent == before)
+	assert(Deadline.Passed(deadlines[1]) and Deadline.Cancelled(deadlines[1]) and #plugin.sent == before)
 	plugin.cancel("a-1")
 	plugin.cancel("a-9")
 	assert(#plugin.sent == before + 2 and plugin.sent[before + 2].method == "tool/ended" and plugin.sent[before + 2].params.id == "a-9")

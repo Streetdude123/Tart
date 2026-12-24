@@ -157,6 +157,11 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 			return;
 		}
 
+		if (msg.method === "tool/cancel") {
+			cancelAsked(socket, (msg.params as { id?: unknown })?.id);
+			return;
+		}
+
 		if (msg.method === "tool/ended") {
 			session.cancelled.delete(String((msg.params as { id?: string })?.id));
 			return;
@@ -335,6 +340,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 
 	const teardown = (reason: string) => {
 		clearTimeout(handshakeTimer);
+		cancelAllAsked(socket);
 		if (!session) return;
 		// A DataModel that is gone answers nothing, but one that only lost its connection may be back in a moment.
 		if (link?.lost) session.dispose("the playtest DataModel it ran in closed");
@@ -463,7 +469,7 @@ async function handleHello(
 }
 
 // The plugin can't see this process's settings, so it is told how much one message may hold.
-const welcome = () => ({ protocolVersion: PROTOCOL_VERSION, maxMessageBytes: config.maxMessageBytes, parts: true });
+const welcome = () => ({ protocolVersion: PROTOCOL_VERSION, maxMessageBytes: config.maxMessageBytes, parts: true, cancelInvoke: true });
 
 function uptimeOf(params: Pick<HelloParams, "uptime">): number {
 	return typeof params.uptime === "number" ? params.uptime : 0;
@@ -676,7 +682,7 @@ async function invokeTool(
 	caller: Session,
 	registry: SessionRegistry,
 ): Promise<void> {
-	const params = (msg.params ?? {}) as { name?: string; arguments?: unknown; depth?: number };
+	const params = (msg.params ?? {}) as { name?: string; arguments?: unknown; depth?: number; remainingMs?: number };
 	const depth = typeof params.depth === "number" ? params.depth : 0;
 	if (depth >= MAX_INVOKE_DEPTH) {
 		replyError(socket, msg, GizmoErrorCode.InvalidRequest, `tools are ${depth} deep — this is a loop`);
@@ -694,6 +700,7 @@ async function invokeTool(
 	}
 
 	const args = (params.arguments ?? {}) as Record<string, unknown>;
+	const { name } = params;
 	const { target, problem } = routeFor(owner, args);
 	if (!target) {
 		replyError(socket, msg, GizmoErrorCode.NoSession, problem ?? "nowhere to run that");
@@ -703,24 +710,45 @@ async function invokeTool(
 	try {
 		// Through the same finishing pass as a direct MCP call, so a snippet that draws a Canvas
 		// gets the PNG written whichever side asked for the tool.
-		const result = await settle(await callWithLibs(owner, target, params.name, { ...args, __depth: depth + 1 }, undefined, caller.limitsWithin()));
+		const reply = await whileAsked(socket, msg.id, params.remainingMs, (limits) =>
+			callWithLibs(owner, target, name, { ...args, __depth: depth + 1 }, undefined, limits));
+		const result = await settle(reply);
 		replyOk(socket, msg, { result });
 	} catch (err) {
 		replyError(socket, msg, GizmoErrorCode.InternalError, (err as Error).message);
 	}
 }
 
-/** Each proxy's running calls by request id, to end them when their caller does. */
-const proxyCalls = new WeakMap<WebSocket, Map<JsonRpcRequest["id"], RequestLimits>>();
+/** The calls each connection asked for, by request id, to end them when their caller does. */
+const askedOver = new WeakMap<WebSocket, Map<unknown, RequestLimits>>();
+
+/** Runs what `request` asks for until it's done, its time is over, it is cancelled or its connection closes. */
+async function whileAsked<T>(socket: WebSocket, id: unknown, remainingMs: unknown, run: (limits: RequestLimits) => Promise<T>): Promise<T> {
+	const running = askedOver.get(socket) ?? new Map<unknown, RequestLimits>();
+	askedOver.set(socket, running);
+	const limits = new RequestLimits(undefined, typeof remainingMs === "number" ? remainingMs : undefined);
+	running.set(id, limits);
+	try {
+		return await run(limits);
+	} finally {
+		running.delete(id);
+		limits.close();
+	}
+}
+
+function cancelAsked(socket: WebSocket, id: unknown): void {
+	askedOver.get(socket)?.get(id)?.cancel();
+}
+
+function cancelAllAsked(socket: WebSocket): void {
+	for (const limits of askedOver.get(socket)?.values() ?? []) limits.cancel();
+}
 
 function attachProxy(socket: WebSocket, service: ToolService): void {
-	const running = new Map<JsonRpcRequest["id"], RequestLimits>();
-	proxyCalls.set(socket, running);
 	const changed = () => socket.send(JSON.stringify({ jsonrpc: "2.0", method: "proxy/changed" }));
 	service.onChanged(changed);
 	socket.on("close", () => {
 		service.offChanged(changed);
-		for (const limits of running.values()) limits.cancel();
 	});
 	log("a proxy attached");
 }
@@ -738,28 +766,21 @@ function handleStop(socket: WebSocket, msg: IncomingMessage, registry: SessionRe
 async function handleProxy(socket: WebSocket, msg: IncomingMessage, service: ToolService): Promise<void> {
 	if (isResponse(msg)) return;
 	const request = msg as JsonRpcRequest<{ id?: number; name?: string; arguments?: Record<string, unknown>; remainingMs?: number; asked?: AskedCall }>;
-	const running = proxyCalls.get(socket);
 
 	if (request.method === "proxy/list") {
 		replyOk(socket, request, { tools: await service.list() });
 		return;
 	}
 	if (request.method === "proxy/cancel") {
-		if (request.params?.id !== undefined) running?.get(request.params.id)?.cancel();
+		cancelAsked(socket, request.params?.id);
 		return;
 	}
 	if (request.method === "proxy/call" && request.id !== undefined) {
 		const { name, arguments: args, remainingMs, asked } = request.params ?? {};
-		const limits = new RequestLimits(undefined, remainingMs);
-		running?.set(request.id, limits);
 		const onProgress = (update: ProgressUpdate) =>
 			socket.send(JSON.stringify({ jsonrpc: "2.0", method: "proxy/progress", params: { id: request.id, ...update } }));
-		try {
-			replyOk(socket, request, { result: await service.call(String(name), args ?? {}, onProgress, limits, asked) });
-		} finally {
-			running?.delete(request.id);
-			limits.close();
-		}
+		const result = await whileAsked(socket, request.id, remainingMs, (limits) => service.call(String(name), args ?? {}, onProgress, limits, asked));
+		replyOk(socket, request, { result });
 		return;
 	}
 	replyError(socket, msg, GizmoErrorCode.MethodNotFound, `unknown method "${request.method}"`);

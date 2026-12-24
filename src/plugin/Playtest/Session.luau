@@ -6,6 +6,8 @@
 -- presses Studio's buttons and reports the one thing only the window can see, which is when a test ends.
 
 local Bridge = require(script.Parent.Parent.Bridge)
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 
 local Session = {}
 
@@ -65,6 +67,11 @@ end
 function Session.Stop(): string?
 	local outcome, problem = Bridge.Test("stop")
 	return if outcome then outcome.problem else problem
+end
+
+-- For whoever started a playtest: a cancelled call leaves nobody to use it.
+function Session.EndIfCancelled()
+	if Deadline.Cancelled(Scope.Deadline()) then Session.Stop() end
 end
 
 return Session

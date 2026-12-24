@@ -28,7 +28,7 @@ Spec["a snippet past its deadline is stopped, and one that can't be is said to g
 		end
 	end
 	local ok, problem = load().Run(forever, { deadline = Deadline.In(0.05) })
-	assert(not ok and string.find(problem, "after 0.05s and was cancelled", 1, true), problem)
+	assert(not ok and string.find(problem, "after 0.05s and was stopped", 1, true), problem)
 	local ticksThen = ticks
 	task.wait(0.05)
 	assert(ticks == ticksThen, "it went on running")
@@ -36,7 +36,21 @@ Spec["a snippet past its deadline is stopped, and one that can't be is said to g
 	local _, stuck = load(refuse).Run(function()
 		task.wait(0.15)
 	end, { deadline = Deadline.In(0.05) })
-	assert(string.find(stuck, "couldn't be cancelled", 1, true), stuck)
+	assert(string.find(stuck, "couldn't be stopped", 1, true), stuck)
+end
+
+Spec["what a chunk registered is undone whether it returns or is stopped"] = function()
+	local cleaned = 0
+	local Runner = loadPlugin("Exec/Runner")
+	for _, seconds in { 0, 1 } do
+		Runner.Run(function()
+			loadPlugin("Exec/Scope").OnEnd(function()
+				cleaned += 1
+			end)
+			task.wait(seconds)
+		end, { deadline = Deadline.In(0.1) })
+	end
+	assert(cleaned == 2, tostring(cleaned))
 end
 
 Spec["code reported as not run never runs, even when its wait can't be cancelled"] = function()

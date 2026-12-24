@@ -42,7 +42,7 @@ export async function callWithLibs(
 	return reply;
 }
 
-/** Plugins from before every reply said so: timeline_part put it in its data, and run_luau only told by succeeding. */
+/** Released plugins don't say. Their run_luau fails when it can't store them, and their timeline_part ignores them. */
 function olderPluginTook(name: string, reply: ToolResult): boolean {
-	return name === "timeline_part" ? reply.structuredContent?.libsSynced === true : !reply.isError;
+	return name === "run_luau" && !reply.isError;
 }

@@ -31,10 +31,12 @@ local HttpService = game:GetService("HttpService")
 
 local ContextStore = require(script.ContextStore)
 local Dispatch = require(script.Dispatch)
+local Deadline = require(script.Parent.Exec.Deadline)
 local Links = require(script.Links)
 local PlaceIdentity = require(script.PlaceIdentity)
 local Registry = require(script.Registry)
 local Relay = require(script.Relay)
+local Scope = require(script.Parent.Exec.Scope)
 local Serialize = require(script.Parent.Exec.Serialize)
 local Transport = require(script.Transport)
 local WebSocket = require(script.Transport.WebSocket)
@@ -333,7 +335,7 @@ end
 -- the plugin can't, which is the only reason this direction exists.
 --
 -- Calls `answered` once, with the reply or with why there won't be one.
-local function ask(method: string, params: { [string]: any }, timeout: number?, answered: (ok: boolean, payload: any) -> ())
+local function ask(method: string, params: { [string]: any }, deadline: Deadline.Deadline, answered: (ok: boolean, payload: any) -> ())
 	if not state.handshakeOk then
 		answered(false, "not connected to the Gizmo server")
 		return
@@ -341,8 +343,10 @@ local function ask(method: string, params: { [string]: any }, timeout: number?, 
 
 	local id = state.nextId
 	state.nextId += 1
+	local callOff: () -> () = function() end
 	pending[id] = function(ok: boolean, payload: any)
 		pending[id] = nil
+		callOff()
 		answered(ok, payload)
 	end
 
@@ -352,26 +356,30 @@ local function ask(method: string, params: { [string]: any }, timeout: number?, 
 		return
 	end
 
-	if not timeout then
-		return
-	end
-	task.delay(timeout, function()
+	if not pending[id] then return end
+	callOff = Deadline.OnPassed(deadline, function()
 		local waiting = pending[id]
-		if waiting then
-			waiting(false, `the server didn't answer {method} in time`)
+		if not waiting then return end
+		-- What it started has no caller any more. A server from before this can't be told.
+		if method == "tool/invoke" and state.server.cancelInvoke then
+			send({ jsonrpc = "2.0", method = "tool/cancel", params = { id = id } })
 		end
+		waiting(false, if Deadline.Cancelled(deadline)
+			then `the call was cancelled while waiting for {method}`
+			else `the server didn't answer {method} in time`)
 	end)
 end
 
 -- Yields, so it can only be called from a tool's own thread -- Dispatch spawns one per call, so
 -- blocking here holds up that call and nothing else on the socket.
-local function request(method: string, params: { [string]: any }, timeout: number?): (boolean, any)
+local function request(method: string, params: { [string]: any }, deadline: Deadline.Deadline): (boolean, any)
 	local thread = coroutine.running()
 	local early: { any }? = nil
 	local waiting = false
-	ask(method, params, timeout, function(ok: boolean, payload: any)
+	ask(method, params, deadline, function(ok: boolean, payload: any)
 		if waiting then
-			task.spawn(thread, ok, payload)
+			-- Its run may have been stopped meanwhile.
+			if coroutine.status(thread) == "suspended" then task.spawn(thread, ok, payload) end
 		else
 			early = { ok, payload }
 		end
@@ -384,7 +392,7 @@ local function request(method: string, params: { [string]: any }, timeout: numbe
 end
 
 function Bridge.Request(method: string, params: { [string]: any }, timeout: number?): (boolean, any)
-	return request(method, params, timeout or 15)
+	return request(method, params, Deadline.In(timeout or 15))
 end
 
 function Bridge.Init(toolFolder: Instance, settings: { GetPlaceGuid: () -> string })
@@ -485,7 +493,8 @@ function Bridge.Test(action: string, params: { [string]: any }?): (any?, string?
 	if state.relaying and state.handshakeOk and not state.server.relay then
 		return nil, OLD_SERVER
 	end
-	local ok, payload = request(`test/{action}`, params or {})
+	-- Only a wait ends with the call that asked for it: a cancelled call still has to stop what it started.
+	local ok, payload = request(`test/{action}`, params or {}, if action == "await" then Scope.Deadline() else Deadline.In(nil))
 	if ok then
 		return payload, nil
 	end
@@ -499,11 +508,17 @@ end
 -- what lets a timeline event in a test client ask the edit session for a tree dump, or push work
 -- onto the server and read the answer in the same snippet.
 function Bridge.Invoke(name: string, arguments: { [string]: any }?, timeout: number?): (boolean, any)
-	local ok, payload = Bridge.Request("tool/invoke", {
+	local deadline = Deadline.Within(Scope.Deadline(), timeout or 15)
+	local sent = Deadline.Send(deadline)
+	if not sent or sent.left <= 0 then
+		return false, `{name} wasn't called: the time was over {Deadline.Spent(deadline)}`
+	end
+	local ok, payload = request("tool/invoke", {
 		name = name,
 		arguments = arguments or {},
-		depth = Dispatch.CurrentDepth(),
-	}, timeout)
+		depth = Scope.Depth(),
+		remainingMs = math.ceil(sent.left * 1000),
+	}, deadline)
 	if not ok then
 		return false, payload
 	end
@@ -526,10 +541,13 @@ function Bridge.CtxSet(key: string, value: any, from: string): ()
 	if not state.handshakeOk then error("timeline disconnected") end
 	if type(key) ~= "string" then error("timeline keys must be strings") end
 
+	-- Plain JSON turns a Vector3 into null without a word.
+	local converts, sent = pcall(Serialize.ToJsonValue, value)
+	if not converts then error(`couldn't set ctx.{key}: {sent}`, 0) end
 	local settle = ContextStore.Write(key, value)
 	local refused: string? = nil
 	-- Nothing may yield inside a metamethod, so the write's place in the order is learned later.
-	ask("ctx/set", { key = key, value = value, from = from }, 15, function(ok: boolean, payload: any)
+	ask("ctx/set", { key = key, value = sent, from = from }, Deadline.In(15), function(ok: boolean, payload: any)
 		if not ok then refused = payload end
 		settle(if ok then payload.seq else nil)
 	end)

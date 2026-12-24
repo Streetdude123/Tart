@@ -9,6 +9,8 @@
 -- the way UI Labs' hot reloader does it: every require reached from the story runs fresh, with
 -- `script` set and string paths ("./root", "../Make") resolved, so the mount matches the plugin.
 
+local Runner = require(script.Parent.Parent.Exec.Runner)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 local Path = require(script.Parent.Parent.Path)
 local ScreenshotUi = require(script.Parent.ScreenshotUi)
 local AuditUi = require(script.Parent.AuditUi)
@@ -117,6 +119,8 @@ local function newLoader(): (ModuleScript) -> any
 		end
 		local globals: { [string]: any } = {
 			script = module,
+			task = Scope.Task,
+			coroutine = Scope.Coroutine,
 			require = function(dependency: any)
 				local target = if type(dependency) == "string" then resolvePath(module, dependency) else dependency
 				if typeof(target) ~= "Instance" or not target:IsA("ModuleScript") then
@@ -247,7 +251,7 @@ function Tool.Run(arguments: {
 	end
 
 	local load = newLoader()
-	local okRequire, story = pcall(load, found)
+	local okRequire, story = Runner.Run(load, { deadline = Scope.Deadline(), what = "the story" }, found)
 	if not okRequire then
 		teardown()
 		return fail(`story failed to load: {story}`)
@@ -293,13 +297,13 @@ function Tool.Run(arguments: {
 	-- The same fresh Design the story got: its Link puts a StyleLink on the gui.
 	local design = ReplicatedStorage:FindFirstChild("Design")
 	if design and design:IsA("ModuleScript") then
-		local okDesign, Design = pcall(load, design)
+		local okDesign, Design = Runner.Run(load, { deadline = Scope.Deadline(), what = "Design" }, design)
 		if okDesign and type(Design) == "table" and type(Design.Link) == "function" then
 			Design.Link(gui)
 		end
 	end
 
-	local okMount, cleanupOrError = pcall(mountStory, story, target, values)
+	local okMount, cleanupOrError = Runner.Run(mountStory, { deadline = Scope.Deadline(), what = "the story" }, story, target, values)
 	if not okMount then
 		teardown()
 		return fail(`story errored while mounting: {cleanupOrError}`)

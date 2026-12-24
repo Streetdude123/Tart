@@ -1,0 +1,62 @@
+{
+  "name": "GizmoLiveFixture",
+  "tree": {
+    "$className": "DataModel",
+    "Workspace": {
+      "$properties": { "Attributes": { "GizmoLiveFixture": { "Bool": true } } },
+      "Baseplate": {
+        "$className": "Part",
+        "$properties": { "Size": [400, 4, 400], "Position": [0, -2, 0], "Anchored": true, "Color": [0.35, 0.36, 0.38] }
+      },
+      "Spawn": {
+        "$className": "SpawnLocation",
+        "$properties": { "Size": [8, 1, 8], "Position": [0, 0.5, 0], "Anchored": true, "Neutral": true }
+      },
+      "Red": {
+        "$className": "Part",
+        "$properties": { "Size": [40, 40, 2], "Position": [-60, 20, -60], "Anchored": true, "Color": [1, 0, 0], "Material": "Neon" }
+      },
+      "Green": {
+        "$className": "Part",
+        "$properties": { "Size": [12, 12, 12], "Position": [0, 6, -40], "Anchored": true, "Color": [0, 0.8, 0.1] }
+      },
+      "Blue": {
+        "$className": "Part",
+        "$properties": { "Size": [12, 12, 12], "Position": [30, 6, -40], "Anchored": true, "Color": [0.1, 0.2, 1] }
+      },
+      "Board": {
+        "$className": "Part",
+        "$properties": { "Size": [32, 18, 1], "Position": [80, 9, 80], "Anchored": true, "Color": [0.08, 0.09, 0.11] }
+      }
+    },
+    "ReplicatedFirst": { "First": { "$path": "first/First.client.luau" } },
+    "ReplicatedStorage": {
+      "OddValues": { "$path": "shared/OddValues.luau" },
+      "TextSamples": { "$path": "shared/TextSamples.luau" },
+      "Remotes": {
+        "$className": "Folder",
+        "Plain": { "$className": "RemoteEvent" },
+        "Odd": { "$className": "RemoteEvent" },
+        "Named": { "$className": "RemoteFunction" },
+        "Anonymous": { "$className": "RemoteFunction" }
+      }
+    },
+    "ServerScriptService": { "Fixture": { "$path": "server" } },
+    "StarterGui": {
+      "HUD": {
+        "$className": "ScreenGui",
+        "$properties": { "ResetOnSpawn": false, "IgnoreGuiInset": true },
+        "Marker": {
+          "$className": "Frame",
+          "$properties": {
+            "Size": { "UDim2": [[0, 240], [0, 120]] },
+            "Position": { "UDim2": [[0, 24], [0, 80]] },
+            "BackgroundColor3": [1, 0, 1],
+            "BorderSizePixel": 0
+          }
+        }
+      }
+    },
+    "StarterPlayer": { "StarterPlayerScripts": { "Main": { "$path": "client/Main.client.luau" } } }
+  }
+}

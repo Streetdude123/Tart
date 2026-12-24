@@ -243,7 +243,7 @@ expected win, next to the local fix you can make without asking.
 Planting, hammering old and new, comparing, proving equivalence and checking logs is **one
 `run_timeline` call**. One server event (blocking) plants the candidate as `ServerStorage.<Name>_Candidate`, warms both
 versions, runs `Profile.Hammer` on old and new with one shared `setup` body where only the
-`require` differs, `Profile.Compare`s them, and runs `Equiv.Check` through `gizmo.Game.Run`. A
+`require` differs, `Profile.Compare`s them, and runs `gizmo.Equiv.Check`. A
 plugin event right after reads `search_scripts { drift = true }` and the server error log. The
 assertion is `ctx.delta.better and ctx.equiv.passed and ctx.serverErrors == 0` plus drift. The
 full payload to copy is in `profiling-howto.md`, "The Step 10 timeline".
@@ -255,9 +255,8 @@ instances.
 The server event is `blocking` because `Hammer` yields for the whole load, so the plugin event's
 `at = 0.5` just means "after it".
 
-- `Equiv` in the game VM: `require(game.ServerScriptService.__GIZMO_Equiv)` on the server,
-  `require(<LocalPlayer>.PlayerScripts.__GIZMO_Equiv)` on a client — GameVm installs it next to its
-  bridge the first time a game-VM snippet runs. In the plugin VM it's just `gizmo.Equiv`.
+- Playtest events run in the game's VM with `gizmo` in scope, so `gizmo.Equiv.Check` takes the modules the
+  game itself requires. `Source` can't be written there: make the candidate with `gizmo.Make`.
 - `Equiv.Check` copies the arguments before each version sees them, so a function that mutates its
   input can't leak into the other run. `state` is a snapshot taken after each call and diffed — put
   whatever the function is supposed to change in it. Probes (`arg 2: nil`, `arg 1: string instead
@@ -351,7 +350,7 @@ Only after the user has played it and said yes.
 {
   "script": "ServerScriptService.Combat",
   "source": "...the whole module with the fix...",
-  "check": "local Equiv = require(game.ServerScriptService.__GIZMO_Equiv)\nlocal Old = require(game.ServerStorage.__GIZMO_Previous_Combat)\nlocal New = require(game.ServerScriptService.Combat)\n... same generator as Step 10 ...\nlocal r = Equiv.Check(Old.ResolveHit, New.ResolveHit, gen, { n = 100 })\nreturn if r.passed then true else r.text"
+  "check": "local Old = require(game.ServerStorage.__GIZMO_Previous_Combat)\nlocal New = require(game.ServerScriptService.Combat)\n... same generator as Step 10 ...\nlocal r = gizmo.Equiv.Check(Old.ResolveHit, New.ResolveHit, gen, { n = 100 })\nreturn if r.passed then true else r.text"
 }
 ```
 

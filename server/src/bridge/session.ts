@@ -122,31 +122,6 @@ export class Session {
 		}
 	}
 
-	/**
-	 * The limits for a call that something running in this DataModel makes. It can't say which call it runs for, so with
-	 * several open it ends with the last of them.
-	 */
-	limitsWithin(): CallLimits | undefined {
-		const parents = [...this.pending.values()];
-		const ending = new AbortController();
-		if (parents.length === 0) {
-			// Code left over from a call that was answered may go on; from one that was cancelled, it may not.
-			if (this.cancelled.size === 0) return undefined;
-			ending.abort(new Error("The call this ran for is over"));
-			return { signal: ending.signal, deadline: Date.now() };
-		}
-		let open = parents.length;
-		let cause: Error | undefined;
-		for (const parent of parents) {
-			parent.onEnd((reason) => {
-				open -= 1;
-				cause ??= reason;
-				if (open === 0 && cause) ending.abort(cause);
-			});
-		}
-		return { signal: ending.signal, deadline: Math.max(...parents.map((parent) => parent.deadline)) };
-	}
-
 	private openCalls(): OpenCalls {
 		return new OpenCalls((id) => this.cancel(id));
 	}

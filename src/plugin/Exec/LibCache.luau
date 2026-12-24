@@ -6,6 +6,7 @@
 -- Each load has its own thread: a caller that gives up mustn't leave a library half loaded for the next.
 
 local Deadline = require(script.Parent.Deadline)
+local Scope = require(script.Parent.Scope)
 
 local LibCache = {}
 
@@ -23,6 +24,10 @@ type Entry = {
 	-- Set when a caller ran out of time on this load. Later callers skip it instead of paying again.
 	stalled: string?,
 	thread: thread?,
+	-- What the library started and registered while it loaded.
+	scope: Scope.Scope?,
+	-- Calls waiting for this load right now.
+	waiting: number,
 	-- The libraries this one read while loading, so replacing one of them reloads this one too.
 	uses: { [string]: boolean },
 }
@@ -66,18 +71,21 @@ function LibCache.new(load: (name: string, payload: any) -> any, describe: (prob
 	local loaders: { [thread]: Entry } = {}
 
 	local function create(name: string, hash: string, payload: any): Entry
-		return { name = name, hash = hash, payload = payload, state = "idle" :: any, value = nil, uses = {} } :: any
+		return { name = name, hash = hash, payload = payload, state = "idle" :: any, value = nil, waiting = 0, uses = {} } :: any
 	end
 
 	local function reset(entry: Entry)
-		local thread: thread? = entry.thread
+		local thread: thread?, scope: Scope.Scope? = entry.thread, entry.scope
+		entry.scope = nil
 		entry.thread, entry.value, entry.failure, entry.stalled = nil, nil, nil, nil
 		entry.state = "idle"
 		table.clear(entry.uses)
 		if thread and thread ~= coroutine.running() then
 			loaders[thread] = nil
 			pcall(task.cancel, thread)
+			if scope then Scope.Stop(scope) end
 		end
+		if scope then task.spawn(Scope.Clean, scope) end
 	end
 
 	local function start(entry: Entry)
@@ -87,6 +95,9 @@ function LibCache.new(load: (name: string, payload: any) -> any, describe: (prob
 			local thread: thread = coroutine.running()
 			entry.thread = thread
 			loaders[thread] = entry
+			local scope = Scope.Root(Deadline.In(nil), 0)
+			Scope.Adopt(scope)
+			entry.scope = scope
 			local ok: boolean, value: any = pcall(load, entry.name, entry.payload)
 			loaders[thread] = nil
 			-- Unloaded while it ran, so nobody is waiting for this any more.
@@ -153,14 +164,21 @@ function LibCache.new(load: (name: string, payload: any) -> any, describe: (prob
 	-- Returns why the wait ended without an answer, if it did.
 	local function wait(entry: Entry, deadline: Deadline): string?
 		if entry.state == "idle" then start(entry) end
-		while entry.state == "loading" and not entry.stalled do
-			if Deadline.Passed(deadline) then
-				entry.stalled = `lib {entry.name} was still loading after {deadline.limit}s`
-				return entry.stalled
-			end
+		entry.waiting += 1
+		while entry.state == "loading" and not entry.stalled and not Deadline.Passed(deadline) do
 			task.wait()
 		end
-		return nil
+		entry.waiting -= 1
+		if entry.state ~= "loading" or entry.stalled then return nil end
+
+		local why: string = `lib {entry.name} was still loading {Deadline.Spent(deadline)}`
+		if not Deadline.Cancelled(deadline) then
+			entry.stalled = why
+		elseif entry.waiting == 0 then
+			-- Nobody wants it any more. The next call to name it starts over.
+			reset(entry)
+		end
+		return why
 	end
 
 	local function preload(names: { string }, deadline: Deadline): string?

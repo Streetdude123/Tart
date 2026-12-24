@@ -1,194 +1,243 @@
 --!strict
 
--- Log/Settle against a stand-in scheduler: one pass of deferred work, then the server's reply, then the
--- frame. It reads back what had been recorded when Settle returned, and what ended the wait.
+-- Log/Settle over a stand-in for Studio's frames, with the real Runner and Scope under it.
 
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
+local task = require("@lune/task")
 
+local frames = require("./frames")
 local loadPlugin = require("./loadPlugin")
 
 local Spec = {}
 
-type Outcome = { recorded: { string }, frames: number, pings: number, printedBeforePing: number, finishedAfterOneReply: boolean }
+type World = any
 
-local function resume(target: any, ...: any): thread
-	local thread: thread = if type(target) == "function" then coroutine.create(target) else target
-	local ok: boolean, problem: any = coroutine.resume(thread, ...)
-	assert(ok, problem)
-	return thread
-end
-
--- `reply` is what the server's answer does to the ping: resumes it with a value, or never comes.
-local function settleAfter(snippet: (task: any, print: (text: string) -> ()) -> (), ping: () -> boolean, reply: boolean?): Outcome
-	local deferred: { thread } = {}
-	local nextFrame: { thread } = {}
-	local awaitingReply: { thread } = {}
-	local printed: { string } = {}
-	local recorded: { string } = {}
-	local outcome: Outcome = { recorded = {}, frames = 0, pings = 0, printedBeforePing = 0, finishedAfterOneReply = false }
-	local finished: boolean = false
-
-	local fakeTask = {
-		spawn = resume,
-		defer = function(target: any)
-			table.insert(deferred, if type(target) == "function" then coroutine.create(target) else target)
-		end,
-		wait = function()
-			table.insert(nextFrame, coroutine.running())
-			coroutine.yield()
-		end,
-	}
-	local settle = loadPlugin("Log/Settle", {
-		modules = {
-			Bridge = {
-				Ping = function(): boolean
-					outcome.pings += 1
-					if outcome.pings == 1 then outcome.printedBeforePing = #printed end
-					if reply ~= nil then
-						table.insert(awaitingReply, coroutine.running())
-						return coroutine.yield()
-					end
-					return ping()
-				end,
-			},
-		},
-		globals = { task = fakeTask, coroutine = coroutine, pcall = pcall },
+-- Runs `code` as run_luau would when a message arrives. Returns its log lines, and how many frames after the message.
+local function callIn(options: frames.Options, code: (world: World) -> ()): ({ any }, number, World)
+	local world = frames(options)
+	local globals = { task = world.task }
+	local Deadline = loadPlugin("Exec/Deadline", { globals = globals })
+	local Scope = loadPlugin("Exec/Scope", { globals = globals })
+	local Runner = loadPlugin("Exec/Runner", { globals = globals })
+	local Settle = loadPlugin("Log/Settle", {
+		modules = { Buffer = world.buffer },
+		globals = { task = world.task, game = { GetService = function(): any
+			return world.runService
+		end } },
 	})
-
-	local function runDeferred()
-		while #deferred > 0 do
-			resume(table.remove(deferred, 1))
-		end
-	end
-	-- MessageOut: what was printed reaches the buffer only once every thread has yielded.
-	local function record()
-		runDeferred()
-		table.move(printed, 1, #printed, #recorded + 1, recorded)
-		table.clear(printed)
-	end
-	local function resumeAll(threads: { thread }, ...: any)
-		local due: { thread } = table.clone(threads)
-		table.clear(threads)
-		for _, thread in due do
-			resume(thread, ...)
-		end
-		record()
-	end
-
-	resume(function()
-		snippet(fakeTask, function(text: string)
-			table.insert(printed, text)
+	world.settle = Settle
+	world.log("print", "from before the call")
+	local lines: { any }? = nil
+	world.arrive(function()
+		Scope.Adopt(Scope.Root(Deadline.In(nil), 3))
+		local _, logged = Settle.Run(function()
+			assert(Scope.Depth() == 3, "the code isn't part of its call any more")
+			return Runner.Run(function()
+				code(world)
+			end, { deadline = Deadline.In(nil) })
 		end)
-		settle.Wait()
-		outcome.recorded = table.clone(recorded)
-		finished = true
+		lines = logged
 		coroutine.yield()
 		error("the caller was resumed twice")
 	end)
-	record()
-	resumeAll(awaitingReply, reply)
-	outcome.finishedAfterOneReply = finished
-	resumeAll(awaitingReply, reply)
-	while not finished do
-		assert(outcome.frames < 3, "Settle never returned")
-		outcome.frames += 1
-		resumeAll(nextFrame)
+	world.step()
+	while not lines do
+		assert(world.frame < 20, "it never returned")
+		world.step()
 	end
-	-- Whichever side lost the race still finishes, and must not resume the caller again.
-	resumeAll(nextFrame)
-	resumeAll(awaitingReply, true)
-	return outcome
+	local took = world.frame - 1
+	world.step()
+	world.step()
+	assert(world.connections() == 0, "it still listens")
+	return lines, took, world
 end
 
-local function neverCalled(): boolean
-	error("the reply decides")
+local STUDIOS: { [string]: frames.Options } = {
+	edit = {},
+	editWaitsLast = { waitsLast = true },
+	playtest = { playtest = true },
+	playtestWaitsLast = { playtest = true, waitsLast = true },
+	paused = { playtest = true, paused = true },
+}
+
+local function texts(lines: { any }): string
+	local out: { string } = {}
+	for _, line in lines do
+		table.insert(out, `{line.severity}:{line.text}`)
+	end
+	return table.concat(out, " ")
 end
 
-local function expect(outcome: Outcome, recorded: string, frames: number, pings: number?)
-	local got: string = table.concat(outcome.recorded, " ")
-	assert(got == recorded, `recorded "{got}", expected "{recorded}"`)
-	assert(outcome.frames == frames, `took {outcome.frames} frames, expected {frames}`)
-	assert(outcome.pings == (pings or 1), `sent {outcome.pings} pings`)
-	assert(not outcome.finishedAfterOneReply, "one reply ended the wait")
-	-- A ping sent before deferred work has printed was measured to miss that work's output.
-	assert(outcome.printedBeforePing >= 2, `pinged after {outcome.printedBeforePing} of the first two lines`)
-end
-
-local function printNested(task: any, print: (text: string) -> ())
-	print("direct")
-	task.defer(function()
-		print("deferred")
-		task.defer(function()
-			print("nested")
-			task.defer(function()
-				print("deepest")
-			end)
+local function noise(world: World)
+	world.log("print", "direct")
+	world.log("warn", "careful")
+	-- A module of the game's, called by the snippet.
+	local function sell()
+		world.log("print", "sold")
+	end
+	sell()
+	-- Studio logs the error of a thread that dies.
+	world.task.spawn(function()
+		local _, problem = pcall(error, "broken", 0)
+		world.log("error", problem)
+	end)
+	local sold = world.event()
+	sold:Connect(function()
+		world.log("print", "signalled")
+		world.task.defer(function()
+			world.log("print", "nested")
 		end)
 	end)
+	sold:Fire()
 end
 
-function Spec.TwoRepliesEndTheWaitWithoutAFrame()
-	expect(settleAfter(printNested, neverCalled, true), "direct deferred nested deepest", 0, 2)
+local NOISE = "print:direct warn:careful print:sold error:broken print:signalled print:nested"
+
+Spec["code that doesn't wait has every line back one frame after its message"] = function()
+	for name, studio in STUDIOS do
+		local lines, took = callIn(studio, noise)
+		assert(texts(lines) == NOISE, `{name}: {texts(lines)}`)
+		assert(took == 1, `{name}: took {took} frames`)
+	end
 end
 
-function Spec.AnOlderServersRefusalWaitsTwoFrames()
-	expect(settleAfter(printNested, neverCalled, false), "direct deferred nested deepest", 2)
+-- How it waits, and how many frames later than its message that lets it end.
+local WAITS: { [string]: (world: World) -> () } = {
+	["an answer from outside"] = function(world)
+		world.http()
+	end,
+	["task.wait"] = function(world)
+		world.task.wait()
+	end,
+	["both"] = function(world)
+		world.task.wait()
+		world.http()
+	end,
+	["the other way round"] = function(world)
+		world.http()
+		world.task.wait()
+	end,
+	["a deferred thread"] = function(world)
+		world.task.defer(coroutine.running())
+		coroutine.yield()
+	end,
+	["a frame signal"] = function(world)
+		local caller = coroutine.running()
+		local connection: any
+		connection = world.runService.Heartbeat:Connect(function()
+			connection.Disconnect()
+			world.task.spawn(caller)
+		end)
+		coroutine.yield()
+	end,
+}
+
+Spec["code that waits has every line back too, at most two frames after it ends"] = function()
+	for name, studio in STUDIOS do
+		for how, wait in WAITS do
+			local endedIn = 0
+			local lines, took = callIn(studio, function(world)
+				wait(world)
+				noise(world)
+				endedIn = world.frame - 1
+			end)
+			assert(texts(lines) == NOISE, `{name}, {how}: {texts(lines)}`)
+			assert(took - endedIn <= 2, `{name}, {how}: {took - endedIn} frames after it ended`)
+		end
+	end
 end
 
-function Spec.NoWebsocketWaitsTwoFrames()
-	expect(settleAfter(printNested, function(): boolean
-		return false
-	end), "direct deferred nested deepest", 2)
+Spec["an answer that arrives costs one frame, not two"] = function()
+	for name, studio in STUDIOS do
+		local _, took = callIn(studio, function(world)
+			world.http()
+			world.log("print", "x")
+		end)
+		assert(took == 2, `{name}: {took}`)
+	end
 end
 
-function Spec.AFailedSendWaitsTwoFrames()
-	expect(settleAfter(printNested, function(): boolean
-		error("the socket is closing")
-	end), "direct deferred nested deepest", 2)
+Spec["the stand-in loses the line of code that starts in the arrivals step and waits for one signal"] = function()
+	local world = frames({})
+	world.arrive(function()
+		world.log("print", "early")
+	end)
+	world.step()
+	assert(world.buffer.written == 0)
+	world.step()
+	assert(world.buffer.written == 1)
 end
 
-function Spec.ASilentServerWaitsTwoFrames()
-	expect(settleAfter(printNested, function(): boolean
-		return coroutine.yield()
-	end), "direct deferred nested deepest", 2)
+Spec["what the code raises is raised once its lines are in"] = function()
+	local problem: any = nil
+	callIn({}, function(world)
+		world.log("print", "x")
+		world.task.spawn(function()
+			local ok, raised = pcall(world.settle.Run, function()
+				error("no money", 0)
+			end)
+			problem = not ok and raised
+		end)
+		for _ = 1, 3 do
+			world.task.wait()
+		end
+	end)
+	assert(problem == "no money", tostring(problem))
 end
 
 local CHECK_PATH = "server/scripts/check-settle.luau"
-local LINES_PER_ROUND = 1 + 40 + 1 + 1 + 3
+local LINES_PER_ROUND = 7
 
 -- Runs the live check against a run_luau that prints for real but drops lines matching `lost`.
 local function liveCheck(lost: string?): any
-	local function runLuau(_: string, arguments: any): (boolean, string, any)
+	local function tool(_: string, arguments: any): (boolean, string, any)
 		local logs: { string } = {}
 		local function log(text: string)
 			if not lost or not string.find(text, lost, 1, true) then table.insert(logs, `  [print] {text}`) end
 		end
-		local function call(callback: () -> ())
-			local ok: boolean, problem: any = pcall(callback)
+		local function call(callback: (...any) -> (), ...: any)
+			local ok: boolean, problem: any = pcall(callback, ...)
 			if not ok then log(tostring(problem)) end
 		end
 		local snippet: any = luau.load(arguments.code, {
-			environment = { print = log, task = { spawn = call, defer = call } },
+			environment = {
+				print = log,
+				warn = log,
+				task = { spawn = call, defer = call, wait = function() end },
+				require = function(module: any): any return module end,
+				gizmo = { state = {}, Tool = function() end, Make = function(): any return log end },
+				Instance = { new = function(): any
+					local handler: any = nil
+					return {
+						Event = { Connect = function(_: any, connected: any) handler = connected end },
+						Fire = function(_: any, text: string) handler(text) end,
+					}
+				end },
+			},
 		} :: any)
 		snippet()
 		return true, "", { ok = true, value = nil, logs = logs }
 	end
 	local source: string = `local gizmo = ...\n{fs.readFile(CHECK_PATH)}`
-	local check: any = luau.load(source, { debugName = CHECK_PATH } :: any)
-	return check({ Tool = runLuau })
+	local check: any = luau.load(source, { debugName = CHECK_PATH, environment = { task = task } } :: any)
+	return check({ Tool = tool })
 end
 
-function Spec.TheLiveCheckCountsEveryLine()
-	local report: any = liveCheck()
-	assert(report.lost == 0, `lost {report.lost}`)
-	assert(report.lines == report.rounds * LINES_PER_ROUND, `expected {report.lines} lines`)
+function Spec.TheLiveCheckCountsEveryLineInEveryContext()
+	local reports: any = liveCheck()
+	for _, context in { "server", "client" } do
+		local report = reports[context]
+		assert(not report.failure, report.failure)
+		assert(report.lost == 0, `lost {report.lost}: {table.concat(report.missing, ", ")}`)
+		assert(report.rounds == 600 and report.lines == 600 * LINES_PER_ROUND, `expected {report.lines} lines`)
+	end
 end
 
 function Spec.TheLiveCheckNamesWhatWentMissing()
-	local report: any = liveCheck("nested-1-")
-	assert(report.lost == 3, `lost {report.lost}`)
-	assert(report.cases.nested.lost == 3 and report.cases.direct.lost == 0, "blamed the wrong case")
+	local reports: any = liveCheck("settle-server-7-nested")
+	assert(reports.server.lost == 1 and reports.client.lost == 0)
+	assert(reports.server.missing[1] == "settle-server-7-nested", reports.server.missing[1])
 end
 
 Spec["the log keeps a message's context and drops Gizmo's own logpoint lines"] = function()

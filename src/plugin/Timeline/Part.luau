@@ -9,7 +9,10 @@ local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Failure = require(script.Parent.Parent.Exec.Failure)
 local Inject = require(script.Parent.Parent.Exec.Inject)
 local Libs = require(script.Parent.Parent.Exec.Libs)
+local Runner = require(script.Parent.Parent.Exec.Runner)
 local Runtime = require(script.Parent.Runtime)
+
+local Scope = require(script.Parent.Parent.Exec.Scope)
 
 local Part = {}
 
@@ -21,7 +24,7 @@ type Spec = { at: number, blocking: boolean?, label: string?, code: string }
 function Part.Run(request: Request): (boolean, string)
 	-- Compiled up front, all of them, before the clock starts: an event that doesn't compile
 	-- should stop the run rather than fire a hole in the middle of it.
-	local prepare = Deadline.Receive(request.prepare)
+	local prepare = Deadline.Receive(request.prepare, Scope.Deadline())
 	local compiled: { Runtime.Event } = {}
 	for index, spec in request.events do
 		local run, problem = Inject.Compile(spec.code, "ctx, input, gizmo")
@@ -43,9 +46,11 @@ function Part.Run(request: Request): (boolean, string)
 	-- Input only exists on a client: UserInputService is client-side, and a virtual keypress on
 	-- the server would have nothing to press against.
 	local input = if RunService:IsClient() then Runtime.Input() else nil
-	local succeeded: boolean = Runtime.Run(compiled, ctx, input, Env.Proxy, request.duration or 0, function(text: string): ()
-		ctx:Note(text)
-	end)
+	local finished: boolean, succeeded: any = Runner.Run(function(): boolean
+		return Runtime.Run(compiled, ctx, input, Env.Proxy, request.duration or 0, function(text: string): ()
+			ctx:Note(text)
+		end)
+	end, { deadline = Scope.Deadline(), what = "the timeline" })
 
 	if input then
 		input:ReleaseEverything()
@@ -53,6 +58,7 @@ function Part.Run(request: Request): (boolean, string)
 			ctx:Note(`input: {problem}`)
 		end
 	end
+	if not finished then return false, tostring(succeeded) end
 	if not succeeded then return false, "event failed" end
 	return true, `{request.origin} ran {#compiled} event(s)`
 end

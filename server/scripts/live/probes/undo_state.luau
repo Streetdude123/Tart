@@ -6,6 +6,8 @@ if ARGS.clear then
 	home = Instance.new("Folder")
 	home.Name = "LiveUndoSteps"
 	home.Parent = game:GetService("ServerStorage")
+	-- A step of its own, so no check undoes it with its first edit. It also clears the redo.
+	History:FinishRecording(History:TryBeginRecording("Live undo setup"), Enum.FinishRecordingOperation.Commit)
 	return true
 end
 if ARGS.add then
@@ -26,7 +28,7 @@ if ARGS.source then
 	return at.Source
 end
 if ARGS.remove then
-	home:Destroy()
+	if home then home:Destroy() end
 	return true
 end
 local names = {}

@@ -4,24 +4,25 @@
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { REPO, preparedBuild } from "./build.mjs";
-import { Studio, median, ms, sleep } from "./studio.mjs";
+import { Studio, median, sleep } from "./studio.mjs";
 
 const PARTS = 50;
-const COST_ROUNDS = 20;
+const COST_CALLS = 200;
+const COST_BATCH = 50;
+const MOST_ADDED_MS = 0.5;
 const MOST_EMPTY_MS = 1;
 const make = (name, count = 1) => `for _ = 1, ${count} do tart.Make("Part", { Name = "${name}" }, game:GetService("ServerStorage").LiveUndoSteps) end`;
 
 // Every question for ChangeHistoryService: the answer Steps.luau stands on, if it does on one, what that means, and what any other would.
 const QUESTIONS = {
 	emptyLeavesStep: ["false", "reads leave no step", "reads would fill the person's history: record only once something changed, or drop recording"],
-	emptyKeepsRedo: ["true", "a read keeps the person's redo", "every read throws away the person's redo: record only once something changed"],
+	emptyKeepsRedo: ["false", "a read must not record while the person has a redo, as built", "drop the watch in Steps.luau: reads can always record"],
 	stepIsOnTop: ["at once", "the reply can tell an edit from a read", "wait before looking at the top step"],
 	undoTakesBack: ["at once", "rollback is done when the reply goes out", "roll back with Cancel instead of Commit and Undo"],
 	undoLeavesTop: ["at once", "rollback can check itself", "check the parts, not the top step"],
-	secondRecording: ["nil", "taking turns is needed, as built", "each run can have a recording of its own"],
-	undoWhileRecording: [undefined, "only informs: tart.Undo() ends the open recording first"],
-	appendJoins: ["true", "a run that shared its turn still ends as one step", "drop Append; such a run leaves several steps"],
-	emptyAppendKeepsStep: ["true", "a turn without edits leaves the step alone", "drop Append"],
+	secondRecording: ["nil", "nobody can record while anyone does, so none is held open, as built", "a recording could stay open while code waits"],
+	undoWhileRecording: [undefined, "only informs: no recording is open when tart.Undo() undoes"],
+	appendJoins: ["false", "a run that others cut in two leaves two steps, as built", "join them with Append"],
 	separatedKeptByUndo: ["true", "an empty recording first keeps earlier edits out of a rollback", "a rollback would take others' edits: ship named steps without it"],
 	earlierKeptByUndo: ["false", "the separating recording is needed", "drop the separating recording"],
 	othersKeptByUndo: ["false", "code that waited must not be rolled back, as built", "roll back code that waited too"],
@@ -30,9 +31,10 @@ const QUESTIONS = {
 	destroyedBackAfterUndo: ["false", "the reply is right that Destroy() isn't rolled back", "drop Destroy() from the rollback reply"],
 	clearedBackAfterUndo: ["false", "the same goes for ClearAllChildren", "ClearAllChildren comes back, so only Destroy() needs saying"],
 	unparentedBackAfterUndo: ["true", "Parent = nil is the undoable way to remove", "removals never come back: say so in the reply"],
-	sourceBackAfterUndo: ["false", "Source isn't tracked: Ctrl+Z can't bring a try_scripts replacement back, and apply_fix leaves no step", "Source is tracked: drop it from the rollback reply; try_scripts relies on its one step"],
-	unarchivableTracked: ["true", "a mount_story preview costs one step that does nothing", "make the preview Archivable = false, and it leaves no step"],
-	swapUnrecorded: [undefined, "one Undo after replacing and restoring Source with no recording; \"replacement\" is what the whole step prevents"],
+	sourceBackAfterUndo: ["false", "Source isn't tracked: Ctrl+Z can't bring a try_scripts replacement back, and apply_fix leaves no step", "Source is tracked: record the swap and apply_fix, and drop it from the rollback reply"],
+	unarchivableTracked: ["false", "a mount_story preview stays out of the history, as built", "previews leave a step again: take them out as Steps.Passing does"],
+	tagPutBackLeavesStep: ["true", "try_scripts has to take its tag out of the history, as built", "Steps.Passing isn't needed"],
+	swapUnrecorded: [undefined, "one Undo after replacing and restoring Source; \"replacement\" would be the danger"],
 };
 
 function explain(name, answer) {
@@ -46,7 +48,7 @@ function check(name, proves, job) {
 	return {
 		name,
 		proves,
-		async run({ studio }) {
+		async run({ studio, tell = () => {} }) {
 			const state = (args = {}) => studio.probe("undo_state", { args });
 			const run = (code, options = {}) => studio.run(
 				`const reply = await studio.run_luau({ code: luau, ...${JSON.stringify(options)} }).catch((err) => ({ text: String(err.message ?? err) })); return reply.text ?? JSON.stringify(reply.data ?? null);`, code);
@@ -54,7 +56,7 @@ function check(name, proves, job) {
 			const want = (holds, problem) => holds || wrong.push(problem);
 			await state({ clear: true });
 			try {
-				const value = await job({ studio, state, run, want });
+				const value = await job({ studio, state, run, want, tell });
 				want(!(await state()).open, "a recording was left open");
 				return { ok: wrong.length === 0, value: [...wrong, value].filter(Boolean).join("; ") };
 			} finally {
@@ -125,36 +127,44 @@ export const undo = [
 		const { made } = await state();
 		want(made.Slow === 2 && made.Fails === undefined, `left ${JSON.stringify(made)}`);
 	}),
-	check("undo-late", "what a call leaves running joins its step, and a loop can't bury the person's own steps", async ({ state, run, want }) => {
+	check("undo-redo", "a read keeps what the person can redo", async ({ state, run, want }) => {
+		await run(make("Redone"));
+		await state({ undo: true });
+		await run("return 1");
+		await sleep(200);
+		await state({ redo: true });
+		want((await state()).made.Redone === 1, "nothing was left to redo");
+	}),
+	check("undo-late", "what a call leaves running gets one more step once it ends", async ({ state, run, want }) => {
 		await run(`${make("Now")} task.delay(0.2, function() ${make("Late")} end)`);
 		await sleep(600);
 		const { made, top } = await state();
 		want(made.Now === 1 && made.Late === 1, `made ${JSON.stringify(made)}`);
 		await state({ undo: true });
-		const after = await state();
-		want(after.made.Now === undefined && after.made.Late === undefined, `one Undo of "${top}" left ${JSON.stringify(after.made)}`);
-	}),
-	check("undo-story", "a mount_story preview is one step at most, and neither Undo nor Redo brings it back", async ({ studio, state, run, want }) => {
-		await run('tart.Make("ModuleScript", { Name = "Live.story", Source = "return function(target) Instance.new(\\"Frame\\", target) end" }, game:GetService("ServerStorage").LiveUndoSteps)');
-		const before = await state();
-		await studio.run('await studio.mount_story({ story: "ServerStorage.LiveUndoSteps", screenshot: false }); return true;');
-		const { top, story } = await state();
-		want(!story, "the preview is still mounted");
-		if (top === before.top) return "it left no step";
-		want(/mount_story/.test(top), `the top step is "${top}"`);
-		for (const direction of ["undo", "redo"]) {
-			await state({ [direction]: true });
-			want(!(await state()).story, `${direction} brought the preview back`);
-		}
 		await state({ undo: true });
-		return `it left "${top}"`;
+		const after = await state();
+		want(after.made.Now === undefined && after.made.Late === undefined, `two Undos from "${top}" left ${JSON.stringify(after.made)}`);
 	}),
-	check("undo-try-scripts", "after try_scripts, neither Undo nor Redo brings a replacement back", async ({ studio, state, run, want }) => {
+	check("undo-story", "a mount_story preview never enters the history, and one that is kept can be undone", async ({ studio, state, run, want }) => {
+		await run('tart.Make("ModuleScript", { Name = "Live.story", Source = "return function(target) Instance.new(\\"Frame\\", target) end" }, game:GetService("ServerStorage").LiveUndoSteps)');
+		const { top: before } = await state();
+		const mount = (keep) => studio.run(`return (await studio.mount_story({ story: "ServerStorage.LiveUndoSteps", screenshot: false, keep: ${keep} })).text ?? "";`);
+		const said = await mount(false);
+		// A cut finds whatever is still waiting for a step.
+		await run("return 1");
+		const after = await state();
+		want(/mounted/.test(said) && !after.story && after.top === before, `the preview said "${said}" and left ${JSON.stringify(after)}`);
+		await mount(true);
+		const kept = await state();
+		want(kept.story && /mount_story/.test(kept.top), `keeping it left ${JSON.stringify(kept)}`);
+		await state({ undo: true });
+		want(!(await state()).story, "Undo left the kept preview");
+	}),
+	check("undo-try-scripts", "try_scripts leaves nothing in the history, and the original in the script", async ({ studio, state, run, want }) => {
 		const script = "ServerScriptService.Fixture.State";
 		const source = () => studio.probe("undo_state", { args: { source: script } });
 		const original = await source();
-		// Gives what this check set up a step of its own.
-		await run("return 1");
+		await run(make("Before"));
 		const { top: before } = await state();
 		studio.mayBeRunning = true;
 		try {
@@ -163,28 +173,66 @@ export const undo = [
 		} finally {
 			await studio.cleanUp();
 		}
+		await run("return 1");
 		const { top } = await state();
-		if (top !== before) {
-			for (const direction of ["undo", "redo"]) {
-				await state({ [direction]: true });
-				want((await source()) === original, `${direction} brought the replacement back`);
+		want(top === before, `it left "${top}"`);
+		await state({ undo: true });
+		want((await source()) === original, "an Undo after it changed the script");
+	}),
+	check("undo-person", "what a second plugin does while a call waits stays out of tart's way: its recording is allowed, and its edit has a step to undo", async ({ state, run, want, tell }) => {
+		if (!(await run('return game:GetService("CoreGui"):FindFirstChild("TartLivePerson") ~= nil')).includes("true")) return "TartLive-person.rbxmx isn't installed, so nothing was asked";
+		const hands = (how, seconds) => `game:GetService("CoreGui").TartLivePerson:Invoke("${how}", ${seconds})`;
+		for (const how of ["records", "doesn't"]) {
+			await state({ clear: true });
+			await run("return 1");
+			const { top: before } = await state();
+			await run(`${make("First")} ${hands(how, 0.2)} task.wait(0.5) ${make("Second")}`);
+			const person = await run(`return ${hands("last", 0)}`);
+			const trail = [];
+			for (let step = 0; step < 5; step++) {
+				const { top, made } = await state();
+				trail.push(`"${top}" ${JSON.stringify(made)}`);
+				if (top === before) break;
+				await state({ undo: true });
 			}
+			tell(`${how === "records" ? "recording" : "not recording"}, it got ${person}; undoing: ${trail.join(" -> ")}`);
+			if (how === "records") want(/recorded\W+true/.test(person), "the second plugin couldn't record while a call waited");
 		}
-		return top === before ? "it left no step" : `it left "${top}"`;
 	}),
-	check("undo-cost", "what recording adds to a call that only reads", async ({ studio }) => {
-		const times = await studio.run(
-			`const times = { recorded: [], plain: [] };
-			for (let round = 0; round < ${COST_ROUNDS}; round++) for (const [kind, code] of Object.entries(luau)) {
-				const startedAt = Date.now();
-				await studio.run_luau({ code });
-				times[kind].push(Date.now() - startedAt);
+	{
+		name: "undo-cost",
+		proves: `a step adds under ${MOST_ADDED_MS} ms to a call that reads and to one that edits`,
+		async run({ studio, tell = () => {} }) {
+			const times = {};
+			await studio.probe("undo_state", { args: { clear: true } });
+			try {
+				for (let batch = 0; batch < COST_CALLS / COST_BATCH; batch++) {
+					// Every other batch starts with the other kind, so a drift in Studio's speed falls on both.
+					for (const recorded of batch % 2 ? [true, false] : [false, true]) {
+						await studio.probe("undo_recording", { args: { on: recorded } });
+						for (const [kind, code] of [["read", "return 1"], ["edit", make("Cost")]]) {
+							for (let call = 0; call < COST_BATCH; call++) {
+								const startedAt = performance.now();
+								await studio.luau(code);
+								(times[`${kind} ${recorded}`] ??= []).push(performance.now() - startedAt);
+							}
+						}
+					}
+				}
+				const inside = await studio.probe("undo_recording", { args: { on: true, rounds: COST_CALLS } });
+				const wrong = [];
+				for (const kind of ["read", "edit"]) {
+					const [on, off] = [times[`${kind} true`], times[`${kind} false`]].map(median);
+					tell(`${kind}: p50 ${on.toFixed(2)} ms with steps, ${off.toFixed(2)} without, ${times[`${kind} true`].length} calls each; inside Studio ${inside[kind].on.toFixed(3)} and ${inside[kind].off.toFixed(3)}`);
+					if (on - off > MOST_ADDED_MS) wrong.push(`a ${kind} takes ${(on - off).toFixed(2)} ms longer`);
+				}
+				return { ok: wrong.length === 0, value: wrong.join("; ") };
+			} finally {
+				await studio.probe("undo_recording", { args: { on: true } });
+				await studio.probe("undo_state", { args: { remove: true } });
 			}
-			return times;`,
-			{ recorded: "return 1", plain: "return 1 -- ChangeHistoryService" },
-		);
-		return `${ms(median(times.recorded))} recorded, ${ms(median(times.plain))} not`;
-	}),
+		},
+	},
 ];
 
 async function main() {
@@ -200,7 +248,7 @@ async function main() {
 			console.log(`${ok ? "pass" : "FAIL"}  ${name.padEnd(16)}  ${value}${ok ? "" : `\n      proves: ${proves}`}`);
 			if (!ok) process.exitCode = 1;
 		}
-		console.log("Not asked, since they need hands: a part dragged, and a Rojo sync, while a call waits.");
+		console.log("Not asked: a Rojo sync while a call waits, and apply_fix, which need a synced project.");
 	} finally {
 		await studio.close();
 	}

@@ -127,8 +127,9 @@ export function prepare(original) {
 	mkdirSync(OUT, { recursive: true });
 	execFileSync("rojo", ["build", join(HERE, "fixture", "default.project.json"), "-o", FIXTURE_FILE], { stdio: "ignore" });
 	buildRepo("this", REPO);
+	execFileSync("rojo", ["build", join(HERE, "person", "default.project.json"), "-o", pluginFile("person")], { stdio: "ignore" });
 	if (existsSync(join(original, "src", "plugin"))) buildRepo("original", original);
-	return ["this", "original"].filter((label) => existsSync(pluginFile(label))).map(pluginFile);
+	return ["this", "original", "person"].filter((label) => existsSync(pluginFile(label))).map(pluginFile);
 }
 
 /** How to reach a prepared build, or undefined before `--prepare`. */

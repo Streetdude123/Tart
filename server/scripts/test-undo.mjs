@@ -11,8 +11,8 @@ import { sandbox } from "./harness.mjs";
 const root = fileURLToPath(new URL("../..", import.meta.url)).replace(/\\/g, "/").replace(/\/$/, "");
 const skip = spawnSync("lune", ["--version"]).status === 0 ? false : "lune isn't installed";
 
-// The sim can't mount a story.
-const CHECKS = ["facts", "step", "read", "rollback", "waited", "overlap", "late", "try-scripts", "cost"];
+// The sim can't mount a story, has no second plugin, and has no frames worth timing.
+const CHECKS = ["facts", "step", "read", "rollback", "waited", "overlap", "redo", "late", "try-scripts"];
 
 async function undoChecks(t, broken) {
 	const box = await sandbox();

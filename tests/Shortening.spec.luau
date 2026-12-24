@@ -286,4 +286,56 @@ Spec["no two keys of a table become one in JSON"] = function()
 	end)
 end
 
+Spec["run_luau's output is whole, or says how many messages and characters are gone"] = function()
+	local excerpt = loadPlugin("Log/Excerpt", { modules = { Buffer = {}, Serialize = Serialize } })
+	eachRound(function()
+		local size: number = pick({ 5, 40, 3000 })
+		local logged: { any } = {}
+		for index = 1, pick({ 0, 1, 3, 30, 250, 600 }) do
+			local text: string = string.rep(pick({ "a", "\u{3042}", "x\n", "[error] " }), math.random(1, size))
+			logged[index] = { cursor = index, time = 0, severity = "print", text = text }
+		end
+		local lines: { string }, clipped: boolean = excerpt(logged)
+		local reply: string = table.concat(lines, "\n")
+		assert(#reply < 7000 and utf8.len(reply), "too long, or cut in half")
+
+		local messages: number, gone: number, cut: boolean = 0, 0, false
+		local index: number = 0
+		for _, line in string.split(reply, "\n") do
+			local dropped: string? = string.match(line, "^  …%(%+(%d+) lines dropped")
+			if dropped then
+				gone, cut = tonumber(dropped) :: number, true
+				index += gone
+			elseif string.find(line, "^  %[print%] ") then
+				messages += 1
+				index += 1
+			else
+				assert(line == "" or string.find(line, "^    ") or #lines == 0, `reads as something else: {line}`)
+			end
+			local more: string? = string.match(line, "…%(%+(%d+) more chars")
+			if more then
+				cut = true
+				local kept: number = #logged[index].text - (tonumber(more) :: number)
+				assert(kept > 2290 and kept <= 2300, `{kept} characters kept`)
+			end
+		end
+		assert(messages + gone == #logged, `{#logged} messages, {messages} shown, {gone} said to be gone`)
+		assert(clipped == cut, "the flag and the words disagree")
+	end)
+end
+
+Spec["a printed table says how many entries it left out"] = function()
+	eachRound(function()
+		local value: { [any]: any } = {}
+		for index = 1, math.random(1, 90) do value[index] = pick({ index, "text", true }) end
+		for index = 1, math.random(0, 40) do value[`key{index}`] = index end
+		local total: number = 0
+		for _ in value do total += 1 end
+		local rendered: string = Serialize.Render(value)
+		local left: string? = string.match(rendered, "%-%- (%d+) more entries not shown")
+		local _, shown = string.gsub(rendered, ",\n", "")
+		assert(shown + (tonumber(left or "0") :: number) == total, `{total} entries, {shown} shown, {left} left out`)
+	end)
+end
+
 return Spec

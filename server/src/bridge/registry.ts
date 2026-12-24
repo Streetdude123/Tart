@@ -29,8 +29,8 @@ interface Contributor {
 	session?: Session;
 }
 
-/** What an attach came to: the seat it took, or why it was refused and whether asking again could help. */
-export type Attached = { owner: Session; test: Playtest; index: number } | { problem: string; retry: boolean };
+/** What an attach came to: the playtest it joined, or why it was refused and whether asking again could help. */
+export type Attached = { owner: Session; test: Playtest } | { problem: string; retry: boolean };
 
 const REMEMBERED_SHOWN = 3;
 
@@ -81,9 +81,7 @@ export class SessionRegistry extends EventEmitter {
 		if (!test?.live || (second && !test.byGizmo)) test = this.beginTest(owner, false, peer.testId);
 		peer.testId = test.id;
 
-		const index = test.join(peer, uptimeSeconds);
-		log(`playtest ${index === 0 ? "server" : `client ${index}`} attached to ${owner.placeName}`);
-		return { owner, test, index };
+		return this.join(peer, owner, test, uptimeSeconds);
 	}
 
 	/** Seats a DataModel that came through its own window's link, so there is nothing to work out about where it belongs. */
@@ -95,11 +93,19 @@ export class SessionRegistry extends EventEmitter {
 			this.beginTest(owner, false).link(link);
 		}
 		const { test } = link;
+		if (link.peer) test.succeed(link.peer, peer);
 		link.peer = peer;
 		peer.testId = test.id;
-		const index = test.join(peer, uptimeSeconds);
-		log(`playtest ${index === 0 ? "server" : `client ${index}`} attached to ${owner.placeName}`);
-		return { owner, test, index };
+		const attached = this.join(peer, owner, test, uptimeSeconds);
+		// The window outlives this process and this connection, so it keeps what the next one needs to give no number twice.
+		owner.notify(JSON.stringify({ jsonrpc: "2.0", method: "test/numbered", params: { players: test.players } }));
+		return attached;
+	}
+
+	private join(peer: Session, owner: Session, test: Playtest, uptimeSeconds: number): Attached {
+		test.join(peer, uptimeSeconds);
+		log(`playtest ${peer.role === "server" ? "server" : `client ${peer.player}`} attached to ${owner.placeName}`);
+		return { owner, test };
 	}
 
 	/** The playtest a DataModel that Studio has just linked to this window is part of. */
@@ -173,7 +179,7 @@ export class SessionRegistry extends EventEmitter {
 		const lines: string[] = [];
 		if (this.sessions.size === 0) lines.push("connected Studio sessions: none");
 		for (const session of this.sessions.values()) {
-			const peers = [session.peers.server ? "server" : "", ...session.peers.clients.map((_, i) => `client${i + 1}`)].filter(Boolean);
+			const peers = [session.peers.server ? "server" : "", ...session.peers.clients.map(({ player }) => `client${player}`)].filter(Boolean);
 			lines.push(
 				`connected: "${session.placeName}" placeId=${session.placeId} session=${windowTag(session)} ` +
 					`tools=${session.tools.length}` + (peers.length ? ` playtest=[${peers.join(", ")}]` : ""),

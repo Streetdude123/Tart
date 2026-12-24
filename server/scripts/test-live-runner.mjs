@@ -3,13 +3,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bench } from "./live/bench.mjs";
-import { rewireEntry } from "./live/build.mjs";
+import { renameShared, rewireEntry } from "./live/build.mjs";
 import { NOT_RECORDED, readFacts } from "./live/facts.mjs";
 import { sandbox, startClient } from "./harness.mjs";
 
@@ -104,7 +104,12 @@ test("two clients are told apart, and a test started by hand is found and stoppe
 	});
 	await pressed;
 	assert.deepEqual(statuses(results), {
+		"swap-two": "pass",
 		"facts-two": "pass",
+		"two-sockets": "pass",
+		"window-cut": "pass",
+		"bridge-killed": "pass",
+		"two-leaves-nothing": "pass",
 		"two-attach": "pass",
 		"two-reach": "pass",
 		"two-stop": "pass",
@@ -138,7 +143,7 @@ for (const [broken, only] of [
 	[["errors name the URL", "taps press nothing", "the server can't cancel", "runs a call again"], ["refused-stream", "touch", "cancel-nested", "socket-cut"]],
 	[["no own sockets", "streams are taken"], ["other-plugins", "own-sockets", "slots-full", "solo-leaves-nothing", "two-sockets", "two-leaves-nothing"]],
 	[["clients get no logpoints", "breakpoints stay", "Source comes back changed"], ["remotes-both-ways", "logpoints-gone", "swap-one", "swap-two"]],
-	[["clients swap numbers", "runs a call again"], ["window-cut", "bridge-killed"]],
+	[["clients trade places", "runs a call again"], ["window-cut", "bridge-killed"]],
 ]) {
 	test(`checks fail in a Studio where ${broken.join(", ")}`, { skip }, async (t) => {
 		const { output, found } = await statusOf(t, only, broken);
@@ -173,6 +178,15 @@ test("--bench marks what got slower, and leaves alone what only wobbled", () => 
 	assert.match(text, /^tail .*SLOWER: p95 \+100%$/m);
 	assert.match(text, /^broken .*SLOWER: now fails$/m);
 	assert.match(text, /3 of 5 got slower: median; tail; broken/);
+});
+
+test("the test plugin shares no name with another Gizmo in the same Studio", () => {
+	const plugin = mkdtempSync(join(tmpdir(), "gizmo-names-"));
+	cpSync(join(root, "src/plugin"), plugin, { recursive: true });
+	renameShared(plugin, "this");
+	const text = readdirSync(plugin, { recursive: true }).filter((name) => name.endsWith(".luau")).map((name) => readFileSync(join(plugin, name), "utf8")).join("\n");
+	assert.match(text, /__GIZMOLIVE_this_/);
+	assert.doesNotMatch(text, /__GIZMO_|"Gizmo(_Panel|Player|ViewLend|ViewTake)"/);
 });
 
 test("the test plugin only wakes in the fixture, and keeps its own server and settings", () => {

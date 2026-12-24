@@ -83,7 +83,8 @@ export class Wiretap {
 	#meet(tapped, data) {
 		const { params = {} } = JSON.parse(data.toString());
 		tapped.role = params.role ?? "window";
-		tapped.player = params.player;
+		// Its first hello has no number yet, and the server gives it Studio's.
+		tapped.player = params.player ?? params.studioPlayer;
 	}
 
 	#open(isWanted) {

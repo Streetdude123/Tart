@@ -129,13 +129,13 @@ end
 type Bundle = { context: string, player: number?, origin: string, events: { any } }
 
 -- One bundle per DataModel. A client event names its player, so two clients are two bundles and
--- each one only ever hears about its own events.
-local function split(events: { any }): { Bundle }
+-- each one only ever hears about its own events. One that names none is for `default`.
+local function split(events: { any }, default: number): { Bundle }
 	local parts: { Bundle } = {}
 	local byKey: { [string]: Bundle } = {}
 
 	for _, event in events do
-		local player = if event.context == "client" then (event.player or 1) else nil
+		local player = if event.context == "client" then (event.player or default) else nil
 		local key = if player then `client{player}` else event.context
 		local part = byKey[key]
 		if not part then
@@ -185,12 +185,14 @@ function Tool.Run(arguments: {
 		return text(problem, true)
 	end
 
-	local parts = split(arguments.events)
 	local needsGame = false
 	local clients = 0
-	for _, part in parts do
-		needsGame = needsGame or part.context ~= "plugin"
-		clients = math.max(clients, part.player or 0)
+	local named: { number } = {}
+	for _, event in arguments.events do
+		needsGame = needsGame or event.context ~= "plugin"
+		if event.context ~= "client" then continue end
+		clients = 1
+		if event.player and not table.find(named, event.player) then table.insert(named, event.player) end
 	end
 
 	-- Started only if the payload actually needs a running game, and stopped again only if this
@@ -202,7 +204,7 @@ function Tool.Run(arguments: {
 		if reused then
 			clients = math.max(clients, arguments.players or 0)
 		else
-			local failure = Session.Start(math.clamp(math.max(arguments.players or 1, clients), 1, MAX_PLAYERS))
+			local failure = Session.Start(math.clamp(math.max(arguments.players or 1, table.unpack(named)), 1, MAX_PLAYERS))
 			if failure then
 				return text(failure, true)
 			end
@@ -221,18 +223,21 @@ function Tool.Run(arguments: {
 		return result
 	end
 
+	local default = 1
 	if needsGame then
-		local shortfall = Session.Await(clients)
+		local shortfall, player = Session.Await(clients, named)
 		if shortfall and reused then
 			return text(
-				`this timeline needs the server and {clients} client(s), but the open playtest falls short: {shortfall}. `
+				`the open playtest hasn't got what this timeline needs: {shortfall}. `
 					.. `It is {reused}. Stop it and run this again to get a fresh one.`,
 				true
 			)
 		elseif shortfall then
 			return finish(text(`the playtest never came up: {shortfall}`, true))
 		end
+		default = player or 1
 	end
+	local parts = split(arguments.events, default)
 
 	if not Bridge.CtxClear() then return finish(text("could not reset timeline context", true)) end
 	-- The tail runs past the last event, so the two add up rather than the payload having to state

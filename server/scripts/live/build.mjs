@@ -61,7 +61,7 @@ export function rewireEntry(source, port, token) {
 
 /**
  * Names the copies of Gizmo in one Studio would share: each would destroy the other's way into the game's VM, and take
- * the other's hooks in _G for its own.
+ * the other's hooks in _G for its own. A client's number is an attribute in CoreGui, given by each one's own server.
  */
 export function renameShared(plugin, label) {
 	const mine = `__GIZMOLIVE_${label}_`;
@@ -69,7 +69,7 @@ export function renameShared(plugin, label) {
 		if (!entry.name.endsWith(".luau")) continue;
 		const path = join(entry.parentPath ?? entry.path, entry.name);
 		const source = readFileSync(path, "utf8");
-		const own = source.replaceAll("__GIZMO_", mine).replaceAll('"Gizmo_Panel"', `"GizmoLive_${label}_Panel"`);
+		const own = source.replaceAll("__GIZMO_", mine).replace(/"Gizmo(_Panel|Player|ViewLend|ViewTake)"/g, `"GizmoLive_${label}_$1"`);
 		if (own !== source) writeFileSync(path, own);
 	}
 }

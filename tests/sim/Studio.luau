@@ -136,6 +136,18 @@ local function replyTool(number: number): any
 	}
 end
 
+local function attributes(): any
+	local values: { [string]: any } = {}
+	return {
+		GetAttribute = function(_: any, name: string): any
+			return values[name]
+		end,
+		SetAttribute = function(_: any, name: string, value: any)
+			values[name] = value
+		end,
+	}
+end
+
 local function boot(window: any, role: string, test: any?, extraTools: { any }, links: any, number: number?): any
 	local life: Life = { dead = false, edit = role == "edit", close = nil, lastOpen = os.clock(), opens = 0, streams = { open = if role == "edit" and broken("streams are taken") then 3 else 0 } }
 	local world = World.new(window, role, test, number, life)
@@ -152,12 +164,8 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 	services.StudioTestService = if role == "edit" then window.testService else studio
 	services.Players = { LocalPlayer = world.player }
 	if role == "edit" then window.life = life end
-	if number and broken("clients swap numbers") then
-		services.Players.LocalPlayer = setmetatable({}, { __index = function(_: any, key: string): any
-			return if key == "UserId" and window.life.opens > 1 then number - 3 else world.player[key]
-		end })
-	end
 	services.PluginConnectionService = links
+	services.CoreGui = attributes()
 	local load: (path: string) -> any
 	load = DataModel.new({
 		root = config.root,
@@ -179,7 +187,7 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 					return run()
 				end,
 			},
-			["Log/Buffer"] = { OWN = "[own]", written = 0, Since = function() return {} end },
+			["Log/Buffer"] = { OWN = "[own]", written = 0, Since = function() return {}, 0 end },
 			["Exec/Host"] = { Explain = function(problem: string): string return problem end },
 			-- The game's VM is this one, so a timeline's context needs no second copy.
 			["Exec/GameVm"] = {

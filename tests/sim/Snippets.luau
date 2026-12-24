@@ -83,7 +83,11 @@ function Snippets.Tools(window: any, role: string, life: any, load: (path: strin
 			Pause = function() paused = true end,
 			Run = function() paused = false end,
 		},
-		Players = { LocalPlayer = world.player, GetPlayers = players },
+		Players = setmetatable({ GetPlayers = players }, { __index = function(_: any, key: string): any
+			local own = world.player
+			if key ~= "LocalPlayer" or not own or window.life.opens < 2 or not broken("clients trade places") then return own end
+			return window.test.players[3 - table.find(window.test.players, own) :: number]
+		end }),
 		LogService = {
 			MessageOut = {
 				Connect = function(_: any, fn: (...any) -> ()): any

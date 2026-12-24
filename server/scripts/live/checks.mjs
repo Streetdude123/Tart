@@ -87,7 +87,7 @@ const edit = [
 		proves: "every service that holds something in a known place is either the place's or on Query.luau's list of Studio's own",
 		async run({ studio, pluginSource }) {
 			const source = readFileSync(join(pluginSource, "Lib", "Query.luau"), "utf8");
-			const args = { own: luauSet(source, "STUDIO_OWN"), ours: luauSet(source, "SHOWN_WHEN_EMPTY") };
+			const args = { own: luauSet(source, "STUDIO_OWN"), ours: luauSet(source, "PLACE") };
 			const { children, invalid, missing, absent } = await studio.probe("services", { args });
 			const problems = [
 				...(missing.length ? [`not on the list: ${missing.join(", ")}`] : []),

@@ -31,9 +31,9 @@ local function nextSignal(): Signal
 	return coroutine.yield()
 end
 
--- Returns what `run` returned and the lines logged since it started. Raises what it raised. Work it leaves for
+-- Returns what `run` returned, the lines logged since it started, and how many earlier ones the buffer let go. Raises what it raised. Work it leaves for
 -- a later frame, such as task.delay(0), isn't waited for.
-function Settle.Run<T>(run: () -> T): (T, { Buffer.Entry })
+function Settle.Run<T>(run: () -> T): (T, { Buffer.Entry }, number)
 	local seen: Signal = nextSignal()
 	local cursor: number = Buffer.written
 	local done: boolean, ok: boolean, result: any = false, false, nil
@@ -48,7 +48,7 @@ function Settle.Run<T>(run: () -> T): (T, { Buffer.Entry })
 	-- The Heartbeat of the same frame is too early.
 	if nextSignal() == "Heartbeat" and seen == "PreAnimation" then nextSignal() end
 	if not ok then error(result, 0) end
-	return result, (Buffer.Since(cursor))
+	return result, Buffer.Since(cursor)
 end
 
 return Settle

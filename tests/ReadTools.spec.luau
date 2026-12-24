@@ -118,6 +118,32 @@ Spec["get_tree still finds every instance of a class"] = function()
 	expect(textOf(loadTool("GetTree", place).Run({ root = "Shop", className = "Part" })), "Shop (Script)\n  Part\n  Part")
 end
 
+Spec["get_tree counts a folder of plain parts once, not part by part"] = function()
+	local counts: number = 0
+	local function fake(name: string, className: string, children: { any }): any
+		return {
+			Name = name,
+			ClassName = className,
+			GetChildren = function(): { any } return children end,
+			GetDescendants = function(): { any }
+				counts += 1
+				return children
+			end,
+		}
+	end
+	local parts: { any } = {}
+	for index = 1, 500 do
+		parts[index] = fake(`Tile{index}`, "Part", {})
+	end
+	local floor = fake("Floor", "Folder", parts)
+	local place = { game = { FindFirstChild = function(): any return floor end } }
+	expect(
+		textOf(loadTool("GetTree", place).Run({ root = "Floor" })),
+		"Floor (Folder)\n  500 x Part: Tile1, Tile2, Tile3, Tile4, Tile5, +495 more names"
+	)
+	assert(counts == 1, `counted {counts} times`)
+end
+
 Spec["search_scripts reads the place's own scripts and clips a minified line around the match"] = function()
 	local place = makePlace()
 	place.shop.Source = `\tlocal price = 5\nreturn \{{string.rep("x,", 400)}price,{string.rep("y,", 400)}}`
@@ -136,7 +162,7 @@ Spec["count_lines names its columns once"] = function()
 	expect(text, `1 script(s) under the place: 3 lines, 2 of them code\nlines code class path [hot]\n3 2 Script {place.shop:GetFullName()} [1 connect]`)
 end
 
--- A script in every kind of place: a service nobody listed, one Studio owns, and one tagged to be left out.
+-- A script in every kind of place: a service nobody knows, one Studio owns, and one tagged to be left out.
 local function makeWidePlace(): any
 	local place = makePlace()
 	place.shop.Source = "while true do end -- needle"
@@ -169,7 +195,7 @@ Spec["every tool means the same thing by the whole place"] = function()
 	loadTool("SearchScripts", place, { Bridge = bridge }).Run({ drift = true })
 	replies.drift = table.concat(drifted, "\n")
 	for name, reply in replies do
-		for _, script in { "Shop", "InTestService", "InChat", "InPathfindingService" } do
+		for _, script in { "Shop", "InTestService", "InChat" } do
 			assert(string.find(reply, script, 1, true), `{name} missed {script}:\n{reply}`)
 		end
 		assert(not string.find(reply, "StudioInternals", 1, true), `{name} read Studio's own:\n{reply}`)
@@ -177,6 +203,12 @@ Spec["every tool means the same thing by the whole place"] = function()
 		assert((string.find(reply, "Vendored", 1, true) == nil) == leavesOutTagged, `{name}:\n{reply}`)
 		assert(not leavesOutTagged or string.find(reply, "1 script(s) tagged excludeLOC left out", 1, true), reply)
 	end
+end
+
+Spec["get_tree names a service that holds something and isn't known to be the place's"] = function()
+	local text: string = textOf(loadTool("GetTree", makeWidePlace()).Run({ depth = 1 }))
+	assert(string.find(text, "-- not read as part of the place: PathfindingService +1", 1, true), text)
+	assert(not string.find(text, "CoreGui", 1, true), text)
 end
 
 Spec["a script or folder asked for by name is read whatever its own tag"] = function()

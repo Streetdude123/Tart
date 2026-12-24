@@ -14,7 +14,7 @@ local Wire = {}
 
 -- What the server said in its hello: `parts` when it can put a cut message back together, `relay` when it
 -- takes a window's playtests through the window's own connection.
-export type Server = { maxMessageBytes: number?, parts: boolean?, relay: boolean?, cancelInvoke: boolean? }
+export type Server = { maxMessageBytes: number?, parts: boolean?, relay: boolean?, cancelInvoke: boolean?, player: number? }
 
 local nextName: number = 0
 

@@ -93,12 +93,12 @@ local function unlisted(count: number): string
 	return if count > 0 then ` +{count}` else ""
 end
 
-local function addCollapsedLine(state: Walk, sameClass: { Instance }, depth: number)
+local function addCollapsedLine(state: Walk, sameClass: { Instance }, depth: number, isFlat: boolean)
 	local belowByName: { [string]: number } = {}
 	local names: { string } = {}
 	local below: number = 0
 	for _, instance in sameClass do
-		local count: number = countBelow(instance)
+		local count: number = if isFlat then 0 else countBelow(instance)
 		below += count
 		if not belowByName[instance.Name] then
 			belowByName[instance.Name] = 0
@@ -161,11 +161,14 @@ local function walk(state: Walk, instance: Instance, depth: number)
 		table.insert(sameClass, child)
 	end
 
+	-- One count for all of them, since asking 50,000 parts in turn what they hold is slow.
+	local isFlat: boolean? = nil
 	for _, child in children do
 		local sameClass: { Instance } = childrenByClass[child.ClassName]
 		if #sameClass >= COLLAPSE.minRun then
 			if sameClass[1] == child then
-				addCollapsedLine(state, sameClass, depth + 1)
+				if isFlat == nil then isFlat = countBelow(instance) == #children end
+				addCollapsedLine(state, sameClass, depth + 1, isFlat :: boolean)
 			end
 			continue
 		end
@@ -283,6 +286,7 @@ function Tool.Run(arguments: Arguments): Result
 
 	local blocks: { string } = {}
 	local resolvedCount = 0
+	local resolvedGame = false
 	for _, rootPath in listRootPaths(arguments) do
 		if type(rootPath) ~= "string" then
 			return failure("roots must be a list of dotted paths")
@@ -298,6 +302,7 @@ function Tool.Run(arguments: Arguments): Result
 			root = found
 		end
 		resolvedCount += 1
+		resolvedGame = resolvedGame or root == game
 
 		if className then
 			local maxDepth: number? = if arguments.depth then state.depth else nil
@@ -317,6 +322,13 @@ function Tool.Run(arguments: Arguments): Result
 		return failure(table.concat(blocks, "\n"))
 	end
 
+	if resolvedGame then
+		local unknown: { string } = {}
+		for _, service in Query.UnknownServices() do
+			table.insert(unknown, `{service.ClassName}{unlisted(#service:GetDescendants())}`)
+		end
+		if #unknown > 0 then table.insert(blocks, `-- not read as part of the place: {table.concat(unknown, ", ")}`) end
+	end
 	if state.skipped > 0 then
 		table.insert(blocks, `-- {state.skipped} more instances past maxNodes {state.maxNodes}; raise it or narrow the root`)
 	end

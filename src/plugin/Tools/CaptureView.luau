@@ -31,6 +31,11 @@ local ANGLE_DIRS: { [string]: Vector3 } = {
 	right = Vector3.new(1, 0.22, 0).Unit,
 	top = Vector3.new(0, 0.99, 0.12).Unit,
 }
+local ANGLES: { string } = {}
+for angle in ANGLE_DIRS do
+	table.insert(ANGLES, angle)
+end
+table.sort(ANGLES)
 
 local FRAME_TIMEOUT = 5
 local PERMISSION_TIMEOUT = 25
@@ -57,10 +62,10 @@ Tool.Definition = {
 			},
 			angles = {
 				type = "array",
-				description = 'Preset angles around target (default ["iso","front","left","back"]). Also: ne, nw.',
+				description = 'Preset angles around target (default ["iso","front","left","back"]).',
 				items = {
 					type = "string",
-					enum = { "iso", "front", "back", "left", "right", "top" },
+					enum = ANGLES,
 				},
 			},
 			cameras = {
@@ -407,7 +412,7 @@ function Tool.Run(arguments: Arguments): { [string]: any }
 		end)
 	end
 
-	local markers = if grabsWindow then createCornerMarkers() else nil
+	if grabsWindow then Scope.Cleanup(createCornerMarkers()) end
 	local okRun, runErr = View.With(camera, function(aim)
 		for index, shot: ShotPlan in shots do
 			if shot.pos and shot.lookAt then
@@ -423,9 +428,6 @@ function Tool.Run(arguments: Arguments): { [string]: any }
 			taken = index
 		end
 	end)
-	if markers then
-		markers:Destroy()
-	end
 	while sending > 0 and not Deadline.Passed(Scope.Deadline()) do
 		RunService.Heartbeat:Wait()
 	end
@@ -446,7 +448,7 @@ function Tool.Run(arguments: Arguments): { [string]: any }
 		return problem(`capture_view captured nothing. {table.concat(errors, "; ")}`)
 	end
 
-	local summary = if asSeen then "What the player sees." else `Captured {table.concat(captured, ", ")}{subject}.`
+	local summary = if asSeen then `What client {Bridge.Connection().player} sees.` else `Captured {table.concat(captured, ", ")}{subject}.`
 	if #errors > 0 then
 		summary ..= ` Errors: {table.concat(errors, "; ")}`
 	end

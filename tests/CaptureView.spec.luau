@@ -160,6 +160,7 @@ local function studio(options: Options): World
 
 	local modules: any = {
 		Bridge = {
+			Connection = function(): any return { player = 1 } end,
 			Post = function(directive: any): (boolean, string)
 				table.insert(posts, directive)
 				task.wait()
@@ -282,6 +283,31 @@ function Spec.ACancelledCaptureStopsBetweenShotsAndGivesTheViewBack()
 	assert(#world.seen < 6, "it took every shot")
 	expect("camera back", world.camera.CFrame.Y, 2)
 	expect("nothing left bound", world.bindings(), 0)
+end
+
+function Spec.APluginUnloadedMidCaptureGivesTheViewBack()
+	local world = studio({ running = true })
+	local caller = task.spawn(function()
+		Scope.Adopt(Scope.Root(Deadline.In(nil), 0))
+		world.Tool.Run({ context = "client", cameras = CAMERAS })
+	end)
+	while #world.seen < 1 do
+		task.wait()
+	end
+	task.cancel(caller)
+	Scope.CleanAll()
+	expect("camera back", world.camera.CFrame.Y, 2)
+	expect("nothing left bound", world.bindings(), 0)
+	expect("selection", world.selection[1], "a part")
+end
+
+function Spec.EveryAngleItKnowsIsOffered()
+	local world = studio({})
+	local offered = world.Tool.Definition.inputSchema.properties.angles.items.enum
+	expect("offered", table.concat(offered, " "), "back front iso left ne nw right top")
+	for _, angle in offered do
+		expect(angle, world.Tool.Run({ angles = { angle } }).postProcess.angles[1], angle)
+	end
 end
 
 function Spec.TheEditCameraComesBackAsItWas()

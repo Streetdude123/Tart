@@ -94,6 +94,7 @@ export type Marker = {
 	End: () -> (),
 	Render: (samples: Samples.Samples?) -> string,
 	Remove: () -> (),
+	Notice: () -> string?,
 }
 
 -- One target's outcome: the load line's facts plus the capture's report.
@@ -194,12 +195,9 @@ function Profile.Capture(frameLimit: number?, load: () -> ()): (buffer?, string?
 	local function sampled(): (boolean, any)
 		unsampled = Sampler.Start()
 		-- A snippet can be stopped in the middle of this.
-		local callOff = if unsampled then nil else Scope.Cleanup(Sampler.Stop)
+		local stop = if unsampled then nil else Scope.Owe(Sampler.Stop)
 		local ran, problem = pcall(load :: any)
-		if callOff then
-			callOff()
-			Sampler.Stop()
-		end
+		if stop then stop() end
 		return ran, problem
 	end
 	local function readSamples()
@@ -222,7 +220,8 @@ function Profile.Capture(frameLimit: number?, load: () -> ()): (buffer?, string?
 	local frameCounter = RunService.Heartbeat:Connect(function()
 		frames += 1
 	end)
-	local callOff = Scope.Cleanup(function()
+	-- Recording costs every frame it's on, and nothing reads it until the next window.
+	local stop = Scope.Owe(function()
 		frameCounter:Disconnect()
 		control:EnableCapture(false)
 	end)
@@ -234,10 +233,7 @@ function Profile.Capture(frameLimit: number?, load: () -> ()): (buffer?, string?
 
 	-- The last call's scope closes in the frame after it ran.
 	RunService.Heartbeat:Wait()
-	callOff()
-	frameCounter:Disconnect()
-	-- Recording costs every frame it's on, and nothing reads it until the next window.
-	control:EnableCapture(false)
+	stop()
 	local captured, buf = pcall(function()
 		return control:CaptureToBufferSync()
 	end)

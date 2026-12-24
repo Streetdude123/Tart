@@ -55,10 +55,10 @@ local HUB = [[
 		else
 			call.args = keep(...)
 		end
+		h.total += 1
 		if h.sink then
 			tell(call)
 		else
-			h.total += 1
 			h.calls[(h.total - 1) % 500 + 1] = call
 		end
 		return call

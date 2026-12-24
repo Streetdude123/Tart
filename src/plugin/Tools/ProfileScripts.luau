@@ -239,8 +239,8 @@ local function measure(arguments: any, marker: Profile.Marker?): ({ string }, bo
 	if Profile.LastBuffer then
 		table.insert(
 			parts,
-			"The last capture is still open in this context: a run_luau or timeline event here can "
-				.. "reopen it with gizmo.Profile.Session() and walk it with LibMP directly."
+			'The last capture is still held here: run_luau with vm = "plugin" in this context can reopen it with '
+				.. "gizmo.Profile.Session() and walk it with LibMP."
 		)
 	end
 	return parts, failed
@@ -261,9 +261,12 @@ local function capture(arguments: any): Result
 	end
 
 	local ran, parts, failed = pcall(measure, arguments, marker)
-	if marker then marker.Remove() end
-	if not ran then return text(tostring(parts), true) end
-	return text(table.concat(parts, "\n\n"), failed)
+	local body = if ran then table.concat(parts, "\n\n") else tostring(parts)
+	if marker then
+		marker.Remove()
+		body ..= if marker.Notice() then `\n\n{marker.Notice()}` else ""
+	end
+	return text(body, failed or not ran)
 end
 
 local function orchestrate(arguments: any): Result
@@ -284,11 +287,12 @@ local function orchestrate(arguments: any): Result
 	end
 
 	local context = arguments.where or "server"
-	local client: number? = if context == "client" then arguments.player or 1 else nil
+	local onClient = context == "client"
+	local player: number? = if onClient then arguments.player else nil
 	local notes: { string } = {}
 	local started = false
 	if not Session.IsRunning() then
-		local failure = Session.Start(math.clamp(arguments.players or 1, client or 1, 8))
+		local failure = Session.Start(math.clamp(arguments.players or 1, player or 1, 8))
 		if failure then
 			return text(failure, true)
 		end
@@ -297,7 +301,7 @@ local function orchestrate(arguments: any): Result
 	elseif installed then
 		table.insert(notes, "LibMP is in the place now, but the playtest that was already running started without it")
 	end
-	local notUp = Session.Await(client or 0)
+	local notUp = Session.Await(if onClient then 1 else 0, if player then { player } else nil)
 	if notUp then
 		if started then Session.EndIfCancelled() end
 		return text(`the {context} never came up ({notUp})`, true)

@@ -132,7 +132,7 @@ function Deadline.Send(deadline: Deadline): Sent?
 	-- JSON has no infinity.
 	if first.endsAt == math.huge then return nil end
 	local limit: number? = if first.limit == math.huge then nil else first.limit
-	return { limit = limit, left = first.endsAt - os.clock(), cancelled = Deadline.Cancelled(deadline) or nil }
+	return { limit = limit, left = first.endsAt - os.clock(), cancelled = Deadline.Cancelled(deadline) }
 end
 
 function Deadline.Receive(sent: Sent?, parent: Deadline?): Deadline

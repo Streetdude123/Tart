@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { type Frame, receiveFrame, stitchTiles, takeFrames, TILE_FORMATS } from "./capture-pixels.js";
 import { config, log } from "./config.js";
+import type { Surface } from "./image.js";
 import { encodeJpeg } from "./jpeg.js";
 
 const execFileAsync = promisify(execFile);
@@ -269,7 +270,7 @@ export async function captureStudioFrame(directive: Record<string, unknown>): Pr
 
 export async function stitchContactSheet(
 	directive: Record<string, unknown>,
-): Promise<{ text: string; png?: Buffer; mimeType?: string }> {
+): Promise<{ text: string; png?: Buffer; mimeType?: string; surface?: Surface }> {
 	const batchId = safeSegment(directive.batchId, "");
 	const rawAngles = Array.isArray(directive.angles) ? directive.angles : [];
 	const maxSide = typeof directive.maxSide === "number" ? Math.max(384, Math.min(Math.floor(directive.maxSide), 8000)) : 2048;
@@ -295,7 +296,7 @@ export async function stitchContactSheet(
 			writeFileSync(sheetPath, png);
 			const size = `${sheet.width}x${sheet.height}, ${Math.round(png.length / 1024)} KB`;
 			log(`wrote contact sheet ${sheetPath} (${size})`);
-			return { text: `[wrote ${sheetPath} (${size})]${missingNote(missing)}`, png, mimeType: "image/jpeg" };
+			return { text: `[wrote ${sheetPath} (${size})]${missingNote(missing)}`, png, mimeType: "image/jpeg", surface: sheet };
 		} catch (err) {
 			return { text: `[capture_view stitch failed: ${(err as Error).message}]` };
 		}

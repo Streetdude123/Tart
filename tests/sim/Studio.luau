@@ -121,7 +121,8 @@ local function boot(window: any, role: string, pid: number, test: any?, extraToo
 			task.delay(0.05, (test :: any).finish)
 		end,
 	}
-	local load = DataModel.new({
+	local load: (path: string) -> any
+	load = DataModel.new({
 		root = config.root,
 		name = window.name,
 		placeId = window.placeId,
@@ -139,7 +140,15 @@ local function boot(window: any, role: string, pid: number, test: any?, extraToo
 			["Exec/Libs"] = { Sync = function() end, Preload = function() end },
 			["Exec/Serialize"] = { Render = function(value: any): string return serde.encode("json", value) end },
 			["Log/Buffer"] = { written = 0, Since = function() return {} end },
-			["Exec/GameVm"] = {},
+			["Exec/Host"] = { Explain = function(problem: string): string return problem end },
+			-- The game's VM is this one, so a timeline's context needs no second copy.
+			["Exec/GameVm"] = {
+				Call = function(operation: string, request: any): ...any
+					if operation == "Timeline" then
+						return load("Timeline/Part").Run(request)
+					end
+				end,
+			},
 		},
 		warn = function(...: any)
 			say({ event = "warn", window = window.name, role = role, text = tostring((...)) })

@@ -88,7 +88,7 @@ local function transport(life: Life)
 		end
 		life.close = client.Close
 		task.spawn(function()
-			local ok, opened = pcall((net :: any).socket, `{options.Url}/?pid={life.pid}&socket={id}`)
+			local ok, opened = pcall((net :: any).socket, `{options.Url}/?socket={id}`)
 			if not ok then
 				if life.edit then
 					-- The server under test is gone, and killing a tool shim leaves this process behind.
@@ -314,18 +314,13 @@ for index, spec in config.windows do
 		window.links = PluginLinks.Edit()
 	end
 	window.linked = {}
-	local editModeChanged = DataModel.Event()
 	window.testService = {
 		EditModeActive = true,
-		GetPropertyChangedSignal = function(): any
-			return editModeChanged
-		end,
 		ExecutePlayModeAsync = function(self: any, args: any)
 			self.EditModeActive = false
 			runTest(window, 1, args, false)
 			task.wait(0.05)
 			self.EditModeActive = true
-			editModeChanged.Fire()
 		end,
 		-- Edit mode stays active through a multiplayer test, as it does in Studio.
 		ExecuteMultiplayerTestAsync = function(_: any, players: number, args: any)
@@ -367,7 +362,6 @@ for index, spec in config.windows do
 		end,
 	}
 	local edit = boot(window, "edit", window.pid, nil, { hands, replyTool(0) }, window.links)
-	edit.load("Playtest/Session").Watch()
 	edit.Bridge.Connect(config.port, config.token)
 end
 

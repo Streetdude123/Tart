@@ -5,8 +5,7 @@
 -- Studio links it to the window that spawned it, and that window passes its messages on. A Studio from
 -- before those links has each DataModel connect by itself and say which playtest it's in. A test Gizmo
 -- started has the answer in its arguments. Only the server reads those reliably, so once it's attached
--- it leaves the answer where its clients can see it. A DataModel that knows nothing yet connects anyway:
--- the Gizmo server can tell a window's test from the process it runs in.
+-- it leaves the answer where its clients can see it. One a person started there is refused, and told why.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")

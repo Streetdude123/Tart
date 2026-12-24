@@ -38,8 +38,6 @@ export class Session {
 	linkId?: string;
 	/** Set on a peer: the playtest it belongs to. */
 	testId?: string;
-	/** The process on the other end of the connection, once the operating system has said. */
-	pid?: Promise<number | undefined>;
 	/** Play Solo is one DataModel wearing both hats, so it answers to server and client alike. */
 	alsoClient = false;
 	/** Set on an edit session: its latest playtest, running or over. */

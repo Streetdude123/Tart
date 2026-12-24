@@ -68,14 +68,4 @@ function Session.Stop(): string?
 	return if outcome then outcome.problem else problem
 end
 
--- Nobody reports the end of a solo test someone started by hand, but Studio returns to Edit mode after it.
-function Session.Watch()
-	local studio = service()
-	studio:GetPropertyChangedSignal("EditModeActive"):Connect(function()
-		if studio.EditModeActive then
-			Bridge.Test("ended")
-		end
-	end)
-end
-
 return Session

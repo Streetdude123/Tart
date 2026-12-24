@@ -29,16 +29,9 @@ async function until(what, check, ms = 10_000) {
 	}
 }
 
-// Every simulated DataModel really lives in one process, so each connection says which one it stands for.
-const processes = {
-	pidOf: async ({ headers, url }) => Number(headers["x-sim-pid"] ?? new URL(url, "http://sim").searchParams.get("pid")),
-	parentOf: async (pid) => (pid % 1000 === 0 ? 1 : Math.floor(pid / 1000) * 1000),
-};
-const unknown = { pidOf: async () => undefined, parentOf: async () => undefined };
-
-async function openStudio(t, windows, { links = true, table = processes, oldServer = false } = {}) {
+async function openStudio(t, windows, { links = true, oldServer = false } = {}) {
 	config.port = 0;
-	const registry = new SessionRegistry(new Manifest(), table);
+	const registry = new SessionRegistry(new Manifest());
 	const service = localService(registry);
 	const bridge = await startBridge(registry, service);
 	const setup = { root, port: String(bridge.address().port), token: loadOrCreateToken(), links, windows };
@@ -112,19 +105,13 @@ for (const links of [true, false]) {
 			assert.notEqual(sessions[0].placeId, sessions[1].placeId);
 		});
 
-		it("stop ends a multiplayer test, and one a person started, before it says so", async (t) => {
+		it("stop ends a multiplayer test before it says so", async (t) => {
 			const { sessions, call } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }], { links });
 			await call(0, "playtest", { action: "start", players: 2 });
 			assert.match((await call(0, "playtest", { action: "status" })).text, /^Running: \d+s old, 2 clients\.$/);
 			assert.match((await call(0, "playtest", { action: "stop" })).text, /^Playtest stopped/);
 			assert.equal(attached(sessions[0]), 0);
 			assert.equal((await call(0, "playtest", { action: "status" })).text, "No playtest is attached to this window.");
-
-			await call(0, "hands", { press: "multiplayer", players: 2 });
-			await until("the hand-started test to attach", () => attached(sessions[0]) === 3);
-			assert.match((await call(0, "playtest", { action: "status" })).text, /2 clients, started outside Gizmo/);
-			assert.match((await call(0, "playtest", { action: "stop" })).text, /^Playtest stopped/);
-			assert.equal(attached(sessions[0]), 0);
 		});
 
 		it("a playtest keeps its identity and age across a lost edit connection", async (t) => {
@@ -202,8 +189,9 @@ describe("only with plugin links", together, () => {
 		const { sessions, call } = await openStudio(t, [{ name: "Place1", placeId: 0 }]);
 		await call(0, "hands", { press: "play" });
 		await until("the test to attach", () => attached(sessions[0]) === 2);
+		const { test } = sessions[0];
 		await call(0, "hands", { press: "stop" });
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		await until("its links to go", () => !test.live);
 		assert.equal((await call(0, "playtest", { action: "status" })).text, "No playtest is attached to this window.");
 		assert.equal((await call(0, "playtest", { action: "start" })).isError, false);
 	});
@@ -291,6 +279,7 @@ describe("only with plugin links", together, () => {
 		const back = () => (registry.get(sessionId) === sessions[0] ? undefined : registry.get(sessionId));
 		await until("it to come back", () => back() && attached(back()) === 3);
 		const window = back();
+		assert.match((await window.call("playtest", { action: "status" })).content[0].text, /2 clients, started outside Gizmo/);
 		assert.deepEqual(await Promise.all(answers), ["player 0", "player 1", "player 2", "player 0"]);
 		assert.equal((await window.peers.clients[0].call("reply", {})).content[0].text, "player 1");
 		assert.equal((await window.call("playtest", { action: "stop" })).isError, undefined);
@@ -309,30 +298,8 @@ describe("only with plugin links", together, () => {
 });
 
 describe("only without plugin links", together, () => {
-	it("a solo test a person started and stopped leaves nothing behind", async (t) => {
-		const { sessions, call } = await openStudio(t, [{ name: "Place1", placeId: 0 }], { links: false });
-		await call(0, "hands", { press: "play" });
-		await until("the test to attach", () => attached(sessions[0]) === 2);
-		await call(0, "hands", { press: "stop" });
-		await new Promise((resolve) => setTimeout(resolve, 200));
-		assert.equal((await call(0, "playtest", { action: "status" })).text, "No playtest is attached to this window.");
-		assert.equal((await call(0, "playtest", { action: "start" })).isError, false);
-	});
-
-	it("hand-started tests join the window whose process they run in, even with one place open twice", async (t) => {
-		const { sessions, call } = await openStudio(t, [{ name: "One", placeId: 77 }, { name: "Two", placeId: 77 }], { links: false });
-		await call(0, "hands", { press: "play" });
-		await until("the solo test to attach", () => attached(sessions[0]) === 2);
-		await call(1, "hands", { press: "multiplayer", players: 3 });
-		await until("the multiplayer test to attach", () => attached(sessions[1]) === 4);
-		assert.equal(attached(sessions[0]), 2);
-		await call(1, "hands", { press: "stop" });
-		await call(1, "hands", { press: "multiplayer", players: 1 });
-		await until("the next test to replace it", () => attached(sessions[1]) === 2);
-	});
-
-	it("when nothing says which window owns a test, it's refused, unless Gizmo started it", async (t) => {
-		const { sessions, call, warnings } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }], { links: false, table: unknown });
+	it("a test a person started is refused, and Gizmo can still start its own", async (t) => {
+		const { sessions, call, warnings } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }], { links: false });
 		await call(0, "hands", { press: "play" });
 		await until("the refusal", () => warnings.length > 0);
 		assert.match(warnings[0].text, /isn't attached: Gizmo couldn't tell which connected Studio window/);

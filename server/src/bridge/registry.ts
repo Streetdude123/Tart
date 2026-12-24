@@ -4,7 +4,6 @@ import type { Manifest } from "../manifest.js";
 import type { ToolDefinition } from "../protocol.js";
 import type { LinkedSocket } from "./links.js";
 import { Playtest } from "./playtest.js";
-import { systemProcesses, type ProcessTable } from "./processes.js";
 import { Session } from "./session.js";
 
 export interface ExposedTool {
@@ -48,10 +47,7 @@ export class SessionRegistry extends EventEmitter {
 	private readonly sessions = new Map<string, Session>();
 	private exposed = new Map<string, ExposedTool>();
 
-	constructor(
-		private readonly manifest: Manifest,
-		readonly processes: ProcessTable = systemProcesses,
-	) {
+	constructor(private readonly manifest: Manifest) {
 		super();
 		this.rebuild();
 	}
@@ -65,8 +61,8 @@ export class SessionRegistry extends EventEmitter {
 	 * same plugin and knows the same tools, but listing it would advertise every tool a second
 	 * time — what it's actually for is being somewhere a call can be sent.
 	 */
-	async attachPeer(peer: Session, uptimeSeconds = 0): Promise<Attached> {
-		const owner = await this.windowOf(peer);
+	attachPeer(peer: Session, uptimeSeconds = 0): Attached {
+		const owner = peer.linkId ? this.sessions.get(peer.linkId) : undefined;
 		if (!owner) {
 			const problem = peer.testId
 				? `the Studio window that started it isn't connected (session ${peer.linkId})`
@@ -115,34 +111,6 @@ export class SessionRegistry extends EventEmitter {
 		owner.test?.end("a newer playtest took its place");
 		owner.test = new Playtest(byGizmo, id);
 		return owner.test;
-	}
-
-	/**
-	 * A test the window started carries the window's own id. For one a person started, the operating
-	 * system knows: a peer's process is its window's, or was launched by it or by another peer's.
-	 */
-	private async windowOf(peer: Session): Promise<Session | undefined> {
-		if (peer.testId && peer.linkId) return this.sessions.get(peer.linkId);
-
-		const pid = await peer.pid;
-		if (pid !== undefined) {
-			const own = await this.windowWithProcess(pid, peer);
-			if (own) return own;
-			const parent = await this.processes.parentOf(pid);
-			const launcher = parent === undefined ? undefined : await this.windowWithProcess(parent, peer);
-			if (launcher) return launcher;
-		}
-		// Plugins from before testId send whichever window connected last, which is better than nothing only here.
-		return peer.linkId ? this.sessions.get(peer.linkId) : undefined;
-	}
-
-	private async windowWithProcess(pid: number, except: Session): Promise<Session | undefined> {
-		for (const window of [...this.sessions.values()].reverse()) {
-			for (const session of [window, window.peers.server, ...window.peers.clients]) {
-				if (session && session !== except && (await session.pid) === pid) return window;
-			}
-		}
-		return undefined;
 	}
 
 	add(session: Session): void {

@@ -37,7 +37,6 @@ if not RunService:IsEdit() then
 end
 
 local Panel = require(script.Panel)
-local Session = require(script.Playtest.Session)
 
 local PLUGIN_ICON = "rbxassetid://83198744986041"
 
@@ -189,8 +188,6 @@ end)
 if token and token ~= "" then
 	connect()
 end
-
-Session.Watch()
 
 local recovered, stuck = require(script.Playtest.Swap).Recover()
 if #recovered > 0 then

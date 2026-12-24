@@ -416,15 +416,13 @@ async function handleHello(
 		session.reportedRevision = params.revision;
 	}
 
-	// Asked now, because the answer is only there while this connection is.
-	session.pid = registry.processes.pidOf(origin);
 	if (typeof params.testId === "string") session.testId = params.testId;
 
 	if (params.role === "server" || params.role === "client") {
 		session.alsoClient = params.alsoClient === true;
 		session.role = params.role;
 		session.linkId = params.linkId;
-		welcomePeer(socket, msg, session, await registry.attachPeer(session, uptimeOf(params)), accept, () =>
+		welcomePeer(socket, msg, session, registry.attachPeer(session, uptimeOf(params)), accept, () =>
 			dropped.giveBack(session, params.calls));
 		return;
 	}
@@ -554,9 +552,8 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 			}
 			return;
 		case "test/ended":
-			// Without an id the window saw a test end that it didn't start.
-			if (params?.id === undefined ? !test?.byGizmo : params.id === test?.id) {
-				test?.finish(typeof params?.reason === "string" ? params.reason : "the playtest ended");
+			if (test && params?.id === test.id) {
+				test.finish(typeof params.reason === "string" ? params.reason : "the playtest ended");
 			}
 			replyOk(socket, msg);
 			return;

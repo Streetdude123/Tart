@@ -1,6 +1,6 @@
 // Whether playtests stay reachable while their connections fail in the ways a run can cause: cut sockets, full slots, a killed bridge.
 
-import { withSink } from "./facts.mjs";
+import { httpAlive, withSink } from "./facts.mjs";
 import { IN_PLUGIN_VM, SERVER, client, ms, problem, sleep } from "./studio.mjs";
 
 const MB = 1024 * 1024;
@@ -248,7 +248,7 @@ export const serverOff = {
 				await sleep((TEST_SECONDS + 5) * 1000);
 				await tap.listen();
 				back = Boolean(await tap.until(() => tap.window(), 40_000));
-				if (back) answers.push(await withSink((url) => studio.probe("http_alive", { args: { url }, timeoutSeconds: 40 })));
+				if (back) answers.push(await httpAlive(studio));
 				if (answers.at(-1) === "stuck") break;
 			}
 			const links = await studio.links();
@@ -268,7 +268,7 @@ export const leavesNothing = (name) => ({
 		if (tap.everOwn === 0) return { ok: false, value: "no playtest DataModel ever opened a socket, so this proves nothing" };
 		await tap.until(() => tap.own().length === 0, 3_000);
 		const [left, links, { text }] = [tap.own().length, await studio.links(), await studio.tool("playtest", { action: "status" })];
-		const http = await withSink((url) => studio.probe("http_alive", { args: { url }, timeoutSeconds: 40 }));
+		const http = await httpAlive(studio);
 		return {
 			ok: left === 0 && links === 0 && http === "answered" && /^No playtest/.test(text),
 			value: `${left} of ${tap.everOwn} playtest sockets open, ${links} links, an HTTP request was ${http}, status "${text}"`,

@@ -63,3 +63,5 @@ export async function withSink(job) {
 		server.closeAllConnections();
 	}
 }
+
+export const httpAlive = (studio) => withSink((url) => studio.probe("http_alive", { args: { url }, timeoutSeconds: 40 }));

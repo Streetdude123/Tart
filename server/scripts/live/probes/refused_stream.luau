@@ -4,11 +4,12 @@ local heard: { status: any, text: string? } = { status = nil, text = nil }
 local closed = false
 local opened, client: any = nil, nil
 -- A plugin beside this one that finds no server takes a stream for a moment at every try.
-local free = os.clock() + 5
+local giveUp = os.clock() + 5
 repeat
 	opened, client = pcall(HttpService.CreateWebStreamClient, HttpService, Enum.WebStreamClientType.WebSocket, { Url = ARGS.url })
-until opened or os.clock() > free or not task.wait(0.1)
-if not opened then error(client, 0) end
+	if not opened then task.wait(0.1) end
+until opened or os.clock() > giveUp
+assert(opened, client)
 client.Error:Connect(function(status: any, text: any)
 	heard.status, heard.text = status, tostring(text)
 end)

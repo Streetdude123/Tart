@@ -30,12 +30,9 @@ end
 Bridge.Init(script.Tools, { GetPlaceGuid = getPlaceGuid })
 
 if not RunService:IsEdit() then
-	local token = plugin:GetSetting("token")
-	if token and token ~= "" then
-		require(script.Playtest.Attach).Start(plugin:GetSetting("port") or DEFAULT_PORT, token)
-		-- studio caps live WebStreamClients per process and an unclosed one keeps its slot after the test ends
-		plugin.Unloading:Connect(Bridge.Disconnect)
-	end
+	require(script.Playtest.Attach).Start(plugin:GetSetting("port") or DEFAULT_PORT, plugin:GetSetting("token"))
+	-- studio caps live WebStreamClients per process and an unclosed one keeps its slot after the test ends
+	plugin.Unloading:Connect(Bridge.Unload)
 	return
 end
 
@@ -185,7 +182,7 @@ button.Click:Connect(function()
 end)
 
 plugin.Unloading:Connect(function()
-	Bridge.Disconnect()
+	Bridge.Unload()
 	Panel.Destroy()
 end)
 

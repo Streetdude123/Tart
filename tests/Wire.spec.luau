@@ -4,6 +4,7 @@
 
 local serde = require("@lune/serde")
 local Serialize = require("../src/plugin/Exec/Serialize")
+local loadBridge = require("./loadBridge")
 local loadPlugin = require("./loadPlugin")
 
 local Wire = loadPlugin("Bridge/Wire", { modules = { Serialize = Serialize } })
@@ -31,6 +32,10 @@ Spec["a message is cut only for a transport that can't take it whole"] = functio
 	assert(joined(Wire.Frames(long, "http", NEW_SERVER)) == long, "the pieces aren't the message")
 	assert(#Wire.Frames(string.rep("a", 3 * MB), "websocket", NEW_SERVER) == 1)
 	assert(#Wire.Frames("short", "http", NEW_SERVER) == 1)
+	-- What a window relays goes on over its socket uncut, so a link's frames have to fit there too.
+	for _, transport in { "websocket", "link" } do
+		assert(#Wire.Frames(string.rep("a", 9 * MB), transport, NEW_SERVER) == 3, transport)
+	end
 end
 
 Spec["an older server gets whole messages, or the reason there can't be one"] = function()
@@ -48,6 +53,13 @@ local function resume(target: any, ...: any): thread
 	local ok: boolean, problem: any = coroutine.resume(thread, ...)
 	assert(ok, problem)
 	return thread
+end
+
+local function runDeferred(session: Session)
+	while #session.deferred > 0 do
+		local call: any = table.remove(session.deferred, 1)
+		resume(table.unpack(call, 1, call.n))
+	end
 end
 
 -- A test server's Bridge, connected over HTTP. Like Studio, it won't post more than 1024 KB.
@@ -81,33 +93,23 @@ local function connect(server: any): Session
 	}
 	local registry = { definitions = {}, Collect = function() end, byName = {} }
 	local dispatch = loadPlugin("Bridge/Dispatch", { modules = { Registry = registry }, globals = { task = task } })
-	session.bridge = loadPlugin("Bridge/init", {
-		modules = {
-			ContextStore = loadPlugin("Bridge/ContextStore", {}),
-			Dispatch = dispatch,
-			PlaceIdentity = loadPlugin("Bridge/PlaceIdentity", {}),
-			Registry = registry,
-			Serialize = Serialize,
-			Wire = Wire,
-		},
-		globals = {
-			task = task,
-			game = { PlaceId = 1, Name = "Place", GetService = function(): any return http end },
-			warn = function() end,
-			time = function(): number return 0 end,
-		},
-	})
+	local loaded = loadBridge({
+		ContextStore = loadPlugin("Bridge/ContextStore", {}),
+		Dispatch = dispatch,
+		PlaceIdentity = loadPlugin("Bridge/PlaceIdentity", {}),
+		Registry = registry,
+		Wire = Wire,
+	}, {
+		task = task,
+		warn = function() end,
+		time = function(): number return 0 end,
+	}, http)
+	session.bridge = loaded.bridge
 	session.bridge.Init({}, {})
-	session.bridge.Connect("1", "token", { role = "server" })
+	session.bridge.Connect("1", "token", { role = "server", transport = loaded.transports.Http })
+	runDeferred(session)
 	session.registry = registry
 	return session
-end
-
-local function runDeferred(session: Session)
-	while #session.deferred > 0 do
-		local call: any = table.remove(session.deferred, 1)
-		resume(table.unpack(call, 1, call.n))
-	end
 end
 
 local function request(session: Session, params: any): { any }

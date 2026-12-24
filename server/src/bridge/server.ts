@@ -22,10 +22,12 @@ import { rojoMap, type ScriptHash } from "../rojo.js";
 import { readLedger, writeLedger } from "../ledger.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { callWithLibs } from "../lib-ship.js";
+import { LinkedPeers, LinkedSocket, type LinkedHello } from "./links.js";
 import { PartJoiner } from "./parts.js";
+import type { Playtest } from "./playtest.js";
 import { routeFor, ownerOf } from "./routing.js";
 import { Session, type ProgressUpdate } from "./session.js";
-import type { SessionRegistry } from "./registry.js";
+import type { Attached, SessionRegistry } from "./registry.js";
 import type { ToolService } from "../mcp.js";
 import { runsLatestSource } from "../build-stamp.js";
 import { applyPluginUpdate, pendingPluginUpdate } from "../plugin-update.js";
@@ -77,17 +79,23 @@ export function startBridge(registry: SessionRegistry, service: ToolService): Pr
 	});
 }
 
-function attach(socket: WebSocket, request: HttpRequest, registry: SessionRegistry, service: ToolService): void {
+/** Where a connection comes from: a request to this server, or a window relaying for one of its playtest's DataModels. */
+type Origin = HttpRequest | LinkedSocket;
+
+function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, service: ToolService): void {
 	let session: Session | undefined;
+	let playtest: Playtest | undefined;
 	let proxied = false;
 	const joiner = new PartJoiner(config.maxMessageBytes);
 	let greeted = false;
 
-	const handshakeTimer = setTimeout(() => {
+	// Studio links a DataModel seconds before the plugin in it runs, so that one isn't timed.
+	const handshakeTimer = origin instanceof LinkedSocket ? undefined : setTimeout(() => {
 		reject(socket, "no session/hello within the handshake window");
 	}, HANDSHAKE_TIMEOUT_MS);
 
 	socket.on("message", (raw) => {
+		if (session?.links?.take(raw as Buffer)) return;
 		const whole = session ? joiner.take(raw as Buffer) : raw;
 		if (!whole) return;
 		let msg: IncomingMessage;
@@ -110,12 +118,21 @@ function attach(socket: WebSocket, request: HttpRequest, registry: SessionRegist
 				return;
 			}
 			greeted = true;
-			void handleHello(socket, msg, registry, request, (accepted) => {
+			void handleHello(socket, msg, registry, origin, (accepted, test) => {
 				if (accepted === "proxy") {
 					proxied = true;
 					attachProxy(socket, service);
-				} else {
-					session = accepted;
+					return;
+				}
+				session = accepted;
+				playtest = test;
+				if (accepted.role === "plugin") {
+					accepted.links = new LinkedPeers(
+						accepted,
+						socket,
+						() => registry.openTest(accepted),
+						(linked) => attach(linked as unknown as WebSocket, linked, registry, service),
+					);
 				}
 			});
 			return;
@@ -307,8 +324,7 @@ function attach(socket: WebSocket, request: HttpRequest, registry: SessionRegist
 		if (!session) return;
 		session.dispose(reason);
 		if (session.role !== "plugin") {
-			const test = session.linkId ? registry.get(session.linkId)?.test : undefined;
-			if (test?.id === session.testId) test?.leave(session);
+			playtest?.leave(session);
 			return;
 		}
 		// An edit session going away takes its playtest with it -- those DataModels die with the
@@ -326,8 +342,8 @@ async function handleHello(
 	socket: WebSocket,
 	msg: IncomingMessage,
 	registry: SessionRegistry,
-	request: HttpRequest,
-	accept: (as: Session | "proxy") => void,
+	origin: Origin,
+	accept: (as: Session | "proxy", test?: Playtest) => void,
 ): Promise<void> {
 	if (isResponse(msg) || msg.method !== "session/hello") {
 		reject(socket, "the first message must be session/hello");
@@ -335,8 +351,12 @@ async function handleHello(
 	}
 
 	const params = (msg.params ?? {}) as HelloParams;
+	if (origin instanceof LinkedSocket) {
+		handleLinkedHello(origin, msg, params, registry, accept);
+		return;
+	}
 	if (!isValidToken(params.token)) {
-		log(`rejected a connection from ${request.socket.remoteAddress} — bad token`);
+		log(`rejected a connection from ${origin.socket.remoteAddress} — bad token`);
 		replyError(socket, msg, GizmoErrorCode.Unauthorized, "invalid token");
 		reject(socket, "invalid token");
 		return;
@@ -390,42 +410,20 @@ async function handleHello(
 	}
 
 	// Asked now, because the answer is only there while this connection is.
-	session.pid = registry.processes.pidOf(request);
+	session.pid = registry.processes.pidOf(origin);
 	if (typeof params.testId === "string") session.testId = params.testId;
 
-	// The plugin can't see this process's settings, so it is told how much one message may hold.
-	const welcome = { protocolVersion: PROTOCOL_VERSION, maxMessageBytes: config.maxMessageBytes, parts: true };
 	if (params.role === "server" || params.role === "client") {
 		session.alsoClient = params.alsoClient === true;
 		session.role = params.role;
 		session.linkId = params.linkId;
-		const attached = await registry.attachPeer(session, typeof params.uptime === "number" ? params.uptime : 0);
-		if ("problem" in attached) {
-			// NoSession is the refusal a peer retries, since its window may still be reconnecting.
-			replyError(socket, msg, attached.retry ? GizmoErrorCode.NoSession : GizmoErrorCode.SessionClosed, attached.problem);
-			reject(socket, "unattached playtest peer");
-			return;
-		}
-		if (socket.readyState !== socket.OPEN) {
-			attached.test.leave(session);
-			return;
-		}
-		accept(session);
-		replyOk(socket, msg, {
-			...welcome,
-			// The index is how a client learns which player it is; nothing in a DataModel can tell it.
-			peerIndex: attached.index,
-			linkId: attached.owner.sessionId,
-			testId: attached.test.id,
-			batch: true,
-		});
-		catchUp(session, attached.owner);
+		welcomePeer(socket, msg, session, await registry.attachPeer(session, uptimeOf(params)), accept);
 		return;
 	}
 
 	accept(session);
 	registry.add(session);
-	replyOk(socket, msg, welcome);
+	replyOk(socket, msg, { ...welcome(), relay: true });
 	catchUp(session, session);
 
 	// Report, never install: the panel shows what's available and the person decides. The same
@@ -436,6 +434,64 @@ async function handleHello(
 		if (state.plugin) log(`a different plugin build is bundled (${state.plugin.sha256.slice(0, 12)}); reported to ${session.placeName}`);
 		socket.send(JSON.stringify({ jsonrpc: "2.0", method: "updates/state", params: state }));
 	});
+}
+
+// The plugin can't see this process's settings, so it is told how much one message may hold.
+const welcome = () => ({ protocolVersion: PROTOCOL_VERSION, maxMessageBytes: config.maxMessageBytes, parts: true });
+
+function uptimeOf(params: Pick<HelloParams, "uptime">): number {
+	return typeof params.uptime === "number" ? params.uptime : 0;
+}
+
+function welcomePeer(
+	socket: WebSocket,
+	msg: IncomingMessage,
+	session: Session,
+	attached: Attached,
+	accept: (as: Session, test: Playtest) => void,
+): void {
+	if ("problem" in attached) {
+		// NoSession is the refusal a peer retries, since its window may still be reconnecting.
+		replyError(socket, msg, attached.retry ? GizmoErrorCode.NoSession : GizmoErrorCode.SessionClosed, attached.problem);
+		reject(socket, "unattached playtest peer");
+		return;
+	}
+	if (socket.readyState !== socket.OPEN) {
+		attached.test.leave(session);
+		return;
+	}
+	accept(session, attached.test);
+	replyOk(socket, msg, {
+		...welcome(),
+		peerIndex: attached.index,
+		linkId: attached.owner.sessionId,
+		testId: attached.test.id,
+		batch: true,
+	});
+	catchUp(session, attached.owner);
+}
+
+/** A DataModel its window vouches for: the token, the place and the tools are the window's, and so is the playtest. */
+function handleLinkedHello(
+	link: LinkedSocket,
+	msg: IncomingMessage,
+	params: LinkedHello,
+	registry: SessionRegistry,
+	accept: (as: Session, test: Playtest) => void,
+): void {
+	const socket = link as unknown as WebSocket;
+	const { window } = link;
+	if (typeof params.sessionId !== "string" || (params.role !== "server" && params.role !== "client")) {
+		replyError(socket, msg, GizmoErrorCode.InvalidParams, "a playtest DataModel's hello needs sessionId and role");
+		reject(socket, "malformed session/hello");
+		return;
+	}
+	const session = new Session(socket, params.sessionId, window.placeId, window.placeName, window.tools);
+	session.role = params.role;
+	session.alsoClient = params.alsoClient === true;
+	session.linkId = window.sessionId;
+	session.seat = typeof params.player === "number" ? params.player : link.number;
+	welcomePeer(socket, msg, session, registry.attachLinked(session, link, uptimeOf(params)), accept);
 }
 
 /**
@@ -465,6 +521,8 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 		replyError(socket, msg, GizmoErrorCode.InvalidRequest, "only the edit session runs playtests");
 		return;
 	}
+	// Asked in the moment between a test ending and the last of it being gone, the answer is a moment away.
+	if (method !== "test/ended") await window.test?.settled();
 	const test = window.test?.live ? window.test : undefined;
 
 	switch (method) {
@@ -482,7 +540,7 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 		case "test/ended":
 			// Without an id the window saw a test end that it didn't start.
 			if (params?.id === undefined ? !test?.byGizmo : params.id === test?.id) {
-				test?.end(typeof params?.reason === "string" ? params.reason : "the playtest ended");
+				test?.finish(typeof params?.reason === "string" ? params.reason : "the playtest ended");
 			}
 			replyOk(socket, msg);
 			return;

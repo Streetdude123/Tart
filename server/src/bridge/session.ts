@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { WebSocket } from "ws";
 import { config, log } from "../config.js";
 import { SharedContext } from "./context.js";
+import type { LinkedPeers } from "./links.js";
 import type { Playtest } from "./playtest.js";
 import {
 	GizmoCloseCode,
@@ -63,6 +64,10 @@ export class Session {
 	alsoClient = false;
 	/** Set on an edit session: its latest playtest, running or over. */
 	test?: Playtest;
+	/** Set on an edit session that relays for its playtest's DataModels. */
+	links?: LinkedPeers;
+	/** Set on a peer whose number isn't just its turn to connect: clients are numbered from the lowest. */
+	seat?: number;
 	/** Only the edit session's copy is ever used — peers reach it through their linkId. */
 	context = new SharedContext();
 	/** Libraries already shipped to this DataModel (name -> sha256 prefix), so unchanged libs aren't resent. */
@@ -182,6 +187,7 @@ export class Session {
 			call.reject(new GizmoError(GizmoErrorCode.SessionClosed, reason));
 		}
 		this.pending.clear();
+		this.links?.closeAll();
 	}
 
 	closeSocket(code: number = GizmoCloseCode.Superseded, reason = "superseded"): void {

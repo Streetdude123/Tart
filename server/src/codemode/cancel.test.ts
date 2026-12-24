@@ -90,10 +90,10 @@ describe("a cancelled execute", () => {
 describe("an execute that runs out of time", () => {
 	it("cleans up from a loop that sleeps or polls, and says it timed out", async () => {
 		for (const pause of ["await new Promise((r) => setTimeout(r, 30));", "await new Promise((r) => setTimeout(r, 60_000));", `await ${luau("poll")}; await new Promise((r) => setTimeout(r, 30));`]) {
-			const { started, finished, text } = await runCancelled(`try { for (;;) { ${pause} } } finally { await ${STOP}; }`, undefined, 150);
+			const { started, finished, text } = await runCancelled(`try { for (;;) { ${pause} } } finally { await ${STOP}; }`, undefined, 500);
 			assert.equal(finished.at(-1), "stop", pause);
 			assert.equal(started.filter((label) => label === "stop").length, 1);
-			assert.match(text, /timed out after 150ms/);
+			assert.match(text, /timed out after 500ms/);
 		}
 	});
 

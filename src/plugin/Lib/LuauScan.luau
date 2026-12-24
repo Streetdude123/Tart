@@ -378,8 +378,8 @@ local function connectedTo(tokens: { Token }, at: number): string?
 	return nil
 end
 
-function LuauScan.Scan(source: string): Scan
-	local tokens = tokenize(source)
+-- The same, for tokens from elsewhere, such as LuauLexer's.
+function LuauScan.Blocks(tokens: { Token }): Scan
 	local blocks: { Block } = {}
 	local blockOf: { number? } = table.create(#tokens)
 	local stack: { number } = {}
@@ -443,6 +443,10 @@ function LuauScan.Scan(source: string): Scan
 	end
 
 	return { tokens = tokens, blocks = blocks, blockOf = blockOf }
+end
+
+function LuauScan.Scan(source: string): Scan
+	return LuauScan.Blocks(tokenize(source))
 end
 
 -- The innermost enclosing block of `kind` for token `index`, walking parents.

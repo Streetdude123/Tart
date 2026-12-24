@@ -31,7 +31,7 @@ ctx.traffic = gizmo.Remotes.Report()
 ```
 
 - **RemoteEvent** is observed: an extra `OnServerEvent` listener can't change behaviour.
-- **RemoteFunction** is hooked: it has one callback, so the watcher sits in front and calls through. `gizmo.Remotes.Stop()` restores it.
+- **RemoteFunction** has one callback, so its calls are only seen in a playtest started from edit with `gizmo.Remotes.Playtest(players?)`. The answer names the handlers it can't watch; `Report()` then lists the calls.
 - `WatchAll` catches remotes made later. `Watch(remote)` does one, `Calls()` gives the raw list, `Clear()` empties it.
 - Watch server-side to see what clients send, client-side to see what the server pushes.
 

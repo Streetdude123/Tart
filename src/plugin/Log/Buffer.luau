@@ -16,6 +16,8 @@ export type Entry = {
 	time: number,
 	severity: string,
 	text: string,
+	-- The key-value pairs of a structured message.
+	context: { [string]: any }?,
 }
 
 local SEVERITY: { [Enum.MessageType]: string } = {
@@ -28,18 +30,22 @@ local SEVERITY: { [Enum.MessageType]: string } = {
 local Buffer = {
 	-- Total entries ever written, so it doubles as a cursor that never repeats.
 	written = 0,
+	-- What Gizmo's own logpoints print. Lines holding it are left out, so nobody pays to read them.
+	OWN = "[Gizmo is watching this line]",
 }
 
 local entries: { Entry } = table.create(CAPACITY)
 local started = false
 
-local function push(messageType: Enum.MessageType, text: string, when: number)
+local function push(messageType: Enum.MessageType, text: string, when: number, context: any)
+	if string.find(text, Buffer.OWN, 1, true) then return end
 	Buffer.written += 1
 	entries[(Buffer.written - 1) % CAPACITY + 1] = {
 		cursor = Buffer.written,
 		time = when,
 		severity = SEVERITY[messageType] or "print",
 		text = text,
+		context = context,
 	}
 end
 
@@ -54,11 +60,11 @@ function Buffer.Start()
 	-- into playtest DataModels, where the backfill simply isn't available.
 	pcall(function()
 		for _, item in LogService:GetLogHistory() do
-			push(item.messageType, item.message, item.timestamp)
+			push(item.messageType, item.message, item.timestamp, item.context)
 		end
 	end)
-	LogService.MessageOut:Connect(function(text: string, messageType: Enum.MessageType)
-		push(messageType, text, os.time())
+	LogService.MessageOut:Connect(function(text: string, messageType: Enum.MessageType, context: any)
+		push(messageType, text, os.time(), context)
 	end)
 end
 

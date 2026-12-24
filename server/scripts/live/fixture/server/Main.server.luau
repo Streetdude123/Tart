@@ -23,10 +23,19 @@ Remotes.Anonymous.OnServerInvoke = function(_: Player, text: string): number
 	return #text
 end
 
+local function work(): number
+	local sum = 0
+	for step = 1, 100000 do
+		sum += math.sqrt(step)
+	end
+	return sum
+end
+
 State.token = HttpService:GenerateGUID(false)
 print(`[fixture] token {State.token}`)
 
 while true do
 	task.wait(0.1)
+	work()
 	State.ticks += 1
 end

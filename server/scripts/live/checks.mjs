@@ -183,19 +183,6 @@ const solo = [
 		},
 	},
 	{
-		name: "remote-functions",
-		proves: "calls to a RemoteFunction are recorded, whether its handler is a named or an anonymous function",
-		async run({ studio }) {
-			const { note, named, anonymous, plain } = await studio.probe("remote_calls", { context: "server" });
-			if (!named && !anonymous && /not watched/.test(note ?? "")) return { skip: `this build says "${note.split("\n")[0]}"` };
-			const show = (call) => call ?? "not seen";
-			return {
-				ok: Boolean(named && anonymous && plain),
-				value: `named ${show(named)}; anonymous ${show(anonymous)}; event ${plain ? "seen" : "not seen"}${note ? `; note: ${note.replaceAll("\n", " / ")}` : ""}`,
-			};
-		},
-	},
-	{
 		name: "captured-arguments",
 		proves: "a remote hands a buffer, an Instance, a nil hole and a 500-item table back to a client unchanged",
 		async run({ studio }) {
@@ -402,6 +389,80 @@ function studioWindows() {
 	return status === 0 ? stdout.split("\n").filter((line) => line.includes("RobloxStudioBeta")).length : undefined;
 }
 
+const FIXTURE_MAIN = "ServerScriptService.Fixture.Main";
+const FIXTURE_STATE = "ServerScriptService.Fixture.State";
+const fixtureSource = (name) => readFileSync(new URL(`./fixture/server/${name}`, import.meta.url), "utf8");
+const lineOf = (source, text) => source.split("\n").findIndex((line) => line.includes(text)) + 1;
+const PROFILE_SECONDS = 2;
+
+/** The answer of a tool, or what to skip with when this build hasn't got it. */
+async function toolOrSkip(studio, name, args) {
+	const answer = await studio.tool(name, args).catch((err) => {
+		if (/too old|is not a function|unknown tool/i.test(err.message)) return { skip: `this build has no ${name}` };
+		throw err;
+	});
+	return answer;
+}
+
+// The tools under test start these playtests themselves.
+const byTools = [
+	{
+		name: "remote-functions",
+		proves: "breakpoints that only log, set before a playtest starts, record calls to named and anonymous RemoteFunction handlers",
+		async run({ studio }) {
+			if (!(await studio.luau("return gizmo.Remotes.Playtest ~= nil"))) return { skip: "this build has no gizmo.Remotes.Playtest" };
+			studio.mayBeRunning = true;
+			const said = await studio.luau("return gizmo.Remotes.Playtest()", { timeoutSeconds: 60 });
+			const { named, anonymous, plain } = await studio.probe("remote_calls", { context: "server" });
+			const show = (call) => call ?? "not seen";
+			return {
+				ok: Boolean(named && anonymous && plain),
+				value: `named ${show(named)}; anonymous ${show(anonymous)}; event ${plain ? "seen" : "not seen"}; ${said.split(". ")[0]}`,
+			};
+		},
+	},
+	{
+		name: "profile-counts",
+		proves: "breakpoints that never stop count calls and time lines in a running script, and the script profiler samples its functions",
+		async run({ studio }) {
+			const source = fixtureSource("Main.server.luau");
+			studio.mayBeRunning = true;
+			const result = await toolOrSkip(studio, "profile_scripts", {
+				observe: { seconds: PROFILE_SECONDS },
+				autoSections: [FIXTURE_MAIN],
+				sections: [{ script: FIXTURE_MAIN, fromLine: lineOf(source, "local sum = 0"), toLine: lineOf(source, "return sum") - 1, label: "loop" }],
+				dump: false,
+			});
+			if (result.skip) return result;
+			const { text } = result;
+			const calls = Number(text.match(/^ {2}(\d+) .* work:\d+$/m)?.[1] ?? 0);
+			const runs = Number(text.match(/loop: (\d+) runs/)?.[1] ?? 0);
+			const sampled = /^ {2}[\d.]+ms \([\d.]+\) .*work/m.test(text);
+			// It runs about every 0.1 s.
+			const most = PROFILE_SECONDS * 10 + 2;
+			const inRange = (count) => count >= most / 2 && count <= most;
+			return {
+				ok: inRange(calls) && inRange(runs) && sampled,
+				value: `work counted ${calls} times and its loop timed ${runs} times in ${PROFILE_SECONDS} s (${most / 2} to ${most} expected), ${sampled ? "sampled" : `not sampled: ${text.match(/functions not sampled[^\n]*/)?.[0] ?? "not in the list"}`}`,
+			};
+		},
+	},
+	{
+		name: "candidate-swap",
+		proves: "a playtest copies the Source that was in the edit place as it started, and the edit place has its own back right after",
+		async run({ studio }) {
+			const readSource = `return game:GetService("ServerScriptService").Fixture.State.Source`;
+			const candidate = fixtureSource("State.luau").replace("ticks = 0", "ticks = 1e6");
+			studio.mayBeRunning = true;
+			const started = await toolOrSkip(studio, "try_scripts", { scripts: [{ script: FIXTURE_STATE, source: candidate }] });
+			if (started.skip) return started;
+			const back = !(await studio.luau(readSource)).includes("1e6");
+			const ticks = await studio.luau(`return (require :: any)(game:GetService("ServerScriptService").Fixture.State).ticks`, { context: "server", vm: "game" });
+			return { ok: back && ticks >= 1e6, value: `the test ran ${ticks >= 1e6 ? "the candidate" : "the original"}; the edit place holds ${back ? "the original" : "the candidate"}` };
+		},
+	},
+];
+
 const twoClients = [
 	{
 		name: "facts-two",
@@ -494,6 +555,7 @@ export const phases = [
 		prepare: (run) => startWith(run, 1),
 		checks: [...solo, ...screenshots, factsSolo, stopTruth, bootOrder("server"), bootOrder("client")],
 	},
+	{ name: "tools", opens: "Play Solo twice more, started by Remotes.Playtest and try_scripts", checks: byTools },
 	{
 		name: "two",
 		opens: "one multiplayer test: three extra Studio windows, a server and two clients",

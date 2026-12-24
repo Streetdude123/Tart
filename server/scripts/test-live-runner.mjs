@@ -61,13 +61,16 @@ const statuses = (results) => Object.fromEntries(Object.entries(results).map(([n
 
 test("the live runner checks edit and a solo test, starts it as often as asked, and leaves nothing running", { skip }, async (t) => {
 	const only = "nested-prints,list-5000,log-bad-byte,message-context,both-answer,module-state,game-errors,remote-functions,"
-		+ "captured-arguments,big-string,shared-ctx,timeout,player-view,stop-is-true,boot-order-server,boot-order-client";
+		+ "profile-counts,candidate-swap,captured-arguments,big-string,shared-ctx,timeout,player-view,stop-is-true,boot-order-server,boot-order-client";
 	const { code, output, results } = await live(t, ["--starts", "3", "--only", only]);
 	assert.deepEqual(statuses(results), {
 		...Object.fromEntries(only.split(",").map((name) => [name, "pass"])),
 		"remote-functions": "skip",
+		"profile-counts": "skip",
+		"candidate-swap": "skip",
 		"captured-arguments": "skip",
 		"player-view": "skip",
+		"clean after tools": "pass",
 		"clean after the run": "pass",
 	}, output);
 	assert.match(results["stop-is-true"].value, /^3 stops, 0 with links left/);

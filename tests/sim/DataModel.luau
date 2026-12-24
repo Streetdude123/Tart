@@ -160,7 +160,7 @@ function DataModel.new(options: Options): (path: string) -> any
 				end
 			end)
 			return { Disconnect = function() connected = false end }
-		end }
+		end, Wait = function() task.wait(offset) end }
 	end
 
 	local services: { [string]: any } = {
@@ -171,6 +171,8 @@ function DataModel.new(options: Options): (path: string) -> any
 			IsEdit = function() return options.isServer and options.isClient end,
 			PreAnimation = signal(1 / 120, not (options.isServer and options.isClient)),
 			Heartbeat = signal(1 / 60, true),
+			-- As in a window in the background.
+			RenderStepped = signal(1 / 15, options.isClient),
 		},
 		GuiService = {},
 		PluginGuiService = {},

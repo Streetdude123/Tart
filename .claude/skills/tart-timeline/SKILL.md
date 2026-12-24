@@ -79,7 +79,7 @@ input:Type("hello")
 input:Scroll(list, -3)
 ```
 
-Pass objects. `x, y` counts from above the top bar, unlike `AbsolutePosition`. Failures (covered, off screen, `Escape`) go to notes and the run continues.
+Each call returns once the game has seen it, so check on the next line. Pass objects. `x, y` counts from above the top bar, unlike `AbsolutePosition`. Failures (covered, off screen, `Escape`) go to notes and the run continues.
 
 ## blocking
 

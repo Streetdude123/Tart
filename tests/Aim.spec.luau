@@ -98,7 +98,7 @@ local function isOver(gui: any, at: any): boolean
 end
 
 -- A client with an empty HUD. `landed` lists what each mouse press or finger came down on.
-local function client(): any
+local function client(drawn: any?): any
 	local player = make("Player", "Me", make("Players", "Players"))
 	local playerGui = make("PlayerGui", "PlayerGui", player)
 	function playerGui.GetGuiObjectsAtPosition(_: any, x: number, y: number): { any }
@@ -151,7 +151,7 @@ local function client(): any
 		game = { GetService = function(_: any, name: string): any return services[name] end },
 	}
 	local modules: any = { Bridge = {}, Aim = loadPlugin("Timeline/Aim", { globals = globals }) }
-	local virtual = loadPlugin("Timeline/Runtime", { globals = globals, modules = modules }).Input()
+	local virtual = loadPlugin("Timeline/Runtime", { globals = globals, modules = modules, drawn = drawn }).Input()
 	return {
 		input = virtual, sent = sent, landed = landed, mouse = input, player = player,
 		screen = playerGui, hud = make("ScreenGui", "Hud", playerGui),
@@ -272,6 +272,19 @@ Spec["a locked mouse can't be aimed, unless a Modal button frees it, and a finge
 	button.Modal = true
 	it.input:Click(button)
 	assert(table.concat(it.landed, "|") == "Buy|Buy", it.input.problems[1])
+end
+
+Spec["what follows a click is asked of the game after the click"] = function()
+	local it: any
+	it = client({ FROZEN = "Studio isn't drawing", Frames = function(): boolean
+		if it.landed[1] == "Open" and it.menu then it.menu.Visible = true end
+		return true
+	end })
+	make("TextButton", "Open", it.hud, box(0, 0, 100, 100))
+	it.menu = make("TextButton", "Buy", it.hud, box(200, 0, 100, 100, { Visible = false }))
+	it.input:Click(it.hud.children[1])
+	it.input:Click(it.menu)
+	assert(table.concat(it.landed, "|") == "Open|Buy", it.input.problems[1])
 end
 
 return Spec

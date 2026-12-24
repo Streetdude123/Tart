@@ -215,6 +215,15 @@ return function(options: Options?): any
 		} },
 		RunService = {
 			Heartbeat = heartbeat,
+			RenderStepped = { Connect = function(_: any, handler: () -> ()): any
+				local drawing = task.spawn(function()
+					while true do
+						task.wait()
+						handler()
+					end
+				end)
+				return { Disconnect = function() task.cancel(drawing) end }
+			end },
 			IsEdit = function(): boolean
 				return given.isEdit == true
 			end,

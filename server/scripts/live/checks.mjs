@@ -8,6 +8,7 @@ import { killedServer } from "./killed.mjs";
 import { editConnections, leavesNothing, serverOff, soloConnections, twoConnections } from "./connections.mjs";
 import { swapTwo, swapWith, toolsEngine, touch } from "./engine.mjs";
 import { withSink } from "./facts.mjs";
+import { input } from "./input.mjs";
 import { otherTart } from "./neighbour.mjs";
 import { measurePicture } from "./pictures.mjs";
 import { IN_PLUGIN_VM, SERVER, client, firstLine, median, ms, sleep } from "./studio.mjs";
@@ -764,7 +765,7 @@ export const phases = [
 		opens: "Play Solo in the fixture window, started and stopped once per --starts",
 		prepare: (run) => startWith(run, 1),
 		checks: [
-			...solo, ...screenshots, needsDrawing(touch), needsDrawing(clicks), ...soloConnections,
+			...solo, ...screenshots, needsDrawing(touch), needsDrawing(clicks), needsDrawing(input), ...soloConnections,
 			factsSolo, stopTruth, bootOrder("server"), bootOrder("client"), leavesNothing("solo-leaves-nothing"),
 		],
 	},

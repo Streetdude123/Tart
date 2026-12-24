@@ -7,6 +7,8 @@
 local UserInputService = game:GetService("UserInputService")
 
 local Bridge = require(script.Parent.Parent.Bridge)
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
+local Drawn = require(script.Parent.Parent.Exec.Drawn)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 local Aim = require(script.Parent.Aim)
 
@@ -137,6 +139,8 @@ local BUTTONS: { [string]: Enum.UserInputType } = {
 
 local TAP_SECONDS = 0.05
 local SWIPE_SECONDS = 0.2
+-- A window in the background draws about every fourth frame, so a game at 5 fps can take most of a second to.
+local SEEN_SECONDS = 2
 
 -- Every one of these throws on contact with the topbar, a core-bound key like Escape, a button
 -- that's already down, or a mouse delta without a locked cursor. A failed keypress should cost
@@ -144,9 +148,11 @@ local SWIPE_SECONDS = 0.2
 function Runtime.Input(): any
 	local virtual = (UserInputService :: any):CreateVirtualInput()
 	local held: { [string]: Enum.KeyCode? } = {}
-	local down: { [string]: Enum.UserInputType? } = {}
+	-- Where each button was last, since letting go of it over the top bar throws.
+	local down: { [string]: Vector2? } = {}
 	local fingers: { [number]: Vector2? } = {}
 	local input = { problems = {} :: { string } }
+	local frozen, toldFrozen, isOver = false, false, false
 
 	local function attempt(what: string, action: () -> ...any): boolean
 		local ok, err = pcall(action)
@@ -154,6 +160,26 @@ function Runtime.Input(): any
 			table.insert(input.problems, `{what}: {err}`)
 		end
 		return ok
+	end
+
+	-- A game is handed its input once per drawn frame. So each call ends with this, and a hold is timed from it.
+	local function seen(isPointer: boolean)
+		if not frozen and not Drawn.Frames(1, SEEN_SECONDS) then
+			-- The run's own time ran out, which says nothing about the display.
+			if Deadline.Passed(Scope.Deadline()) then return end
+			if not frozen then
+				frozen = true
+				-- One thread waits for the display, so no later call pays for it again. It outlives the call that started it.
+				task.spawn(function()
+					repeat until isOver or Drawn.Frames(1, SEEN_SECONDS)
+					frozen = false
+				end)
+			end
+		end
+		if frozen and isPointer and not toldFrozen then
+			toldFrozen = true
+			table.insert(input.problems, Drawn.FROZEN)
+		end
 	end
 
 	local function keyCode(name: string): Enum.KeyCode?
@@ -174,22 +200,25 @@ function Runtime.Input(): any
 		end)
 		if pressed then
 			held[name] = code
+			seen(false)
 		end
 	end
 
-	function input.Release(_: any, name: string)
+	local function keyUp(name: string): boolean
 		local code = held[name]
-		if not code then
-			return
-		end
 		held[name] = nil
-		attempt(`Release "{name}"`, function()
+		return code ~= nil and attempt(`Release "{name}"`, function()
 			virtual:SendKey(false, code)
 		end)
 	end
 
+	function input.Release(_: any, name: string)
+		if keyUp(name) then seen(false) end
+	end
+
 	function input.Tap(self: any, name: string, hold: number?)
 		input.Hold(self, name)
+		if not held[name] then return end
 		task.wait(hold or TAP_SECONDS)
 		input.Release(self, name)
 	end
@@ -208,15 +237,35 @@ function Runtime.Input(): any
 		return nil, at
 	end
 
-	local function move(to: Vector2)
-		attempt(`Move to {to.X},{to.Y}`, function()
+	local function move(to: Vector2): boolean
+		return attempt(`Move to {to.X},{to.Y}`, function()
 			virtual:SendMousePosition(to)
 		end)
 	end
 
 	function input.Move(_: any, ...: any)
 		local to = place("Move", false, { ... }, 1)
-		if to then move(to) end
+		if to and move(to) then seen(true) end
+	end
+
+	local function press(what: string, name: string, at: Vector2): boolean
+		move(at)
+		local pressed = attempt(what, function()
+			virtual:SendMouseButton(at, BUTTONS[name], true)
+		end)
+		if pressed then
+			down[name] = at
+			seen(true)
+		end
+		return pressed
+	end
+
+	local function buttonUp(name: string): boolean
+		local at = down[name]
+		down[name] = nil
+		return at ~= nil and attempt(`Release {name} button`, function()
+			virtual:SendMouseButton(at, BUTTONS[name], false)
+		end)
 	end
 
 	function input.Click(_: any, ...: any)
@@ -224,26 +273,14 @@ function Runtime.Input(): any
 		local at, after = place("Click", true, values, 1)
 		if not at then return end
 		local name = values[after] or "left"
-		local which = BUTTONS[name]
-		if not which then
+		if not BUTTONS[name] then
 			table.insert(input.problems, `no mouse button named "{name}"`)
 			return
 		end
 
-		move(at)
-		local pressed = attempt(`Click {name} at {at.X},{at.Y}`, function()
-			virtual:SendMouseButton(at, which, true)
-		end)
-		if not pressed then
-			return
-		end
-
-		down[name] = which
+		if not press(`Click {name} at {at.X},{at.Y}`, name, at) then return end
 		task.wait(TAP_SECONDS)
-		down[name] = nil
-		attempt(`Release {name} button`, function()
-			virtual:SendMouseButton(at, which, false)
-		end)
+		if buttonUp(name) then seen(true) end
 	end
 
 	function input.Drag(_: any, ...: any)
@@ -252,29 +289,19 @@ function Runtime.Input(): any
 		if not from then return end
 		local to, after = place("Drag", false, values, second)
 		if not to then return end
-		local count = math.max(values[after] or 10, 1)
+		local count = math.ceil(math.max(values[after] or 10, 1))
 
-		move(from)
-		local pressed = attempt("Drag press", function()
-			virtual:SendMouseButton(from, Enum.UserInputType.MouseButton1, true)
-		end)
-		if not pressed then
-			return
-		end
-		down.left = Enum.UserInputType.MouseButton1
-
+		if not press("Drag press", "left", from) then return end
+		-- The steps keep the same pace in every window: only where they start and end has to be seen.
 		for step = 1, count do
+			if step > 1 then task.wait() end
+			-- Teardown lets go of a button whose event is still going.
+			if not down.left then return end
 			local point = from:Lerp(to, step / count)
-			attempt("Drag move", function()
-				virtual:SendMousePosition(point)
-			end)
-			task.wait()
+			if move(point) then down.left = point end
 		end
-
-		down.left = nil
-		attempt("Drag release", function()
-			virtual:SendMouseButton(to, Enum.UserInputType.MouseButton1, false)
-		end)
+		seen(true)
+		if buttonUp("left") then seen(true) end
 	end
 
 	-- A finger is the places it goes through, {x, y, x, y, ...}; pass a list of them for several. They touch
@@ -298,15 +325,17 @@ function Runtime.Input(): any
 
 		local ids: { number } = {}
 		local function lift()
+			local lifted = false
 			for finger, id in ids do
 				local at = fingers[id]
 				fingers[id] = nil
 				if at then
-					attempt(`Lift finger {finger}`, function()
+					lifted = attempt(`Lift finger {finger}`, function()
 						virtual:SendTouch(id, Enum.UserInputState.End, at)
-					end)
+					end) or lifted
 				end
 			end
+			if lifted then seen(true) end
 		end
 		for finger, path in paths do
 			local id = 1
@@ -322,6 +351,8 @@ function Runtime.Input(): any
 			end
 			ids[finger], fingers[id] = id, path[1]
 		end
+
+		seen(true)
 
 		local length = seconds or (if longest > 1 then SWIPE_SECONDS else TAP_SECONDS)
 		local started = os.clock()
@@ -346,14 +377,13 @@ function Runtime.Input(): any
 			end
 		end
 		lift()
-		-- The engine handles a touch on a later frame, and the next line may check what this one did.
-		task.wait()
 	end
 
 	function input.Type(_: any, text: string)
-		attempt(`Type {#text} chars`, function()
+		local typed = attempt(`Type {#text} chars`, function()
 			virtual:SendTextInput(text)
 		end)
+		if typed then seen(false) end
 	end
 
 	function input.Scroll(_: any, ...: any)
@@ -361,25 +391,21 @@ function Runtime.Input(): any
 		local at, after = place("Scroll", false, values, 1)
 		if not at then return end
 		local amount = values[after]
-		attempt(`Scroll {amount}`, function()
+		local scrolled = attempt(`Scroll {amount}`, function()
 			virtual:SendPointerAction(at, { Wheel = amount })
 		end)
+		if scrolled then seen(true) end
 	end
 
 	-- Runs at teardown however the run ended, because a Hold whose Release never came -- an event
-	-- that errored between the two, say -- leaves that key down for everything after it.
+	-- that errored between the two, say -- leaves that key down for everything after it. It never waits: the run is over.
 	function input.ReleaseEverything(_: any)
-		for name, code in held do
-			held[name] = nil
-			attempt(`Release "{name}"`, function()
-				virtual:SendKey(false, code)
-			end)
+		isOver = true
+		for name in held do
+			keyUp(name)
 		end
-		for name, which in down do
-			down[name] = nil
-			attempt(`Release {name} button`, function()
-				virtual:SendMouseButton(Vector2.zero, which, false)
-			end)
+		for name in down do
+			buttonUp(name)
 		end
 		for id, at in fingers do
 			fingers[id] = nil

@@ -1,52 +1,57 @@
 --!strict
 
--- Runs code and reads what it printed, all of it, in one frame.
+-- Runs code and reads what it printed, all of it, as soon as Studio has delivered it.
 --
--- Studio delivers printed lines once a frame, in the step where messages and HTTP answers arrive, so of code that
--- runs in that step nobody can tell which lines made the delivery. Whatever is printed later in a frame makes the
--- next one. So code starts at the first signal after arrivals, its end is noticed at one, and the log is read at
--- the first signal of the frame after.
+-- Studio delivers printed lines right after the round of deferred threads that printed them, and nothing tells a plugin
+-- when that was if there were none. What a deferred thread defers runs a round later, and a message from the Tart
+-- server never lands inside a round. So this waits out as many rounds as deferred events may nest, then asks the
+-- server for a message, and once that is here the lines are too.
 
 local RunService = game:GetService("RunService")
 
+local Bridge = require(script.Parent.Parent.Bridge)
 local Buffer = require(script.Parent.Buffer)
-local Scope = require(script.Parent.Parent.Exec.Scope)
 
 local Settle = {}
 
-type Signal = "PreAnimation" | "Heartbeat"
+-- Two, because the first may belong to the frame that is still going.
+local FRAMES_WITHOUT_ANSWER = 2
 
--- PreAnimation comes first after arrivals, but never in edit and perhaps not in a paused playtest.
-local function nextSignal(): Signal
+-- Studio's own limit: https://create.roblox.com/docs/scripting/events/deferred
+local MOST_NESTED = 10
+
+local function delivered()
 	local caller: thread = coroutine.running()
-	local connections: { RBXScriptConnection } = {}
-	for _, name: Signal in { "PreAnimation", "Heartbeat" } :: { Signal } do
-		table.insert(connections, (RunService :: any)[name]:Connect(function()
-			for _, connection in connections do
-				connection:Disconnect()
-			end
-			task.spawn(caller, name)
-		end))
+	for _ = 1, MOST_NESTED do
+		task.defer(caller)
+		coroutine.yield()
 	end
-	return coroutine.yield()
+
+	local frames, isOver = 0, false
+	local connection: RBXScriptConnection
+	local function over()
+		if isOver then return end
+		isOver = true
+		connection:Disconnect()
+		-- Its run may have been stopped meanwhile.
+		if coroutine.status(caller) == "suspended" then task.spawn(caller) end
+	end
+	connection = RunService.Heartbeat:Connect(function()
+		frames += 1
+		if frames >= FRAMES_WITHOUT_ANSWER then over() end
+	end)
+	task.spawn(function()
+		if Bridge.Request("echo", {}) then over() end
+	end)
+	coroutine.yield()
 end
 
 -- Returns what `run` returned, the lines logged since it started, and how many earlier ones the buffer let go. Raises what it raised. Work it leaves for
 -- a later frame, such as task.delay(0), isn't waited for.
 function Settle.Run<T>(run: () -> T): (T, { Buffer.Entry }, number)
-	local seen: Signal = nextSignal()
 	local cursor: number = Buffer.written
-	local done: boolean, ok: boolean, result: any = false, false, nil
-	Scope.Task.spawn(function()
-		ok, result = pcall(run)
-		done = true
-	end)
-	-- Code that waited may have ended in the arrivals step, so its end only counts from the next signal.
-	while not done do
-		seen = nextSignal()
-	end
-	-- The Heartbeat of the same frame is too early.
-	if nextSignal() == "Heartbeat" and seen == "PreAnimation" then nextSignal() end
+	local ok: boolean, result: any = pcall(run)
+	delivered()
 	if not ok then error(result, 0) end
 	return result, Buffer.Since(cursor)
 end

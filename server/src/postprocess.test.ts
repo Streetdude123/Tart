@@ -1,17 +1,20 @@
 import assert from "node:assert/strict";
+import { randomFillSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 process.env.TART_HOME = mkdtempSync(join(tmpdir(), "tart-postprocess-"));
-const { settle } = await import("./postprocess.js");
+const { inlinePicture, settle } = await import("./postprocess.js");
 
 const { localService } = await import("./mcp.js");
 const { SessionRegistry } = await import("./bridge/registry.js");
 const { Session } = await import("./bridge/session.js");
 const { renderUiScene } = await import("./ui.js");
-const { encodePng, rasterize, Surface } = await import("./image.js");
+const { encodePng, pngSize, rasterize, Surface } = await import("./image.js");
+const { encodeJpeg } = await import("./jpeg.js");
+const { receiveFrame } = await import("./capture-pixels.js");
 
 const upload = { name: "coin", file: "no-such-image-here", userId: 1 };
 
@@ -19,6 +22,37 @@ test("an upload that didn't happen is an error, so code that awaits it stops", a
 	const reply = await settle("upload_image", { content: [], job: upload });
 	assert.equal(reply.isError, true);
 	assert.match(JSON.stringify(reply.content), /render it first/);
+});
+
+test("a picture the API would refuse is shown smaller, in the same format", () => {
+	const noise = new Surface(1400, 1000);
+	randomFillSync(noise.pixels);
+	const png = inlinePicture(encodePng(noise), { text: "" });
+	const { width, height } = pngSize(png.bytes!)!;
+	assert.ok(png.bytes!.length * (4 / 3) < 5_000_000 && width > 900 && Math.abs(width / height - 1.4) < 0.01, `${png.bytes!.length} bytes, ${width}x${height}`);
+
+	const photo = new Surface(2900, 2000);
+	randomFillSync(photo.pixels);
+	const jpeg = inlinePicture(encodeJpeg(photo), { text: "", mimeType: "image/jpeg", surface: photo });
+	assert.ok(jpeg.bytes!.length * (4 / 3) < 5_000_000 && jpeg.bytes!.readUInt16BE(0) === 0xffd8, jpeg.note);
+
+	const fine = encodePng(new Surface(3000, 2));
+	assert.deepEqual(inlinePicture(fine, { text: "" }), { bytes: fine });
+});
+
+test("a sheet wider than the API takes comes back smaller, and says so", async () => {
+	const [width, height] = [4000, 100];
+	receiveFrame({ batchId: "wide", angle: "front", width, height, pixels: Buffer.alloc(width * height * 4, 90).toString("base64") });
+	const { content } = await settle("capture_view", { content: [], job: { batchId: "wide", angles: ["front"], maxSide: 8000, name: "wide" } });
+	assert.match(JSON.stringify(content[0]), /4000x100.*shown here at 3000x75/);
+	assert.equal(content[1]!.type, "image");
+});
+
+test("a shrunk picture keeps its clear parts clear and its colors clean", () => {
+	const drawn = new Surface(4, 2);
+	drawn.pixels.set([200, 100, 50, 255]);
+	const small = drawn.shrunk(2, 1);
+	assert.deepEqual([...small.pixels], [200, 100, 50, 64, 0, 0, 0, 0]);
 });
 
 test("the bridge is busy until the upload is over, or a restart then would publish it twice", async (t) => {

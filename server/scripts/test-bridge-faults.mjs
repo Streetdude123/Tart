@@ -162,7 +162,7 @@ test("a plugin or session of another version is told to update both, in one line
 });
 
 /** An edit window with one playtest DataModel linked, as the frames on its socket. */
-async function linkedWindow(t, box) {
+async function linkedWindow(t, box, word = "ready") {
 	const { close } = await connectPlugin(box);
 	await close();
 	const token = readFileSync(join(box.home, "token"), "utf8").trim();
@@ -196,7 +196,7 @@ async function linkedWindow(t, box) {
 	window.socket.send(JSON.stringify({ id: 1, method: "session/hello", params: { token, protocolVersion: PROTOCOL_VERSION, sessionId: "w", placeId: "1", placeName: "W", tools } }));
 	await window.next("welcome", /"ok":true/);
 	window.socket.send("peer 1 +");
-	window.socket.send("peer 1 ready");
+	if (word) window.socket.send(`peer 1 ${word}`);
 	const [, address] = await window.next("address", /^peer 1 socket (\S+)$/);
 	const hello = JSON.stringify({ id: 1, method: "session/hello", params: { sessionId: "p", role: "server" } });
 	return { window, address, hello, open };
@@ -212,6 +212,28 @@ test("what a playtest DataModel asked for is cancelled when its own socket drops
 	const [, id] = await window.next("call", /"id":"([^"]+)","method":"tool\/call"/);
 	own.socket.terminate();
 	await window.next("cancel", new RegExp(`"method":"tool/cancel","params":{"id":"${id}"}`));
+});
+
+test("a client's hello waits until its window has said which client it is", async (t) => {
+	const { box } = await withBridge(t);
+	const { window, address, open } = await linkedWindow(t, box, "");
+	const own = await open(address);
+	own.socket.send(JSON.stringify({ id: 1, method: "session/hello", params: { sessionId: "p", role: "client" } }));
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	assert.deepEqual(own.heard, []);
+	window.socket.send("peer 1 ready 3");
+	await own.next("welcome", /"ok":true.*"player":3/);
+});
+
+test("a client whose link goes before its number came is cut off, not refused", async (t) => {
+	const { box } = await withBridge(t);
+	const { window, address, open } = await linkedWindow(t, box, "");
+	const own = await open(address);
+	own.socket.send(JSON.stringify({ id: 1, method: "session/hello", params: { sessionId: "p", role: "client" } }));
+	const closed = once(own.socket, "close");
+	window.socket.send("peer 1 -");
+	await closed;
+	assert.deepEqual(own.heard, []);
 });
 
 test("an address Studio didn't use is worth nothing once its DataModel says hello over the link", async (t) => {

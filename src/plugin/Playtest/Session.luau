@@ -5,6 +5,7 @@
 -- The Tart server keeps the playtest itself: what's attached, how old it is, whether it's over. This
 -- presses Studio's buttons and reports the one thing only the window can see, which is when a test ends.
 
+local Breakpoints = require(script.Parent.Breakpoints)
 local Bridge = require(script.Parent.Parent.Bridge)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Scope = require(script.Parent.Parent.Exec.Scope)
@@ -68,6 +69,8 @@ function Session.Start(players: number, over: (() -> ())?): string?
 end
 
 function Session.Stop(): string?
+	-- The ones set here are in the running test too.
+	Breakpoints.ClearAll()
 	local outcome, problem = Bridge.Test("stop")
 	return if outcome then outcome.problem else problem
 end

@@ -403,9 +403,10 @@ local function edit(scripts: { any }, options: { refuse: number?, failure: strin
 			return true
 		end } else name
 	end } }
+	studio.Breakpoints = loadPlugin("Playtest/Breakpoints", { globals = globals })
 	local watch = loadPlugin("Playtest/InvokeWatch", {
 		modules = {
-			Breakpoints = loadPlugin("Playtest/Breakpoints", { globals = globals }),
+			Breakpoints = studio.Breakpoints,
 			InvokePoints = Game.points,
 			Query = { Find = function(): any
 				return scripts
@@ -508,6 +509,28 @@ Spec["a plugin unloaded before the test is over takes its logpoints back"] = fun
 		loadPlugin("Exec/Scope").CleanAll()
 		assert(studio.count() == 0)
 	end
+end
+
+Spec["both ends of a stop take every breakpoint of ours out before the test ends"] = function()
+	local watch, studio = edit({ container("Shop", SCRIPT) }, {})
+	watch.Playtest()
+	studio.set["Shop:9"] = true
+	local before: { number } = {}
+	loadPlugin("Playtest/Session", { modules = {
+		Breakpoints = studio.Breakpoints,
+		Bridge = { Test = function(): any
+			table.insert(before, studio.count())
+			return {}
+		end },
+	} }).Stop()
+	studio.Breakpoints.new().Set(container("Shop", SCRIPT), { Line = 1, LogMessage = "", ContinueExecution = true })
+	loadPlugin("Tools/Peer", { modules = { Breakpoints = studio.Breakpoints, Errors = { Flush = function() end } }, globals = { game = { GetService = function(): any
+		return { EndTest = function()
+			table.insert(before, studio.count())
+		end }
+	end } } }).Run()
+	assert(before[1] == 1 and before[2] == 1, "the person's own stays and ours go")
+	studio.over()
 end
 
 Spec["a unicode escape in an interpolated string isn't a hole"] = function()

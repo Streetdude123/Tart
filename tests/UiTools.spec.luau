@@ -154,6 +154,30 @@ Spec["a nested rule carries its outer selector, and each side of a comma counts"
 	contains(run("InspectStyle", row, { root = "x", properties = { "CornerRadius" } }), "CornerRadius not in effect, on ::UICorner")
 end
 
+Spec["a nested class name narrows the outer selector, and only an arrow reaches into it"] = function()
+	local gui, sheet = screen()
+	local outer = rule(sheet, ".Card", {})
+	rule(outer, "Frame", { BackgroundTransparency = 0.1 })
+	rule(outer, ">> Frame", { BackgroundTransparency = 0.2 })
+	local card = node("Frame", "A", gui, { tags = { "Card" } })
+	local inner = node("Frame", "B", card)
+	contains(run("InspectStyle", card, { root = "x" }), "  [0] .Card Frame = 0.1")
+	local text = run("InspectStyle", inner, { root = "x" })
+	contains(text, "  [0] .Card >> Frame = 0.2")
+	assert(not string.find(text, "[0] .Card Frame = 0.1", 1, true), text)
+end
+
+Spec["audit_ui sees a phantom that has a name"] = function()
+	local gui, sheet = screen()
+	rule(sheet, ".Card::UICorner #Round", { CornerRadius = UDim.new(0, 4) })
+	rule(sheet, ".Card::UIStroke #Outer", { Transparency = 0 })
+	node("Frame", "Card", gui, { phantoms = {
+		["::UICorner #Round"] = { CornerRadius = UDim.new(0, 4) },
+		["::UIStroke #Outer"] = { Color = Color3.new(0, 0, 0), Transparency = 0, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Enabled = true },
+	} })
+	contains(run("AuditUi", gui, {}), "FAIL strokeAndCorner 1 (limit 0.25)")
+end
+
 Spec["audit_ui sees real modifiers and phantoms alike, and none that is off"] = function()
 	local gui = screen()
 	local corner = { CornerRadius = UDim.new(0, 4) }

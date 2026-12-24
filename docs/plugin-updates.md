@@ -25,10 +25,12 @@ The state is `updates/state { server, plugin, running, head, git }` (pushed) and
 
 - **server** — `{ from, to, commits }` when the server's git checkout is behind upstream. The
   server runs `git fetch` to find out; nothing is merged. Clicking Update sends
-  `server/update-apply { commit }` with the commit it was shown; the server fetches again, refuses
-  if upstream moved since, and otherwise does `git merge --ff-only <commit>` and `npm ci` (which
-  rebuilds the server and the plugin). A checkout with local changes can't fast-forward; the
-  error shows in the panel and nothing changes.
+  `server/update-apply { commit }` with the commit it was shown; the server fetches again and refuses
+  if upstream moved since, or if the checkout has local edits or commits. It runs `npm ci` (which builds
+  the server and the plugin) in a git worktree under `.git/tart-update`, and only when that has worked
+  does it rename the results into place and `git merge --ff-only <commit>`. The merge is last, so an
+  update that fails or is cut off anywhere before it is still on offer; a failed swap is undone. A
+  second click during an update waits for the same one.
 - **plugin** — `{ sha256, destination, fresh, bytes }` when the `Tart.rbxmx` bundled next to the
   server differs from the installed one. Clicking Update sends `plugin/update-apply { sha256 }`;
   the server re-reads the bundled file, refuses if the sha no longer matches, and otherwise

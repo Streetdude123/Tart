@@ -49,6 +49,31 @@ export class Surface {
 		const opacity = was[at + 3] ?? 0;
 		was[at + 3] = opacity + (255 - opacity) * alpha;
 	}
+
+	/** A smaller copy, each pixel the average of those it covers. Clear pixels lend it none of their color. */
+	shrunk(width: number, height: number): Surface {
+		const small = new Surface(width, height);
+		for (let y = 0; y < height; y++) {
+			const top = Math.floor((y * this.height) / height);
+			const bottom = Math.max(top + 1, Math.floor(((y + 1) * this.height) / height));
+			for (let x = 0; x < width; x++) {
+				const left = Math.floor((x * this.width) / width);
+				const right = Math.max(left + 1, Math.floor(((x + 1) * this.width) / width));
+				let [r, g, b, opacity] = [0, 0, 0, 0];
+				for (let fromY = top; fromY < bottom; fromY++) {
+					for (let from = (fromY * this.width + left) * 4, end = from + (right - left) * 4; from < end; from += 4) {
+						const alpha = this.pixels[from + 3]!;
+						r += this.pixels[from]! * alpha;
+						g += this.pixels[from + 1]! * alpha;
+						b += this.pixels[from + 2]! * alpha;
+						opacity += alpha;
+					}
+				}
+				if (opacity > 0) small.pixels.set([r / opacity, g / opacity, b / opacity, opacity / ((bottom - top) * (right - left))], (y * width + x) * 4);
+			}
+		}
+		return small;
+	}
 }
 
 function colorOf(op: DrawOp): [number, number, number] {

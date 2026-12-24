@@ -5,9 +5,10 @@
 --
 -- StudioCaptureService hands over the pixels of whichever view is being drawn, so edit and every test
 -- client go through the same steps: aim, shoot, scale to the size on the sheet, send. The last two
--- happen while the next view renders.
+-- happen while the next view renders. Where Studio can't do that yet, CaptureService takes the picture
+-- and the Tart server reads the file Studio wrote.
 
-local CoreGui = game:GetService("CoreGui")
+local CaptureService = game:GetService("CaptureService")
 local EncodingService = game:GetService("EncodingService")
 local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
@@ -39,6 +40,7 @@ table.sort(ANGLES)
 
 local FRAME_TIMEOUT = 5
 local PERMISSION_TIMEOUT = 25
+local FILE_TRIES = 6
 -- 1568 px is 56 vision patches of 28 px: two columns stay readable for 42% fewer tokens than 2048.
 local DEFAULT_MAX_SIDE = 1568
 local DEFAULT_MAX_SIDE_THREE_COLUMNS = 2048
@@ -128,32 +130,6 @@ local function computeBounds(target: Instance): (Vector3, Vector3)
 	return (minV + maxV) * 0.5, maxV - minV
 end
 
-local function createCornerMarkers(): ScreenGui
-	local gui = Instance.new("ScreenGui")
-	gui.Name = "__TART_ViewMarkers"
-	gui.IgnoreGuiInset = true
-	gui.DisplayOrder = 999999
-	gui.Archivable = false
-
-	local corners = {
-		{ pos = UDim2.fromScale(0, 0), anchor = Vector2.new(0, 0), color = Color3.fromRGB(255, 0, 255) },
-		{ pos = UDim2.fromScale(1, 0), anchor = Vector2.new(1, 0), color = Color3.fromRGB(0, 255, 255) },
-		{ pos = UDim2.fromScale(0, 1), anchor = Vector2.new(0, 1), color = Color3.fromRGB(0, 255, 255) },
-		{ pos = UDim2.fromScale(1, 1), anchor = Vector2.new(1, 1), color = Color3.fromRGB(255, 0, 255) },
-	}
-	for _, spec in corners do
-		local frame = Instance.new("Frame")
-		frame.Size = UDim2.fromOffset(4, 4)
-		frame.Position = spec.pos
-		frame.AnchorPoint = spec.anchor
-		frame.BorderSizePixel = 0
-		frame.BackgroundColor3 = spec.color
-		frame.Parent = gui
-	end
-	gui.Parent = CoreGui
-	return gui
-end
-
 -- RenderStepped never fires while the view is frozen, so the deadline runs on Heartbeat, which does.
 local function framesDrawn(count: number): boolean
 	local drawn: number = 0
@@ -176,30 +152,36 @@ local function waitUntil(seconds: number, ready: () -> boolean): boolean
 	return ready()
 end
 
--- Looked up per call, so a Studio without it loses this tool and not the whole plugin.
+-- Looked up per call, so a Studio without it still loads the plugin.
 local function captureService(): any
-	return (game :: any):GetService("StudioCaptureService")
+	local found, service = pcall(game.GetService, game, "StudioCaptureService")
+	return if found then service else nil
 end
 
--- Studio remembers the answer, so only the first capture ever asks. Returns why there is no permission.
-local function permissionProblem(): string?
+-- Whether StudioCaptureService can be used, or why nothing may be captured. Studio remembers the user's answer, so only
+-- the first capture ever asks. A refusal is final: only a Studio that can't ask at all leaves it to CaptureService.
+local function permission(): (boolean, string?)
 	local service = captureService()
-	if service:CanCaptureScreenshot() then
-		return nil
+	if not service then
+		return false, nil
+	elseif service:CanCaptureScreenshot() then
+		return true, nil
 	end
 	local answered, granted, failure = false, false, nil :: any
 	task.spawn(function()
 		local ok, result = pcall(service.RequestScreenshotPermissionAsync, service)
 		answered, granted = true, ok and result
-		failure = if ok then nil else result
+		failure = if ok then nil else tostring(result)
 	end)
 	waitUntil(PERMISSION_TIMEOUT, function()
 		return answered
 	end)
-	if failure then
-		return `This Studio won't take screenshots for a plugin: {failure}`
+	if failure and string.find(failure, "not supported", 1, true) then
+		return false, nil
+	elseif failure then
+		return false, `This Studio won't take screenshots for a plugin: {failure}`
 	end
-	return if granted then nil else ALLOW_FIRST
+	return granted, if granted then nil else ALLOW_FIRST
 end
 
 local function finished(capture: any): any
@@ -220,6 +202,42 @@ local function shoot(withUi: boolean): any
 		Format = (Enum :: any).StudioCaptureScreenshotFormat.RGBA8,
 		UICaptureMode = if withUi then Enum.UICaptureMode.All else Enum.UICaptureMode.None,
 	}))
+end
+
+local studioProcess: string? = nil
+
+-- Takes a picture with CaptureService and has the server file it. Returns what went wrong, if anything did.
+local function shootToFile(batchId: string, name: string, withUi: boolean): string?
+	local reply = ""
+	for try = 1, FILE_TRIES do
+		-- Two Studio processes shooting in step would stay in step.
+		if try > 1 then task.wait(math.random() * 0.3) end
+		local result: any, ready = nil, 0
+		local asked = DateTime.now().UnixTimestampMillis
+		CaptureService:TakeScreenshotCaptureAsync(function(outcome)
+			result, ready = outcome, DateTime.now().UnixTimestampMillis
+		end, { UICaptureMode = if withUi then Enum.UICaptureMode.All else Enum.UICaptureMode.None })
+		waitUntil(FRAME_TIMEOUT, function()
+			return result ~= nil
+		end)
+		if not result then
+			error(VIEW_FROZEN, 0)
+		elseif result ~= Enum.ScreenshotCaptureResult.Success then
+			return `Studio couldn't take the picture: {result.Name}`
+		end
+		local ok
+		ok, reply = Bridge.Post({
+			kind = "capture_frame", batchId = batchId, angle = name, asked = asked, ready = ready, process = studioProcess,
+		})
+		local process = if ok then string.match(reply, "^ok:(%d+)$") else nil
+		if process then
+			studioProcess = process
+			return nil
+		elseif reply ~= "again" then
+			return reply
+		end
+	end
+	return "other Studio windows kept taking pictures at the same moment; try again"
 end
 
 -- The size one view has on the sheet, by the same rule as the server's grid.
@@ -374,14 +392,9 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 	end
 
 	local okMethod, method: string = Bridge.Post({ kind = "capture_method" })
-	local grabsWindow = okMethod and method == "window"
-	if not grabsWindow then
-		if not okMethod then return problem(method) end
-		local refused = permissionProblem()
-		if refused then
-			return problem(refused)
-		end
-	end
+	if not okMethod then return problem(method) end
+	local handsOver, refused = permission()
+	if refused then return problem(refused) end
 	local zstd = string.find(method, "zstd", 1, true) ~= nil
 
 	local asSeen = shots[1].pos == nil
@@ -393,9 +406,8 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 	local sending = 0
 
 	local function capture(index: number, shot: ShotPlan)
-		if grabsWindow then
-			local ok, outcome = Bridge.Post({ kind = "capture_frame", batchId = batchId, angle = shot.name, placeName = game.Name })
-			problems[index] = if ok and string.sub(outcome, 1, 3) == "ok:" then nil else outcome
+		if not handsOver then
+			problems[index] = shootToFile(batchId, shot.name, asSeen)
 			return
 		end
 		local picture = shoot(asSeen)
@@ -410,7 +422,6 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 		end)
 	end
 
-	if grabsWindow then Scope.Cleanup(createCornerMarkers()) end
 	local okRun, runErr = View.With(camera, function(aim)
 		for index, shot: ShotPlan in shots do
 			if shot.pos and shot.lookAt then

@@ -4,7 +4,12 @@ local answers: { [string]: string } = {}
 tart.state.clicks = answers
 local GuiService = game:GetService("GuiService")
 local UserInputService = game:GetService("UserInputService")
-local playerGui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+local player = game:GetService("Players").LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+-- An earlier pinch can have zoomed into first person, where the game itself locks the mouse.
+local nearest = player.CameraMinZoomDistance
+player.CameraMinZoomDistance = 10
+task.wait(0.5)
 
 local function make(class: string, parent: any, x: number, y: number, width: number, height: number, more: { [string]: any }?): any
 	local made: any = Instance.new(class)
@@ -108,3 +113,4 @@ case("locked", low, function(button)
 	task.wait(0.1)
 	input:Click(button)
 end)
+player.CameraMinZoomDistance = nearest

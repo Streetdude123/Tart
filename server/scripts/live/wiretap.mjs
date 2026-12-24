@@ -8,6 +8,7 @@ const OFFER = /^peer (\d+) socket (ws:\/\/127\.0\.0\.1):\d+(\/playtest\/\S+)$/;
 const CALL = '"method":"tool/call"';
 /** No offer or first message is longer. */
 const HEAD_BYTES = 200;
+const ANSWER_BYTES = 5_000;
 
 /** One connection of Studio's: the edit window's, or a playtest DataModel's own. */
 class Tapped {
@@ -107,6 +108,23 @@ export class Wiretap {
 			if (found) return found;
 		}
 		return undefined;
+	}
+
+	/** Asks the window something in one frame of `bytes`, and gives how many ms its answer took, or undefined for none. */
+	async frame({ down }, bytes, withinMs = 5_000) {
+		const id = `frame-${bytes}`;
+		const call = JSON.stringify({ jsonrpc: "2.0", id, method: "tool/call", params: { name: "run_luau", arguments: { code: "return 1" }, remainingMs: withinMs } });
+		let answered;
+		const hear = (data) => {
+			if (data.length < ANSWER_BYTES && data.includes(id)) answered = performance.now();
+		};
+		down.on("message", hear);
+		const startedAt = performance.now();
+		// JSON may end in spaces, so the frame is long and what it asks is not.
+		down.send(call.padEnd(bytes));
+		await this.until(() => answered || down.readyState !== down.OPEN, withinMs);
+		down.off("message", hear);
+		return answered && answered - startedAt;
 	}
 
 	/** Cuts the edit window off, and gives back its next connection. */

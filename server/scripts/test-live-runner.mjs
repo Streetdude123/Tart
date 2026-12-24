@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bench } from "./live/bench.mjs";
-import { renameShared, rewireEntry } from "./live/build.mjs";
+import { COMPARING, renameShared, rewireEntry } from "./live/build.mjs";
 import { styles } from "./live/styles.mjs";
 import { Facts, NOT_RECORDED, readFacts } from "./live/facts.mjs";
 import { sandbox, startClient } from "./harness.mjs";
@@ -74,12 +74,11 @@ test("the live runner checks edit and a solo test, starts it as often as asked, 
 		// The sim has none of what these need.
 		"profile-counts": "FAIL",
 		"captured-arguments": "FAIL",
-		"player-view": "skip",
+		"player-view": "FAIL",
 		"clean after tools": "pass",
 		"clean after the run": "pass",
 	}, output);
 	assert.match(results["stop-is-true"].value, /^3 stops, 0 with links left/);
-	assert.match(results["player-view"].value, /CanCaptureScreenshot\(\) is false/);
 	assert.match(results["clean after the run"].value, /^0 playtest links/);
 	assert.equal(code, 1);
 });
@@ -114,12 +113,14 @@ test("two clients are told apart, and a test started by hand is found and stoppe
 		"two-leaves-nothing": "pass",
 		"two-attach": "pass",
 		"two-reach": "pass",
+		// The sim has nothing to take a picture of.
+		"two-views": "FAIL",
 		"two-stop": "skip",
 		"hand-started": "pass",
 		"clean after the run": "pass",
 	}, output);
 	assert.match(results["hand-started"].value, /started outside Tart/);
-	assert.equal(code, 0);
+	assert.equal(code, 1);
 });
 
 const statusOf = async (t, only, broken) => {
@@ -130,7 +131,7 @@ const statusOf = async (t, only, broken) => {
 const all = (names, status) => Object.fromEntries(names.map((name) => [name, status]));
 
 const CONNECTIONS = [
-	"other-plugins", "refused-stream", "big-code", "long-code-in-test", "touch", "own-sockets", "cancel-nested", "socket-cut", "slots-full", "solo-leaves-nothing",
+	"other-plugins", "refused-stream", "big-code", "big-frame", "long-code-in-test", "touch", "own-sockets", "cancel-nested", "socket-cut", "slots-full", "solo-leaves-nothing",
 	"remotes-both-ways", "logpoints-gone", "swap-one", "swap-two", "two-sockets", "window-cut", "bridge-killed", "two-leaves-nothing",
 ];
 
@@ -155,6 +156,15 @@ for (const [broken, only] of [
 test("a Studio that can't take a large frame still gets large code", { skip }, async (t) => {
 	const { output, found } = await statusOf(t, ["big-code"], ["drops on 9 MB"]);
 	assert.deepEqual(found, { "big-code": "pass" }, output);
+});
+
+test("a Studio that loses what the server sends in one frame fails, and one that loses more is only measured", { skip }, async (t) => {
+	const run = (broken) => statusOf(t, ["big-frame"], [broken]);
+	const small = await run("drops on 4 MB");
+	assert.deepEqual(small.found, { "big-frame": "FAIL" }, small.output);
+	const large = await run("drops on 9 MB");
+	assert.deepEqual(large.found, { "big-frame": "pass" }, large.output);
+	assert.match(large.output, /8 MB: answered.*9 MB: no answer/);
 });
 
 test("any other place is refused before anything runs in it", { skip }, async (t) => {
@@ -187,7 +197,7 @@ test("--bench times every job and still ends the playtest", { skip }, async (t) 
 test("the style checks pass on the answers hoped for, and each fails on one that isn't", async () => {
 	const hoped = {
 		unset: { ok: true, value: "nil", set: "7" },
-		nested: { phantom: "0, 11", tag: "12", child: "13", class: "14", left: "15", right: "15", listed: "16", strong: "17" },
+		nested: { phantom: "0, 11", tag: "12", child: "13", class: "14", left: "15", right: "15", listed: "16", strong: "17", narrow: "19", under: "0" },
 		phantom: {
 			corner: "0, 9", off: "false", named: "4", gradient: "true", shadow: "true", plain: "0",
 			missingCorner: "raised GetStyled: Selector segment 'UICorner' not found (pseudo-instance does not exist)",
@@ -232,6 +242,8 @@ test("the test plugin only wakes in the fixture, and keeps its own server and se
 	const entry = rewireEntry(source, 8801, "abc");
 	assert.ok(entry.indexOf("isFixture()") < entry.indexOf("require(script.Bridge)"));
 	assert.doesNotMatch(entry, /GetSetting\("(?!live_)|SetSetting\("(?!live_)/);
+	const compared = rewireEntry(source, 8802, "abc", true);
+	assert.ok(!entry.includes(COMPARING) && compared.indexOf(COMPARING) < compared.indexOf("require(script.Bridge)"));
 	assert.throws(() => rewireEntry(source.replaceAll('"token"', '"key"'), 8801, "abc"), /update rewireEntry/);
 });
 

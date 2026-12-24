@@ -7,6 +7,7 @@
 -- session isn't.
 
 local Errors = require(script.Parent.Parent.Log.Errors)
+local Breakpoints = require(script.Parent.Parent.Playtest.Breakpoints)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 
 type Result = Reply.Result
@@ -29,6 +30,7 @@ Tool.Definition = {
 
 function Tool.Run(): Result
 	Errors.Flush()
+	Breakpoints.ClearAll()
 	local ok, failure = pcall(function()
 		(game:GetService("StudioTestService") :: any):EndTest("stopped by Tart")
 	end)

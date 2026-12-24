@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { config, log } from "./config.js";
 import type { ToolResult, ToolResultContent } from "./protocol.js";
-import { encodePng, pngSize, rasterize, type Recording } from "./image.js";
+import { decodePng, encodePng, pngSize, rasterize, type Recording, type Surface } from "./image.js";
+import { encodeJpeg } from "./jpeg.js";
 import { captureMethod, captureStudioFrame, stitchContactSheet } from "./capture.js";
 import { renderUiWithRur, type RurUiDirective } from "./rur.js";
 import { renderUiScene, type UiScene } from "./ui.js";
@@ -73,14 +74,17 @@ function tooSmall(png: Buffer): string | undefined {
 	return undefined;
 }
 
-// Past this the image is more of the reply than the words are, and the file on disk is the better
-// way to look at it.
-const INLINE_LIMIT = 4_500_000;
+// One picture past a limit makes the API refuse the whole conversation from then on. The smallest documented ones are 5 MB
+// of base64, and 3000 px a side once a request holds over 20: https://platform.claude.com/docs/en/build-with-claude/vision
+const INLINE_BYTES = (5_000_000 / 4) * 3;
+const INLINE_SIDE = 3000;
 
 interface Outcome {
 	text: string;
 	png?: Buffer;
 	mimeType?: string;
+	/** What `png` shows, when it isn't a PNG that can be read back. */
+	surface?: Surface;
 	/** The job was the whole call, and it wasn't done. */
 	failed?: boolean;
 }
@@ -137,7 +141,7 @@ const TOOL_JOBS = new Map<string, Finish>([
 ]);
 
 const REQUESTS = new Map<unknown, Finish>([
-	["capture_frame", async (directive) => ({ text: await captureStudioFrame(directive) })],
+	["capture_frame", (directive) => ({ text: captureStudioFrame(directive) })],
 	["capture_method", () => ({ text: captureMethod })],
 	["file", writeFile],
 	["gprx", writeCapture],
@@ -191,6 +195,25 @@ export async function runPostProcess(directive: Directive): Promise<string> {
 	return (await REQUESTS.get(directive.kind)!(directive)).text;
 }
 
+/** The picture as it can go in a reply: itself, or a smaller copy of it when the API would refuse it. */
+export function inlinePicture(bytes: Buffer, { mimeType, surface }: Outcome): { bytes?: Buffer; note?: string } {
+	const size = surface ?? pngSize(bytes);
+	if (bytes.length <= INLINE_BYTES && (!size || Math.max(size.width, size.height) <= INLINE_SIDE)) return { bytes };
+	const full = surface ?? decodePng(bytes);
+	if (!full) return { note: " [too large to show here; open the file]" };
+
+	const encode = mimeType === "image/jpeg" ? encodeJpeg : encodePng;
+	let scale = Math.min(1, INLINE_SIDE / Math.max(full.width, full.height));
+	for (let known = bytes.length; ; ) {
+		// A little under what the last try's size asks for, since a smaller picture compresses worse.
+		if (known > INLINE_BYTES) scale *= Math.sqrt(INLINE_BYTES / known) * 0.95;
+		const [width, height] = [full.width, full.height].map((side) => Math.max(1, Math.floor(side * scale))) as [number, number];
+		const small = encode(full.shrunk(width, height));
+		if (small.length <= INLINE_BYTES) return { bytes: small, note: ` [shown here at ${width}x${height}; the file has all ${full.width}x${full.height}]` };
+		known = small.length;
+	}
+}
+
 /**
  * Finishes the work `tool` left, whichever side called it. The picture comes back inline, so the model sees it in the
  * same reply as the numbers it goes with instead of spending a turn on opening the file.
@@ -201,11 +224,11 @@ export async function settle(tool: string, result: ToolResult): Promise<ToolResu
 	if (!job || !finish) return rest;
 
 	const outcome = await finish(job);
-	const content: ToolResultContent[] = [...rest.content, { type: "text", text: outcome.text }];
-	if (outcome.png && outcome.png.length <= INLINE_LIMIT) {
-		content.push({ type: "image", data: outcome.png.toString("base64"), mimeType: outcome.mimeType ?? "image/png" });
-	}
+	const picture = outcome.png && inlinePicture(outcome.png, outcome);
+	const text = outcome.text + (picture?.note ?? "");
+	const content: ToolResultContent[] = [...rest.content, { type: "text", text }];
+	if (picture?.bytes) content.push({ type: "image", data: picture.bytes.toString("base64"), mimeType: outcome.mimeType ?? "image/png" });
 	// Whoever reads the data doesn't read the text.
-	const data = rest.structuredContent && { structuredContent: { ...rest.structuredContent, note: outcome.text } };
+	const data = rest.structuredContent && { structuredContent: { ...rest.structuredContent, note: text } };
 	return { ...rest, ...data, content, ...(outcome.failed ? { isError: true } : {}) };
 }

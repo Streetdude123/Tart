@@ -8,6 +8,8 @@ const IN_PLUGIN_VM = { vm: "plugin" };
 const client = (player) => ({ context: "client", player });
 const firstLine = (err) => err.message.split("\n")[0].slice(0, 200);
 const MB = 1024 * 1024;
+// Up to 4 is what the server sends; the rest finds where Studio stops.
+const FRAME_SIZES = [4, 5, 8, 9, 16];
 const KILLED_CALL_SECONDS = 10;
 const NESTED_SECONDS = 4;
 
@@ -73,6 +75,28 @@ export const editConnections = [
 				ok &&= !lost && next === 8 && said === "ran";
 				values.push(`${size} MB: ${said} in ${ms(performance.now() - startedAt)}${lost ? ", and the window's connection dropped" : ""}${next === 8 ? "" : `, and the next call said ${next}`}`);
 				if (lost) await tap.until(() => tap.window(), 10_000);
+			}
+			return { ok, value: values.join("; ") };
+		},
+	},
+	{
+		name: "big-frame",
+		seconds: 15,
+		proves: "Studio reads one 4 MB frame, the most the server puts in one, and how much larger a frame may be before it's lost",
+		async run({ tap }) {
+			const values = [];
+			let ok = false;
+			for (const size of FRAME_SIZES) {
+				const window = tap.window();
+				const took = await tap.frame(window, size * MB);
+				const kept = window.isOpen;
+				if (size === 4) ok = took !== undefined && kept;
+				values.push(`${size} MB: ${took === undefined ? "no answer" : `answered in ${ms(took)}`}${kept ? "" : ", and the connection dropped"}`);
+				if (took !== undefined) continue;
+				// Studio may be left holding a connection that reads nothing more, so the checks after this one get a new one.
+				window.cut();
+				await tap.until(() => tap.window(), 20_000);
+				break;
 			}
 			return { ok, value: values.join("; ") };
 		},

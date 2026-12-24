@@ -130,7 +130,7 @@ const statusOf = async (t, only, broken) => {
 const all = (names, status) => Object.fromEntries(names.map((name) => [name, status]));
 
 const CONNECTIONS = [
-	"other-plugins", "refused-stream", "big-code", "long-code-in-test", "touch", "own-sockets", "cancel-nested", "socket-cut", "slots-full", "solo-leaves-nothing",
+	"other-plugins", "refused-stream", "big-code", "big-frame", "long-code-in-test", "touch", "own-sockets", "cancel-nested", "socket-cut", "slots-full", "solo-leaves-nothing",
 	"remotes-both-ways", "logpoints-gone", "swap-one", "swap-two", "two-sockets", "window-cut", "bridge-killed", "two-leaves-nothing",
 ];
 
@@ -155,6 +155,15 @@ for (const [broken, only] of [
 test("a Studio that can't take a large frame still gets large code", { skip }, async (t) => {
 	const { output, found } = await statusOf(t, ["big-code"], ["drops on 9 MB"]);
 	assert.deepEqual(found, { "big-code": "pass" }, output);
+});
+
+test("a Studio that loses what the server sends in one frame fails, and one that loses more is only measured", { skip }, async (t) => {
+	const run = (broken) => statusOf(t, ["big-frame"], [broken]);
+	const small = await run("drops on 4 MB");
+	assert.deepEqual(small.found, { "big-frame": "FAIL" }, small.output);
+	const large = await run("drops on 9 MB");
+	assert.deepEqual(large.found, { "big-frame": "pass" }, large.output);
+	assert.match(large.output, /8 MB: answered.*9 MB: no answer/);
 });
 
 test("any other place is refused before anything runs in it", { skip }, async (t) => {

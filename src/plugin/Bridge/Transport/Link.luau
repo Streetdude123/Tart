@@ -1,28 +1,74 @@
 --!strict
 
--- A playtest DataModel's connection, through the edit window that spawned it (Bridge/Relay.luau). Nothing is
--- dialled and nothing is retried: the window says when the server can hear this DataModel and when it can't.
+-- A playtest DataModel's way to the server. The link to the edit window that spawned it (Bridge/Relay.luau) says when
+-- the server is there, and where to open a socket that it will know for this DataModel's. Everything then goes over
+-- that socket, which is quicker than through the window. Without one, it all goes over the link.
+--
+-- Whichever it is, it stays that until the window says otherwise or the socket drops, so messages can't overtake
+-- each other. server/src/bridge/links.ts is the other half.
 
 local Links = require(script.Parent.Parent.Links)
 local Transport = require(script.Parent)
+local WebSocket = require(script.Parent.WebSocket)
 
-local Link = { kind = "link", returns = true }
+-- Studio opens one in about 16 ms, or says at once that it won't.
+local OPEN_SECONDS = 3
 
-function Link.Dial(_: Transport.Address, handlers: Transport.Handlers): (Transport.Connection?, string?)
+local Link = { returns = true }
+
+function Link.Dial(_: string, handlers: Transport.Handlers): (Transport.Connection?, string?)
 	local link: Links.Link? = nil
 	local binding: { Disconnect: (self: any) -> () }? = nil
-	local up = false
+	local socket: Transport.Connection? = nil
+	local carrying: "link" | "socket" | nil = nil
 	local connection = {} :: Transport.Connection
 
-	local function down()
-		if not up then return end
-		up = false
-		handlers.closed(true)
+	local function leave()
+		local open: Transport.Connection? = socket
+		socket = nil
+		if open then open.close() end
+		if not carrying then return end
+		carrying = nil
+		handlers.closed()
+	end
+
+	local function openSocket(url: string)
+		leave()
+		local own: Transport.Connection? = nil
+		local function instead()
+			if socket ~= own then return end
+			leave()
+			carrying = "link"
+			handlers.opened(connection)
+		end
+		own = WebSocket.Dial(url, {
+			opened = function()
+				if socket ~= own then return end
+				carrying = "socket"
+				handlers.opened(connection)
+			end,
+			received = handlers.received,
+			closed = instead,
+		})
+		socket = own
+		if not own then
+			instead()
+			return
+		end
+		task.delay(OPEN_SECONDS, function()
+			if not carrying then instead() end
+		end)
 	end
 
 	function connection.send(frames: { string }): (boolean, string?)
+		local own: Transport.Connection? = socket
+		if carrying == "socket" and own then
+			return own.send(frames)
+		end
 		local open: Links.Link? = link
-		if not open or not up then return false, "the Studio window this playtest belongs to isn't connected to Gizmo" end
+		if not carrying or not open then
+			return false, "the Studio window this playtest belongs to isn't connected to Gizmo"
+		end
 		for _, frame in frames do
 			local sent: boolean, problem: any = pcall(open.SendMessage, open, frame)
 			if not sent then return false, tostring(problem) end
@@ -31,25 +77,27 @@ function Link.Dial(_: Transport.Address, handlers: Transport.Handlers): (Transpo
 	end
 
 	function connection.close()
-		up = false
+		carrying = nil
+		leave()
 		if binding then binding:Disconnect() end
 	end
 
 	Links.Each("Edit", function(found: Links.Link): () -> ()
 		link = found
 		binding = found:BindToMessage(function(text: any)
-			if string.sub(text, 1, 3) == "up " then
-				down()
-				up = true
+			local url: string? = string.match(text, "^socket (%S+)$")
+			if url then
+				openSocket(url)
+			elseif string.sub(text, 1, 3) == "up " then
+				leave()
 				found:SendMessage(text)
-				handlers.opened(connection)
 			elseif text == "down" then
-				down()
-			else
+				leave()
+			elseif carrying == "link" then
 				handlers.received(text)
 			end
 		end)
-		return down
+		return leave
 	end)
 	return connection, nil
 end

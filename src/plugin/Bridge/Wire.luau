@@ -1,14 +1,13 @@
 --!strict
 
--- How a message crosses each transport. What a transport can take is known here and nowhere else: callers send
+-- How a message crosses to the server. What one frame can take is known here and nowhere else: callers send
 -- whatever they have, and hear why when it can't be sent.
 
 local Serialize = require(script.Parent.Parent.Exec.Serialize)
 
 local MB = 1024 * 1024
--- The most one frame carries. HttpService refuses a body over 1024 KB, and a little is kept for the part's header.
--- A link's frames go on over the window's socket as they are, so they are cut to fit that.
-local FRAME_BYTES: { [string]: number } = { websocket = 4 * MB, link = 4 * MB, http = 1000 * 1024 }
+-- The most one frame carries. The server takes no more in one, whichever way it came.
+local FRAME_BYTES = 4 * MB
 local OLD_SERVER_BYTES = 8 * MB
 
 local Wire = {}
@@ -24,23 +23,18 @@ local function megabytes(bytes: number): string
 end
 
 -- A message as the frames that carry it, in order, or why it can't go.
-function Wire.Frames(message: string, transport: string, server: Server): ({ string }?, string?)
+function Wire.Frames(message: string, server: Server): ({ string }?, string?)
 	local limit: number = server.maxMessageBytes or OLD_SERVER_BYTES
 	if #message > limit then
 		return nil, `it is {megabytes(#message)} and this server takes {megabytes(limit)}; ask for less or raise GIZMO_MAX_MESSAGE_MB`
 	end
-	local frameBytes: number = FRAME_BYTES[transport]
-	if #message <= frameBytes then return { message }, nil end
-	if not server.parts then
-		if transport == "websocket" then return { message }, nil end
-		return nil, `it is {megabytes(#message)}, which only a newer Gizmo server can take from a playtest; update it`
-	end
+	if #message <= FRAME_BYTES or not server.parts then return { message }, nil end
 
 	local pieces: { string } = {}
 	local from: number = 1
 	while from <= #message do
-		-- Every transport carries text, so no frame may end inside a character.
-		local piece: string = Serialize.Clip(message, frameBytes, from)
+		-- A frame is text, so no frame may end inside a character.
+		local piece: string = Serialize.Clip(message, FRAME_BYTES, from)
 		table.insert(pieces, piece)
 		from += #piece
 	end

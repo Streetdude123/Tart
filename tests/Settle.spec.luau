@@ -5,9 +5,7 @@
 
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
-local serde = require("@lune/serde")
 
-local loadBridge = require("./loadBridge")
 local loadPlugin = require("./loadPlugin")
 
 local Spec = {}
@@ -154,103 +152,6 @@ function Spec.ASilentServerWaitsTwoFrames()
 	expect(settleAfter(printNested, function(): boolean
 		return coroutine.yield()
 	end), "direct deferred nested deepest", 2)
-end
-
--- A connected Bridge whose server accepts the hello, then answers every request with `answer`.
-local function connectedBridge(role: string, answer: any): (any, { string })
-	local asked: { string } = {}
-	local handlers: { [string]: (...any) -> () } = {}
-	local function respond(raw: string): string?
-		local message: any = serde.decode("json", raw)
-		local reply: any = { jsonrpc = "2.0", id = message.id }
-		if message.method == "session/hello" then
-			reply.result = { ok = true, peerIndex = 0 }
-		else
-			table.insert(asked, message.method)
-			for key: string, value: any in answer do
-				reply[key] = value
-			end
-		end
-		return serde.encode("json", reply)
-	end
-	local socket: any = setmetatable({
-		Send = function(_: any, raw: string)
-			handlers.reply = function()
-				handlers.MessageReceived(respond(raw))
-			end
-		end,
-	}, {
-		__index = function(_: any, event: string): any
-			return {
-				Connect = function(_: any, handler: (...any) -> ())
-					handlers[event] = handler
-				end,
-			}
-		end,
-	})
-	local http = {
-		GenerateGUID = function(): string
-			return "session"
-		end,
-		JSONEncode = function(_: any, value: any): string
-			return serde.encode("json", value)
-		end,
-		JSONDecode = function(_: any, raw: string): any
-			return serde.decode("json", raw)
-		end,
-		CreateWebStreamClient = function(): any
-			return socket
-		end,
-		RequestAsync = function(_: any, request: any): any
-			if request.Method == "GET" then return coroutine.yield() end
-			return { StatusCode = 200, Body = serde.encode("json", { messages = { respond(request.Body) } }) }
-		end,
-	}
-	local loaded = loadBridge({
-		ContextStore = {},
-		Dispatch = {},
-		PlaceIdentity = {
-			For = function(): (string, string)
-				return "1", "Place"
-			end,
-		},
-		Registry = { definitions = {}, Collect = function() end },
-	}, {
-		task = { spawn = resume, defer = resume, delay = function() end },
-		time = os.clock,
-		warn = error,
-	}, http)
-	local bridge: any = loaded.bridge
-	bridge.Init({}, {})
-	bridge.Connect("1", "token", { role = role, transport = if role == "server" then loaded.transports.Http else loaded.transports.WebSocket })
-	if handlers.Opened then
-		handlers.Opened()
-		handlers.reply()
-	end
-	bridge.answer = function()
-		handlers.reply()
-	end
-	return bridge, asked
-end
-
-local function pingOver(role: string, answer: any): (any, { string })
-	local bridge: any, asked: { string } = connectedBridge(role, answer)
-	local answered: any = nil
-	resume(function()
-		answered = bridge.Ping()
-	end)
-	if answered == nil then bridge.answer() end
-	return answered, asked
-end
-
-function Spec.PingIsTrueOnlyWhenTheServerKnowsIt()
-	assert(pingOver("client", { result = { ok = true } }) == true, "an answered ping wasn't true")
-	assert(pingOver("client", { error = { code = -32601, message = "unknown method" } }) == false, "a refusal passed")
-end
-
-function Spec.PingSendsNothingOverHttp()
-	local answered: any, asked: { string } = pingOver("server", { result = { ok = true } })
-	assert(answered == false and #asked == 0, `answered {answered} after {#asked} requests`)
 end
 
 local CHECK_PATH = "server/scripts/check-settle.luau"

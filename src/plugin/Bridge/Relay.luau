@@ -1,7 +1,7 @@
 --!strict
 
--- The edit window's half of a playtest's connection: it passes each test DataModel's frames to the Gizmo
--- server over its own socket, unread, as `peer <number> <frame>`, and passes the answers back.
+-- The edit window's half of a playtest's link: it tells the Gizmo server of each test DataModel that comes and goes, and
+-- passes on what crosses the link, unread, as `peer <number> <frame>`. Transport/Link.luau is the other half.
 --
 -- A DataModel is told `up <greeting>` when the server can hear it and `down` when it can't. It repeats the
 -- greeting before anything else, so whatever it sent to an earlier server connection is recognised and left out.

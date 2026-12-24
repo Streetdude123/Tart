@@ -28,7 +28,6 @@ export type Options = {
 	isClient: boolean,
 	services: { [string]: any },
 	overrides: { [string]: any }?,
-	request: ((options: any) -> any)?,
 	openSocket: ((options: any) -> any)?,
 	warn: ((...any) -> ())?,
 }
@@ -46,9 +45,6 @@ local function httpService(options: Options): any
 		end,
 		JSONDecode = function(_: any, text: string): any
 			return serde.decode("json", text)
-		end,
-		RequestAsync = function(_: any, request: any): any
-			return (options.request :: any)(request)
 		end,
 		CreateWebStreamClient = function(_: any, _kind: any, request: any): any
 			return (options.openSocket :: any)(request)

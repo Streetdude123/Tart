@@ -24,8 +24,8 @@ type Config = {
 	root: string,
 	port: string,
 	token: string,
-	-- False for a Studio from before PluginConnectionService.
-	links: boolean,
+	-- False for a Studio that refuses its playtests a socket.
+	sockets: boolean,
 	windows: { { name: string, placeId: number } },
 }
 
@@ -40,36 +40,17 @@ local LINKED_AT = {
 local LOADS_AFTER = 0.05
 local TOOLS = { "Peer", "Playtest", "RunTimeline", "TimelinePart" }
 
-local requestCount = 0
 local socketCount = 0
 
 local function say(event: { [string]: any })
 	stdio.write(serde.encode("json", event) .. "\n")
 end
 
-type Life = { dead: boolean, edit: boolean, close: any, pid: number }
+type Life = { dead: boolean, edit: boolean, close: any }
 
-local function transport(life: Life)
-	local function request(options: any): any
-		requestCount += 1
-		if life.dead then
-			coroutine.yield()
-		end
-		local headers = table.clone(options.Headers)
-		headers["X-Sim-Pid"] = tostring(life.pid)
-		local response = net.request({
-			url = (string.gsub(options.Url, "localhost", "127.0.0.1")),
-			method = options.Method,
-			headers = headers,
-			body = options.Body,
-		})
-		if life.dead then
-			coroutine.yield()
-		end
-		return { StatusCode = response.statusCode, Body = response.body }
-	end
-
-	local function openSocket(options: any): any
+local function transport(life: Life): (options: any) -> any
+	return function(options: any): any
+		assert(life.edit or config.sockets, "Too many stream clients")
 		local client = {
 			Opened = DataModel.Event(),
 			MessageReceived = DataModel.Event(),
@@ -81,14 +62,16 @@ local function transport(life: Life)
 			task.spawn(socket.send, socket, data)
 		end
 		socketCount += 1
-		local id = socketCount
+		-- A DataModel's own address is used once; the window's is always the same.
+		local own: string? = string.match(options.Url, "/playtest/.+$")
+		local id = own or `/?socket={socketCount}`
 		function client.Close(_: any)
 			-- Lune never sends a close while a read is waiting, so the driver drops the connection instead.
 			say({ event = "closed", socket = id })
 		end
 		life.close = client.Close
 		task.spawn(function()
-			local ok, opened = pcall((net :: any).socket, `{options.Url}/?socket={id}`)
+			local ok, opened = pcall((net :: any).socket, if own then options.Url else options.Url .. id)
 			if not ok then
 				if life.edit then
 					-- The server under test is gone, and killing a tool shim leaves this process behind.
@@ -114,7 +97,6 @@ local function transport(life: Life)
 		end)
 		return client
 	end
-	return request, openSocket
 end
 
 local compiler = {
@@ -144,14 +126,10 @@ local function replyTool(number: number): any
 	}
 end
 
-local function boot(window: any, role: string, pid: number, test: any?, extraTools: { any }, links: any?, number: number?): any
-	local life: Life = { dead = false, edit = role == "edit", close = nil, pid = pid }
-	local request, openSocket = transport(life)
+local function boot(window: any, role: string, test: any?, extraTools: { any }, links: any, number: number?): any
+	local life: Life = { dead = false, edit = role == "edit", close = nil }
 	local studio = {
 		EditModeActive = role == "edit",
-		GetTestArgs = function()
-			return if role == "client" then error("unreliable on a client") else (test :: any).args
-		end,
 		EndTest = function()
 			task.delay(0.05, (test :: any).finish)
 		end,
@@ -163,11 +141,9 @@ local function boot(window: any, role: string, pid: number, test: any?, extraToo
 		placeId = window.placeId,
 		isServer = role ~= "client",
 		isClient = role == "edit",
-		request = request,
-		openSocket = openSocket,
+		openSocket = transport(life),
 		services = {
 			StudioTestService = if role == "edit" then window.testService else studio,
-			ReplicatedStorage = if test then test.storage(role) else {},
 			Players = { LocalPlayer = if number then { UserId = -number } else nil },
 			PluginConnectionService = links,
 		},
@@ -210,31 +186,11 @@ local function boot(window: any, role: string, pid: number, test: any?, extraToo
 	return { life = life, load = load, Bridge = Bridge }
 end
 
-local function runTest(window: any, players: number, args: any, ownProcesses: boolean): ()
-	local attributes: { [string]: any } = {}
-	local changed = DataModel.Event()
+local function runTest(window: any, players: number, multiplayer: boolean): ()
 	local members: { any } = {}
 	local done = false
 	local thread = coroutine.running()
-	local joined = 0
-	local test = {
-		args = args,
-		storage = function(role: string): any
-			return {
-				SetAttribute = function(_: any, name: string, value: any)
-					assert(role ~= "client", "a client's attribute wouldn't replicate")
-					attributes[name] = value
-					changed.Fire()
-				end,
-				GetAttribute = function(_: any, name: string): any
-					return attributes[name]
-				end,
-				GetAttributeChangedSignal = function(): any
-					return changed
-				end,
-			}
-		end,
-	} :: any
+	local test = {} :: any
 	function test.finish()
 		if done then
 			return
@@ -242,9 +198,6 @@ local function runTest(window: any, players: number, args: any, ownProcesses: bo
 		done = true
 		for _, member in members do
 			member.life.dead = true
-			if ownProcesses then
-				say({ event = "died", pid = member.life.pid })
-			end
 			if member.life.close then
 				member.life.close()
 			end
@@ -261,73 +214,49 @@ local function runTest(window: any, players: number, args: any, ownProcesses: bo
 	end
 	window.finish = test.finish
 
-	if window.links then
-		local kind = if ownProcesses then "multiplayer" else "solo"
-		local at = LINKED_AT[kind]
-		local function spawnAt(delay: number, role: string, number: number?)
-			task.delay(delay * HURRY, function()
-				if done then
-					return
-				end
-				local service, link = PluginLinks.Spawn(window.links)
-				link.number = number
-				table.insert(window.linked, link)
-				task.wait(LOADS_AFTER)
-				if done then
-					return
-				end
-				local member = boot(window, role, window.pid, test, { replyTool(number or 0) }, service, if ownProcesses then number else nil)
-				table.insert(members, member)
-				member.load("Playtest/Attach").Start(config.port, nil)
-			end)
-		end
-		spawnAt(at.server, "server")
-		for index = 1, players do
-			-- Last player first, so the order they are linked in isn't their number.
-			spawnAt(at.clients + at.each * (index - 1), "client", players - index + 1)
-		end
-		coroutine.yield()
-		return
-	end
-
-	local function join(role: string)
-		-- A multiplayer test's DataModels are processes the window launched; a solo test's share its own.
-		local member = boot(window, role, window.pid + (if ownProcesses then #members + 1 else 0), test, { replyTool(joined) })
-		joined += 1
-		table.insert(members, member)
-		member.load("Playtest/Attach").Start(config.port, config.token)
-	end
-	join("server")
-	for _ = 1, players do
-		task.delay(0.1, function()
-			if not done then
-				join("client")
+	local at = if multiplayer then LINKED_AT.multiplayer else LINKED_AT.solo
+	local function spawnAt(delay: number, role: string, number: number?)
+		task.delay(delay * HURRY, function()
+			if done then
+				return
 			end
+			local service, link = PluginLinks.Spawn(window.links)
+			link.number = number
+			table.insert(window.linked, link)
+			task.wait(LOADS_AFTER)
+			if done then
+				return
+			end
+			local member = boot(window, role, test, { replyTool(number or 0) }, service, if multiplayer then number else nil)
+			table.insert(members, member)
+			link.life = member.life
+			member.load("Playtest/Attach").Start()
 		end)
+	end
+	spawnAt(at.server, "server")
+	for index = 1, players do
+		-- Last player first, so the order they are linked in isn't their number.
+		spawnAt(at.clients + at.each * (index - 1), "client", players - index + 1)
 	end
 	coroutine.yield()
 end
 
-for index, spec in config.windows do
-	local window: any = { name = spec.name, placeId = spec.placeId, pid = index * 1000 }
-	if config.links then
-		window.links = PluginLinks.Edit()
-	end
-	window.linked = {}
+for _, spec in config.windows do
+	local window: any = { name = spec.name, placeId = spec.placeId, links = PluginLinks.Edit(), linked = {} }
 	window.testService = {
 		EditModeActive = true,
-		ExecutePlayModeAsync = function(self: any, args: any)
+		ExecutePlayModeAsync = function(self: any)
 			self.EditModeActive = false
-			runTest(window, 1, args, false)
+			runTest(window, 1, false)
 			task.wait(0.05)
 			self.EditModeActive = true
 		end,
 		-- Edit mode stays active through a multiplayer test, as it does in Studio.
-		ExecuteMultiplayerTestAsync = function(_: any, players: number, args: any)
+		ExecuteMultiplayerTestAsync = function(_: any, players: number)
 			if window.refuses then
 				error("a test is already running")
 			end
-			runTest(window, players, args, true)
+			runTest(window, players, true)
 		end,
 	}
 
@@ -336,9 +265,9 @@ for index, spec in config.windows do
 		Definition = { name = "hands", description = "Sim only.", inputSchema = { type = "object" } },
 		Run = function(arguments: any): any
 			if arguments.press == "play" then
-				task.spawn(window.testService.ExecutePlayModeAsync, window.testService, nil)
+				task.spawn(window.testService.ExecutePlayModeAsync, window.testService)
 			elseif arguments.press == "multiplayer" then
-				task.spawn(window.testService.ExecuteMultiplayerTestAsync, window.testService, arguments.players, nil)
+				task.spawn(window.testService.ExecuteMultiplayerTestAsync, window.testService, arguments.players)
 			elseif arguments.press == "stop" then
 				window.finish()
 			elseif arguments.press == "refuse" then
@@ -346,7 +275,7 @@ for index, spec in config.windows do
 			elseif arguments.press == "freeze" or arguments.press == "leave" then
 				for index, link in window.linked do
 					if link.number == arguments.player then
-						link.toEdit.frozen = true
+						link.toEdit.frozen, link.life.dead = true, true
 						if arguments.press == "leave" then
 							table.remove(window.linked, index)
 							link.lose()
@@ -358,10 +287,10 @@ for index, spec in config.windows do
 			if arguments.press == "count links" then
 				return tostring(#window.links:GetPluginConnectionsOfType("Test"))
 			end
-			return tostring(requestCount)
+			return "done"
 		end,
 	}
-	local edit = boot(window, "edit", window.pid, nil, { hands, replyTool(0) }, window.links)
+	local edit = boot(window, "edit", nil, { hands, replyTool(0) }, window.links)
 	edit.Bridge.Connect(config.port, config.token)
 end
 

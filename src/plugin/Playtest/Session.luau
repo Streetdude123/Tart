@@ -42,12 +42,11 @@ function Session.Start(players: number): string?
 	Bridge.SetTest(test.id)
 	task.spawn(function()
 		local studio = service()
-		local args = { gizmo = { linkId = Bridge.Connection().sessionId, testId = test.id } }
 		local ok, problem
 		if players <= 1 then
-			ok, problem = pcall(studio.ExecutePlayModeAsync, studio, args)
+			ok, problem = pcall(studio.ExecutePlayModeAsync, studio, {})
 		else
-			ok, problem = pcall(studio.ExecuteMultiplayerTestAsync, studio, players, args)
+			ok, problem = pcall(studio.ExecuteMultiplayerTestAsync, studio, players, {})
 		end
 		if ok then
 			while not studio.EditModeActive do

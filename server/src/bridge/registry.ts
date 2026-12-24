@@ -90,7 +90,7 @@ export class SessionRegistry extends EventEmitter {
 	attachLinked(peer: Session, link: LinkedSocket, uptimeSeconds: number): Attached {
 		const owner = link.window;
 		// A window runs one test at a time, so a second server means the first one's test is over.
-		if (peer.role === "server" && link.test.server) {
+		if (peer.role === "server" && link.test.server && link.test.server.sessionId !== peer.sessionId) {
 			link.test.unlink(link);
 			this.beginTest(owner, false).link(link);
 		}

@@ -70,7 +70,8 @@ Three things that matter here:
 
 - The type has to be `WebSocket`. `Send()` is a **no-op** on `SSE` and `RawStream`, so the
   other two can't reply to a tool call at all.
-- There's a [cap of four live stream clients](https://create.roblox.com/docs/reference/engine/classes/HttpService#CreateWebStreamClient).
+- There's a [cap of four live stream clients](https://create.roblox.com/docs/reference/engine/classes/HttpService#CreateWebStreamClient),
+  measured to be four for each DataModel, shared by every plugin in it.
   `Close()` the old one before you reconnect or you'll run out.
 - Don't add an `Origin` header. The server refuses any connection carrying one, because a
   webpage can reach localhost and a plugin never sends it.
@@ -106,7 +107,7 @@ The server replies:
 ```
 
 `maxMessageBytes` is the largest message this server takes. `parts` says it can be sent in pieces, which it must be past
-8 MB on a WebSocket, or past the 1024 KB `HttpService` allows in a request body. Send the pieces in order, each as its own
+8 MB on a WebSocket. Send the pieces in order, each as its own
 frame: `part <name> <index> <count> <text>`, with a `name` of up to 32 letters and digits that no other unfinished message
 uses, and `index` counting from 1. The texts joined are the message. An older server sends neither field and takes 8 MB.
 
@@ -405,12 +406,13 @@ Studio won't start another before then. From the moment its server is gone it is
 ### How a playtest DataModel gets here
 
 Studio links every playtest DataModel to the window that spawned it, over
-[`PluginConnectionService`](https://create.roblox.com/docs/reference/engine/classes/PluginConnectionService). The
-DataModel speaks this protocol over that link, and the edit session passes it on over its own socket, unread:
+[`PluginConnectionService`](https://create.roblox.com/docs/reference/engine/classes/PluginConnectionService). That link
+says who the DataModel is and when it's gone. Over its own socket, the edit session passes on what crosses it, unread:
 
 | frame | direction | meaning |
 |---|---|---|
 | `peer <number> +` | to the server | Studio linked a DataModel. Its plugin may not be running yet |
+| `peer <number> socket <url>` | to the plugin | where the DataModel may open a socket of its own. It works once |
 | `peer <number> <frame>` | both | one frame of that DataModel's own conversation, JSON or a `part …` |
 | `peer <number> -` | both | the DataModel is gone, or the server is done with it |
 
@@ -418,6 +420,11 @@ DataModel speaks this protocol over that link, and the edit session passes it on
 (`bridge/links.ts`), and belongs to its window because it came through it. Its hello needs only `sessionId`, `role`,
 `alsoClient?`, `player?`, `uptime?` and `remembersCalls?`: the token, place and tools are the window's. Clients are numbered by
 `player`, the number Studio gave them, else in the order they were linked.
+
+The conversation runs over the DataModel's own socket, which saves the edit window's frame: 6–10 ms there and back
+instead of 13–14. The address stands in for a token, since only that link ever carries it. When Studio refuses the
+socket, or it drops, the DataModel says hello over the link instead and stays there. Its session keeps its calls and its
+place in the playtest meanwhile, because those end with the link and not with the socket.
 
 A server that can do this says `relay: true` in the edit session's hello reply. With one that doesn't, `test/*` fails
 in the plugin, naming the server as too old.
@@ -428,20 +435,18 @@ test side returns the greeting before its hello, so anything it sent to an earli
 When the edit session disconnects its DataModels stay linked, and they all say hello again once it's back.
 An edit session that reconnects mid-test sends the `testId` it was given.
 
-### In a Studio without plugin links
+A Studio without the service can't be reached in a playtest, and the plugin says so.
 
-Chosen once, when the DataModel starts, and only if the service is missing. Each DataModel then connects by itself:
-clients over a WebSocket and the test server over HTTP, to leave Studio's few stream slots free.
+### Plugins from before the links
 
-A test started through `test/start` carries `linkId` (the edit session's `sessionId`) and `testId` in its test
-arguments. Only the test server reads those reliably, so it leaves them in a replicated attribute for its clients, and
-each sends both in `session/hello`. One that knows neither, as in a test a person started, is refused with `-32003`,
-which it retries, since its window may be reconnecting. A DataModel of a playtest that's over is refused with `-32002`
-and stops. The hello reply carries the `linkId` and `testId` to send when reconnecting.
+They connect each DataModel by itself: clients over a WebSocket and the test server over HTTP. They send `linkId` (the
+edit session's `sessionId`) and `testId` in `session/hello`, which they got from the test's arguments. One that knows
+neither is refused with `-32003`, which it retries, and one of a playtest that's over with `-32002`. The hello reply
+carries the `linkId` and `testId` to send when reconnecting.
 
 `POST /peer/send` takes messages and `GET /peer/poll` brings the ones going the other way. `X-GIZMO-Session` names one
-connection, so use a new value for each hello. When the hello reply says `batch: true`, one POST can carry several
-messages, one per line. Replies that are ready come back in the POST's own response.
+connection. When the hello reply says `batch: true`, one POST can carry several messages, one per line. Replies that are
+ready come back in the POST's own response.
 
 ## 8. `tool/invoke` and `ctx/*` — tools calling tools, and shared state
 
@@ -477,8 +482,7 @@ advertised to the MCP client.
 | `ctx/snapshot` | — | `values`, `writes`, `notes` |
 
 A write is broadcast to every session but its writer, whose reply carries its `seq` instead. `seq` only grows,
-and says which of two writes is newer: an HTTP peer can receive them out of order, and a writer can hear another's
-while its own is on the way. Values cross as JSON. The plugin sends `ctx/set` before its event's reply on the same connection, and
+and says which of two writes is newer, because a writer can hear another's while its own is on the way. Values cross as JSON. The plugin sends `ctx/set` before its event's reply on the same connection, and
 `ctx/note` as a notification, so neither holds an event up. The server records writes in arrival order. A
 `ctx/clear` is broadcast to every session, whoever asked for it.
 

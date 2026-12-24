@@ -70,6 +70,10 @@ function Relay.Start(window: string)
 	Links.Each("Test", adopt)
 end
 
+function Relay.Count(): number
+	return #peers
+end
+
 -- The server can hear this window, and takes `peer` frames through `send`.
 function Relay.Up(send: (frame: string) -> ())
 	toServer = send

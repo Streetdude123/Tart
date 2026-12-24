@@ -279,6 +279,15 @@ for _, spec in config.windows do
 				window.finish()
 			elseif arguments.press == "refuse" then
 				window.refuses = true
+			elseif arguments.press == "stall" then
+				for _, link in window.linked do
+					if link.number ~= arguments.player then continue end
+					link.toEdit.frozen = true
+					task.delay(arguments.seconds, function()
+						link.toEdit.frozen = false
+						link.toEdit.deliver()
+					end)
+				end
 			elseif arguments.press == "freeze" or arguments.press == "leave" then
 				for index, link in window.linked do
 					if link.number == arguments.player then

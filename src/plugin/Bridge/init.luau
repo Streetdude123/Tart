@@ -265,6 +265,7 @@ local function buildHello(): { [string]: any }?
 			placeName = placeName,
 			tools = Registry.definitions,
 			testId = state.testId,
+			linked = Relay.Count(),
 			remembersCalls = true,
 		},
 	}

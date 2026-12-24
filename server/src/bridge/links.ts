@@ -9,6 +9,10 @@ const PREFIX = "peer ";
 const OPENED = "+";
 const GONE = "-";
 const SOCKETS = "/playtest/";
+/** A window links its DataModels in the frames right behind its hello. */
+const LINKING_MS = 1_000;
+/** How long a linked DataModel may take to say hello before nobody waits for it any more. */
+const HELLO_MS = 10_000;
 
 /**
  * Where a DataModel may open a socket of its own. Whoever opens one is that DataModel, without a token, so each works
@@ -45,6 +49,7 @@ export class LinkedSocket extends EventEmitter {
 	readonly CLOSED = 3;
 	private closed = false;
 	private address = "";
+	readonly linkedAt = Date.now();
 	/** Set once it has said hello. */
 	peer?: Session;
 	/** The DataModel itself is gone, not just the way to it. */
@@ -97,6 +102,8 @@ export class LinkedSocket extends EventEmitter {
 /** The playtest DataModels one window relays for. Each frame of theirs arrives as `peer <number> <frame>`. */
 export class LinkedPeers {
 	private readonly sockets = new Map<number, LinkedSocket>();
+	private readonly since = Date.now();
+	private linked = 0;
 
 	constructor(
 		private readonly window: Session,
@@ -105,7 +112,16 @@ export class LinkedPeers {
 		/** The window's playtest that a new DataModel is part of. */
 		private readonly testFor: () => Playtest,
 		private readonly attach: (socket: LinkedSocket) => void,
+		/** How many the window said it would link at once. */
+		private readonly due = 0,
 	) {}
+
+	/** Some are still on their way, so it isn't settled who client 1 is, nor that there is no playtest. */
+	get gathering(): boolean {
+		const now = Date.now();
+		if (this.linked < this.due && now < this.since + LINKING_MS) return true;
+		return [...this.sockets.values()].some((socket) => !socket.peer && now < socket.linkedAt + HELLO_MS);
+	}
 
 	/** Hands on a frame that belongs to a DataModel, and says whether it did. */
 	take(frame: Buffer): boolean {
@@ -119,6 +135,7 @@ export class LinkedPeers {
 		const word = body.length === 1 ? body.toString("latin1") : "";
 
 		if (word === OPENED) {
+			this.linked += 1;
 			this.sockets.get(number)?.drop();
 			const socket = new LinkedSocket(number, this.window, this.relay, this.testFor());
 			socket.once("close", () => this.sockets.delete(number));

@@ -71,7 +71,7 @@ async function openStudio(t, windows, { sockets: ownSockets = true, oldServer = 
 		const result = await service.call(exposedName, args);
 		return { text: result.content.map((block) => block.text).join("\n"), isError: result.isError === true };
 	};
-	return { registry, sessions, call, warnings, bridge, own: () => new Map([...sockets].filter(([path]) => path.startsWith("/playtest/"))), dropEdit: () => sockets.get("/?socket=1").terminate() };
+	return { registry, service, sessions, call, warnings, bridge, own: () => new Map([...sockets].filter(([path]) => path.startsWith("/playtest/"))), dropEdit: () => sockets.get("/?socket=1").terminate() };
 }
 
 const attached = (session) => (session.peers.server ? 1 : 0) + session.peers.clients.length;
@@ -304,6 +304,26 @@ describe("either way", together, () => {
 		assert.equal((await window.peers.clients[0].call("reply", {})).content[0].text, "player 1");
 		assert.equal((await window.call("playtest", { action: "stop" })).isError, undefined);
 		assert.equal(window.test.live, false);
+	});
+
+	it("a call made while a window comes back goes to the player it names, and isn't told there is no playtest", async (t) => {
+		const { registry, service, sessions, call, dropEdit } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
+		await call(0, "hands", { press: "multiplayer", players: 3 });
+		await until("the test to attach", () => attached(sessions[0]) === 4);
+		const [{ sessionId }] = sessions;
+		await call(0, "hands", { press: "stall", player: 1, seconds: 1.5 });
+		dropEdit();
+		await until("the drop", () => registry.get(sessionId) !== sessions[0]);
+		await until("the window", () => registry.get(sessionId));
+		const asked = [];
+		for (let round = 0; round < 15; round++) {
+			for (const [player, context] of ["server", "client", "client", "client"].entries()) {
+				asked.push(service.call("reply", { context, player }).then((reply) => [reply.content[0].text, `player ${player}`]));
+			}
+			await pause(5);
+		}
+		const answers = await Promise.all(asked);
+		assert.deepEqual(answers.map(([got]) => got), answers.map(([, wanted]) => wanted));
 	});
 
 	it("a server from before the relay is named, not waited for", async (t) => {

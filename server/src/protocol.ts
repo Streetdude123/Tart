@@ -70,6 +70,8 @@ export interface HelloParams {
 	linkId?: string;
 	/** The playtest a peer belongs to, or that an edit session is in the middle of running. */
 	testId?: string;
+	/** How many playtest DataModels an edit session has linked, which it passes on right after this. */
+	linked?: number;
 	/** Seconds a peer's DataModel has been running, so a reconnect doesn't reset the playtest's age. */
 	uptime?: number;
 	/** The plugin knows which calls it was sent before, so one sent `again` doesn't run twice. */

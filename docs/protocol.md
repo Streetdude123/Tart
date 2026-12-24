@@ -434,7 +434,9 @@ Between the two plugins, the edit session sends `up <greeting>` when it has a se
 test side returns the greeting before its hello, so anything it sent to an earlier connection is told apart and dropped.
 
 When the edit session disconnects its DataModels stay linked, and they all say hello again once it's back.
-An edit session that reconnects mid-test sends the `testId` it was given.
+An edit session that reconnects mid-test sends the `testId` it was given, and how many DataModels are `linked` to it. A
+call for a playtest waits until that many have said hello again, so it can't reach another player, or be told there is no
+playtest.
 
 A Studio without the service can't be reached in a playtest, and the plugin says so.
 

@@ -150,6 +150,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 						(origin as HttpRequest).socket.localPort ?? config.port,
 						() => registry.openTest(accepted),
 						(linked) => attach(linked as unknown as WebSocket, linked, registry, service, dropped),
+						(((msg as JsonRpcRequest).params ?? {}) as HelloParams).linked,
 					);
 				}
 			});
@@ -700,17 +701,14 @@ async function invokeTool(
 
 	const args = (params.arguments ?? {}) as Record<string, unknown>;
 	const { name } = params;
-	const { target, problem } = routeFor(owner, args);
-	if (!target) {
-		replyError(socket, msg, GizmoErrorCode.NoSession, problem ?? "nowhere to run that");
-		return;
-	}
-
 	try {
 		// Through the same finishing pass as a direct MCP call, so a snippet that draws a Canvas
 		// gets the PNG written whichever side asked for the tool.
-		const reply = await whileAsked(socket, msg.id, params.remainingMs, (limits) =>
-			callWithLibs(owner, target, name, { ...args, __depth: depth + 1 }, undefined, limits));
+		const reply = await whileAsked(socket, msg.id, params.remainingMs, async (limits) => {
+			const { target, problem } = await routeFor(owner, args);
+			if (!target) throw new Error(problem ?? "the Studio window's connection dropped, so it didn't run");
+			return callWithLibs(owner, target, name, { ...args, __depth: depth + 1 }, undefined, limits);
+		});
 		replyOk(socket, msg, { result: await settle(reply) });
 	} catch (err) {
 		// A call that ends without an answer is ordinary, unlike what the connection's own catch is for.

@@ -99,7 +99,7 @@ export interface ProgressParams {
 
 export type ToolResultContent =
 	| { type: "text"; text: string }
-	// Only the server makes these, when it finishes a `postProcess` job -- the plugin sends text.
+	// Only the server makes these, when it finishes a `job` -- the plugin sends text.
 	| { type: "image"; data: string; mimeType: string };
 
 // A type alias, not an interface: only aliases get the implicit index signature
@@ -108,8 +108,8 @@ export type ToolResult = {
 	content: ToolResultContent[];
 	structuredContent?: Record<string, unknown>;
 	isError?: boolean;
-	/** Work the plugin can't do itself and is asking this side to finish. See postprocess.ts. */
-	postProcess?: Record<string, unknown>;
+	/** Work the plugin's own tool left for this side, never read from the reply's `result`. See postprocess.ts. */
+	job?: Record<string, unknown>;
 	/** The plugin stored the `_libs` and `_libsDeleted` that came with this call, whether or not the call then failed. */
 	libsSynced?: boolean;
 };
@@ -157,6 +157,8 @@ export interface JsonRpcResponse<R = unknown> {
 	jsonrpc: "2.0";
 	id: number | string;
 	result?: R;
+	/** Beside the result, because the result may hold anything the game or a snippet returned. */
+	job?: unknown;
 	error?: JsonRpcError;
 }
 
@@ -292,11 +294,6 @@ export function coerceToolResult(value: unknown): ToolResult {
 				? candidate.structuredContent
 				: undefined;
 
-		const directive =
-			typeof candidate.postProcess === "object" && candidate.postProcess !== null
-				? (candidate.postProcess as Record<string, unknown>)
-				: undefined;
-
 		if (Array.isArray(candidate.content)) {
 			const content = (candidate.content as { text?: unknown }[])
 				.filter((item) => typeof item?.text === "string")
@@ -306,7 +303,6 @@ export function coerceToolResult(value: unknown): ToolResult {
 				const result: ToolResult = { content };
 				if (structured) result.structuredContent = structured;
 				if (candidate.isError) result.isError = true;
-				if (directive) result.postProcess = directive;
 				if (candidate.libsSynced === true) result.libsSynced = true;
 				return result;
 			}

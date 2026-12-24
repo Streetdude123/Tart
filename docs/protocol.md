@@ -595,52 +595,46 @@ nothing is pending, or the request didn't come from the edit session. See
 `bridge/ping {}` is answered with `{ "ok": true }` and does nothing else. Plugins that waited for a snippet's last
 output by round trips ask for it; the current one doesn't (`src/plugin/Log/Settle.luau`).
 
-## 10. `postProcess` — asking the server to finish a result
+## 10. Work the server does for the plugin
 
-A tool result can carry a `postProcess` object alongside `content` for rendering, local files,
-and Open Cloud uploads. The relay supports these kinds.
+The plugin has no filesystem and no Open Cloud access, so the server writes files, draws pictures and uploads.
 
-- `png` replays a Canvas recording into a PNG.
-- `ui` renders a serialized GUI with `rur-native` when available and falls back to the GUI node
-  list. The fallback can draw images mapped to a local PNG in `~/.gizmo/images/assets.json`.
-- `gprx` writes base64 `data` to `~/.gizmo/profiles/<name>.gprx`.
-- `file` writes base64 `data` to `~/.gizmo/files/<name>.<ext>` for supported data formats.
-- `upload` publishes a PNG from `file` under `~/.gizmo/images` or from `pixels` as a Roblox
-  Image asset and records the id in `assets.json`. Use `allowSmall` to permit a long side under 4096px.
+**A result is only data.** It may hold anything a snippet, a script or the game returned, so the server never looks
+for work in it, whatever it is named.
+
+### A tool's `job`
+
+A tool in `src/plugin/Tools` hands over work as the second value of its `Run`. It travels beside `result`:
 
 ```json
 {
   "jsonrpc": "2.0",
-  "id": 4,
-  "result": {
-    "content": [{ "type": "text", "text": "drew a 256x256 image" }],
-    "postProcess": { "kind": "png", "name": "health-bar", "width": 256, "height": 256, "ops": [] }
-  }
+  "id": "k3f-4",
+  "result": { "content": [{ "type": "text", "text": "exported 2 roots" }] },
+  "job": { "name": "map", "ext": "rbxm", "data": "..." }
 }
 ```
 
-The server carries it out, appends a line of text saying what happened, and strips the directive —
-the MCP client never sees it. When the job produced an image it's also appended as an MCP
-`{ "type": "image", "data": <base64>, "mimeType": "image/png" }` block (skipped past 1.5 MB), so
-the caller sees the picture in the same reply as the text without opening the file. An unrecognised `kind` says so in that line rather than failing the
-call. This happens on every path a result takes out of the plugin, including a result travelling
-back through `tool/invoke`, so a snippet gets its file whichever side asked for the tool.
+What is done with it depends on the tool the server called, not on the message (`TOOL_JOBS` in
+`server/src/postprocess.ts`). A job from any other tool is ignored. The server adds a line saying what happened, and
+the picture if there is one.
 
-### `post/process` — the same thing, without a result to ride on
+### `post/process`
 
-A timeline event isn't a tool call, so it has nowhere to put a directive. Plugin to server:
+Luau asks for the rest with a request of its own, such as `gizmo.Render`:
 
 ```json
 { "jsonrpc": "2.0", "id": 7, "method": "post/process",
   "params": { "kind": "png", "name": "health-bar", "width": 256, "height": 256, "ops": [] } }
 ```
 
-The reply is `{ "outcome": "[wrote the image to ...]" }` — the same line that would have been
-appended to a tool result. Any session may call it, so an image drawn on a test client is written
-by the same server that wrote one drawn in Studio.
+The reply is `{ "outcome": "[wrote the image to ...]" }`. The kinds are `REQUESTS` in the same file. Names can't hold
+a path. Any DataModel may ask, but only the edit session may upload.
 
-Deliberately narrow: these two are the only places the relay acts on content instead of passing it
-through.
+### The API key
+
+Only an MCP client's own `upload_image` call can set it. The server stores it and doesn't pass it to Studio, and
+nothing on the plugin's connection can carry it.
 
 ## Luau gotchas
 

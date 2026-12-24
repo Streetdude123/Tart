@@ -184,9 +184,8 @@ function Methods.Upload(self: any, name: string, description: string?): (number?
 	return id, nil
 end
 
--- What gizmo.Render sends to the Gizmo server, which writes it as a PNG. Returning it from a
--- run_luau snippet as `postProcess` does the same thing on the way out. Carries the real pixels
--- when they fit, and the op list either way.
+-- What gizmo.Render sends to the Gizmo server, which writes it as a PNG. Carries the real
+-- pixels when they fit, and the op list either way.
 function Methods.Recording(self: any): { [string]: any }
 	return {
 		kind = "png",

@@ -134,7 +134,7 @@ async function openSocket(box) {
 /**
  * Connects as a Studio window (or, with `role` and `linkId`, one of its playtest peers). Without a
  * `placeName` it is an unsaved place. `onCall` answers tool calls, after the libraries that came along
- * are stored, as in RunLuau.luau; `acknowledges: false` is a plugin from before it said so. A call it was sent
+ * are stored, as in RunLuau.luau, and like Tool.Run may answer [result, job]; `acknowledges: false` is a plugin from before it said so. A call it was sent
  * before gets its first answer, as in Dispatch.luau, unless it's a plugin from before that.
  */
 export async function connectPlugin(box, { placeName, placeId, tools = pluginTools, onCall, acknowledges = true, remembersCalls = true, ...hello } = {}) {
@@ -154,8 +154,8 @@ export async function connectPlugin(box, { placeName, placeId, tools = pluginToo
 		for (const [lib, { source }] of Object.entries(args._libs ?? {})) libs.set(lib, source);
 		for (const lib of args._libsDeleted ?? []) libs.delete(lib);
 		if (args._defineLib) libs.set(args._defineLib.name, args._defineLib.source);
-		const result = (await onCall?.(params)) ?? { content: [{ type: "text", text: "ok" }] };
-		return syncs && acknowledges ? { ...result, libsSynced: true } : result;
+		const [result, job] = [(await onCall?.(params)) ?? { content: [{ type: "text", text: "ok" }] }].flat();
+		return { result: syncs && acknowledges ? { ...result, libsSynced: true } : result, job };
 	};
 
 	const connect = async () => {
@@ -181,7 +181,7 @@ export async function connectPlugin(box, { placeName, placeId, tools = pluginToo
 				if (message.method !== "tool/call") return;
 				const { id, params } = message;
 				if (!remembersCalls || !answers.has(id)) answers.set(id, run(id, params));
-				send({ id, result: await answers.get(id) });
+				send({ id, ...(await answers.get(id)) });
 			});
 		});
 		send({ id: 0, method: "session/hello", params: { token, protocolVersion: 3, sessionId, ...place, tools, remembersCalls, ...hello } });

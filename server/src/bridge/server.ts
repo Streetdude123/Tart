@@ -19,7 +19,7 @@ import {
 	type RevisionParams,
 	type ToolsChangedParams,
 } from "../protocol.js";
-import { runPostProcess, settle } from "../postprocess.js";
+import { refusal, runPostProcess, settle } from "../postprocess.js";
 import { rojoMap, type ScriptHash } from "../rojo.js";
 import { readLedger, writeLedger } from "../ledger.js";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -246,15 +246,14 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		}
 
 		if (msg.method === "post/process") {
-			// A snippet asking this server to finish something it can't do itself -- writing a
-			// Canvas recording out as a PNG. A tool result can carry the same directive, but a
-			// timeline event isn't a tool result, so it asks directly.
 			const directive = (msg as JsonRpcRequest).params as Record<string, unknown> | undefined;
 			if (!directive || typeof directive !== "object") {
 				replyError(socket, msg, GizmoErrorCode.InvalidParams, "post/process needs a directive");
 				return;
 			}
-			replyOk(socket, msg, { outcome: await runPostProcess(directive) });
+			const refused = refusal(directive, session.role === "plugin");
+			if (refused) replyError(socket, msg, GizmoErrorCode.InvalidRequest, refused);
+			else replyOk(socket, msg, { outcome: await runPostProcess(directive) });
 			return;
 		}
 
@@ -715,6 +714,10 @@ async function invokeTool(
 
 	const args = (params.arguments ?? {}) as Record<string, unknown>;
 	const { name } = params;
+	if (name === "upload_image" && (args.apiKey !== undefined || caller.role !== "plugin")) {
+		replyError(socket, msg, GizmoErrorCode.InvalidRequest, "Luau can't set the API key, and only the edit session can upload; call upload_image itself");
+		return;
+	}
 	try {
 		// Through the same finishing pass as a direct MCP call, so a snippet that draws a Canvas
 		// gets the PNG written whichever side asked for the tool.
@@ -723,7 +726,7 @@ async function invokeTool(
 			if (!target) throw new Error(problem ?? "the Studio window's connection dropped, so it didn't run");
 			return callWithLibs(owner, target, name, { ...args, __depth: depth + 1 }, undefined, limits);
 		});
-		replyOk(socket, msg, { result: await settle(reply) });
+		replyOk(socket, msg, { result: await settle(name, reply) });
 	} catch (err) {
 		// A call that ends without an answer is ordinary, unlike what the connection's own catch is for.
 		replyError(socket, msg, GizmoErrorCode.InternalError, (err as Error).message);

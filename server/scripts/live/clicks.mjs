@@ -31,7 +31,7 @@ export const clicks = {
 	proves: "input:Click(object) presses the middle of what shows of it, whatever the insets, scale, rotation or scrolling, and refuses what can't be pressed",
 	async run({ studio }) {
 		const event = { at: 0, context: "client", blocking: true, code: probe("clicks") };
-		const { text } = await studio.tool("run_timeline", { players: 1, duration: 0, keepOpen: true, events: [event] });
+		const { text } = await studio.tool("run_timeline", { players: 1, duration: 0, keepOpen: true, events: [event] }).catch((err) => ({ text: err.message }));
 		const answers = (await studio.luau("return tart.state.clicks", CLIENT)) ?? {};
 		const wrong = Object.entries(WANTED)
 			.filter(([name, want]) => !want.test(answers[name] ?? ""))

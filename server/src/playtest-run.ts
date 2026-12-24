@@ -27,6 +27,7 @@ const RUN_EXTRA_PROPERTIES: Record<string, unknown> = {
 		minimum: 1,
 		maximum: MAX_RUN_TIMEOUT_SECONDS,
 	},
+	format: { type: "string", enum: ["text", "json"], description: "text (default outside execute) or json, with what each side returned under data.server and data.client (action: run)." },
 	logs: { type: "boolean", description: "Return server and client logs before stopping (action: run)." },
 };
 

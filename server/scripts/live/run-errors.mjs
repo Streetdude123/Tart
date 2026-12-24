@@ -33,7 +33,7 @@ async function withoutNoisy(studio, job) {
 
 const run = async (studio, args) => {
 	const startedAt = performance.now();
-	const { text } = await studio.tool("playtest", { action: "run", ...args });
+	const { text } = await studio.tool("playtest", { action: "run", format: "text", ...args });
 	return { text, took: performance.now() - startedAt };
 };
 

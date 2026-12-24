@@ -64,7 +64,7 @@ export const variableChecks = [
 		async run({ studio, build }) {
 			if ((await breakMode(build)) !== "never") return { skip: NOT_HERE };
 			const fail = `game:GetService("RunService"):SetAttribute("LiveCrash", nil) task.wait() game:GetService("RunService"):SetAttribute("LiveCrash", "nil") task.wait(0.2)`;
-			const { text: unasked } = await studio.tool("playtest", { action: "run", server: fail });
+			const { text: unasked } = await studio.tool("playtest", { action: "run", format: "text", server: fail });
 			await studio.start({ variables: true });
 			const { ok, told } = await errorVariables(studio);
 			await studio.stop();

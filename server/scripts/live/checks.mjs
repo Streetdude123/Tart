@@ -633,6 +633,7 @@ const byTools = [
 			await studio.tool("try_scripts", { scripts: [{ script: FIXTURE_STATE, source: candidate }] });
 			const back = !(await studio.luau(readSource)).includes("1e6");
 			const ticks = await studio.luau(`return (require :: any)(game:GetService("ServerScriptService").Fixture.State).ticks`, { context: "server", vm: "game" });
+			await studio.stop();
 			return { ok: back && ticks >= 1e6, value: `the test ran ${ticks >= 1e6 ? "the candidate" : "the original"}; the edit place holds ${back ? "the original" : "the candidate"}` };
 		},
 	},

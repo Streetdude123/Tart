@@ -8,6 +8,7 @@ local roblox: any = require("@lune/roblox")
 local task = require("@lune/task")
 
 local DataModel = require("./DataModel")
+local Debugger = require("./Debugger")
 local PluginLinks = require("./PluginLinks")
 local Scripts = require("./Scripts")
 local broken = require("./broken")
@@ -61,7 +62,7 @@ end
 
 -- What one playtest's DataModels share. The scripts are as they are in the edit place right now.
 function World.test(window: any, players: number, isMultiplayer: boolean): any
-	local test: any = { place = Scripts.copy(window.place), players = {}, handlers = {} }
+	local test: any = { place = Scripts.copy(window.place), players = {}, handlers = {}, joined = PluginLinks.signal() }
 	for number = 1, players do
 		test.players[number] = player(number, isMultiplayer)
 	end
@@ -117,6 +118,12 @@ local function touchInput(own: any): any
 	return events
 end
 
+-- One more player, whom the server sees before that player's own DataModel runs.
+function World.join(test: any, number: number)
+	test.players[number] = player(number, true)
+	test.joined.fire(test.players[number])
+end
+
 -- One DataModel's share. `test` is nil in edit, `number` only given in a client.
 function World.new(window: any, role: string, test: any?, number: number?, life: any): any
 	local place = if test then Scripts.copy(test.place) else window.place
@@ -124,9 +131,14 @@ function World.new(window: any, role: string, test: any?, number: number?, life:
 	local tags: { [any]: { [string]: boolean } } = {}
 	local attributes: { [string]: any } = {}
 
-	local world: any = { place = place, player = own, game = { G = {} }, plugin = { G = {} } }
+	window.debugging = window.debugging or Debugger.Shared()
+	-- A held DataModel answers nobody.
+	local debugger = Debugger.new(window.debugging, function(isHeld: boolean)
+		if life.held then life.held(isHeld) end
+	end)
+	local world: any = { debugger = debugger, place = place, player = own, game = { G = {} }, plugin = { G = {} } }
 	world.services = {
-		ScriptDebuggerService = Scripts.Debugger(),
+		ScriptDebuggerService = Scripts.Debugger(debugger.service),
 		CollectionService = {
 			AddTag = function(_: any, instance: any, tag: string)
 				tags[instance] = tags[instance] or {}

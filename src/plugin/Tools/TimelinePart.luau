@@ -101,7 +101,7 @@ local function runEvents(arguments: Arguments): Result
 			note(`... and {#logged - MAX_LOG_LINES} more lines of output`)
 			break
 		end
-		note(`[{entry.severity}] {entry.text}`)
+		note(`[{entry.severity}] {entry.text}{if entry.locals then `\n    {entry.locals}` else ""}`)
 	end
 
 	return Reply.Text(outcome.report, not outcome.succeeded)

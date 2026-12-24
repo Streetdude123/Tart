@@ -97,6 +97,17 @@ Spec["get_logs folds an error's stack into one line, and raw keeps it whole"] = 
 	assert(string.find(readLogs(entries, { raw = true }), "[info] Stack Begin", 1, true))
 end
 
+Spec["get_logs shows an error's variables once, under its stack"] = function()
+	local function boom(time: number): any return entry(time, "error", "Shop:12: boom") end
+	local first, second = boom(NOON), boom(NOON + 1)
+	second.locals = "locals: hp = 7"
+	local text: string = readLogs({ first, entry(NOON, "info", "Stack Begin"), entry(NOON, "info", "Script 'Shop', Line 12"), entry(NOON, "info", "Stack End"), second, boom(NOON + 2) })
+	assert(string.find(text, "boom\n%d%d:%d%d:%d%d #2$") == nil and select(2, string.gsub(text, "locals", "")) == 1, text)
+	assert(string.find(text, "boom\n  locals: hp = 7\n", 1, true), text)
+	assert(string.find(readLogs({ second }, { raw = true }), "boom\n  locals: hp = 7", 1, true))
+	assert(string.find(readLogs({ entry(NOON, "print", "  locals: fake") }), "[print]", 1, true))
+end
+
 Spec["get_tree lists the place's services, joins twins, and marks what depth cut off"] = function()
 	local place = makePlace()
 	local rig = make("Model", "Rig", place.shop)

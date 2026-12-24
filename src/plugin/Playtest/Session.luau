@@ -6,6 +6,7 @@
 -- presses Studio's buttons and reports the one thing only the window can see, which is when a test ends.
 
 local Bridge = require(script.Parent.Parent.Bridge)
+local Crashes = require(script.Parent.Crashes)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 
@@ -35,6 +36,22 @@ function Session.Await(clients: number, named: { number }?): (string?, number?)
 	return if peers.ready then nil else peers.reason, peers.player
 end
 
+-- Has every DataModel of the test listen for errors, this one too since the break mode is everyone's, then its server
+-- turn it on. Someone who can't be reached leaves it off.
+local function watchCrashes(players: number, isOver: () -> boolean)
+	local peers = Bridge.Test("await", { clients = players })
+	if not peers or not peers.ready or isOver() or not Crashes.Listen() then return end
+	local function watch(where: { [string]: any }): boolean
+		where.action = "watch"
+		local reached, result = Bridge.Invoke("peer", where)
+		return reached and not result.isError and not isOver()
+	end
+	for player = 1, players do
+		if not watch({ context = "client", player = player }) then return end
+	end
+	watch({ context = "server", players = players })
+end
+
 -- `over` runs when the test ends, or when Studio wouldn't start it.
 function Session.Start(players: number, over: (() -> ())?): string?
 	local test, refused = Bridge.Test("start", { players = players })
@@ -43,6 +60,7 @@ function Session.Start(players: number, over: (() -> ())?): string?
 	end
 
 	local failure: string? = nil
+	local isOver = false
 	Bridge.SetTest(test.id)
 	task.spawn(function()
 		local studio = service()
@@ -59,11 +77,18 @@ function Session.Start(players: number, over: (() -> ())?): string?
 		else
 			failure = `Studio couldn't start the playtest: {problem}`
 		end
+		isOver = true
+		Crashes.Stop()
 		if over then over() end
 		Bridge.SetTest(nil)
 		-- Anyone still waiting for this test to come up hears it now rather than timing out.
 		Bridge.Test("ended", { id = test.id, reason = failure })
 	end)
+	if not failure then
+		task.spawn(watchCrashes, players, function(): boolean
+			return isOver
+		end)
+	end
 	return failure
 end
 

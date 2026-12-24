@@ -329,4 +329,35 @@ describe("either way", together, () => {
 		assert.deepEqual(answers.map(([got]) => got), answers.map(([, wanted]) => wanted));
 	});
 
+	it("an error anywhere in a test is read and never holds it, even in a client that joins later", async (t) => {
+		const { sessions, call } = await openStudio(t, [{ name: "TartLiveFixture.rbxl", placeId: 0 }]);
+		const hands = async (press, args) => (await call(0, "hands", { press, ...args })).text;
+		const mode = async (wanted) => {
+			for (let tries = 0; tries < 200 && (await hands("break mode")) !== wanted; tries++) await pause(10);
+			assert.equal(await hands("break mode"), wanted);
+		};
+		await call(0, "playtest", { action: "start", players: 2 });
+		await mode("Unhandled");
+		for (const player of [undefined, 1, 2]) {
+			assert.deepEqual(JSON.parse(await hands("throw", { player })), { isHeld: false, stops: 1, locals: "locals: hp = 7" });
+		}
+		await hands("join");
+		await until("the late client", () => attached(sessions[0]) === 4);
+		await mode("Never");
+		await call(0, "playtest", { action: "stop" });
+
+		// Nobody listens in a test the person starts, so nothing of ours may be left for it.
+		await hands("multiplayer", { players: 1 });
+		await until("their test", () => attached(sessions[0]) === 2);
+		assert.equal(await hands("break mode"), "Never");
+		assert.equal(JSON.parse(await hands("throw", { player: 1 })).stops, 0);
+	});
+
+	it("a breakpoint the person set holds a test Tart started", async (t) => {
+		const { call } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
+		await call(0, "playtest", { action: "start" });
+		for (let tries = 0; tries < 200 && (await call(0, "hands", { press: "break mode" })).text !== "Unhandled"; tries++) await pause(10);
+		assert.equal(JSON.parse((await call(0, "hands", { press: "breakpoint", player: 1 })).text).isHeld, true);
+		assert.equal((await call(0, "hands", { press: "break mode" })).text, "Never");
+	});
 });

@@ -516,12 +516,13 @@
     }
   },
   {
-    "description": "Internal. Ends the playtest it runs in.",
+    "description": "Internal. Ends the playtest it runs in, or watches it for errors.",
     "inputSchema": {
       "properties": {
         "action": {
           "enum": [
-            "stop"
+            "stop",
+            "watch"
           ],
           "type": "string"
         },
@@ -532,6 +533,14 @@
             "client"
           ],
           "type": "string"
+        },
+        "player": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "players": {
+          "minimum": 1,
+          "type": "integer"
         }
       },
       "required": [

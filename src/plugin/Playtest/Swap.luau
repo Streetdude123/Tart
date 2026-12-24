@@ -12,7 +12,6 @@
 -- profile_scripts uses this to get its debug.profilebegin sections in; try_scripts uses it to let
 -- the user play the candidate fix before it's applied anywhere.
 
-local Bridge = require(script.Parent.Parent.Bridge)
 local Session = require(script.Parent.Session)
 
 local PEER_TIMEOUT = 90
@@ -21,19 +20,9 @@ local Swap = {}
 
 export type Replacement = { instance: Instance, source: string }
 
--- A playtest DataModel takes a few seconds to boot and connect, and there's no event for it.
 function Swap.WaitFor(context: string, player: number?): string?
-	local deadline = os.clock() + PEER_TIMEOUT
-	local last = "never answered"
-	repeat
-		local reached, result = Bridge.Invoke("peer", { action = "ping", context = context, player = player }, 10)
-		if reached and result ~= nil and result.isError ~= true then
-			return nil
-		end
-		last = if reached then "not up yet" else tostring(result)
-		task.wait(0.5)
-	until os.clock() >= deadline
-	return `the {context} never came up ({last})`
+	local problem = Session.Await(if context == "client" then player or 1 else 0, PEER_TIMEOUT)
+	return if problem then `the {context} never came up ({problem})` else nil
 end
 
 -- Reads each script once so the caller gets the text to build a replacement from, and the exact

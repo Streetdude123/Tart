@@ -20,12 +20,15 @@ export class SharedContext {
 	private values = new Map<string, unknown>();
 	private writes: ContextWrite[] = [];
 	private notes: string[] = [];
+	/** Orders broadcasts, which an HTTP peer can receive out of order. Starts at the clock so a restart never goes back. */
+	private seq = Date.now();
 
-	set(key: string, value: unknown, from: string, at: number): void {
+	set(key: string, value: unknown, from: string, at: number): number {
 		this.values.set(key, value);
 		if (this.writes.length < MAX_WRITES) {
-			this.writes.push({ key, from, at: Number.isFinite(at) ? at : Date.now() / 1000 });
+			this.writes.push({ key, from, at: at > 0 ? at : Date.now() / 1000 });
 		}
+		return ++this.seq;
 	}
 
 	get(key: string): unknown {
@@ -36,10 +39,11 @@ export class SharedContext {
 		if (this.notes.length < MAX_NOTES) this.notes.push(text);
 	}
 
-	clear(): void {
+	clear(): number {
 		this.values.clear();
 		this.writes = [];
 		this.notes = [];
+		return ++this.seq;
 	}
 
 	snapshot(): { values: Record<string, unknown>; writes: ContextWrite[]; notes: string[] } {

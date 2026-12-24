@@ -1,81 +1,89 @@
 --!strict
 
--- Starting and stopping the one playtest a Studio window is allowed to have.
+-- This window's playtest, from the edit session's side.
 --
--- There is very little to it now. Nothing is injected into the place and nothing is saved, because
--- the plugin loads into the playtest's DataModels by itself -- so all this does is press the
--- button and remember whether it was the one that pressed it.
+-- The Gizmo server keeps the playtest itself: what's attached, how old it is, whether it's over. This
+-- presses Studio's buttons and reports the one thing only the window can see, which is when a test ends.
 
 local Bridge = require(script.Parent.Parent.Bridge)
-local RunService: RunService = game:GetService("RunService")
-local STOP_TIMEOUT: number = 30
+
+-- Longer than the server's own limits, so its explanation arrives rather than a timeout.
+local STOP_TIMEOUT = 60
 
 local Session = {}
 
-local state = {
-	ours = false,
-	players = 0,
-	startedAt = 0,
-}
+-- True until a test this session started is over.
+local ours = false
 
 local function service(): any
 	return game:GetService("StudioTestService")
 end
 
+-- Describes the running playtest, or returns nil when there isn't one.
+function Session.Running(): string?
+	local status = Bridge.Test("status")
+	return if status then status.running else nil
+end
+
 function Session.IsRunning(): boolean
-	return not service().EditModeActive
+	return Session.Running() ~= nil
+end
+
+-- Returns why not, when the server and `clients` clients never came up.
+function Session.Await(clients: number, timeout: number): string?
+	local peers, problem = Bridge.Test("await", { clients = clients, timeoutMs = timeout * 1000 }, timeout + 5)
+	if not peers then
+		return problem
+	end
+	return if peers.ready then nil else peers.reason
 end
 
 function Session.Start(players: number): string?
-	if Session.IsRunning() then
-		return "a playtest is already running"
+	local test, refused = Bridge.Test("start")
+	if not test then
+		return refused
 	end
 
-	state.ours = true
-	state.players = players
-	state.startedAt = os.clock()
-
+	local failure: string? = nil
+	Bridge.SetTest(test.id)
+	ours = true
 	task.spawn(function()
 		local studio = service()
-		local ok, failure
+		local args = { gizmo = { linkId = Bridge.Connection().sessionId, testId = test.id } }
+		local ok, problem
 		if players <= 1 then
-			ok, failure = pcall(studio.ExecutePlayModeAsync, studio, {})
+			ok, problem = pcall(studio.ExecutePlayModeAsync, studio, args)
 		else
-			ok, failure = pcall(studio.ExecuteMultiplayerTestAsync, studio, players, {})
+			ok, problem = pcall(studio.ExecuteMultiplayerTestAsync, studio, players, args)
 		end
-		if not ok then
-			warn(`the playtest is not starting because {failure}`)
+		if ok then
+			while not studio.EditModeActive do
+				task.wait()
+			end
+		else
+			failure = `Studio couldn't start the playtest: {problem}`
 		end
-		state.ours = false
+		ours = false
+		Bridge.SetTest(nil)
+		-- Anyone still waiting for this test to come up hears it now rather than timing out.
+		Bridge.Test("ended", { id = test.id, reason = failure })
 	end)
-	return nil
-end
-
-function Session.Status(): { [string]: any }
-	local running = Session.IsRunning()
-	return {
-		running = running,
-		ours = running and state.ours,
-		players = if running then state.players else nil,
-		seconds = if running then math.floor(os.clock() - state.startedAt) else nil,
-	}
+	return failure
 end
 
 function Session.Stop(): string?
-	if not Session.IsRunning() then return nil end
+	local outcome, problem = Bridge.Test("stop", nil, STOP_TIMEOUT)
+	return if outcome then outcome.problem else problem
+end
 
-	local reached: boolean, result: any = Bridge.Invoke("peer", { action = "stop", context = "server" }, 20)
-	if not Session.IsRunning() then return nil end
-	if not reached then return `couldn't reach the test server to stop it: {result}` end
-	if result.isError then return result.content[1].text end
-
-	local startedAt: number = os.clock()
-	while Session.IsRunning() do
-		local elapsed: number = os.clock() - startedAt
-		if elapsed >= STOP_TIMEOUT then return `stop requested, but Studio is still running after {STOP_TIMEOUT}s` end
-		RunService.Heartbeat:Wait()
-	end
-	return nil
+-- A solo test someone started by hand reports nothing either, but Studio returns to Edit mode after it.
+function Session.Watch()
+	local studio = service()
+	studio:GetPropertyChangedSignal("EditModeActive"):Connect(function()
+		if studio.EditModeActive and not ours then
+			Bridge.Test("ended")
+		end
+	end)
 end
 
 return Session

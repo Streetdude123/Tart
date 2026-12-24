@@ -1,6 +1,7 @@
 import type { WebSocket } from "ws";
 import { config, log } from "../config.js";
 import { SharedContext } from "./context.js";
+import type { Playtest } from "./playtest.js";
 import {
 	GizmoCloseCode,
 	GizmoErrorCode,
@@ -48,12 +49,16 @@ export class Session {
 	role: SessionRole = "plugin";
 	/** Set on a peer: the sessionId of the edit session whose playtest it belongs to. */
 	linkId?: string;
+	/** Set on a peer: the playtest it belongs to. */
+	testId?: string;
+	/** The process on the other end of the connection, once the operating system has said. */
+	pid?: Promise<number | undefined>;
 	/** Play Solo is one DataModel wearing both hats, so it answers to server and client alike. */
 	alsoClient = false;
-	/** Set on an edit session: the live playtest DataModels, while a playtest is running. */
-	readonly peers: { server?: Session; clients: Session[] } = { clients: [] };
+	/** Set on an edit session: its latest playtest, running or over. */
+	test?: Playtest;
 	/** Only the edit session's copy is ever used — peers reach it through their linkId. */
-	readonly context = new SharedContext();
+	context = new SharedContext();
 	/** Libraries already shipped to this DataModel (name -> sha256 prefix), so unchanged libs aren't resent. */
 	readonly shippedLibs = new Map<string, string>();
 
@@ -64,6 +69,11 @@ export class Session {
 		public placeName: string,
 		public tools: ToolDefinition[],
 	) {}
+
+	/** The live playtest's DataModels. */
+	get peers(): { server?: Session; clients: Session[] } {
+		return this.test ?? { clients: [] };
+	}
 
 	get isOpen(): boolean {
 		return !this.closed;

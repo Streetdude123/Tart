@@ -4,12 +4,15 @@ local Bridge = require(script.Parent.Parent.Bridge)
 local Inject = require(script.Parent.Parent.Exec.Inject)
 local Runtime = require(script.Parent.Parent.Timeline.Runtime)
 local Session = require(script.Parent.Parent.Playtest.Session)
+local Report = require(script.Parent.Parent.Timeline.Report)
 local Serialize = require(script.Parent.Parent.Exec.Serialize)
 
 local MAX_PLAYERS = 8
 local MAX_DURATION = 60
 local MAX_EVENTS = 200
 local PEER_TIMEOUT = 90
+-- An open test's clients are attached already, unless it was started a moment ago.
+local REUSE_TIMEOUT = 5
 
 type Result = {
 	content: { { type: "text", text: string } },
@@ -150,37 +153,6 @@ local function split(events: { any }): { Bundle }
 	return parts
 end
 
--- A playtest DataModel takes a few seconds to boot and connect, and there's no event for it: the
--- edit session only finds out by asking the server whether anyone has answered yet.
-local function waitForPeers(parts: { Bundle }): string?
-	local deadline = os.clock() + PEER_TIMEOUT
-	for _, part in parts do
-		if part.context == "plugin" then
-			continue
-		end
-
-		local up = false
-		local last = "never answered"
-		repeat
-			local reached, result = Bridge.Invoke("peer", {
-				action = "ping",
-				context = part.context,
-				player = part.player,
-			}, 10)
-			up = reached and result ~= nil and result.isError ~= true
-			if not up then
-				last = if reached then "not up yet" else tostring(result)
-				task.wait(0.5)
-			end
-		until up or os.clock() >= deadline
-
-		if not up then
-			return `{part.origin} never came up ({last})`
-		end
-	end
-	return nil
-end
-
 -- Run in the edit session, after everything else has stopped, against the context as it finally
 -- stands. Keeping it out of the timeline is the point: it judges the run, it isn't part of it.
 local function runAssertion(source: string, values: { [string]: any }): (boolean, string)
@@ -200,37 +172,6 @@ local function runAssertion(source: string, values: { [string]: any }): (boolean
 	return false, `assertion returned {tostring(produced)}`
 end
 
-local function render(passed: boolean, verdict: string, snapshot: any): Result
-	local lines = { if passed then `PASS -- {verdict}` else `FAIL -- {verdict}` }
-
-	if snapshot and snapshot.values and next(snapshot.values) ~= nil then
-		table.insert(lines, "")
-		table.insert(lines, "context at the end:")
-		for key, value in snapshot.values do
-			local rendered: string = Serialize.Render(value)
-			table.insert(lines, `  {key} = {rendered}`)
-		end
-	end
-
-	if snapshot and snapshot.writes and #snapshot.writes > 0 then
-		table.insert(lines, "")
-		table.insert(lines, "writes, in the order they happened:")
-		for _, write in snapshot.writes do
-			table.insert(lines, `  {write.from} set {write.key}`)
-		end
-	end
-
-	if snapshot and snapshot.notes and #snapshot.notes > 0 then
-		table.insert(lines, "")
-		table.insert(lines, "notes and output:")
-		for _, note in snapshot.notes do
-			table.insert(lines, `  {note}`)
-		end
-	end
-
-	return { content = { { type = "text", text = table.concat(lines, "\n") } }, isError = not passed }
-end
-
 function Tool.Run(arguments: {
 	events: any,
 	duration: number?,
@@ -245,36 +186,51 @@ function Tool.Run(arguments: {
 
 	local parts = split(arguments.events)
 	local needsGame = false
+	local clients = 0
 	for _, part in parts do
 		needsGame = needsGame or part.context ~= "plugin"
+		clients = math.max(clients, part.player or 0)
 	end
 
 	-- Started only if the payload actually needs a running game, and stopped again only if this
 	-- call is what started it. A playtest someone else opened stays open.
 	local weStarted = false
-	if needsGame and not Session.IsRunning() then
-		local failure = Session.Start(math.clamp(arguments.players or 1, 1, MAX_PLAYERS))
-		if failure then
-			return text(failure, true)
+	local reused: string? = nil
+	if needsGame then
+		reused = Session.Running()
+		if reused then
+			clients = math.max(clients, arguments.players or 0)
+		else
+			local failure = Session.Start(math.clamp(math.max(arguments.players or 1, clients), 1, MAX_PLAYERS))
+			if failure then
+				return text(failure, true)
+			end
+			weStarted = true
 		end
-		weStarted = true
 	end
 
 	local function finish(result: Result): Result
 		if weStarted and not arguments.keepOpen then
 			local stopFailure: string? = Session.Stop()
-			local message: string = stopFailure or "Playtest stopped. Studio is back in Edit mode."
-			result.content[1].text ..= `\n{message}`
 			if stopFailure then
+				result.content[1].text ..= `\n{stopFailure}`
 				result.isError = true
 			end
 		end
 		return result
 	end
 
-	local waited = waitForPeers(parts)
-	if waited then
-		return finish(text(waited, true))
+	if needsGame then
+		local shortfall = Session.Await(clients, if reused then REUSE_TIMEOUT else PEER_TIMEOUT)
+		if shortfall and reused then
+			return text(
+				`this timeline needs the server and {clients} client(s), but the open playtest falls short: {shortfall}. `
+					.. `It is {reused}. Stop it and run this again to get a fresh one.`,
+				true
+			)
+		elseif shortfall then
+			return finish(text(`the playtest never came up: {shortfall}`, true))
+		end
 	end
 
 	if not Bridge.CtxClear() then return finish(text("could not reset timeline context", true)) end
@@ -284,6 +240,7 @@ function Tool.Run(arguments: {
 
 	local running = 0
 	local failures: { string } = {}
+	local failed: { string } = {}
 	for _, part in parts do
 		running += 1
 		task.spawn(function()
@@ -296,9 +253,14 @@ function Tool.Run(arguments: {
 			}, duration + 60)
 
 			if not reached then
+				table.insert(failed, part.origin)
 				table.insert(failures, `{part.origin}: {tostring(result)}`)
 			elseif result.isError then
-				table.insert(failures, `{part.origin}: {result.content[1].text}`)
+				table.insert(failed, part.origin)
+				-- The event that failed already left a note saying which and why.
+				if result.content[1].text ~= "event failed" then
+					table.insert(failures, `{part.origin}: {result.content[1].text}`)
+				end
 			end
 			running -= 1
 		end)
@@ -306,9 +268,10 @@ function Tool.Run(arguments: {
 
 	local deadline = os.clock() + duration + 90
 	while running > 0 and os.clock() < deadline do
-		task.wait(0.1)
+		task.wait()
 	end
 	if running > 0 then
+		table.insert(failed, `{running} context(s)`)
 		table.insert(failures, `{running} context(s) never finished`)
 	end
 
@@ -319,13 +282,13 @@ function Tool.Run(arguments: {
 	end
 
 	local passed, verdict = true, "no assertion"
-	if #failures > 0 then
-		passed, verdict = false, "a context failed"
+	if #failed > 0 then
+		passed, verdict = false, `{table.concat(failed, ", ")} failed`
 	elseif arguments.assertion then
 		passed, verdict = runAssertion(arguments.assertion, snapshot.values)
 	end
 
-	return finish(render(passed, verdict, snapshot))
+	return finish(text(Report.Render(passed, verdict, snapshot, reused, Serialize.Render), not passed))
 end
 
 return Tool

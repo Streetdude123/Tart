@@ -329,10 +329,9 @@ Spec["a Studio from before the service is recognised without an error"] = functi
 	assert(links.supported == false and links.CanReach("Edit") == false)
 end
 
--- What a window waits before each new try when the server accepts it and drops it `seconds` later, over and over.
+-- What a window waits before each new try when the server accepts it and drops it, over and over.
 -- With `refused`, the server closes before it answers the hello.
-local function waits(seconds: number, times: number, refused: boolean?): { number }
-	local clock: number = 0
+local function waits(times: number, refused: boolean?): { number }
 	local waited: { number } = {}
 	local retry: (() -> ())? = nil
 	local handlers: any = nil
@@ -364,7 +363,6 @@ local function waits(seconds: number, times: number, refused: boolean?): { numbe
 				retry = again
 			end,
 		},
-		os = { clock = function(): number return clock end },
 	}, {
 		GenerateGUID = function(): string return "session" end,
 		JSONEncode = function(_: any, value: any): string return serde.encode("json", value) end,
@@ -374,20 +372,18 @@ local function waits(seconds: number, times: number, refused: boolean?): { numbe
 	bridge.Connect("1", "token")
 	for _ = 1, times do
 		handlers.opened(connection)
-		clock += seconds
 		retry = nil
 		handlers.closed()
 		assert(retry, "it gave up")
-		clock += waited[#waited];
-		(retry :: () -> ())()
+		local again = retry :: () -> ()
+		again()
 	end
 	return waited
 end
 
-Spec["a window never stops dialling, every 3 s at most, and slows down further only while accepted connections don't last"] = function()
-	same(waits(1, 8) :: any, { 1, 2, 4, 8, 16, 30, 30, 30 } :: any)
-	same(waits(1, 5, true) :: any, { 1, 2, 3, 3, 3 } :: any)
-	same(waits(60, 5) :: any, { 1, 1, 1, 1, 1 } :: any)
+Spec["a window never stops dialling: every 3 s at most, and from 1 s again after a server that took it"] = function()
+	same(waits(5) :: any, { 1, 1, 1, 1, 1 } :: any)
+	same(waits(5, true) :: any, { 1, 2, 3, 3, 3 } :: any)
 end
 
 return Spec

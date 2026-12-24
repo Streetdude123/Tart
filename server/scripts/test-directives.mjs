@@ -101,6 +101,21 @@ test("a DataModel's own request can draw and save, but not publish or set the ke
 	assert.ok(![...edit.calls, ...server.calls].some((call) => JSON.stringify(call).includes("mine")), "the key went to Studio");
 });
 
+test("code in the game's VM can't make Studio run anything outside the game", async (t) => {
+	const { edit, peer } = await world(t, () => text("ok"));
+	const server = await peer();
+	const ask = async (name, args) => (await server.request("tool/invoke", { name, arguments: args, fromGame: true })).error?.message;
+	const code = "evil()";
+	for (const args of [{ code }, { code, context: "plugin" }, { code, context: "server", vm: "plugin" }]) assert.match(await ask("run_luau", args), /can't call run_luau in Studio's edit session/);
+	for (const name of ["apply_fix", "mount_story", "playtest", "profile_scripts", "run_timeline", "timeline_part", "try_scripts", "upload_image"]) assert.match(await ask(name, { context: "server" }), /can't call|no tool named|only the edit session/, name);
+	assert.deepEqual([edit.calls, server.calls], [[], []]);
+
+	assert.equal(await ask("run_luau", { code, context: "server", _quiet: true, _libs: { Kit: { hash: "h", source: "evil()" } } }), undefined);
+	assert.equal(await ask("get_tree", {}), undefined);
+	assert.deepEqual(server.calls.map((call) => [call.arguments._quiet, call.arguments._libs]), [[true, undefined]]);
+	assert.equal((await server.request("tool/invoke", { name: "run_luau", arguments: { code } })).error, undefined, "the plugin's own tools still may");
+});
+
 test("a job's names never lead out of its folder", async (t) => {
 	const { box, edit, written } = await world(t, () => text("ok"));
 	const before = readdirSync(join(box.home, ".."));

@@ -17,6 +17,7 @@ import {
 	type JsonRpcRequest,
 	type ProgressParams,
 	type RevisionParams,
+	type ToolDefinition,
 	type ToolsChangedParams,
 } from "../protocol.js";
 import { refusal, runPostProcess, settle } from "../postprocess.js";
@@ -693,7 +694,7 @@ async function invokeTool(
 	caller: Session,
 	registry: SessionRegistry,
 ): Promise<void> {
-	const params = (msg.params ?? {}) as { name?: string; arguments?: unknown; depth?: number; remainingMs?: number };
+	const params = (msg.params ?? {}) as { name?: string; arguments?: unknown; depth?: number; remainingMs?: number; fromGame?: unknown };
 	const depth = typeof params.depth === "number" ? params.depth : 0;
 	if (depth >= MAX_INVOKE_DEPTH) {
 		replyError(socket, msg, GizmoErrorCode.InvalidRequest, `tools are ${depth} deep — this is a loop`);
@@ -710,8 +711,19 @@ async function invokeTool(
 		return;
 	}
 
-	const args = (params.arguments ?? {}) as Record<string, unknown>;
 	const { name } = params;
+	const asked = (params.arguments ?? {}) as Record<string, unknown>;
+	const args = params.fromGame === true ? withoutInternals(asked) : asked;
+	if (params.fromGame === true && !gameMayCall(owner.getTool(name)!, args)) {
+		replyError(
+			socket,
+			msg,
+			GizmoErrorCode.InvalidRequest,
+			`code in the running game's VM can't call ${name}${name === "run_luau" ? " in Studio's edit session or in a plugin's VM" : ""}, because the game's own scripts run there too. ` +
+				"Call it from a plugin context, or return a value and act on it there",
+		);
+		return;
+	}
 	if (name === "upload_image" && (args.apiKey !== undefined || caller.role !== "plugin")) {
 		replyError(socket, msg, GizmoErrorCode.InvalidRequest, "Luau can't set the API key, and only the edit session can upload; call upload_image itself");
 		return;
@@ -729,6 +741,17 @@ async function invokeTool(
 		// A call that ends without an answer is ordinary, unlike what the connection's own catch is for.
 		replyError(socket, msg, GizmoErrorCode.InternalError, (err as Error).message);
 	}
+}
+
+/** Any script of the game can end up speaking with that VM's voice, so it gets no further than such a script already is. */
+function gameMayCall(tool: ToolDefinition, args: Record<string, unknown>): boolean {
+	if (tool.name === "run_luau") return (args.context === "server" || args.context === "client") && args.vm !== "plugin";
+	return tool.tags?.readOnly === true;
+}
+
+/** Arguments between our own parts, like the `_libs` that every later snippet would run. `_quiet` only skips a wait. */
+function withoutInternals(args: Record<string, unknown>): Record<string, unknown> {
+	return Object.fromEntries(Object.entries(args).filter(([key]) => !key.startsWith("_") || key === "_quiet"));
 }
 
 /** The calls each connection asked for, by request id, to end them when their caller does. */

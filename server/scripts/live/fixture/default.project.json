@@ -34,6 +34,7 @@
       "OddValues": { "$path": "shared/OddValues.luau" },
       "TextSamples": { "$path": "shared/TextSamples.luau" },
       "Stories": { "$path": "shared/Stories" },
+      "Snoop": { "$path": "shared/Snoop.luau" },
       "Remotes": {
         "$className": "Folder",
         "Plain": { "$className": "RemoteEvent" },
@@ -60,6 +61,6 @@
         }
       }
     },
-    "StarterPlayer": { "StarterPlayerScripts": { "Main": { "$path": "client/Main.client.luau" } } }
+    "StarterPlayer": { "StarterPlayerScripts": { "Main": { "$path": "client/Main.client.luau" }, "Snoop": { "$path": "client/Snoop.client.luau" } } }
   }
 }

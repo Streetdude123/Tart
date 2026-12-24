@@ -5,13 +5,20 @@
 -- `require` caches per VM, so from the plugin it builds a *fresh* copy of a game module, without
 -- the state the running game accumulated in it. Code about the running game has to run over there.
 --
--- The way in is a Script in the game holding a copy of Gizmo's own modules. It loads them in the
--- game's VM and answers one BindableFunction. A second one goes the other way, for the few things
--- only a plugin may do (HostInGame.luau). GameMain.luau is what runs over there.
+-- The way in is a Script in the game, which loads a copy of Gizmo's own modules in the game's VM and
+-- answers one BindableFunction. A second one goes the other way, for the few things only a plugin
+-- may do (HostInGame.luau). GameMain.luau is what runs over there.
+--
+-- The game's own scripts are strangers: a free model may listen for whatever appears. So the modules and
+-- those two bindables never enter the DataModel. Only the Script does, with a bindable that hands them over
+-- once, for a secret in the Script's Source, which the game can't read. Scripts of one VM can still get at
+-- each other through a value's metamethods or the call stack, so what the game may ask for is limited here
+-- (ANSWERS) and by the server (`fromGame`).
 --
 -- Everything here is created at runtime inside a playtest DataModel, so it disappears when the
 -- playtest stops. Nothing touches the saved place.
 
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local ServerScriptService = game:GetService("ServerScriptService")
@@ -30,17 +37,24 @@ local BRIDGE_NAME = "__GIZMO_GameBridge"
 -- How often a call that is still waiting looks whether the game removed the bridge.
 local BRIDGE_CHECK_SECONDS = 0.25
 
--- Everything leaves the DataModel once it's loaded, so scans of the game don't find Gizmo's modules
--- and no path leads a game script to the plugin's bindable.
 local BRIDGE_SOURCE = [[
 local ok, problem = pcall(function()
-	script.ToGame.OnInvoke = require(script.GameMain)(script, script.ToPlugin)
+	local home = script:FindFirstChildOfClass("BindableFunction"):Invoke("%s")
+	if typeof(home) ~= "Instance" then error("%s", 0) end
+	require(home.GameMain)(home)
 end)
-for _, child in script:GetChildren() do
-	child.Parent = nil
-end
-script:SetAttribute("State", if ok then "ready" else tostring(problem))
+if not ok then script:SetAttribute("Problem", tostring(problem)) end
 ]]
+local IN_THE_WAY = "another script in this game got in the way of Gizmo's bridge script. Look for one that changes whatever is "
+	.. "added to ServerScriptService or PlayerScripts, or use the plugin's VM (vm = plugin)"
+
+-- All the running game can ask of the plugin.
+local ANSWERS: { [string]: { string } } = {
+	Bridge = { "CtxNote", "CtxSet", "CtxSnapshot", "Invoke", "Post" },
+	Host = { "NewScript", "UserId" },
+	Query = { "Grep", "Rows" },
+	Sampler = { "Read", "Start", "Stop" },
+}
 
 local GameVm = {}
 
@@ -51,7 +65,13 @@ export type Options = {
 	format: string?,
 }
 
-type Installed = { script: Instance, toGame: BindableFunction, libs: { [string]: string } }
+type Installed = {
+	script: Instance,
+	toGame: BindableFunction,
+	libs: { [string]: string },
+	ready: boolean?,
+	problem: string?,
+}
 
 -- Server code goes in ServerScriptService; client code goes in this player's PlayerScripts, which
 -- is the only container on a client where a LocalScript created at runtime will actually run.
@@ -71,10 +91,15 @@ local calls: { [string]: Scope.Scope } = {}
 local nextCall: number = 0
 
 local function answerGame(call: string, target: string, method: string, ...: any): ...any
+	if not (ANSWERS[target] and table.find(ANSWERS[target], method)) then
+		error(`the running game may not ask for {target}.{method}`, 0)
+	end
 	-- What a snippet asks for is part of the call that runs it.
 	Scope.Adopt(calls[call] or Scope.Root(Deadline.In(nil), 0))
 	if target == "Bridge" then
-		return Wire.Pack((Bridge :: any)[method](Wire.Unpack((...))))
+		local given: any = table.pack(Wire.Unpack((...)))
+		if method == "Invoke" then return Wire.Pack(Bridge.Invoke(given[1], given[2], given[3], true)) end
+		return Wire.Pack((Bridge :: any)[method](table.unpack(given, 1, given.n)))
 	end
 	local modules: { [string]: any } = { Host = Host, Query = Query, Sampler = Sampler }
 	return modules[target][method](...)
@@ -87,6 +112,34 @@ local function bindable(name: string, parent: Instance): BindableFunction
 	return created
 end
 
+-- Gives `home` to whoever knows the secret, once. The secret alone proves too little: a script that swaps this for
+-- its own bindable is told it. So nothing may have come or gone in the bridge script either.
+local function handOver(home: Instance, made: Installed): string
+	local secret: string = HttpService:GenerateGUID(false)
+	local door = bindable("Door", made.script)
+	local function onChange()
+		made.problem = IN_THE_WAY
+	end
+	local connections: { RBXScriptConnection } = {
+		made.script.ChildAdded:Connect(onChange),
+		made.script.ChildRemoved:Connect(onChange),
+	}
+	door.OnInvoke = function(given: any): Instance?
+		if given ~= secret or made.ready or made.problem then return nil end
+		-- Signals may be deferred, and one from before this resumes ahead of it.
+		task.defer(coroutine.running())
+		coroutine.yield()
+		if made.problem then return nil end
+		for _, connection in connections do
+			connection:Disconnect()
+		end
+		door.Parent = nil
+		secret = ""
+		return home
+	end
+	return secret
+end
+
 local function install(parent: Instance): Installed
 	-- An earlier plugin's, when the plugin updated mid-playtest.
 	local previous = parent:FindFirstChild(BRIDGE_NAME)
@@ -94,27 +147,33 @@ local function install(parent: Instance): Installed
 		previous:Destroy()
 	end
 
-	local bridge: any = Instance.new(if RunService:IsServer() then "Script" else "LocalScript")
-	bridge.Name = BRIDGE_NAME
-	bridge.Source = BRIDGE_SOURCE
-	bridge.Archivable = false
-
+	local home: any = Instance.new("Folder")
 	local plugin: any = script.Parent.Parent
 	for _, name in { "BridgeInGame", "Env", "Exec", "GameMain", "Lib", "Path", "Timeline" } do
-		plugin[name]:Clone().Parent = bridge
+		plugin[name]:Clone().Parent = home
 	end
 	-- Under the names the rest require, so the same modules work on both sides.
-	bridge.BridgeInGame.Name = "Bridge"
+	home.BridgeInGame.Name = "Bridge"
 	for _, name in { "GameVm", "Host" } do
-		bridge.Exec[name]:Destroy()
-		bridge.Exec[`{name}InGame`].Name = name
+		home.Exec[name]:Destroy()
+		home.Exec[`{name}InGame`].Name = name
 	end
 
-	bindable("ToPlugin", bridge).OnInvoke = Wire.Answer(answerGame)
-	local toGame = bindable("ToGame", bridge)
+	local bridge: any = Instance.new(if RunService:IsServer() then "Script" else "LocalScript")
+	bridge.Name = BRIDGE_NAME
+	bridge.Archivable = false
+	local made: Installed = { script = bridge, toGame = bindable("ToGame", home), libs = {} }
+	bindable("ToPlugin", home).OnInvoke = Wire.Answer(function(call: string, target: string, ...: any): ...any
+		if target == "Ready" then
+			made.ready = true
+			return
+		end
+		return answerGame(call, target, ...)
+	end)
+	bridge.Source = string.format(BRIDGE_SOURCE, handOver(home, made), IN_THE_WAY)
 	-- Last, because parenting is what starts the script.
 	bridge.Parent = parent
-	return { script = bridge, toGame = toGame, libs = {} }
+	return made
 end
 
 local installed: Installed? = nil
@@ -133,16 +192,19 @@ local function ensure(deadline: Deadline.Deadline): Installed
 	end
 
 	-- The bridge is an ordinary game script, so it starts on its own schedule, not ours.
-	local bridge = (current :: Installed).script
-	while bridge:GetAttribute("State") == nil and not Deadline.Passed(deadline) do
+	local now = current :: Installed
+	local function failure(): string?
+		return now.problem or now.script:GetAttribute("Problem") :: string?
+	end
+	while not now.ready and not failure() and not Deadline.Passed(deadline) do
 		task.wait()
 	end
-	local state = bridge:GetAttribute("State")
-	if state == "ready" then return current :: Installed end
+	if now.ready then return now end
 
 	installed = nil
-	error(if state
-		then `Gizmo couldn't load in the game's VM: {state}`
+	local problem = failure()
+	error(if problem
+		then `Gizmo couldn't load in the game's VM: {problem}`
 		else "the game bridge script never started -- is the playtest actually running?", 0)
 end
 

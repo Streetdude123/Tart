@@ -479,7 +479,8 @@ out of time: it then cancels the tool it called. A plugin doesn't send it to a s
 The server resolves the name against the **edit** session's tools (peers resolve through their
 `linkId`), routes on `arguments.context` exactly as an MCP call would, and replies with
 `{ "ok": true, "result": <tool result> }`. `depth` counts how deep the chain is; past 4 it's
-refused as a loop. A call whose caller's connection drops is cancelled too. Internal tools — anything tagged
+refused as a loop. `fromGame: true` marks a call that code in the running game's VM made. The game's own scripts run in
+that VM, so such a call may only read (tools tagged `readOnly`) or run code in a game's VM. A call whose caller's connection drops is cancelled too. Internal tools — anything tagged
 `internal` — are reachable here and never advertised to the MCP client.
 
 **`ctx/*`** is the timeline's shared context, held per edit session:

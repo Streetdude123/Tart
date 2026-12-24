@@ -205,6 +205,21 @@ const solo = [
 		},
 	},
 	{
+		name: "game-is-a-stranger",
+		proves: "a game script that grabs whatever Gizmo adds sees the bridge script and gets nothing from it, and the game's VM can't run code in the edit session",
+		async run({ studio }) {
+			const values = [];
+			let ok = true;
+			for (const [side, where] of [["server", { context: "server" }], ["client", PLAYER]]) {
+				const { seen, got, above, edit, why } = await studio.probe("snoop", { ...where, vm: "game" });
+				const gains = [got, above, edit].filter(Boolean);
+				ok &&= seen !== "" && gains.length === 0 && /can't call run_luau/.test(why);
+				values.push(`${side}: saw ${seen || "nothing, so it never tried"}, got ${gains.join(", ") || "nothing"}`);
+			}
+			return { ok, value: values.join("; ") };
+		},
+	},
+	{
 		name: "game-errors",
 		proves: "a print and an error from the game's first frame are both in the test server's log",
 		async run({ studio }) {

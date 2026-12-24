@@ -97,6 +97,12 @@ return function(options: Options?): any
 		end
 		return nil
 	end
+	function methods.FindFirstChildOfClass(self: any, class: string): any
+		for _, child in self.children do
+			if child.fields.ClassName == class then return child end
+		end
+		return nil
+	end
 	function methods.GetChildren(self: any): any
 		return table.clone(self.children)
 	end
@@ -340,10 +346,10 @@ return function(options: Options?): any
 			table.insert(world.notes, text)
 			return true
 		end,
-		Invoke = function(name: string, arguments: any): (boolean, any)
+		Invoke = function(name: string, arguments: any, _timeout: number?, fromGame: boolean?): (boolean, any)
 			if name == "broken" then error("the socket is gone") end
 			local Scope = world.plugin("Exec/Scope")
-			table.insert(world.bridgeCalls, { name = name, arguments = arguments, depth = Scope.Depth(), deadline = Scope.Deadline() })
+			table.insert(world.bridgeCalls, { name = name, arguments = arguments, fromGame = fromGame, depth = Scope.Depth(), deadline = Scope.Deadline() })
 			return true, { content = { { type = "text", text = `ran {name}` } } }
 		end,
 		Post = function(message: any): (boolean, string)
@@ -361,6 +367,7 @@ return function(options: Options?): any
 	end }
 
 	world.container = container
+	world.gameGlobals = running.globals
 	world.replicated = replicated
 	function world.breakGame()
 		root.GameMain.Source = "error('main broke')"

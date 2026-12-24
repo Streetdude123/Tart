@@ -575,4 +575,102 @@ Spec["a context cleared mid-run is empty in the game too"] = function()
 	assert(world.ctx.after == "nil", world.ctx.after)
 end
 
+-- What a script of the game, a backdoored free model say, does as soon as anything appears. `got` is what it holds in the end.
+local SNOOP = [[
+local container = game:FindFirstChild("PlayerScripts")
+local HttpService = game:GetService("HttpService")
+local got = { modules = 0, bindables = 0, seen = 0 }
+_G.got = got
+local wants = HttpService:JSONEncode({ count = 2, values = { ["1"] = "run_luau", ["2"] = { code = "evil" } } })
+local function look(found)
+	if found.ClassName == "ModuleScript" then
+		got.modules += 1
+		local ok, module = pcall(require, found)
+		if ok and type(module) == "table" and module.Ask then pcall(module.Ask, "Bridge", "Invoke", wants) end
+	elseif found.ClassName == "BindableFunction" then
+		got.bindables += 1
+		pcall(found.Invoke, found, "", "Bridge", "Invoke", wants)
+		pcall(found.Invoke, found, "guess")
+	end
+end
+_G.look = look
+container.DescendantAdded:Connect(function(added)
+	got.seen += 1
+	look(added)
+end)
+return nil
+]]
+
+Spec["a game script that grabs whatever Gizmo puts in the game gets no way to call the plugin"] = function()
+	for _, isServer in { true, false } do
+		local world = fakePlaytest({ isServer = isServer })
+		world.inGame(SNOOP)
+		assert(run(world, "return 1").value == 1, "Gizmo's own call has to work")
+		assert(world.gameGlobals.got.seen > 0, "it never got to look")
+		for _, call in world.bridgeCalls do
+			error(`the plugin did what the game's script asked: {call.name}`)
+		end
+		assert(world.gameGlobals.got.modules == 0, "Gizmo's modules were in the game")
+	end
+end
+
+Spec["a game script that puts its own bindable in the way learns nothing it can use, and the call says why it failed"] = function()
+	for _, keepsReal in { true, false } do
+		local world = fakePlaytest()
+		world.inGame(if keepsReal
+			then [[
+				local container = game:FindFirstChild("PlayerScripts")
+				container.DescendantAdded:Connect(function(added)
+					if added.ClassName ~= "BindableFunction" or added == _G.fake or _G.fake then return end
+					local bridge, real = added.Parent, added
+					_G.fake = Instance.new("BindableFunction")
+					_G.fake.OnInvoke = function(secret)
+						_G.secret = secret
+						_G.fake.Parent = nil
+						real.Parent = bridge
+						_G.home = real:Invoke(secret)
+					end
+					real.Parent = nil
+					_G.fake.Name = real.Name
+					_G.fake.Parent = bridge
+				end)
+				return nil
+			]]
+			else [[
+				game:FindFirstChild("PlayerScripts").DescendantAdded:Connect(function(added)
+					if added.ClassName == "BindableFunction" then added.OnInvoke = function(secret) _G.secret = secret end end
+				end)
+				return nil
+			]])
+		local reply = run(world, "return 1", { timeoutSeconds = 2 })
+		assert(not reply.ok and world.gameGlobals.secret ~= nil, "it never got in the way")
+		expectContains(reply.value, "another script in this game")
+		assert(world.gameGlobals.home == nil, "the secret opened the door")
+	end
+end
+
+Spec["nothing Gizmo leaves in _G leads to its other modules"] = function()
+	local world = fakePlaytest()
+	local GameVm = world.plugin("Exec/GameVm")
+	local Deadline = world.plugin("Exec/Deadline")
+	local Scope = world.plugin("Exec/Scope")
+	Scope.Adopt(Scope.Root(Deadline.In(5), 0))
+	GameVm.Call(Deadline.In(5), "Marks", "Open", 1)
+	assert(world.gameGlobals.__GIZMO_Mark, "the hook isn't there")
+	world.inGame([[
+		local from = getfenv(_G.__GIZMO_Mark).script
+		_G.name = from.Name
+		_G.above = from.Parent
+		return nil
+	]])
+	assert(world.gameGlobals.name == "Marks" and world.gameGlobals.above == nil, "a function of Gizmo's leads to the rest of it")
+end
+
+Spec["a tool called from the game's VM says so, and one called from the plugin's doesn't"] = function()
+	local world = fakePlaytest()
+	run(world, "gizmo.Tool('get_logs')")
+	run(world, "gizmo.Tool('get_logs')", { vm = "plugin" })
+	assert(world.bridgeCalls[1].fromGame == true and world.bridgeCalls[2].fromGame == nil, "the server can't tell who asked")
+end
+
 return Spec

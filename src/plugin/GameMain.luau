@@ -1,15 +1,16 @@
 --!strict
 
 -- The game's side of Exec/GameVm.luau: Gizmo's own modules, loaded in the game's VM, and the one
--- function the plugin calls them through. `home` is the script they came in, which stays in the game.
+-- function the plugin calls them through. `home` holds them, outside the DataModel.
 
 local root = script.Parent
 
-return function(home: Instance, plugin: BindableFunction): (...any) -> ...any
+return function(home: any)
 	-- First: everything below is built on it.
 	local Deadline = require(root.Exec.Deadline)
 	local Host: any = require(root.Exec.Host)
-	Host.Connect(plugin, home)
+	local toPlugin: BindableFunction, toGame: BindableFunction = home.ToPlugin, home.ToGame
+	Host.Connect(toPlugin)
 
 	local Bridge: any = require(root.Bridge)
 	local Env: any = require(root.Env)
@@ -96,10 +97,16 @@ return function(home: Instance, plugin: BindableFunction): (...any) -> ...any
 		return Wire.Pack(table.unpack(results, 2, results.n))
 	end
 
-	return Wire.Answer(function(packed: string): string
+	toGame.OnInvoke = Wire.Answer(function(packed: string): string
 		local reply: string = call(Wire.Unpack(packed))
 		-- So whatever the caller does next sees every ctx write this made.
 		Bridge.Flush()
 		return reply
 	end)
+
+	-- getfenv on any function of ours, like the one in _G, gives its script. That mustn't lead to the others.
+	for _, part in home:GetDescendants() do
+		part.Parent = nil
+	end
+	Wire.Ask(toPlugin, "", "Ready")
 end

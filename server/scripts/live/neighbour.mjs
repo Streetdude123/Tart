@@ -16,7 +16,7 @@ export const otherTart = {
 		for (let look = 0; look < LOOKS && got < STREAMS; look += 1) {
 			if (look) await sleep(500);
 			const { streamClients } = await withSink((url) => studio.probe("facts", { args: { only: ["streamClients"], url }, timeoutSeconds: 30 }));
-			const now = Number(streamClients.match(/^\d+/)?.[0]);
+			const now = Number.parseInt(streamClients, 10);
 			if (!now) return { ok: false, value: streamClients };
 			got = Math.max(got, now);
 		}

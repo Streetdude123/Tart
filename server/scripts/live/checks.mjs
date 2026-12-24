@@ -529,10 +529,12 @@ const factsSolo = {
 			...(await ask(["clientRequest"], { ...PLAYER, ...IN_PLUGIN_VM })),
 			...(await ask(["gameWritesSource"], { context: "server", vm: "game" })),
 		};
+		const needed = new Set([...NEEDS_TEST, "bootOrder"]);
 		// Other plugins' streams come out of the same four, so fewer says nothing about Studio.
-		const crowded = Number.parseInt(answers.streamClients, 10) < STREAMS;
-		if (crowded) delete answers.streamClients;
-		const needed = NEEDS_TEST.filter((name) => name !== "streamClients" || !crowded);
+		if (Number.parseInt(answers.streamClients, 10) < STREAMS) {
+			delete answers.streamClients;
+			needed.delete("streamClients");
+		}
 		if (marks.every((mark) => mark.plugin)) {
 			answers.bootOrder = marks.some((mark) => mark.sawPlugin) ? "the plugin can start before the game's scripts" : "the game's scripts start before the plugin";
 		}
@@ -543,7 +545,7 @@ const factsSolo = {
 		]);
 		if (seconds >= 0) studio.mayBeRunning = false;
 		answers.linkLoss = seconds < 0 ? "never" : seconds < 0.2 ? "at once" : seconds <= 1.5 ? "0.2 to 1.5 s after EndTest" : "later than 1.5 s after EndTest";
-		const { ok, value, skip } = facts.compare(answers, [...needed, "bootOrder"]);
+		const { ok, value, skip } = facts.compare(answers, needed);
 		const gone = `; links gone ${seconds.toFixed(2)} s after EndTest`;
 		return skip ? { skip: skip + gone } : { ok, value: value + gone };
 	},

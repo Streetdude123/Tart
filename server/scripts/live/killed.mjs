@@ -2,7 +2,7 @@
 
 import { Bridge } from "./bridge.mjs";
 import { COMPARING, preparedBuild } from "./build.mjs";
-import { withSink } from "./facts.mjs";
+import { httpAlive } from "./facts.mjs";
 import { sleep } from "./studio.mjs";
 
 const ROUNDS = 8;
@@ -41,7 +41,7 @@ export const killedServer = {
 				}
 				// With HTTP gone the original can't reach its test either, and the answer below says why.
 				await starting.then(() => studio.stop()).catch(() => studio.cleanUp());
-				answers.push(await withSink((url) => studio.probe("http_alive", { args: { url }, timeoutSeconds: 40 })));
+				answers.push(await httpAlive(studio));
 				if (answers.at(-1) !== "answered") return { ok: false, value: value() };
 			}
 			return { ok: true, value: value() };

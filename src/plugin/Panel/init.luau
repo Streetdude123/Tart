@@ -214,7 +214,7 @@ end
 
 function Panel.Mount(parent: Instance): Frame
 	local root = new("Frame", {
-		Name = "GizmoRoot",
+		Name = "TartRoot",
 		Size = UDim2.fromScale(1, 1),
 	}, parent)
 	new("UIListLayout", {
@@ -238,7 +238,7 @@ function Panel.Mount(parent: Instance): Frame
 
 	new("TextLabel", {
 		Name = "Wordmark",
-		Text = "GIZMO",
+		Text = "TART",
 		AutomaticSize = Enum.AutomaticSize.X,
 		Size = UDim2.new(0, 0, 1, 0),
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -320,7 +320,7 @@ function Panel.Mount(parent: Instance): Frame
 	Panel.PortInput = new("TextBox", {
 		Name = "PortInput",
 		Text = "",
-		PlaceholderText = "8791",
+		PlaceholderText = "8792",
 		Size = UDim2.new(0, 0, 1, 0),
 		TextXAlignment = Enum.TextXAlignment.Left,
 	}, portField)

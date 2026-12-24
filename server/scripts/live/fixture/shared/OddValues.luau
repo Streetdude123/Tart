@@ -9,5 +9,5 @@ return function(): (number, { [number]: any })
 	for index = 1, 500 do
 		items[index] = index * 3
 	end
-	return COUNT, { buffer.fromstring("\0\1\255gizmo"), workspace:WaitForChild("Red"), nil, items, "end" }
+	return COUNT, { buffer.fromstring("\0\1\255tart"), workspace:WaitForChild("Red"), nil, items, "end" }
 end

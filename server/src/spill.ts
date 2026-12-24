@@ -79,7 +79,7 @@ type Whole = string | (() => string);
 /**
  * Holds the last few oversized replies in memory, so a runaway dump never reaches the model whole. One
  * that is still a value is only printed in full if it's asked for. Ids carry a tag of their own store:
- * every Gizmo process counts from 1, and an old id must miss rather than open somebody else's reply.
+ * every Tart process counts from 1, and an old id must miss rather than open somebody else's reply.
  */
 export class SpillStore {
 	private readonly entries = new Map<string, { whole: Whole; chars: number }>();
@@ -102,7 +102,7 @@ export class SpillStore {
 	/** What follows a clipped reply. Narrowing comes first because it's what gets an answer; the next page rarely does. */
 	marker({ text, left }: Clipped, whole: Whole, chars?: number): string {
 		const id = this.hold(whole, chars);
-		return `\n…[${left}. Return less, or gizmo.out("${id}",{grep}); next page {offset:${text.length}}]`;
+		return `\n…[${left}. Return less, or tart.out("${id}",{grep}); next page {offset:${text.length}}]`;
 	}
 
 	cap(text: string, maxChars: number = DEFAULT_MAX_RETURN_CHARS): string {
@@ -113,7 +113,7 @@ export class SpillStore {
 	read(id: string, options: ReadSpillOptions = {}): { ok: boolean; text: string } {
 		const entry = this.entries.get(id);
 		if (entry === undefined) {
-			return { ok: false, text: `Reply "${id}" has expired: only the last ${this.maxEntries} are kept, and none outlive their Gizmo process. Repeat the call that made it, and return less.` };
+			return { ok: false, text: `Reply "${id}" has expired: only the last ${this.maxEntries} are kept, and none outlive their Tart process. Repeat the call that made it, and return less.` };
 		}
 		if (typeof entry.whole !== "string") entry.whole = entry.whole();
 		const full = entry.whole;

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { editConnections, leavesNothing, soloConnections, twoConnections } from "./connections.mjs";
 import { swapTwo, swapWith, toolsEngine, touch } from "./engine.mjs";
 import { withSink } from "./facts.mjs";
-import { otherGizmo } from "./neighbour.mjs";
+import { otherTart } from "./neighbour.mjs";
 import { measurePicture } from "./pictures.mjs";
 import { median, ms, sleep } from "./studio.mjs";
 import { styles } from "./styles.mjs";
@@ -126,7 +126,7 @@ const edit = [
 
 edit.push({
 	name: "cancel-story",
-	proves: "cancelling mount_story while its story waits forever stops the story and takes StarterGui.GizmoStory away",
+	proves: "cancelling mount_story while its story waits forever stops the story and takes StarterGui.TartStory away",
 	run: ({ studio }) => cancelEach(studio, {}, {}, ["story"]),
 });
 
@@ -164,7 +164,7 @@ async function starts(run) {
 function bootOrder(side) {
 	return {
 		name: `boot-order-${side}`,
-		proves: `Studio starts the game's scripts before the plugin in the test ${side}, on every start, so nothing Gizmo does there can come first`,
+		proves: `Studio starts the game's scripts before the plugin in the test ${side}, on every start, so nothing Tart does there can come first`,
 		async run(run) {
 			run.cycles ??= starts(run);
 			const marks = (await run.cycles).sides[side];
@@ -208,7 +208,7 @@ const solo = [
 	},
 	{
 		name: "game-is-a-stranger",
-		proves: "a game script that grabs whatever Gizmo adds sees the bridge script and gets nothing from it, and the game's VM can't run code in the edit session",
+		proves: "a game script that grabs whatever Tart adds sees the bridge script and gets nothing from it, and the game's VM can't run code in the edit session",
 		async run({ studio }) {
 			const values = [];
 			let ok = true;
@@ -291,7 +291,7 @@ const solo = [
 
 const cancelIn = (vm) => ({
 	name: `cancel-${vm}-vm`,
-	proves: `a cancel ends run_luau in the test server's ${vm} VM during task.wait, RequestAsync and BindableFunction:Invoke, says whether the code stopped, and gizmo.OnEnd ran`,
+	proves: `a cancel ends run_luau in the test server's ${vm} VM during task.wait, RequestAsync and BindableFunction:Invoke, says whether the code stopped, and tart.OnEnd ran`,
 	run: ({ studio }) => cancelEach(studio, { context: "server", ...IN_PLUGIN_VM }, { vm }, ["wait", "request", "invoke"]),
 });
 
@@ -321,7 +321,7 @@ solo.push(
 	cancelIn("game"),
 	{
 		name: "cancel-by-agent",
-		proves: "when an agent gives up on execute, the code it left running in the test server is stopped and gizmo.OnEnd runs",
+		proves: "when an agent gives up on execute, the code it left running in the test server is stopped and tart.OnEnd runs",
 		async run({ studio }) {
 			const mark = async (wanted) => {
 				const startedAt = performance.now();
@@ -331,7 +331,7 @@ solo.push(
 				}
 				return performance.now() - startedAt;
 			};
-			const luau = `local marks = game:GetService("RunService") gizmo.OnEnd(function() marks:SetAttribute("LiveAgent", "cleaned up") end)
+			const luau = `local marks = game:GetService("RunService") tart.OnEnd(function() marks:SetAttribute("LiveAgent", "cleaned up") end)
 				marks:SetAttribute("LiveAgent", "waiting") task.wait(${AGENT_CODE_SECONDS}) marks:SetAttribute("LiveAgent", "went on") task.wait(1)`;
 			const code = 'await studio.run_luau({ code: luau, context: "server", timeoutSeconds: 20 });';
 			await studio.cancelled(code, luau, () => mark("waiting"));
@@ -545,7 +545,7 @@ const byTools = [
 		proves: "breakpoints that only log, set before a playtest starts, record calls to named and anonymous RemoteFunction handlers",
 		async run({ studio }) {
 			studio.mayBeRunning = true;
-			const said = await studio.luau("return gizmo.Remotes.Playtest()", { timeoutSeconds: 60 });
+			const said = await studio.luau("return tart.Remotes.Playtest()", { timeoutSeconds: 60 });
 			const { named, anonymous, plain } = await studio.probe("remote_calls", { context: "server" });
 			const show = (call) => call ?? "not seen";
 			return {
@@ -698,7 +698,7 @@ async function startWith(run, players, start = () => run.studio.start(players > 
 }
 
 export const phases = [
-	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherGizmo, ...edit, ...styles, ...editConnections] },
+	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherTart, ...edit, ...styles, ...editConnections] },
 	{
 		name: "solo",
 		opens: "Play Solo in the fixture window, started and stopped once per --starts",

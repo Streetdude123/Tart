@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { after, test } from "node:test";
 
-const home = mkdtempSync(join(tmpdir(), "gizmo-capture-"));
-process.env.GIZMO_HOME = home;
+const home = mkdtempSync(join(tmpdir(), "tart-capture-"));
+process.env.TART_HOME = home;
 after(() => rmSync(home, { recursive: true, force: true }));
 const { captureStudioFrame, framePath, stitchContactSheet } = await import("./capture.js");
 

@@ -1,7 +1,7 @@
 --!strict
 
 -- Stands in for Studio windows on one machine: `lune run tests/sim/Studio <json>`. Each window runs the
--- plugin's real bridge, playtest and timeline code against a real Gizmo server, and a test DataModel
+-- plugin's real bridge, playtest and timeline code against a real Tart server, and a test DataModel
 -- that ends dies without a goodbye, which is the hardest case for the server. test-studio-sim.mjs drives it.
 
 local net = require("@lune/net")
@@ -302,7 +302,7 @@ end
 
 for _, spec in config.windows do
 	local window: any = { name = spec.name, placeId = spec.placeId, links = PluginLinks.Edit(), linked = {} }
-	window.isFixture = string.find(spec.name, "^GizmoLiveFixture") ~= nil
+	window.isFixture = string.find(spec.name, "^TartLiveFixture") ~= nil
 	window.place = World.place(config.root, window.isFixture)
 	window.testService = {
 		EditModeActive = true,

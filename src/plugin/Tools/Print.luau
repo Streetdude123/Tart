@@ -79,7 +79,7 @@ function Tool.Run(arguments: { message: string?, times: number? }): Result
 
 	local times = arguments.times or 1
 	for _ = 1, times do
-		print(`[Gizmo] {message}`)
+		print(`[Tart] {message}`)
 	end
 
 	-- The text block goes out even with structuredContent -- some clients ignore structured

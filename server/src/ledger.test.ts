@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-process.env.GIZMO_HOME = mkdtempSync(join(tmpdir(), "gizmo-ledger-"));
+process.env.TART_HOME = mkdtempSync(join(tmpdir(), "tart-ledger-"));
 const { readLedger, writeLedger } = await import("./ledger.js");
 
 test("a write says whether the key was there, so a clear of a misspelled path shows", () => {

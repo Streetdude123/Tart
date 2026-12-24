@@ -81,17 +81,17 @@ test("nothing a connection sends ends the bridge", async (t) => {
 });
 
 test("a call too large for one frame, but not for the bridge, reaches Studio once, through a shared bridge", { timeout: 30_000 }, async (t) => {
-	const { box } = await withBridge(t, { GIZMO_MAX_MESSAGE_MB: "10" });
+	const { box } = await withBridge(t, { TART_MAX_MESSAGE_MB: "10" });
 	const studio = await connectPlugin(box, { onCall: ({ arguments: { code } }) => ({ content: [{ type: "text", text: `got ${code.length}` }] }) });
 	const session = startClient(box);
 	t.after(() => session.stop());
 	await session.initialize();
-	const run = (length) => session.execute({ code: `return gizmo.run_luau({ code: "x".repeat(${length}), format: "text" })` });
+	const run = (length) => session.execute({ code: `return tart.run_luau({ code: "x".repeat(${length}), format: "text" })` });
 	const answer = await run(LARGE);
 	assert.equal(textOf(answer), `got ${LARGE}`);
 	assert.equal(studio.calls.length, 1);
 	const tooLarge = await run(LARGE + 2_000_000);
-	assert.match(textOf(tooLarge), /It is \d+ MB and Gizmo's bridge takes 10 MB, so nothing was sent to Studio/);
+	assert.match(textOf(tooLarge), /It is \d+ MB and Tart's bridge takes 10 MB, so nothing was sent to Studio/);
 });
 
 test("a call that costs Studio its connection each time it is sent ends at its own timeoutSeconds, not at the tool's limit", { timeout: 60_000 }, async (t) => {
@@ -118,21 +118,21 @@ test("a call that costs Studio its connection each time it is sent ends at its o
 	t.after(() => session.stop());
 	await session.initialize();
 	const startedAt = Date.now();
-	const answer = await session.execute({ code: 'return gizmo.run_luau({ code: "fatal", timeoutSeconds: 1, format: "text" })' });
+	const answer = await session.execute({ code: 'return tart.run_luau({ code: "fatal", timeoutSeconds: 1, format: "text" })' });
 	const took = Date.now() - startedAt;
 	assert.match(textOf(answer), /did not finish before its deadline/);
 	assert.ok(took < 30_000, `it took ${took} ms`);
 	assert.ok(drops > 1, "the connection never dropped twice, so this proves nothing");
 });
 
-test("a request past the SDK's own 10 MB runs, and one past Gizmo's limit is refused and the next still answered", { timeout: 60_000 }, async (t) => {
-	const { box } = await withBridge(t, { GIZMO_MAX_MESSAGE_MB: "20" });
-	const session = startClient(box, { env: { GIZMO_MAX_MESSAGE_MB: "20" } });
+test("a request past the SDK's own 10 MB runs, and one past Tart's limit is refused and the next still answered", { timeout: 60_000 }, async (t) => {
+	const { box } = await withBridge(t, { TART_MAX_MESSAGE_MB: "20" });
+	const session = startClient(box, { env: { TART_MAX_MESSAGE_MB: "20" } });
 	t.after(() => session.stop());
 	await session.initialize();
 	const run = (length) => session.execute({ code: "return luau.length", luau: "x".repeat(length) });
 	assert.equal(textOf(await run(12_000_000)), "12000000");
-	await assert.rejects(run(22_000_000), /that request is 21 MB and Gizmo takes 20 MB, so nothing ran/);
+	await assert.rejects(run(22_000_000), /that request is 21 MB and Tart takes 20 MB, so nothing ran/);
 	assert.equal(textOf(await run(5)), "5");
 });
 
@@ -218,7 +218,7 @@ test("a session the bridge refuses soon says why, and stays to say it again", as
 	const { box, printed } = await withBridge(t);
 	await connectPlugin(box);
 	const elsewhere = await sandbox();
-	const session = startClient({ env: { ...elsewhere.env, GIZMO_PORT: String(box.port) } });
+	const session = startClient({ env: { ...elsewhere.env, TART_PORT: String(box.port) } });
 	t.after(async () => {
 		await session.stop();
 		elsewhere.remove();
@@ -227,7 +227,7 @@ test("a session the bridge refuses soon says why, and stays to say it again", as
 	while (!printed().includes("bad token")) await wait(20);
 	for (let ask = 0; ask < 2; ask++) {
 		const asked = Date.now();
-		assert.match(textOf(await session.execute({ code: "return gizmo.places()" })), /refused this session \(invalid token\)\. Nothing was sent to Studio/);
+		assert.match(textOf(await session.execute({ code: "return tart.places()" })), /refused this session \(invalid token\)\. Nothing was sent to Studio/);
 		assert.ok(Date.now() - asked < 10_000);
 	}
 });

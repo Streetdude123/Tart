@@ -42,16 +42,21 @@ export function probe(name, args = {}) {
 export class Refused extends Error {}
 
 /** A bridge that outlives this run would hold its port, and git must not mistake .local for a checkout. */
-export const serverEnv = ({ home, port }) =>
-	({ ...process.env, GIZMO_HOME: home, GIZMO_PORT: String(port), GIZMO_NO_DAEMON: "1", GIZMO_MODE: "", GIZMO_PLUGINS_DIR: home });
+export function serverEnv({ home, port, product = "Tart" }) {
+	const own = { HOME: home, PORT: String(port), NO_DAEMON: "1", MODE: "", PLUGINS_DIR: home };
+	return { ...process.env, ...Object.fromEntries(Object.entries(own).map(([name, value]) => [`${product.toUpperCase()}_${name}`, value])) };
+}
 
 export class Studio {
 	#client;
 	#handle;
+	/** What a script calls the product. */
+	#global;
 	mayBeRunning = false;
 
-	constructor({ home, port, dist }) {
-		this.#client = startClient({ env: serverEnv({ home, port }) }, { dist });
+	constructor({ home, port, dist, product = "Tart" }) {
+		this.#global = product.toLowerCase();
+		this.#client = startClient({ env: serverEnv({ home, port, product }) }, { dist });
 	}
 
 	/** Resolves once the fixture answers. Refuses when anything else is what's connected. */
@@ -65,7 +70,7 @@ export class Studio {
 			if (ours.length > 1) throw new Refused(`${FIXTURE} is open in ${ours.length} windows; close all but one`);
 			if (ours.length === 1) {
 				const handle = ours[0];
-				this.#handle = prefixed ? `gizmo.place(${JSON.stringify(handle)})` : "gizmo";
+				this.#handle = prefixed ? `${this.#global}.place(${JSON.stringify(handle)})` : this.#global;
 				const name = await this.run('return (await studio.run_luau({ code: "return game.Name" })).data.value;');
 				if (!new RegExp(`^${FIXTURE}(\\.rbxlx?)?$`).test(name)) throw new Refused(`the connected place is "${name}", not ${FIXTURE}`);
 				return name;
@@ -79,10 +84,10 @@ export class Studio {
 	}
 
 	async #places() {
-		const open = await this.#run("return gizmo.places();");
+		const open = await this.#run(`return ${this.#global}.places();`);
 		if (open.length > 0) return { open, prefixed: true };
 		// The original names places only when there are two or more, and then its status lists the one.
-		const status = await this.#run("return (await gizmo.status()).text;");
+		const status = await this.#run(`return (await ${this.#global}.status()).text;`);
 		return { open: [...status.matchAll(/^connected: "(.*?)" placeId/gm)].map(([, name]) => name), prefixed: false };
 	}
 
@@ -96,7 +101,7 @@ export class Studio {
 		return JSON.parse(json);
 	}
 
-	/** `code` is what an agent would send, with `studio` for the fixture in place of `gizmo`. */
+	/** `code` is what an agent would send, with `studio` for the fixture in place of `tart`. */
 	run(code, luau) {
 		return this.#run(`const studio = ${this.#handle}; ${code}`, luau);
 	}

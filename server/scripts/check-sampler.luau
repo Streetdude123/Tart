@@ -1,20 +1,20 @@
 -- Does ScriptProfilerService time the game's functions the way Lib/Sampler.luau relies on? Run it in a running
 -- playtest: pass the file to execute as `luau`, with `code`
---   return (await gizmo.run_luau({ code: luau, context: "server", vm: "plugin", format: "json", timeoutSeconds: 60 })).data.value
+--   return (await tart.run_luau({ code: luau, context: "server", vm: "plugin", format: "json", timeoutSeconds: 60 })).data.value
 -- and once more with context "client" here and in CONTEXT.
--- Pass: problem is nil, spinMs is 180-240, calls names GizmoSpin, pluginMs is 80 or more, pluginListed is false
+-- Pass: problem is nil, spinMs is 180-240, calls names TartSpin, pluginMs is 80 or more, pluginListed is false
 -- and slowdown is under 1.1. mpProblem only says whether LibMP is in the place.
 
 local CONTEXT = "server"
-local Profile = gizmo.Profile
+local Profile = tart.Profile
 
 local GAME_SPIN = [[
-local function GizmoSpin()
+local function TartSpin()
 	local ends, n = os.clock() + 0.2, 0
 	while os.clock() < ends do n += math.sqrt(n + 1) end
 	return n
 end
-GizmoSpin()
+TartSpin()
 ]]
 local WORK = [[
 local started, n = os.clock(), 0
@@ -24,12 +24,12 @@ return os.clock() - started
 ]]
 
 local function inGame(code)
-	local ok, text, data = gizmo.Tool("run_luau", { code = code, context = CONTEXT, format = "json", _quiet = true })
+	local ok, text, data = tart.Tool("run_luau", { code = code, context = CONTEXT, format = "json", _quiet = true })
 	assert(ok and data and data.ok, text)
 	return data.value
 end
 
-local function GizmoPluginSpin()
+local function TartPluginSpin()
 	local ends, n = os.clock() + 0.1, 0
 	while os.clock() < ends do
 		n += math.sqrt(n + 1)
@@ -41,7 +41,7 @@ local report = {}
 local startedAt = os.clock()
 local _, mpProblem = Profile.Capture(32, function()
 	inGame(GAME_SPIN)
-	GizmoPluginSpin()
+	TartPluginSpin()
 end)
 report.mpProblem = mpProblem
 report.captureSeconds = os.clock() - startedAt
@@ -51,9 +51,9 @@ report.problem = samples.problem
 report.luauMs, report.pluginMs, report.windowMs = samples.luauMs, samples.pluginMs, samples.windowMs
 report.pluginListed = false
 for _, row in samples.functions do
-	if row.name == "GizmoSpin" then
+	if row.name == "TartSpin" then
 		report.spinMs, report.calls = row.totalMs, `{row.name} {row.script}:{row.line}`
-	elseif row.name == "GizmoPluginSpin" then
+	elseif row.name == "TartPluginSpin" then
 		report.pluginListed = true
 	end
 end

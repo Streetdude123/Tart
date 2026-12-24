@@ -75,7 +75,7 @@ const CORE: { name: string; note: string; omit?: string[] }[] = [
 	{
 		name: "run_luau",
 		omit: ["format"],
-		note: 'data:{ok,value,logs}. In Luau: gizmo.Find(roots?,class) Rows(list,{"Name","path"}) Count(list) Grep(script,pattern) Make(class,props,parent) state lib',
+		note: 'data:{ok,value,logs}. In Luau: tart.Find(roots?,class) Rows(list,{"Name","path"}) Count(list) Grep(script,pattern) Make(class,props,parent) state lib',
 	},
 	{ name: "query", note: "reads without Luau. data:{total,rows|counts}" },
 	{ name: "playtest", note: "run: start, server then client Luau, logs, stop" },
@@ -94,9 +94,9 @@ export function buildDeclaration(isHidden: (tool: string) => boolean): string {
 		.filter((name) => !isHidden(name) && !CORE.some((core) => core.name === name));
 
 	return [
-		"Await every gizmo.* call: it gives {data?,text?,images?} and throws on failure. Return an `images` entry to see it.",
+		"Await every tart.* call: it gives {data?,text?,images?} and throws on failure. Return an `images` entry to see it.",
 		...lines,
-		...(isHidden("define") ? [] : ["define({name,source}) // keep a Luau module for this place as gizmo.lib.<name>; libs() lists them"]),
+		...(isHidden("define") ? [] : ["define({name,source}) // keep a Luau module for this place as tart.lib.<name>; libs() lists them"]),
 		"place(name).<tool>() // needed when several places are open; places() lists them",
 		"out(id,{offset?,limit?,grep?}) // rest of a clipped reply",
 		"status()",
@@ -116,7 +116,7 @@ function summarize(text: unknown, maxChars: number): string {
 function describeTool(tool: Tool, full: boolean): string {
 	const required = requiredOf(tool);
 	const example = (tool as Tool & { example?: string }).example;
-	const lines = [`gizmo.${signatureOf(tool)}`];
+	const lines = [`tart.${signatureOf(tool)}`];
 	const about = full ? tool.description : summarize(tool.description, MAX_TOOL_SUMMARY);
 	if (about) lines.push(about);
 	for (const [key, schema] of propertiesOf(tool)) {
@@ -128,7 +128,7 @@ function describeTool(tool: Tool, full: boolean): string {
 	const text = lines.join("\n");
 	if (full) return text;
 
-	const more = `gizmo.help("${tool.name}",{full:true})`;
+	const more = `tart.help("${tool.name}",{full:true})`;
 	if (text.length > SHORT_HELP_MAX_CHARS) return `${text.slice(0, SHORT_HELP_MAX_CHARS)}…\n(rest: ${more})`;
 	return text.includes("…") || about !== tool.description?.replace(/\s+/g, " ").trim() ? `${text}\n(more: ${more})` : text;
 }
@@ -139,14 +139,14 @@ export const BUILD_GUIDE = `Building in Studio
 - Parts for big structure. Smooth meshes with real outlines for small or natural shapes, never stacked or stepped primitives.
 - One part where one works, and no gaps at joints.
 - Before a whole scene, list what will be parts and what will be meshes, and ask once whether EditableMesh (uploaded through AssetService) is ok. Use parts if the answer is no or doesn't come. Never install mesh tools.
-- Build one model per call with gizmo.Make(class, props, parent), and keep repeated helpers with gizmo.define.
-- When done, return gizmo.Scene.Lint(root) and fix what it lists (skipped means unchecked), then look at it with gizmo.capture_view({target}).`;
+- Build one model per call with tart.Make(class, props, parent), and keep repeated helpers with tart.define.
+- When done, return tart.Scene.Lint(root) and fix what it lists (skipped means unchecked), then look at it with tart.capture_view({target}).`;
 
 const TOPICS: Readonly<Record<string, string>> = { build: BUILD_GUIDE, building: BUILD_GUIDE };
 
-/** On-demand documentation behind `gizmo.help`: a tool's name, a topic, or words to look for. */
+/** On-demand documentation behind `tart.help`: a tool's name, a topic, or words to look for. */
 export function searchCatalog(tools: readonly Tool[], asked = "", full = false): string {
-	const name = asked.trim().replace(/^gizmo\./, "").replace(/^gizmo_/, "").replace(/\(.*$/, "");
+	const name = asked.trim().replace(/^tart\./, "").replace(/^tart_/, "").replace(/\(.*$/, "");
 	const topic = TOPICS[name.toLowerCase()];
 	if (topic) return topic;
 

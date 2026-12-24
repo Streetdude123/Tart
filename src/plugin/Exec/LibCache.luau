@@ -33,7 +33,7 @@ type Entry = {
 }
 
 export type Cache = {
-	-- What snippets see as `gizmo.lib`.
+	-- What snippets see as `tart.lib`.
 	Table: { [string]: any },
 	Set: (name: string, hash: string, payload: any) -> (),
 	Define: (name: string, hash: string, payload: any, deadline: Deadline) -> (boolean, any),
@@ -158,7 +158,7 @@ function LibCache.new(load: (name: string, payload: any) -> any, describe: (prob
 				then `lib {name} needs itself to load`
 				else `lib {name} and lib {reader.name} need each other to load`, 0)
 		end
-		error(entry.stalled or `lib {name} is still loading; name gizmo.lib.{name} in the code so it loads first`, 0)
+		error(entry.stalled or `lib {name} is still loading; name tart.lib.{name} in the code so it loads first`, 0)
 	end
 
 	-- Returns why the wait ended without an answer, if it did.
@@ -203,7 +203,7 @@ function LibCache.new(load: (name: string, payload: any) -> any, describe: (prob
 			return get(name)
 		end,
 		__newindex = function(_: any, name: any)
-			error(`gizmo.lib.{tostring(name)} can't be assigned; save a library with gizmo.define`, 2)
+			error(`tart.lib.{tostring(name)} can't be assigned; save a library with tart.define`, 2)
 		end,
 		__iter = function(): (any, any)
 			local names: { string } = {}

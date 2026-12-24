@@ -16,7 +16,7 @@ local Session = require(script.Parent.Parent.Playtest.Session)
 local Swap = require(script.Parent.Parent.Playtest.Swap)
 
 local SYNC_TIMEOUT = 20
-local PREVIOUS_PREFIX = "__GIZMO_Previous_"
+local PREVIOUS_PREFIX = "__TART_Previous_"
 
 type Result = Reply.Result
 
@@ -26,7 +26,7 @@ Tool.Definition = {
 	name = "apply_fix",
 	description = "Applies a candidate to the real script: writes the file Rojo syncs it from, waits "
 		.. "for Studio to pick it up, restarts the playtest, and runs your `check` in the game VM "
-		.. "with the previous version available as ServerStorage.__GIZMO_Previous_<Name> for an "
+		.. "with the previous version available as ServerStorage.__TART_Previous_<Name> for an "
 		.. "Equiv.Check against the live one. If the sync never lands, the check errors or returns "
 		.. "anything but true, or the server logs an error, the old file is written back and the "
 		.. "reply says why. On success the playtest stays up running the applied code -- hand it to "
@@ -40,8 +40,8 @@ Tool.Definition = {
 				type = "string",
 				description = "Luau body run in the game VM after the restart. Return true to pass; "
 					.. "anything else (a string, an Equiv result's text) fails and reverts. "
-					.. "`require(game.ServerStorage.__GIZMO_Previous_<Name>)` is the old module; "
-					.. "`gizmo.Equiv.Check` compares the two. Optional but strongly encouraged.",
+					.. "`require(game.ServerStorage.__TART_Previous_<Name>)` is the old module; "
+					.. "`tart.Equiv.Check` compares the two. Optional but strongly encouraged.",
 			},
 			players = {
 				type = "integer",
@@ -139,7 +139,7 @@ function Tool.Run(arguments: { script: string?, source: string?, check: string?,
 			context = "server",
 			vm = "plugin",
 			code = string.format(
-				'gizmo.Make("ModuleScript", { Name = %q, Source = %q }, game:GetService("ServerStorage"))',
+				'tart.Make("ModuleScript", { Name = %q, Source = %q }, game:GetService("ServerStorage"))',
 				PREVIOUS_PREFIX .. instance.Name,
 				before
 			),

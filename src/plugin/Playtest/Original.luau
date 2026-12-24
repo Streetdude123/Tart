@@ -5,7 +5,7 @@
 
 local Source = require(script.Parent.Parent.Exec.Source)
 
-local MARK = "GIZMO_ORIGINAL"
+local MARK = "TART_ORIGINAL"
 
 local Original = {}
 

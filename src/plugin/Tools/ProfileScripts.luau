@@ -39,8 +39,8 @@ Tool.Definition = {
 		.. "stop, so scripts aren't changed and a running playtest isn't restarted; one is started if "
 		.. "there's none. Batch: put every function you want numbers for in one call's targets, and for "
 		.. "old-vs-new comparisons or anything that also needs setup, output checks or state reads, call "
-		.. "gizmo.Profile.Hammer from a run_timeline server event instead so the whole pass is one call. "
-		.. "Load the gizmo-optimization skill before using this.",
+		.. "tart.Profile.Hammer from a run_timeline server event instead so the whole pass is one call. "
+		.. "Load the tart-optimization skill before using this.",
 	inputSchema = {
 		type = "object",
 		properties = {
@@ -137,7 +137,7 @@ Tool.Definition = {
 			vm = {
 				type = "string",
 				description = "game (default) runs setup in the game's VM, sharing the require cache with the "
-					.. "running scripts. plugin runs it in Gizmo's VM with `gizmo` in scope -- fresh module "
+					.. "running scripts. plugin runs it in Tart's VM with `tart` in scope -- fresh module "
 					.. "copies, so only for pure functions.",
 				enum = { "game", "plugin" },
 			},
@@ -155,7 +155,7 @@ Tool.Definition = {
 			},
 			dump = {
 				type = "boolean",
-				description = "Write each capture to ~/.gizmo/profiles/<name>-<label>.gprx. Defaults to true.",
+				description = "Write each capture to ~/.tart/profiles/<name>-<label>.gprx. Defaults to true.",
 			},
 			name = {
 				type = "string",
@@ -234,7 +234,7 @@ local function measure(arguments: any, marker: Profile.Marker?): ({ string }, bo
 		table.insert(
 			parts,
 			'The last capture is still held here: run_luau with vm = "plugin" in this context can reopen it with '
-				.. "gizmo.Profile.Session() and walk it with LibMP."
+				.. "tart.Profile.Session() and walk it with LibMP."
 		)
 	end
 	return parts, failed

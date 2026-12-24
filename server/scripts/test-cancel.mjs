@@ -30,7 +30,7 @@ async function withClients(t, env) {
 
 test("a cancelled script stops where it is, tells Studio, and still cleans up", async (t) => {
 	const { clients, studio } = await withClients(t);
-	const code = `try { for (let i = 0; i < 6; i++) await gizmo.run_luau({ code: "slow" }); } finally { await gizmo.playtest({ action: "stop" }); }`;
+	const code = `try { for (let i = 0; i < 6; i++) await tart.run_luau({ code: "slow" }); } finally { await tart.playtest({ action: "stop" }); }`;
 	for (const client of clients) {
 		studio.calls.length = 0;
 		studio.cancelled.length = 0;
@@ -44,12 +44,12 @@ test("a cancelled script stops where it is, tells Studio, and still cleans up", 
 		assert.equal(last.arguments.action, "stop");
 		assert.deepEqual(studio.cancelled, [second.id]);
 		assert.ok(second.remainingMs > 60_000 && last.remainingMs <= 15_000, `${second.remainingMs} and ${last.remainingMs}`);
-		assert.equal((await client.execute({ code: "return gizmo.run_luau({ code: '', format: 'text' });" })).content[0].text, "ok");
+		assert.equal((await client.execute({ code: "return tart.run_luau({ code: '', format: 'text' });" })).content[0].text, "ok");
 	}
 });
 
 test("a direct tool call is cancelled too, and so are the calls of a client that dies", async (t) => {
-	const { clients, studio } = await withClients(t, { GIZMO_MODE: "classic" });
+	const { clients, studio } = await withClients(t, { TART_MODE: "classic" });
 	const slow = (client) => client.request("tools/call", { name: "run_luau", arguments: { code: "slow" } });
 	for (const client of clients) {
 		studio.cancelled.length = 0;

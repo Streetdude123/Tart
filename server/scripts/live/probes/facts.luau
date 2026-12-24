@@ -236,7 +236,7 @@ function facts.clientRequest()
 	return outcome(post(1), "sent")
 end
 
--- Ask in a test's server or a client, where Gizmo's own socket is one of them.
+-- Ask in a test's server or a client, where Tart's own socket is one of them.
 function facts.streamClients()
 	local open = {}
 	while #open < 10 do
@@ -253,7 +253,7 @@ end
 -- Whether a script parented by running code has started by the next line. Only a playtest runs scripts.
 function facts.scriptStart()
 	local made: any = Instance.new("Script")
-	made.Name = "GizmoFact"
+	made.Name = "TartFact"
 	made.Source = 'script:SetAttribute("Ran", true)'
 	made.Parent = game:GetService("ServerScriptService")
 	local atOnce = made:GetAttribute("Ran") == true

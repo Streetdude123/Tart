@@ -37,9 +37,9 @@ describe("execute edits", () => {
 
 	it("reuses the earlier `code`, patches the right source in a map, and lets `code` be replaced", async () => {
 		const { ran, execute } = makeService();
-		await execute({ luau: { kit: "K1", build: "B1" }, code: "await gizmo.run_luau({code: luau.kit + luau.build})" });
+		await execute({ luau: { kit: "K1", build: "B1" }, code: "await tart.run_luau({code: luau.kit + luau.build})" });
 		await execute({ edits: [{ old: "B1", new: "B2" }] });
-		await execute({ edits: [{ old: "K1", new: "K2" }], code: "await gizmo.run_luau({code: luau.kit})" });
+		await execute({ edits: [{ old: "K1", new: "K2" }], code: "await tart.run_luau({code: luau.kit})" });
 		assert.deepEqual(ran, ["K1B1", "K1B2", "K2"]);
 	});
 

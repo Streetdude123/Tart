@@ -51,7 +51,7 @@ function writeBytes(directive: Directive, folder: string, fallback: string, exte
 // A LibMP capture: Lute opens it with OpenFromFile.
 const writeCapture = (directive: Directive) => writeBytes(directive, "profiles", "capture", "gprx", "capture");
 
-// Anything else a snippet wants on disk (mesh dumps for a GLB bake, exported tables) -> ~/.gizmo/files/<name>.<ext>
+// Anything else a snippet wants on disk (mesh dumps for a GLB bake, exported tables) -> ~/.tart/files/<name>.<ext>
 function writeFile(directive: Directive): Outcome {
 	const extension = typeof directive.ext === "string" ? directive.ext.toLowerCase() : "bin";
 	if (!FILE_EXTENSIONS.has(extension)) {
@@ -172,7 +172,7 @@ async function draw(directive: Directive, kind: "ui" | "png"): Promise<Outcome> 
 		let asset = typeof directive.assetId === "number" ? ` (uploaded as rbxassetid://${directive.assetId})` : "";
 		// The plugin asks this side to upload when Studio's own CreateAssetAsync isn't available.
 		if (directive.upload === true && !asset) {
-			const name = typeof directive.name === "string" ? directive.name : "gizmo-canvas";
+			const name = typeof directive.name === "string" ? directive.name : "tart-canvas";
 			try {
 				asset = ` (uploaded as rbxassetid://${await publish(png, path, name, directive)})`;
 			} catch (err) {

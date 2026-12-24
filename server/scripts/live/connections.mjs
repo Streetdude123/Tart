@@ -46,7 +46,7 @@ export const editConnections = [
 	{
 		name: "refused-stream",
 		seconds: 2,
-		proves: "a stream that can't connect doesn't repeat its URL in its Error text, which Gizmo prints and which can hold a playtest's address",
+		proves: "a stream that can't connect doesn't repeat its URL in its Error text, which Tart prints and which can hold a playtest's address",
 		async run({ studio }) {
 			// Port 1 has no listener on any ordinary machine.
 			const { status, text, closed } = await studio.probe("refused_stream", { args: { url: "ws://127.0.0.1:1/playtest/live-secret" }, timeoutSeconds: 15 });
@@ -102,12 +102,12 @@ export const soloConnections = [
 	{
 		name: "cancel-nested",
 		seconds: 6,
-		proves: "cancelling a snippet that waits in gizmo.Tool stops the tool it called, in another DataModel",
+		proves: "cancelling a snippet that waits in tart.Tool stops the tool it called, in another DataModel",
 		async run({ studio }) {
 			const mark = (wanted) => untilMark(studio, wanted);
-			const nested = `local marks = game:GetService("RunService") gizmo.OnEnd(function() marks:SetAttribute("LiveNested", "cleaned up") end)
+			const nested = `local marks = game:GetService("RunService") tart.OnEnd(function() marks:SetAttribute("LiveNested", "cleaned up") end)
 				marks:SetAttribute("LiveNested", "waiting") task.wait(${NESTED_SECONDS}) marks:SetAttribute("LiveNested", "went on") task.wait(1)`;
-			const luau = `gizmo.Tool("run_luau", { context = "client", player = 1, timeoutSeconds = 20, code = ${JSON.stringify(nested).replaceAll("\\n", " ").replaceAll("\\t", " ")} })`;
+			const luau = `tart.Tool("run_luau", { context = "client", player = 1, timeoutSeconds = 20, code = ${JSON.stringify(nested).replaceAll("\\n", " ").replaceAll("\\t", " ")} })`;
 			await studio.cancelled('await studio.run_luau({ code: luau, context: "server", timeoutSeconds: 20 });', luau, () => mark("waiting"));
 			const took = await mark("cleaned up");
 			if (took === undefined) return { ok: false, value: "the nested tool had not cleaned up 10 s after the cancel" };

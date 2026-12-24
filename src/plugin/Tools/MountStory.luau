@@ -20,7 +20,7 @@ local StarterGui = game:GetService("StarterGui")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ScriptEditorService = game:GetService("ScriptEditorService")
 
-local GUI_NAME = "GizmoStory"
+local GUI_NAME = "TartStory"
 local STYLE_RESOLVE_WAIT = 0.2 -- a StyleLink reads class defaults for a frame after linking
 
 type Result = Reply.Result
@@ -35,7 +35,7 @@ Tool.Definition = {
 		.. "controls }) and function stories. Every module the story requires is loaded from source "
 		.. "(like UI Labs' hot reloader), so a just-synced edit is what runs. ReplicatedStorage.Design "
 		.. "is linked when it exists. Unless keep is set, the mount is torn down after the screenshot; with keep "
-		.. "the ScreenGui stays as StarterGui.GizmoStory for inspect_style and run_luau probes. "
+		.. "the ScreenGui stays as StarterGui.TartStory for inspect_style and run_luau probes. "
 		.. "audit = true folds audit_ui into the same call; screenshot = false skips the picture.",
 	inputSchema = {
 		type = "object",
@@ -57,7 +57,7 @@ Tool.Definition = {
 				type = "string",
 				description = 'Target frame colour as "r,g,b" 0-255. Defaults to the story\'s `background` field, else a dark grey.',
 			},
-			keep = { type = "boolean", description = "Leave the mount in StarterGui.GizmoStory after the screenshot." },
+			keep = { type = "boolean", description = "Leave the mount in StarterGui.TartStory after the screenshot." },
 			scale = {
 				type = "number",
 				description = "Screenshot scale 0.1-1, passed to screenshot_ui.",

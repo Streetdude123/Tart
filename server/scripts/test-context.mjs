@@ -62,7 +62,7 @@ test("the listing keeps its bytes while a remembered place disconnects and retur
 
 /** A bridge holding the named edit sessions. `connect` adds a Play Solo peer to the one called "edit". */
 async function openBridge(t, sessions) {
-	const folder = mkdtempSync(join(tmpdir(), "gizmo-context-"));
+	const folder = mkdtempSync(join(tmpdir(), "tart-context-"));
 	const previous = { ...config };
 	config.tokenPath = join(folder, "token");
 	config.port = 0;

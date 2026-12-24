@@ -35,7 +35,7 @@ export function hashSource(source: string): string {
 }
 
 /**
- * Per-place library store persisted under `~/.gizmo/libs/<placeId>/<Name>.luau`.
+ * Per-place library store persisted under `~/.tart/libs/<placeId>/<Name>.luau`.
  * Keeps reusable Luau helpers on the server so models define them once and never
  * re-emit them in later turns, across Edit, playtest server/client, and restarts.
  */

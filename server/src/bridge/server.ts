@@ -6,8 +6,8 @@ import { RequestLimits } from "../limits.js";
 import { isValidToken } from "../auth.js";
 import {
 	PROTOCOL_VERSION,
-	GizmoCloseCode,
-	GizmoErrorCode,
+	TartCloseCode,
+	TartErrorCode,
 	isResponse,
 	validateToolDefinitions,
 	type HelloParams,
@@ -37,7 +37,7 @@ import { applyServerUpdate, gitProblem, headCommit, pendingServerUpdate, running
 const HANDSHAKE_TIMEOUT_MS = 5_000;
 const ROBLOX_ORIGIN = /^https:\/\/([a-z0-9-]+\.)*roblox\.com$/i;
 
-/** Resolves once listening; rejects with the bind error (EADDRINUSE when another Gizmo owns the port). */
+/** Resolves once listening; rejects with the bind error (EADDRINUSE when another Tart owns the port). */
 export function startBridge(registry: SessionRegistry, service: ToolService): Promise<WebSocketServer> {
 	return new Promise((resolve, reject) => {
 		const dropped = new DroppedCalls();
@@ -99,7 +99,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		// Every window and session shares this process, so what goes wrong with one message ends with that message.
 		receive(msg).catch((err: Error) => {
 			log(`a message failed: ${err.stack}`);
-			replyError(socket, msg, GizmoErrorCode.InternalError, err.message);
+			replyError(socket, msg, TartErrorCode.InternalError, err.message);
 		});
 	});
 
@@ -164,7 +164,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 				registry.updateTools(session, validateToolDefinitions((msg.params as ToolsChangedParams)?.tools));
 				replyOk(socket, msg);
 			} catch (err) {
-				replyError(socket, msg, GizmoErrorCode.InvalidParams, (err as Error).message);
+				replyError(socket, msg, TartErrorCode.InvalidParams, (err as Error).message);
 			}
 			return;
 		}
@@ -192,12 +192,12 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		if (msg.method === "server/update-apply") {
 			const commit = (msg.params as { commit?: unknown } | undefined)?.commit;
 			if (session.role !== "plugin" || typeof commit !== "string") {
-				replyError(socket, msg, GizmoErrorCode.InvalidParams, "update-apply needs the offered commit, from the edit session");
+				replyError(socket, msg, TartErrorCode.InvalidParams, "update-apply needs the offered commit, from the edit session");
 				return;
 			}
 			applyServerUpdate(commit).then(
 				(note) => replyOk(socket, msg, { note }),
-				(err: Error) => replyError(socket, msg, GizmoErrorCode.InvalidParams, err.message),
+				(err: Error) => replyError(socket, msg, TartErrorCode.InvalidParams, err.message),
 			);
 			return;
 		}
@@ -206,13 +206,13 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 			// Only an authenticated edit session gets here, and only with the sha it was shown.
 			const sha = (msg.params as { sha256?: unknown } | undefined)?.sha256;
 			if (session.role !== "plugin" || typeof sha !== "string") {
-				replyError(socket, msg, GizmoErrorCode.InvalidParams, "update-apply needs the offered sha256, from the edit session");
+				replyError(socket, msg, TartErrorCode.InvalidParams, "update-apply needs the offered sha256, from the edit session");
 				return;
 			}
 			try {
 				replyOk(socket, msg, { destination: applyPluginUpdate(sha) });
 			} catch (err) {
-				replyError(socket, msg, GizmoErrorCode.InvalidParams, (err as Error).message);
+				replyError(socket, msg, TartErrorCode.InvalidParams, (err as Error).message);
 			}
 			return;
 		}
@@ -220,11 +220,11 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		if (msg.method === "post/process") {
 			const directive = (msg as JsonRpcRequest).params as Record<string, unknown> | undefined;
 			if (!directive || typeof directive !== "object") {
-				replyError(socket, msg, GizmoErrorCode.InvalidParams, "post/process needs a directive");
+				replyError(socket, msg, TartErrorCode.InvalidParams, "post/process needs a directive");
 				return;
 			}
 			const refused = refusal(directive, session.role === "plugin");
-			if (refused) replyError(socket, msg, GizmoErrorCode.InvalidRequest, refused);
+			if (refused) replyError(socket, msg, TartErrorCode.InvalidRequest, refused);
 			else replyOk(socket, msg, { outcome: await runPostProcess(directive) });
 			return;
 		}
@@ -246,9 +246,9 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 				replyError(
 					socket,
 					msg,
-					GizmoErrorCode.InvalidRequest,
+					TartErrorCode.InvalidRequest,
 					"this server can't see a Rojo project, so it has nothing to compare Studio against. " +
-						"Start it from the project folder, or set GIZMO_PROJECT to the default.project.json.",
+						"Start it from the project folder, or set TART_PROJECT to the default.project.json.",
 				);
 				return;
 			}
@@ -266,17 +266,17 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 			// someone else's, and Studio is the only copy anyway.
 			const map = rojoMap();
 			if (!map || map.isEmpty) {
-				replyError(socket, msg, GizmoErrorCode.InvalidRequest, "this server can't see a Rojo project, so there's no file to write");
+				replyError(socket, msg, TartErrorCode.InvalidRequest, "this server can't see a Rojo project, so there's no file to write");
 				return;
 			}
 			const params = (msg.params ?? {}) as { path?: unknown; className?: unknown; source?: unknown };
 			if (!isNames(params.path) || typeof params.className !== "string" || typeof params.source !== "string") {
-				replyError(socket, msg, GizmoErrorCode.InvalidParams, "source/write needs path, className and source");
+				replyError(socket, msg, TartErrorCode.InvalidParams, "source/write needs path, className and source");
 				return;
 			}
 			const file = map.fileFor(params.path, params.className);
 			if (!file) {
-				replyError(socket, msg, GizmoErrorCode.InvalidRequest, `Rojo has no file for ${params.path.join(".")}; it only exists in Studio`);
+				replyError(socket, msg, TartErrorCode.InvalidRequest, `Rojo has no file for ${params.path.join(".")}; it only exists in Studio`);
 				return;
 			}
 			const previous = readFileSync(file, "utf8");
@@ -295,14 +295,14 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 				return;
 			}
 			if (typeof params.key !== "string") {
-				replyError(socket, msg, GizmoErrorCode.InvalidParams, "ledger/write needs a key");
+				replyError(socket, msg, TartErrorCode.InvalidParams, "ledger/write needs a key");
 				return;
 			}
 			// Luau can't put a JSON null in a table, so "no entry" is the delete.
 			const entry = params.entry;
 			const record = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : null;
 			if (entry !== null && entry !== undefined && record === null) {
-				replyError(socket, msg, GizmoErrorCode.InvalidParams, "ledger/write entry must be an object, or absent to clear");
+				replyError(socket, msg, TartErrorCode.InvalidParams, "ledger/write entry must be an object, or absent to clear");
 				return;
 			}
 			replyOk(socket, msg, { placeId, ...writeLedger(placeId, params.key, record) });
@@ -310,11 +310,11 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		}
 
 		if (msg.method === "session/hello") {
-			replyError(socket, msg, GizmoErrorCode.InvalidRequest, "already handshaken");
+			replyError(socket, msg, TartErrorCode.InvalidRequest, "already handshaken");
 			return;
 		}
 
-		replyError(socket, msg, GizmoErrorCode.MethodNotFound, `unknown method "${msg.method}"`);
+		replyError(socket, msg, TartErrorCode.MethodNotFound, `unknown method "${msg.method}"`);
 	};
 
 	const teardown = (reason: string) => {
@@ -366,7 +366,7 @@ async function handleHello(
 	}
 	if (!isValidToken(params.token)) {
 		log(`rejected a connection from ${origin.socket.remoteAddress} — bad token`);
-		replyError(socket, msg, GizmoErrorCode.Unauthorized, "invalid token");
+		replyError(socket, msg, TartErrorCode.Unauthorized, "invalid token");
 		reject(socket, "invalid token");
 		return;
 	}
@@ -376,12 +376,12 @@ async function handleHello(
 		const who = role === "proxy" ? "this session" : "the plugin";
 		const detail = `${who} is version ${version ?? "unknown"} and the server ${PROTOCOL_VERSION}: update both from the same clone`;
 		log(`refused a connection: ${detail}`);
-		replyError(socket, msg, GizmoErrorCode.UnsupportedVersion, detail);
+		replyError(socket, msg, TartErrorCode.UnsupportedVersion, detail);
 		reject(socket, "version mismatch");
 		return;
 	}
 
-	// Another Gizmo process that lost the race for the port. It forwards its MCP client's
+	// Another Tart process that lost the race for the port. It forwards its MCP client's
 	// requests here rather than owning any Studio session.
 	if (role === "proxy") {
 		accept("proxy");
@@ -398,7 +398,7 @@ async function handleHello(
 		}
 		tools = validateToolDefinitions(params.tools ?? []);
 	} catch (err) {
-		replyError(socket, msg, GizmoErrorCode.InvalidParams, (err as Error).message);
+		replyError(socket, msg, TartErrorCode.InvalidParams, (err as Error).message);
 		reject(socket, "malformed session/hello");
 		return;
 	}
@@ -446,13 +446,13 @@ function handleLinkedHello(
 ): void {
 	const { window } = link;
 	if (typeof params.sessionId !== "string" || (params.role !== "server" && params.role !== "client")) {
-		replyError(socket, msg, GizmoErrorCode.InvalidParams, "a playtest DataModel's hello needs sessionId and role");
+		replyError(socket, msg, TartErrorCode.InvalidParams, "a playtest DataModel's hello needs sessionId and role");
 		reject(socket, "malformed session/hello");
 		return;
 	}
 	const isClient = params.role === "client" || params.alsoClient === true;
 	if (isClient && link.player === undefined) {
-		replyError(socket, msg, GizmoErrorCode.InvalidRequest, "this playtest client's window hasn't said its number");
+		replyError(socket, msg, TartErrorCode.InvalidRequest, "this playtest client's window hasn't said its number");
 		reject(socket, "a client without a number");
 		return;
 	}
@@ -499,7 +499,7 @@ async function updatesState() {
 async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Session, registry: SessionRegistry): Promise<void> {
 	const { method, params } = msg as JsonRpcRequest<{ id?: unknown; reason?: unknown; players?: unknown; clients?: unknown; named?: unknown }>;
 	if (window.role !== "plugin") {
-		replyError(socket, msg, GizmoErrorCode.InvalidRequest, "only the edit session runs playtests");
+		replyError(socket, msg, TartErrorCode.InvalidRequest, "only the edit session runs playtests");
 		return;
 	}
 	// Asked in the moment between a test ending and the last of it being gone, the answer is a moment away.
@@ -509,7 +509,7 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 	switch (method) {
 		case "test/start":
 			if (test) {
-				replyError(socket, msg, GizmoErrorCode.InvalidRequest, `a playtest is already running (${test.describe()})`);
+				replyError(socket, msg, TartErrorCode.InvalidRequest, `a playtest is already running (${test.describe()})`);
 				return;
 			}
 			const started = registry.beginTest(window, true);
@@ -527,7 +527,7 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 			return;
 		case "test/await":
 			if (typeof params?.clients !== "number") {
-				replyError(socket, msg, GizmoErrorCode.InvalidParams, "test/await needs clients");
+				replyError(socket, msg, TartErrorCode.InvalidParams, "test/await needs clients");
 				return;
 			}
 			if (!test) {
@@ -540,7 +540,7 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 			replyOk(socket, msg, { problem: await test?.stop() });
 			return;
 		default:
-			replyError(socket, msg, GizmoErrorCode.MethodNotFound, `unknown method "${method}"`);
+			replyError(socket, msg, TartErrorCode.MethodNotFound, `unknown method "${method}"`);
 	}
 }
 
@@ -570,7 +570,7 @@ function handleContext(
 ): void {
 	const owner = ownerOf(caller, (id) => registry.get(id));
 	if (!owner) {
-		replyError(socket, msg, GizmoErrorCode.NoSession, "no edit session holding a context");
+		replyError(socket, msg, TartErrorCode.NoSession, "no edit session holding a context");
 		return;
 	}
 
@@ -585,7 +585,7 @@ function handleContext(
 	switch ((msg as JsonRpcRequest).method) {
 		case "ctx/set":
 			if (typeof params.key !== "string") {
-				replyError(socket, msg, GizmoErrorCode.InvalidParams, "ctx/set needs a key");
+				replyError(socket, msg, TartErrorCode.InvalidParams, "ctx/set needs a key");
 				return;
 			}
 			const seq = context.set(params.key, params.value, params.from ?? caller.role);
@@ -604,7 +604,7 @@ function handleContext(
 			replyOk(socket, msg, context.snapshot());
 			return;
 		default:
-			replyError(socket, msg, GizmoErrorCode.MethodNotFound, `unknown context method "${(msg as JsonRpcRequest).method}"`);
+			replyError(socket, msg, TartErrorCode.MethodNotFound, `unknown context method "${(msg as JsonRpcRequest).method}"`);
 	}
 }
 
@@ -625,17 +625,17 @@ async function invokeTool(
 	const params = (msg.params ?? {}) as { name?: string; arguments?: unknown; depth?: number; remainingMs?: number; fromGame?: unknown };
 	const depth = typeof params.depth === "number" ? params.depth : 0;
 	if (depth >= MAX_INVOKE_DEPTH) {
-		replyError(socket, msg, GizmoErrorCode.InvalidRequest, `tools are ${depth} deep — this is a loop`);
+		replyError(socket, msg, TartErrorCode.InvalidRequest, `tools are ${depth} deep — this is a loop`);
 		return;
 	}
 
 	const owner = ownerOf(caller, (id) => registry.get(id));
 	if (!owner) {
-		replyError(socket, msg, GizmoErrorCode.NoSession, "this session has no edit session to resolve tools against");
+		replyError(socket, msg, TartErrorCode.NoSession, "this session has no edit session to resolve tools against");
 		return;
 	}
 	if (typeof params.name !== "string" || !owner.getTool(params.name)) {
-		replyError(socket, msg, GizmoErrorCode.InvalidParams, `no tool named "${String(params.name)}"`);
+		replyError(socket, msg, TartErrorCode.InvalidParams, `no tool named "${String(params.name)}"`);
 		return;
 	}
 
@@ -646,14 +646,14 @@ async function invokeTool(
 		replyError(
 			socket,
 			msg,
-			GizmoErrorCode.InvalidRequest,
+			TartErrorCode.InvalidRequest,
 			`code in the running game's VM can't call ${name}${name === "run_luau" ? " in Studio's edit session or in a plugin's VM" : ""}, because the game's own scripts run there too. ` +
 				"Call it from a plugin context, or return a value and act on it there",
 		);
 		return;
 	}
 	if (name === "upload_image" && (args.apiKey !== undefined || caller.role !== "plugin")) {
-		replyError(socket, msg, GizmoErrorCode.InvalidRequest, "Luau can't set the API key, and only the edit session can upload; call upload_image itself");
+		replyError(socket, msg, TartErrorCode.InvalidRequest, "Luau can't set the API key, and only the edit session can upload; call upload_image itself");
 		return;
 	}
 	try {
@@ -667,7 +667,7 @@ async function invokeTool(
 		replyOk(socket, msg, { result: await settle(name, reply) });
 	} catch (err) {
 		// A call that ends without an answer is ordinary, unlike what the connection's own catch is for.
-		replyError(socket, msg, GizmoErrorCode.InternalError, (err as Error).message);
+		replyError(socket, msg, TartErrorCode.InternalError, (err as Error).message);
 	}
 }
 
@@ -719,7 +719,7 @@ function attachProxy(socket: WebSocket, service: ToolService): void {
 /** Only the detached bridge can stop on request. One that lives inside a session ends with that session. */
 function handleStop(socket: WebSocket, msg: IncomingMessage, registry: SessionRegistry): void {
 	if (registry.listenerCount("stop") === 0) {
-		replyError(socket, msg, GizmoErrorCode.InvalidRequest, "the bridge runs inside an agent's session; close that session");
+		replyError(socket, msg, TartErrorCode.InvalidRequest, "the bridge runs inside an agent's session; close that session");
 		return;
 	}
 	registry.emit("stop", socket);
@@ -746,7 +746,7 @@ async function handleProxy(socket: WebSocket, msg: IncomingMessage, service: Too
 		replyOk(socket, request, { result });
 		return;
 	}
-	replyError(socket, msg, GizmoErrorCode.MethodNotFound, `unknown method "${request.method}"`);
+	replyError(socket, msg, TartErrorCode.MethodNotFound, `unknown method "${request.method}"`);
 }
 
 function replyOk(socket: WebSocket, msg: IncomingMessage, extra: Record<string, unknown> = {}): void {
@@ -755,7 +755,7 @@ function replyOk(socket: WebSocket, msg: IncomingMessage, extra: Record<string, 
 	socket.send(JSON.stringify({ jsonrpc: "2.0", id, result: { ok: true, ...extra } }));
 }
 
-function replyError(socket: WebSocket, msg: IncomingMessage, code: GizmoErrorCode, message: string): void {
+function replyError(socket: WebSocket, msg: IncomingMessage, code: TartErrorCode, message: string): void {
 	const id = (msg as JsonRpcRequest).id;
 	if (id === undefined || isResponse(msg)) return;
 	socket.send(JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } }));
@@ -763,5 +763,5 @@ function replyError(socket: WebSocket, msg: IncomingMessage, code: GizmoErrorCod
 
 function reject(socket: WebSocket, reason: string): void {
 	log(`closing a connection: ${reason}`);
-	socket.close(GizmoCloseCode.PolicyViolation, reason);
+	socket.close(TartCloseCode.PolicyViolation, reason);
 }

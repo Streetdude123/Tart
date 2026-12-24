@@ -52,11 +52,11 @@ describe("tool arguments", () => {
 		const sent: unknown[] = [];
 		const attempt = async (args: string) => {
 			const invoke = async (_name: string, given: Record<string, unknown>) => (sent.push(given), { value: null });
-			return (await new QuickJsExecutor().execute(`return gizmo.query(${args});`, { deadline: new Deadline(5_000), invoke })).error;
+			return (await new QuickJsExecutor().execute(`return tart.query(${args});`, { deadline: new Deadline(5_000), invoke })).error;
 		};
 		assert.match((await attempt("() => 1"))!, /takes a single options object, not a function/);
 		assert.match((await attempt("null"))!, /takes a single options object, not null/);
-		assert.match((await attempt("{ root: () => 1 }"))!, /gizmo\.query\(\) can't send "root": it is a function/);
+		assert.match((await attempt("{ root: () => 1 }"))!, /tart\.query\(\) can't send "root": it is a function/);
 		assert.match((await attempt("{ root: Promise.resolve(1) }"))!, /can't send "root": it is a promise, so await it first/);
 		assert.match((await attempt("{ roots: [NaN] }"))!, /can't send "0": it is NaN/);
 		assert.match((await attempt("(() => { const a = { b: {} }; a.b.c = a; return a; })()"))!, /can't send "c": it contains itself/);
@@ -75,7 +75,7 @@ describe("the deadline", () => {
 		const executor = new QuickJsExecutor();
 		await executor.execute("return 1;", { deadline: new Deadline(5_000), invoke: async () => ({ value: null }) });
 		const deadline = new Deadline(150);
-		const result = await executor.execute("await gizmo.slow(); return 'done';", {
+		const result = await executor.execute("await tart.slow(); return 'done';", {
 			deadline,
 			invoke: async () => {
 				const running = deadline.startTool(1_000);
@@ -90,7 +90,7 @@ describe("the deadline", () => {
 	it("isn't given back by a tool call, so a loop that polls still ends", async () => {
 		const deadline = new Deadline(200);
 		const startedAt = Date.now();
-		const result = await new QuickJsExecutor().execute("for (;;) { await gizmo.status(); await new Promise((r) => setTimeout(r, 20)); }", {
+		const result = await new QuickJsExecutor().execute("for (;;) { await tart.status(); await new Promise((r) => setTimeout(r, 20)); }", {
 			deadline,
 			invoke: async () => {
 				deadline.startTool(1_000).end();
@@ -105,8 +105,8 @@ describe("the deadline", () => {
 describe("a script that goes wrong", () => {
 	it("can recurse without end, in its own code or a built-in's, and still clean up", async () => {
 		const deep = "let a = []; for (let i = 0; i < 300000; i++) a = [a]; JSON.stringify(a);";
-		for (const code of ["f([1]);", "await gizmo.status(); f([1]);", deep, `await gizmo.status(); ${deep}`]) {
-			const result = await run(`const f = (list) => list.map(() => f(list)); try { ${code} } finally { await gizmo.status(); console.log("tidied"); }`);
+		for (const code of ["f([1]);", "await tart.status(); f([1]);", deep, `await tart.status(); ${deep}`]) {
+			const result = await run(`const f = (list) => list.map(() => f(list)); try { ${code} } finally { await tart.status(); console.log("tidied"); }`);
 			assert.deepEqual([result.error, result.logs], ["InternalError: stack overflow", ["tidied"]]);
 		}
 	});
@@ -123,7 +123,7 @@ describe("a script that goes wrong", () => {
 	it("isn't given as long as its tools may take to wait for them without awaiting", async () => {
 		const deadline = new Deadline(60_000);
 		const startedAt = Date.now();
-		const result = await new QuickJsExecutor().execute("while (!gizmo.status().text) {}", {
+		const result = await new QuickJsExecutor().execute("while (!tart.status().text) {}", {
 			deadline,
 			invoke: async () => {
 				deadline.startTool(60_000);
@@ -135,8 +135,8 @@ describe("a script that goes wrong", () => {
 	});
 
 	it("is told when it forgets to await in a loop", async () => {
-		const result = await run("const calls = []; for (let i = 0; i < 6000; i++) calls.push(gizmo.status()); return (await Promise.all(calls)).length;", 20_000);
-		assert.match(result.error!, /5000 gizmo calls are still waiting/);
+		const result = await run("const calls = []; for (let i = 0; i < 6000; i++) calls.push(tart.status()); return (await Promise.all(calls)).length;", 20_000);
+		assert.match(result.error!, /5000 tart calls are still waiting/);
 	});
 });
 
@@ -155,7 +155,7 @@ describe("a script stuck in a built-in that never yields", () => {
 			const caller = new AbortController();
 			const limits = new RequestLimits(caller.signal);
 			let cancelledAt = 0;
-			const result = await executor.execute(`await gizmo.playtest({ action: "start" }); console.log("before"); try { ${code} } finally { await gizmo.tidy(); }`, {
+			const result = await executor.execute(`await tart.playtest({ action: "start" }); console.log("before"); try { ${code} } finally { await tart.tidy(); }`, {
 				deadline: new Deadline(60_000, limits),
 				invoke: async (name) => {
 					assert.equal(name, "playtest");
@@ -172,7 +172,7 @@ describe("a script stuck in a built-in that never yields", () => {
 		});
 		await new Promise((resolve) => setTimeout(resolve, 600));
 		const startedAt = Date.now();
-		const other = await executor.execute("return (await gizmo.status()).n;", { deadline: new Deadline(5_000), invoke: async () => ({ kind: "reply", value: { n: 7 } }) });
+		const other = await executor.execute("return (await tart.status()).n;", { deadline: new Deadline(5_000), invoke: async () => ({ kind: "reply", value: { n: 7 } }) });
 		assert.equal(other.value, 7);
 		assert.ok(Date.now() - startedAt < 1_500, `${Date.now() - startedAt}ms`);
 		await Promise.all(stuck);
@@ -181,7 +181,7 @@ describe("a script stuck in a built-in that never yields", () => {
 	it("still cleans up when the built-in ends by itself", async () => {
 		const caller = new AbortController();
 		const called: string[] = [];
-		const result = await new QuickJsExecutor().execute('try { await gizmo.a(); "x".repeat(5e6).split("").reverse(); await gizmo.b(); } finally { await gizmo.tidy(); }', {
+		const result = await new QuickJsExecutor().execute('try { await tart.a(); "x".repeat(5e6).split("").reverse(); await tart.b(); } finally { await tart.tidy(); }', {
 			deadline: new Deadline(60_000, new RequestLimits(caller.signal)),
 			invoke: async (name) => {
 				called.push(name);
@@ -204,7 +204,7 @@ describe("the sandbox's thread", () => {
 		});
 		const executor = new QuickJsExecutor();
 		let told = false;
-		const result = await executor.execute("await gizmo.upload_image(); return 1;", {
+		const result = await executor.execute("await tart.upload_image(); return 1;", {
 			deadline: new Deadline(60_000),
 			invoke: async (_name, _args, { signal }) => {
 				void threads[0]!.terminate();
@@ -232,14 +232,14 @@ describe("a reply the script never looked into", () => {
 	it("is the same to it as any other", async () => {
 		const reply = { kind: "reply" as const, value: { data: { a: [1, { $: "odd" }] }, images: [{ index: 0, bytes: 3 }] } };
 		const results = async (body: string) => {
-			const { value, images, error, logs } = await new QuickJsExecutor().execute(`const r = await gizmo.x(); ${body}`, { deadline: new Deadline(5_000), invoke: async () => reply });
+			const { value, images, error, logs } = await new QuickJsExecutor().execute(`const r = await tart.x(); ${body}`, { deadline: new Deadline(5_000), invoke: async () => reply });
 			return { value, images, error, logs };
 		};
 		for (const body of ["return r;", "return { r, again: [r] };", "return { ...r };", "return Object.freeze(r);", "delete r.images; return r;", "r.note = 1; return r;", "r.data.a.push(3); return r;", "r.data = 5; return r;", "delete r.images; r.other = 2; return [r, Object.keys(r), JSON.stringify(r)];", "console.log(r); return r.data.a[1];"]) {
 			assert.deepEqual(await results(body), await results(`r.data; ${body}`), body);
 		}
 		assert.deepEqual((await results("return r;")).images, [0]);
-		assert.deepEqual((await results("gizmo.x().then(() => r.data); return r;")).value, (await results("return r;")).value);
+		assert.deepEqual((await results("tart.x().then(() => r.data); return r;")).value, (await results("return r;")).value);
 	});
 });
 
@@ -270,36 +270,36 @@ describe("withErrorHint", () => {
 		const unprefixed = await run("return await run_luau({ code: 'return 1' });");
 		assert.match(
 			withErrorHint(unprefixed.error ?? "", { tools: ["run_luau", "query"] }),
-			/^hint: Tools live on `gizmo`: call `await gizmo\.run_luau\(\.\.\.\)`/,
+			/^hint: Tools live on `tart`: call `await tart\.run_luau\(\.\.\.\)`/,
 		);
 
 		const camelUnprefixed = await run("return await runLuau({ code: 'return 1' });");
 		assert.match(
 			withErrorHint(camelUnprefixed.error ?? "", { tools: ["run_luau"] }),
-			/^hint: Tools live on `gizmo`: call `await gizmo\.run_luau\(\.\.\.\)`/,
+			/^hint: Tools live on `tart`: call `await tart\.run_luau\(\.\.\.\)`/,
 		);
 
-		const missingLuau = await run("return await gizmo.run_luau({ code: luau });");
+		const missingLuau = await run("return await tart.run_luau({ code: luau });");
 		assert.match(withErrorHint(missingLuau.error ?? ""), /^hint: `luau` is only defined/);
 
 		const esmCode = "import fs from 'fs';\nreturn 1;";
 		const esmRes = await run(esmCode);
 		assert.match(withErrorHint(esmRes.error ?? "", { code: esmCode }), /^hint: `code` runs inside an async function body/);
 
-		const unawaitedCode = "const res = gizmo.run_luau({ code: 'return 1' }); return res.data.value;";
+		const unawaitedCode = "const res = tart.run_luau({ code: 'return 1' }); return res.data.value;";
 		const unawaitedRes = await run(unawaitedCode);
-		assert.match(withErrorHint(unawaitedRes.error ?? "", { code: unawaitedCode }), /^hint: Every `gizmo\.\*` call is async/);
+		assert.match(withErrorHint(unawaitedRes.error ?? "", { code: unawaitedCode }), /^hint: Every `tart\.\*` call is async/);
 
-		const jsonParseCode = "const res = await gizmo.run_luau({ code: 'return 1' }); return JSON.parse(res);";
+		const jsonParseCode = "const res = await tart.run_luau({ code: 'return 1' }); return JSON.parse(res);";
 		const jsonParseRes = await run(jsonParseCode);
-		assert.match(withErrorHint(jsonParseRes.error ?? "", { code: jsonParseCode }), /^hint: Every `gizmo\.\*` call already parses JSON/);
+		assert.match(withErrorHint(jsonParseRes.error ?? "", { code: jsonParseCode }), /^hint: Every `tart\.\*` call already parses JSON/);
 
-		const nonObjArg = await run("return await gizmo.run_luau('return 1');");
+		const nonObjArg = await run("return await tart.run_luau('return 1');");
 		assert.match(nonObjArg.error ?? "", /takes a single options object, not a string/);
 
 		assert.match(
 			withErrorHint("missing required field: code", { toolName: "run_luau" }),
-			/^hint: Call `await gizmo\.help\("run_luau"\)`/,
+			/^hint: Call `await tart\.help\("run_luau"\)`/,
 		);
 	});
 });

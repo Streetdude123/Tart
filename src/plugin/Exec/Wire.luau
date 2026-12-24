@@ -49,7 +49,7 @@ function Wire.Queue(send: (item: string) -> ()): { Push: (item: string) -> (), D
 	local function drain()
 		while #waiting > 0 do
 			local ok: boolean, problem: any = pcall(send, table.remove(waiting, 1) :: string)
-			if not ok then warn(`[Gizmo] a timeline ctx write was lost: {problem}`) end
+			if not ok then warn(`[Tart] a timeline ctx write was lost: {problem}`) end
 		end
 		sending = false
 	end

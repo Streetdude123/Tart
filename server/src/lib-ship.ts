@@ -8,7 +8,7 @@ import type { ToolResult } from "./protocol.js";
 const TAKES_LIBS = new Set(["run_luau", "timeline_part"]);
 
 /**
- * Every call into a DataModel goes through here, so `gizmo.lib` is there whichever way the call
+ * Every call into a DataModel goes through here, so `tart.lib` is there whichever way the call
  * came. Only what this session lacks is sent, and it counts as sent once the plugin took it.
  */
 export async function callWithLibs(

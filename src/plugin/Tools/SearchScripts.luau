@@ -100,7 +100,7 @@ local function checkDrift(root: Instance): Result
 	if #drift == 0 then
 		local text = `Studio and {payload.projectPath} agree on all {#scripts} script(s).`
 		if unreadable > 0 then
-			text ..= ` {unreadable} couldn't be read -- allow script injection for Gizmo in Plugin Management.`
+			text ..= ` {unreadable} couldn't be read -- allow script injection for Tart in Plugin Management.`
 		end
 		return Reply.Text(text)
 	end
@@ -220,7 +220,7 @@ function Tool.Run(
 	if hits == 0 then
 		local text = `no script under {if root == game then "the place" else root:GetFullName()} matched`
 		if unreadable > 0 then
-			text ..= `. {unreadable} script(s) couldn't be read -- allow script injection for Gizmo in Plugin Management`
+			text ..= `. {unreadable} script(s) couldn't be read -- allow script injection for Tart in Plugin Management`
 		end
 		return Reply.Text(text)
 	end

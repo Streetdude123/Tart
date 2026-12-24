@@ -206,7 +206,7 @@ local function liveCheck(lost: string?): any
 				warn = log,
 				task = { spawn = call, defer = call, wait = function() end },
 				require = function(module: any): any return module end,
-				gizmo = { state = {}, Tool = function() end, Make = function(): any return log end },
+				tart = { state = {}, Tool = function() end, Make = function(): any return log end },
 				Instance = { new = function(): any
 					local handler: any = nil
 					return {
@@ -219,7 +219,7 @@ local function liveCheck(lost: string?): any
 		snippet()
 		return true, "", { ok = true, value = nil, logs = logs }
 	end
-	local source: string = `local gizmo = ...\n{fs.readFile(CHECK_PATH)}`
+	local source: string = `local tart = ...\n{fs.readFile(CHECK_PATH)}`
 	local check: any = luau.load(source, { debugName = CHECK_PATH, environment = { task = task } } :: any)
 	return check({ Tool = tool })
 end
@@ -240,7 +240,7 @@ function Spec.TheLiveCheckNamesWhatWentMissing()
 	assert(reports.server.missing[1] == "settle-server-7-nested", reports.server.missing[1])
 end
 
-Spec["the log keeps a message's context and drops Gizmo's own logpoint lines"] = function()
+Spec["the log keeps a message's context and drops Tart's own logpoint lines"] = function()
 	local listen: any = nil
 	local own = loadPlugin("Log/Buffer", {
 		globals = {
@@ -253,7 +253,7 @@ Spec["the log keeps a message's context and drops Gizmo's own logpoint lines"] =
 							{ message = "old", messageType = 1, timestamp = 1, context = { a = 1 } },
 						}
 					end,
-					own = "[Gizmo is watching this line]",
+					own = "[Tart is watching this line]",
 					MessageOut = { Connect = function(_: any, hear: any)
 						listen = hear
 					end },

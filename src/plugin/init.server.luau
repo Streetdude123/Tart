@@ -11,7 +11,7 @@ local Bridge = require(script.Bridge)
 local Scope = require(script.Exec.Scope)
 local LogBuffer = require(script.Log.Buffer)
 
-local DEFAULT_PORT = "8791"
+local DEFAULT_PORT = "8792"
 
 -- Started before anything else can log: get_logs is only useful if it was already recording when
 -- the interesting error happened.
@@ -43,20 +43,20 @@ local Panel = require(script.Panel)
 
 local PLUGIN_ICON = "rbxassetid://83198744986041"
 
-local toolbar = plugin:CreateToolbar("Gizmo")
+local toolbar = plugin:CreateToolbar("Tart")
 local button = toolbar:CreateButton(
-	"GizmoBridge",
-	"Toggle the Gizmo MCP bridge panel to connect AI coding agents to Roblox Studio.",
+	"TartBridge",
+	"Toggle the Tart MCP bridge panel to connect AI coding agents to Roblox Studio.",
 	PLUGIN_ICON,
-	"Gizmo"
+	"Tart"
 )
 button.ClickableWhenViewportHidden = true
 
 local widget = plugin:CreateDockWidgetPluginGuiAsync(
-	"Gizmo_Panel",
+	"Tart_Panel",
 	DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Float, false, false, 320, 360, 200, 180)
 )
-widget.Title = "Gizmo"
+widget.Title = "Tart"
 
 local port = plugin:GetSetting("port") or DEFAULT_PORT
 local token = plugin:GetSetting("token")
@@ -117,10 +117,10 @@ local function showUpdates()
 		else nil
 	Panel.SetUpdates({ server = server, serverAction = u.server ~= nil, plugin = plugin, pluginAction = u.plugin ~= nil, restart = restart })
 	if u.server then
-		print(`[Gizmo] server update available: {u.server.commits} commit(s) behind. Open the Gizmo panel to apply it.`)
+		print(`[Tart] server update available: {u.server.commits} commit(s) behind. Open the Tart panel to apply it.`)
 	end
 	if u.plugin then
-		print(`[Gizmo] plugin update available ({string.sub(u.plugin.sha256, 1, 8)}). Open the Gizmo panel to apply it.`)
+		print(`[Tart] plugin update available ({string.sub(u.plugin.sha256, 1, 8)}). Open the Tart panel to apply it.`)
 	end
 end
 
@@ -194,8 +194,8 @@ end
 
 local recovered, stuck = require(script.Playtest.Swap).Recover()
 if #recovered > 0 then
-	warn(`[Gizmo] Studio stopped while try_scripts was starting a playtest; put back the original Source of {table.concat(recovered, ", ")}`)
+	warn(`[Tart] Studio stopped while try_scripts was starting a playtest; put back the original Source of {table.concat(recovered, ", ")}`)
 end
 if stuck then
-	warn(`[Gizmo] {stuck}`)
+	warn(`[Tart] {stuck}`)
 end

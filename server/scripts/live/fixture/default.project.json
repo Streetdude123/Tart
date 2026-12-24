@@ -1,9 +1,9 @@
 {
-  "name": "GizmoLiveFixture",
+  "name": "TartLiveFixture",
   "tree": {
     "$className": "DataModel",
     "Workspace": {
-      "$properties": { "Attributes": { "GizmoLiveFixture": { "Bool": true } } },
+      "$properties": { "Attributes": { "TartLiveFixture": { "Bool": true } } },
       "Baseplate": {
         "$className": "Part",
         "$properties": { "Size": [400, 4, 400], "Position": [0, -2, 0], "Anchored": true, "Color": [0.35, 0.36, 0.38] }

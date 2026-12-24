@@ -226,7 +226,7 @@ function scalar(value: unknown): string {
 
 // How every other kind of value starts, or for a short one, all of it.
 const READS_AS_VALUE =
-	/^\s*(?:$|"|\[\s*(?:[[\]{"<,\d-]|(?:true|false|null|nil|undefined|NaN|Infinity|Map|Set)\b)|\{\s*(?:[}"]|cols:)|(?:Map|Set)\(|string\(\d+\):|<(?:function|symbol|circular|promise|gizmo|\w*Error)\b|(?:true|false|null|nil|undefined|-?(?:NaN|Infinity|\d+(?:\.\d+)?(?:e[+-]?\d+)?)n?)\s*$)/;
+	/^\s*(?:$|"|\[\s*(?:[[\]{"<,\d-]|(?:true|false|null|nil|undefined|NaN|Infinity|Map|Set)\b)|\{\s*(?:[}"]|cols:)|(?:Map|Set)\(|string\(\d+\):|<(?:function|symbol|circular|promise|tart|\w*Error)\b|(?:true|false|null|nil|undefined|-?(?:NaN|Infinity|\d+(?:\.\d+)?(?:e[+-]?\d+)?)n?)\s*$)/;
 /** What this server puts on a line of its own around a value. */
 const READS_AS_SECTION = /^(?:\[(?:output|note|console)\b|…\[)/m;
 

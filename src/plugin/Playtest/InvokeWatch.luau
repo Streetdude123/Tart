@@ -115,7 +115,7 @@ local function start(points: Breakpoints.Breakpoints, players: number, over: () 
 	Session.EndIfCancelled()
 	if failure then error(failure, 0) end
 	return `Playtest running, with {set.onServer} OnServerInvoke and {set.onClient} OnClientInvoke handler(s) watched. `
-		.. "gizmo.Remotes.Report() on the server or a client lists the calls. Of an inline handler only the parameters "
+		.. "tart.Remotes.Report() on the server or a client lists the calls. Of an inline handler only the parameters "
 		.. "it declares are visible, and its result only where a return is plain names and constants. Copies made while "
 		.. `the game runs aren't watched.{missed}`
 end

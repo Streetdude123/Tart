@@ -15,7 +15,7 @@ export type Event = {
 	at: number,
 	blocking: boolean?,
 	label: string?,
-	run: (ctx: any, input: any, gizmo: any) -> ...any,
+	run: (ctx: any, input: any, tart: any) -> ...any,
 }
 
 local DEFAULT_AWAIT = 5
@@ -79,7 +79,7 @@ local OVERRUN = 0.1
 -- Fires each event when its time comes, then holds until `duration` so trailing effects land. A
 -- yielding event never delays the next one unless it asked to with `blocking`, which is what a
 -- setup step wants. Running late is recorded rather than silently shifting everything after it.
-function Runtime.Run(events: { Event }, ctx: any, input: any, gizmo: any, duration: number, note: (string) -> ()): boolean
+function Runtime.Run(events: { Event }, ctx: any, input: any, tart: any, duration: number, note: (string) -> ()): boolean
 	local succeeded: boolean = true
 	table.sort(events, function(a, b)
 		return a.at < b.at
@@ -89,7 +89,7 @@ function Runtime.Run(events: { Event }, ctx: any, input: any, gizmo: any, durati
 	local unfinished = 0
 	local function fire(event: Event)
 		unfinished += 1
-		local ok, err = pcall(event.run, ctx, input, gizmo)
+		local ok, err = pcall(event.run, ctx, input, tart)
 		unfinished -= 1
 		if not ok then
 			succeeded = false

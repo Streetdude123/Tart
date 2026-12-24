@@ -36,7 +36,7 @@ export interface ToolDefinition {
 	inputSchema: Record<string, unknown>;
 	/** Optional JSON Schema for structured results. */
 	outputSchema?: Record<string, unknown>;
-	/** Optional one-line usage example shown in concise `gizmo.help(tool)` output. */
+	/** Optional one-line usage example shown in concise `tart.help(tool)` output. */
 	example?: string;
 	tags?: ToolTags;
 	/** Overrides the server's default call timeout for this tool. */
@@ -97,7 +97,7 @@ export type ToolResult = {
 };
 
 /** JSON-RPC error codes. -32000 and below are ours. */
-export const enum GizmoErrorCode {
+export const enum TartErrorCode {
 	InvalidRequest = -32600,
 	MethodNotFound = -32601,
 	InvalidParams = -32602,
@@ -110,7 +110,7 @@ export const enum GizmoErrorCode {
 }
 
 /** WebSocket close codes used on a rejected handshake. */
-export const enum GizmoCloseCode {
+export const enum TartCloseCode {
 	Stopping = 1001,
 	PolicyViolation = 1008,
 	Superseded = 4000,

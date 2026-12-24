@@ -180,7 +180,7 @@ function Snippets.Tools(window: any, role: string, life: any, load: (path: strin
 	local run: (arguments: any) -> any
 	function run(arguments: any): any
 		local cursor = #logs
-		local gizmo: any = {
+		local tart: any = {
 			state = kept,
 			OnEnd = Scope.OnEnd,
 			Make = function(className: string, properties: any, parent: any?): any
@@ -208,7 +208,7 @@ function Snippets.Tools(window: any, role: string, life: any, load: (path: strin
 		-- As in RunLuau: code runs in the game's VM unless it says otherwise, and edit has none.
 		local isGame = role ~= "edit" and arguments.vm ~= "plugin"
 		local environment = world.environment(if isGame then world.game else world.plugin, base)
-		environment.gizmo = gizmo
+		environment.tart = tart
 		environment.task = tasks
 		local ok, value = pcall(luau.load :: any, arguments.code, { debugName = "snippet", environment = environment })
 		if ok then

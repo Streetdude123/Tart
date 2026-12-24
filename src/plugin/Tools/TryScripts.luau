@@ -19,7 +19,7 @@ Tool.Definition = {
 	description = "Starts a playtest that runs the Source you pass in place of the named scripts -- "
 		.. "for handing the user a candidate fix to play before anything is applied. The swap "
 		.. "lasts only while the playtest copies the place, under a second for one player, and a crash in "
-		.. "between is undone when Gizmo next loads. Stopping "
+		.. "between is undone when Tart next loads. Stopping "
 		.. 'the playtest (playtest { action = "stop" }, or the user\'s Stop button) is the revert. '
 		.. "A playtest already running is stopped and restarted. Batch every script the fix "
 		.. "touches into one call; pass the whole Source, not a diff.",

@@ -182,10 +182,10 @@ describe("what a return prints", () => {
 			const data = { ok: true, value, logs: ["  [info] a line"] };
 			// Luau can't return null inside data: nil is a missing field.
 			if (value === null) continue;
-			const text = await printed("return gizmo.run_luau({});", data);
+			const text = await printed("return tart.run_luau({});", data);
 			assert.ok(text.endsWith("\n[output]\n  [info] a line"), text);
 			assert.deepEqual(Reader.read(text.slice(0, -"\n[output]\n  [info] a line".length)), value, text);
-			assert.equal(await printed("return (await gizmo.run_luau({})).data.value;", data), renderReturn(value));
+			assert.equal(await printed("return (await tart.run_luau({})).data.value;", data), renderReturn(value));
 		}
 	});
 
@@ -229,7 +229,7 @@ describe("what a return prints", () => {
 	});
 
 	it("only nil prints as nil", async () => {
-		assert.equal(await printed("return gizmo.run_luau({});", { ok: true, logs: [] }), "nil");
+		assert.equal(await printed("return tart.run_luau({});", { ok: true, logs: [] }), "nil");
 		for (const value of AWKWARD) assert.notEqual(renderReturn(value), "nil");
 	});
 
@@ -242,13 +242,13 @@ describe("what a return prints", () => {
 
 	it("names what has no value, and waits for a call left unawaited", async () => {
 		assert.equal(await printed("const a = { list: [] }; a.list.push(a); return a;"), '{"list":[<circular>]}');
-		assert.equal(await printed("return [() => 1, function named() {}, gizmo, new Error('x')];"), "[<function>,<function named>,<gizmo>,<Error: x>]");
-		assert.equal(await printed("return { a: gizmo.run_luau({}) };", { ok: true, value: 5, logs: [] }), '{"a":5}');
+		assert.equal(await printed("return [() => 1, function named() {}, tart, new Error('x')];"), "[<function>,<function named>,<tart>,<Error: x>]");
+		assert.equal(await printed("return { a: tart.run_luau({}) };", { ok: true, value: 5, logs: [] }), '{"a":5}');
 	});
 
 	it("can't be handed a reply the server never built", async () => {
 		assert.equal(await printed("return { text: 'hi' };"), '{"text":"hi"}');
 		assert.equal(await printed("return { $: 'reply', v: { text: 'hi' } };"), '{"$":"reply","v":{"text":"hi"}}');
-		assert.equal(await printed("const r = await gizmo.run_luau({}); return { ...r };", { ok: true, value: 1, logs: [] }), '{"data":1}');
+		assert.equal(await printed("const r = await tart.run_luau({}); return { ...r };", { ok: true, value: 1, logs: [] }), '{"data":1}');
 	});
 });

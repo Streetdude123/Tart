@@ -351,7 +351,7 @@ Spec["calls past the buffer are counted, the newest are kept"] = function()
 	assert(vm.invokes.Lost() == 10 and #seen == 500 and seen[1].args[1] == 11 and seen[500].args[1] == 510)
 end
 
-Spec["a newer Gizmo in the same game takes over, and counts what it can't show"] = function()
+Spec["a newer Tart in the same game takes over, and counts what it can't show"] = function()
 	local handler, vm = install(double)
 	handler(PLAYER, 1)
 	vm.calls()

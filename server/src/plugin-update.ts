@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { log } from "./config.js";
 
-const ASSET = "Gizmo.rbxmx";
+const ASSET = "Tart.rbxmx";
 
 export interface PluginUpdate {
 	sha256: string;
@@ -16,7 +16,7 @@ export interface PluginUpdate {
 }
 
 function pluginsFolder(): string {
-	if (process.env.GIZMO_PLUGINS_DIR) return process.env.GIZMO_PLUGINS_DIR;
+	if (process.env.TART_PLUGINS_DIR) return process.env.TART_PLUGINS_DIR;
 	if (process.platform === "win32") {
 		return join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Roblox", "Plugins");
 	}

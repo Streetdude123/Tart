@@ -54,7 +54,7 @@ function WebSocket.Dial(url: string, handlers: Transport.Handlers): (Transport.C
 	socket.Error:Connect(function(status: number, reason: string)
 		-- One that never opened is a server that isn't running, which the panel shows and every retry would repeat.
 		if current and isOpen then
-			warn(`[Gizmo] socket error {status}: {reason}`)
+			warn(`[Tart] socket error {status}: {reason}`)
 		end
 	end)
 	-- No close code here -- see the note at the top of Bridge.

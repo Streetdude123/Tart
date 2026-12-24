@@ -4,13 +4,13 @@ import { queryCall, queryCode, queryTool } from "../dist/query.js";
 
 test("query plans only read requested fields and count without projecting rows", () => {
 	const rows = queryCode({ roots: ["Workspace", "Lighting"], scope: "self", fields: ["Name"] });
-	assert.match(rows, /gizmo.Rows\(selected, \{"Name"\}\)/);
+	assert.match(rows, /tart.Rows\(selected, \{"Name"\}\)/);
 	assert.match(rows, /total <= 60/);
 	assert.match(rows, /seen\[instance\]/);
 	const counts = queryCode({ root: "Workspace", scope: "children", class: "Part", count: true });
 	assert.match(counts, /root:GetChildren/);
 	assert.match(counts, /IsA\("Part"\)/);
-	assert.doesNotMatch(counts, /gizmo.Rows/);
+	assert.doesNotMatch(counts, /tart.Rows/);
 	assert.equal(queryTool("query").annotations.readOnlyHint, true);
 });
 
@@ -35,8 +35,8 @@ test("paths, fields and class names stay quoted as Luau strings", () => {
 
 for (const mode of [undefined, "baseline", "helpers", "query", "defer"]) {
 	test("client tool availability and place routing in " + (mode ?? "default"), async () => {
-		if (mode === undefined) delete process.env.GIZMO_QUERY_MODE;
-		else process.env.GIZMO_QUERY_MODE = mode;
+		if (mode === undefined) delete process.env.TART_QUERY_MODE;
+		else process.env.TART_QUERY_MODE = mode;
 		const effective = mode ?? "query";
 		const { classicTools } = await import("../dist/mcp.js?mode=" + (mode ?? "default"));
 		const input = ["run_luau", "a__run_luau", "b__run_luau"].map(name => ({

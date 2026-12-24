@@ -28,7 +28,7 @@ Tool.Definition = {
 
 function Tool.Run(): Result
 	local ok, failure = pcall(function()
-		(game:GetService("StudioTestService") :: any):EndTest("stopped by Gizmo")
+		(game:GetService("StudioTestService") :: any):EndTest("stopped by Tart")
 	end)
 	if not ok then
 		return Reply.Fail(`couldn't end the test: {failure}`)

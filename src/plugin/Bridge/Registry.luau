@@ -66,23 +66,23 @@ function Registry.Collect(folder: Instance)
 
 		local ok, tool = pcall(require, child)
 		if not ok then
-			warn(`[Gizmo] tool "{child.Name}" failed to load: {tool}`)
+			warn(`[Tart] tool "{child.Name}" failed to load: {tool}`)
 			continue
 		end
 		if type(tool) ~= "table" or type(tool.Run) ~= "function" then
-			warn(`[Gizmo] tool "{child.Name}" has no Run function`)
+			warn(`[Tart] tool "{child.Name}" has no Run function`)
 			continue
 		end
 
 		local problem = validate(tool.Definition)
 		if problem then
-			warn(`[Gizmo] tool "{child.Name}" rejected: {problem}`)
+			warn(`[Tart] tool "{child.Name}" rejected: {problem}`)
 			continue
 		end
 
 		local name = tool.Definition.name
 		if Registry.byName[name] then
-			warn(`[Gizmo] duplicate tool name "{name}" in "{child.Name}"`)
+			warn(`[Tart] duplicate tool name "{name}" in "{child.Name}"`)
 			continue
 		end
 

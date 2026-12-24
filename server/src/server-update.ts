@@ -12,9 +12,9 @@ const isClone = () => existsSync(join(ROOT, ".git"));
 const GIT_TIMEOUT_MS = 15_000;
 
 // An MCP client can spawn this process with a bare PATH, so "git" alone often isn't found even
-// though it's installed. GIZMO_GIT wins; otherwise the usual Windows installs are tried.
+// though it's installed. TART_GIT wins; otherwise the usual Windows installs are tried.
 const GIT_CANDIDATES = [
-	process.env.GIZMO_GIT,
+	process.env.TART_GIT,
 	"git",
 	...(process.platform === "win32"
 		? [
@@ -33,7 +33,7 @@ const gitBinary: Promise<string> = (async () => {
 			// next
 		}
 	}
-	throw new Error("git isn't on this process's PATH; set GIZMO_GIT to git.exe");
+	throw new Error("git isn't on this process's PATH; set TART_GIT to git.exe");
 })();
 
 /** Why git can't be used here, or undefined when it can. Shown in the panel instead of a silent "not a checkout". */
@@ -113,5 +113,5 @@ export async function applyServerUpdate(approved: string): Promise<string> {
 		applying = false;
 	}
 	log(`updated the server checkout to ${approved.slice(0, 8)} on request from Studio`);
-	return `now at ${approved.slice(0, 8)}; the Gizmo bridge restarts itself onto it, and open chats need a new session`;
+	return `now at ${approved.slice(0, 8)}; the Tart bridge restarts itself onto it, and open chats need a new session`;
 }

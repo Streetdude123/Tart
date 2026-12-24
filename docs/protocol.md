@@ -1,15 +1,15 @@
-# Gizmo bridge protocol
+# Tart bridge protocol
 
 Everything the Studio plugin needs to do. You shouldn't have to open the TypeScript.
 
 ## The shape of it
 
 ```
-  Claude  <--- MCP over stdio --->  Gizmo server  <--- WebSocket --->  Studio plugin
+  Claude  <--- MCP over stdio --->  Tart server  <--- WebSocket --->  Studio plugin
                                   (node, on your PC)                   (your Luau)
 ```
 
-The server listens on `ws://127.0.0.1:8791`. Your plugin dials in — the server never
+The server listens on `ws://127.0.0.1:8792`. Your plugin dials in — the server never
 reaches out, so it doesn't care whether Studio is open.
 
 **Your plugin owns the tools.** You write them in Luau with their own names, descriptions
@@ -23,7 +23,7 @@ shaped: `{jsonrpc, id, method, params}` going out, `{jsonrpc, id, result}` or
 ## What the plugin has to do
 
 1. Get the token in (once, by hand — see below).
-2. Open a WebSocket to `ws://127.0.0.1:8791`.
+2. Open a WebSocket to `ws://127.0.0.1:8792`.
 3. Send `session/hello` with the token, protocol version, your place identity, and your tools.
 4. Wait for `tool/call` messages and reply to each with the matching `id`.
 5. Reconnect with backoff when the socket drops.
@@ -33,7 +33,7 @@ optional and can wait until the basics work.
 
 ## Getting the token in
 
-The server writes a random token to `%USERPROFILE%\.gizmo\token` and reuses it forever.
+The server writes a random token to `%USERPROFILE%\.tart\token` and reuses it forever.
 Anything that connects with it can drive your place, so the socket won't talk without it.
 
 **A Studio plugin can't read files**, so the token has to get there by hand once:
@@ -47,10 +47,10 @@ Copy that, and store it with `plugin:SetSetting` so you only do this once per ma
 
 ```lua
 -- one-time, from a plugin toolbar button with a text box
-plugin:SetSetting("GizmoToken", pastedToken)
+plugin:SetSetting("TartToken", pastedToken)
 
 -- every run after that
-local token = plugin:GetSetting("GizmoToken")
+local token = plugin:GetSetting("TartToken")
 ```
 
 If the token is missing or wrong the socket closes with code `1008`. Don't retry that in a
@@ -62,7 +62,7 @@ loop — it won't start working.
 local HttpService = game:GetService("HttpService")
 
 local client = HttpService:CreateWebStreamClient(Enum.WebStreamClientType.WebSocket, {
-	Url = "ws://127.0.0.1:8791",
+	Url = "ws://127.0.0.1:8792",
 })
 ```
 
@@ -128,7 +128,7 @@ names.
 
 `placeId` and `placeName` are for display and caching — how tools are named and grouped for
 Claude. `placeId` must be a non-empty string; `tostring(game.PlaceId)` works, but an unsaved
-place has a `PlaceId` of `0`. Gizmo derives an id from the file name for a local file, and falls back to a
+place has a `PlaceId` of `0`. Tart derives an id from the file name for a local file, and falls back to a
 GUID stored in `plugin:GetSetting` for a place that has neither.
 
 ## 2. Tool definitions
@@ -317,8 +317,8 @@ A call can't be kept alive for ever: past `remainingMs` from its start it ends, 
 ```
 
 A notification, sent when the caller cancels or the call times out, before the caller hears of it. Don't start
-the call if it hasn't begun: answer it without running it. Gizmo's plugin stops the code a tool runs with every thread it
-started, and still runs what that code registered with `gizmo.OnEnd`; a loop that never yields can't hear it. Reply once
+the call if it hasn't begun: answer it without running it. Tart's plugin stops the code a tool runs with every thread it
+started, and still runs what that code registered with `tart.OnEnd`; a loop that never yields can't hear it. Reply once
 it has ended, even so. If it isn't running, send `tool/ended` with the same `params` instead. Until either comes, the
 server counts it as running, and repeats the cancel after a reconnect in case it was lost.
 
@@ -367,7 +367,7 @@ edit session drives it:
 | `test/await` | `clients`: how many, `named?`: which numbers | `ready`, `reason` when it isn't, and `player`, the client that a call naming none reaches. The playtest knows how long its DataModels may take |
 | `test/stop` | — | once it's over: `problem` when it couldn't be ended |
 
-A playtest is over when the last of its DataModels is gone. One that Gizmo started also waits for `test/ended`, because
+A playtest is over when the last of its DataModels is gone. One that Tart started also waits for `test/ended`, because
 Studio won't start another before then. From the moment its server is gone it is *closing*: nothing joins it, and
 `test/*` first waits for the rest to go. So a `test/stop` that succeeds has left nothing behind, and a new test can start.
 
@@ -498,7 +498,7 @@ The server hashes the file the same way, so the two only differ when the content
 `problem` is `differs`, `not on disk` (a script made in Studio that Rojo has nowhere to write), or
 `not in studio` (a file that never synced). Paths Rojo doesn't manage are skipped entirely. Refused
 with `-32600` when the server can't find a `default.project.json` — start it from the project
-folder, or point `GIZMO_PROJECT` at one.
+folder, or point `TART_PROJECT` at one.
 
 ## 9. `source/write` and `ledger/*` — the plugin asking the server to keep something
 
@@ -515,7 +515,7 @@ The reply is `{ "file": "<absolute path>", "previous": "<what the file held befo
 caller can put it back.
 
 `ledger/read` and `ledger/write` keep a per-place JSON record under
-`~/.gizmo/optimization/<placeId>.json` for the optimization pass — one object per script path.
+`~/.tart/optimization/<placeId>.json` for the optimization pass — one object per script path.
 `ledger/write` takes `{ "key": "<script path>", "entry": { ... } }` and merges the fields in
 (stamping `updatedAt`); an absent `entry` deletes the key. Both reply with `{ placeId, entries }`,
 and a write adds `existed`: whether the key was there before.
@@ -525,7 +525,7 @@ and a write adds `existed`: whether the key was there before.
 After it accepts an edit session's hello, and whenever the plugin sends `updates/check {}`, the
 server *reports* `updates/state { server, plugin, running, head, git }`: whether its git checkout
 is behind upstream (`server: { from, to, commits }`, applied by `server/update-apply { commit }`,
-which fast-forwards and rebuilds), whether the `Gizmo.rbxmx` bundled next to it differs from the
+which fast-forwards and rebuilds), whether the `Tart.rbxmx` bundled next to it differs from the
 installed one (`plugin`, below), and the commit it's running vs. the one on disk:
 
 ```json
@@ -573,7 +573,7 @@ it has failed.
 
 ### `post/process`
 
-Luau asks for the rest with a request of its own, such as `gizmo.Render`:
+Luau asks for the rest with a request of its own, such as `tart.Render`:
 
 ```json
 { "jsonrpc": "2.0", "id": 7, "method": "post/process",
@@ -673,8 +673,8 @@ Generate the `sessionId` per window and never persist it and this stays theoreti
 reachable when two windows genuinely share one.
 
 While you're disconnected your tools disappear from Claude's list. The server still caches
-your last registered list to `%USERPROFILE%\.gizmo\tools.json`, and setting
-`GIZMO_LIST_OFFLINE=1` makes it keep listing closed places — marked `[place not open in
+your last registered list to `%USERPROFILE%\.tart\tools.json`, and setting
+`TART_LIST_OFFLINE=1` makes it keep listing closed places — marked `[place not open in
 Studio]`, and calling one returns an error telling Claude to open it.
 
 That's off by default because a remembered place counts toward the naming rule below, so
@@ -688,7 +688,7 @@ two of them would collide — either two places sharing a name, or the same plac
 Studio windows (`My_Game_a3f1__insert_part`).
 
 Only places that are actually connected count, so opening one place at a time keeps bare
-names. (With `GIZMO_LIST_OFFLINE=1`, remembered places count too.)
+names. (With `TART_LIST_OFFLINE=1`, remembered places count too.)
 
 Your side never deals with any of this. You always send and receive the bare name.
 
@@ -710,7 +710,7 @@ alongside, so a rejected handshake or a bad tool definition shows up immediately
 reason.
 
 ```
-gizmo> call insert_part {"position": [0, 5, 0]}
+tart> call insert_part {"position": [0, 5, 0]}
   progress 1/3 finding space
   Inserted Part at 0, 5, 0
   ok in 412ms

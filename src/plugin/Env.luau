@@ -1,6 +1,6 @@
 --!strict
 
--- What a snippet sees as `gizmo`. Built once and handed to every snippet and every timeline event,
+-- What a snippet sees as `tart`. Built once and handed to every snippet and every timeline event,
 -- so they all have the same vocabulary whichever DataModel and VM they happen to be running in.
 
 local Bridge = require(script.Parent.Bridge)
@@ -69,7 +69,7 @@ function Env.Render(canvas: any, name: string?, options: { upload: boolean?, gro
 		end
 		-- Studio's own upload when it's enabled and the user owns it; otherwise the server does
 		-- it over Open Cloud.
-		serverUpload = options.groupId ~= nil or canvas:Upload(name or "gizmo-canvas") == nil
+		serverUpload = options.groupId ~= nil or canvas:Upload(name or "tart-canvas") == nil
 	end
 	local recording = if type(canvas) == "table" and canvas.Recording then canvas:Recording() else canvas
 	if type(recording) ~= "table" then
@@ -94,11 +94,11 @@ function Env.Tool(name: string, arguments: { [string]: any }?): (boolean, string
 	return result.isError ~= true, table.concat(Reply.Texts(result), "\n"), result.structuredContent
 end
 
--- Built once at load: protects built-ins from accidental overwrite (`gizmo.Find = nil`).
+-- Built once at load: protects built-ins from accidental overwrite (`tart.Find = nil`).
 Env.Proxy = setmetatable({}, {
 	__index = Env,
 	__newindex = function(_: any, key: any)
-		error(`gizmo.{tostring(key)} is built in; use gizmo.state.{tostring(key)}`, 2)
+		error(`tart.{tostring(key)} is built in; use tart.state.{tostring(key)}`, 2)
 	end,
 })
 Libs.Env = Env.Proxy

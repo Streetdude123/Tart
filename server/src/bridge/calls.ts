@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
 import type { ProgressUpdate, Session } from "./session.js";
 import type { CallLimits } from "../limits.js";
-import { GizmoErrorCode, type ToolResult } from "../protocol.js";
+import { TartErrorCode, type ToolResult } from "../protocol.js";
 
-export class GizmoError extends Error {
-	constructor(readonly code: GizmoErrorCode, message: string) {
+export class TartError extends Error {
+	constructor(readonly code: TartErrorCode, message: string) {
 		super(message);
 	}
 }
@@ -71,7 +71,7 @@ export class OpenCall {
 		const leftMs = this.deadline - Date.now();
 		this.timer = setTimeout(() => {
 			const problem = leftMs < this.timeoutMs ? "did not finish before its deadline" : `did not respond within ${this.timeoutMs}ms`;
-			this.abandon(new GizmoError(GizmoErrorCode.Timeout, `${this.name} ${problem}`));
+			this.abandon(new TartError(TartErrorCode.Timeout, `${this.name} ${problem}`));
 		}, Math.max(0, Math.min(this.timeoutMs, leftMs)));
 	}
 
@@ -86,8 +86,8 @@ export class OpenCall {
 		this.resolve(result);
 	}
 
-	fail(code: GizmoErrorCode, reason: string): void {
-		const error = new GizmoError(code, reason);
+	fail(code: TartErrorCode, reason: string): void {
+		const error = new TartError(code, reason);
 		this.end();
 		this.reject(error);
 	}
@@ -137,7 +137,7 @@ export class DroppedCalls {
 		const giveUp = setTimeout(() => {
 			for (const call of [...calls.values()]) {
 				if (call.sent) cancelled.add(call.id);
-				call.fail(GizmoErrorCode.SessionClosed, call.sent ? unsure(call.name, reason) : `${reason} before ${call.name} was sent, so it didn't run`);
+				call.fail(TartErrorCode.SessionClosed, call.sent ? unsure(call.name, reason) : `${reason} before ${call.name} was sent, so it didn't run`);
 			}
 		}, RETURN_MS);
 		giveUp.unref();

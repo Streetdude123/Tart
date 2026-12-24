@@ -56,7 +56,7 @@ const SUFFIXES: Record<string, string[]> = {
 
 /** Finds default.project.json by walking up from the working directory. */
 function findProject(): string | undefined {
-	if (process.env.GIZMO_PROJECT) return resolve(process.env.GIZMO_PROJECT);
+	if (process.env.TART_PROJECT) return resolve(process.env.TART_PROJECT);
 
 	let dir = process.cwd();
 	for (;;) {

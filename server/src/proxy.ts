@@ -2,7 +2,7 @@ import WebSocket from "ws";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { config, log } from "./config.js";
 import { currentToken } from "./auth.js";
-import { GizmoCloseCode, PROTOCOL_VERSION, type JsonRpcResponse } from "./protocol.js";
+import { TartCloseCode, PROTOCOL_VERSION, type JsonRpcResponse } from "./protocol.js";
 import type { AskedCall } from "./bridge/calls.js";
 import { framesOf } from "./bridge/parts.js";
 import { LostError, NotSentError, RefusedError } from "./bridge-link.js";
@@ -20,11 +20,11 @@ interface Pending {
 }
 
 function lostMessage(reason: string): string {
-	return `The connection to Gizmo's bridge was lost before this call answered (${reason}), so it may or may not have run. Check before repeating it.`;
+	return `The connection to Tart's bridge was lost before this call answered (${reason}), so it may or may not have run. Check before repeating it.`;
 }
 
 /**
- * A ToolService that forwards everything to the primary Gizmo over its bridge socket. Resolves
+ * A ToolService that forwards everything to the primary Tart over its bridge socket. Resolves
  * once the primary has accepted the hello; `onClose` fires once, when the primary goes away.
  */
 export function connectProxy(onClose: () => void): Promise<ToolService> {
@@ -51,7 +51,7 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 				const message = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
 				// Sent anyway, it would cost this process its connection, and everything else it is waiting for.
 				if (message.length > maxMessageBytes) {
-					rejectCall(new Error(`It is ${Math.ceil(message.length / MB)} MB and Gizmo's bridge takes ${Math.floor(maxMessageBytes / MB)} MB, so nothing was sent to Studio`));
+					rejectCall(new Error(`It is ${Math.ceil(message.length / MB)} MB and Tart's bridge takes ${Math.floor(maxMessageBytes / MB)} MB, so nothing was sent to Studio`));
 					return;
 				}
 				// The bridge still answers: it knows what the call got done, and lets it clean up first.
@@ -72,7 +72,7 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 				(welcome) => {
 					ready = true;
 					({ maxMessageBytes } = welcome as { maxMessageBytes: number });
-					log(`port ${config.port} is taken — proxying to the primary Gizmo`);
+					log(`port ${config.port} is taken — proxying to the primary Tart`);
 					resolve({
 						list: async () => (await request("proxy/list", {}) as { tools: Tool[] }).tools,
 						call: async (name, args, onProgress, limits, asked?: AskedCall) => {
@@ -123,7 +123,7 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 	});
 }
 
-/** Asks whatever bridge holds the port to quit, and says how that went. Only a Gizmo that shares our token will. */
+/** Asks whatever bridge holds the port to quit, and says how that went. Only a Tart that shares our token will. */
 export function stopBridge(): Promise<string> {
 	return new Promise((resolve) => {
 		const socket = new WebSocket(`ws://${config.host}:${config.port}`, { handshakeTimeout: STOP_TIMEOUT_MS });
@@ -132,7 +132,7 @@ export function stopBridge(): Promise<string> {
 			resolve(outcome);
 			socket.terminate();
 		};
-		const timer = setTimeout(() => finish(`Port ${config.port} is held by something that isn't answering as Gizmo.`), STOP_TIMEOUT_MS);
+		const timer = setTimeout(() => finish(`Port ${config.port} is held by something that isn't answering as Tart.`), STOP_TIMEOUT_MS);
 		const send = (id: string, method: string, params: unknown) => socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
 
 		socket.on("open", () => send("hello", "session/hello", { token: currentToken(), role: "proxy", protocolVersion: PROTOCOL_VERSION }));
@@ -142,7 +142,7 @@ export function stopBridge(): Promise<string> {
 			else if (reply.id === "hello") send("stop", "bridge/stop", {});
 		});
 		socket.on("close", (code) =>
-			finish(code === GizmoCloseCode.Stopping ? "The bridge has stopped." : `The bridge closed the connection without stopping (code ${code}).`),
+			finish(code === TartCloseCode.Stopping ? "The bridge has stopped." : `The bridge closed the connection without stopping (code ${code}).`),
 		);
 		socket.on("error", (err: NodeJS.ErrnoException) =>
 			finish(err.code === "ECONNREFUSED" ? "No bridge is running." : `Couldn't reach the bridge: ${err.message}`),

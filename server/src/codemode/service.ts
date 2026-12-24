@@ -22,14 +22,14 @@ import {
 } from "../spill.js";
 
 
-const USAGE = `Drives Roblox Studio from async JS. Do a whole job in ONE call (check, change, playtest, verify, clean up in \`finally\`) and \`return\` only the answer. Luau goes in \`luau\`, never in JS strings; one-off Luau needs no types, comments or indentation. Before building a scene or model, read gizmo.help("build").
+const USAGE = `Drives Roblox Studio from async JS. Do a whole job in ONE call (check, change, playtest, verify, clean up in \`finally\`) and \`return\` only the answer. Luau goes in \`luau\`, never in JS strings; one-off Luau needs no types, comments or indentation. Before building a scene or model, read tart.help("build").
 
 `;
 const HYBRID_USAGE = "For two or more steps; direct tools suit one. ";
 
 const HYBRID_DIRECT_TOOLS = new Set(["run_luau", "query", "playtest"]);
-/** Served by the Gizmo server itself, so they are listed even while no Studio is connected. */
-export const SERVER_TOOLS = new Set(["gizmo_status", "define", "libs"]);
+/** Served by the Tart server itself, so they are listed even while no Studio is connected. */
+export const SERVER_TOOLS = new Set(["tart_status", "define", "libs"]);
 const ANSWERS_AS_DATA = new Set(["run_luau", "query"]);
 
 /** Replies shown when a script forgets to return, each cut to an equal share. */
@@ -65,8 +65,8 @@ interface Target {
 
 function unknownTool(base: string, known: readonly string[]): Error {
 	const suggestion = findClosestToolName(base, known);
-	const didYouMean = suggestion ? ` Did you mean gizmo.${suggestion}(...)?` : "";
-	return new Error(`Unknown Gizmo tool "${base}".${didYouMean} Available: ${known.join(", ")}.`);
+	const didYouMean = suggestion ? ` Did you mean tart.${suggestion}(...)?` : "";
+	return new Error(`Unknown Tart tool "${base}".${didYouMean} Available: ${known.join(", ")}.`);
 }
 
 type Ask = (handle: string) => string;
@@ -122,7 +122,7 @@ function metaTools(hybrid: boolean, disabled: ReadonlySet<string>): Tool[] {
 		name: "execute",
 		description: (hybrid ? HYBRID_USAGE : "") + USAGE + buildDeclaration((tool) => disabled.has(tool)),
 		inputSchema: EXECUTE_SCHEMA,
-		annotations: { title: "Execute Gizmo code", openWorldHint: false },
+		annotations: { title: "Execute Tart code", openWorldHint: false },
 		_meta: { "anthropic/alwaysLoad": true },
 	};
 	if (!hybrid) return [execute];
@@ -206,7 +206,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			if (window) throw new Error(`Several places are open: ${handlesOf(matches)}. Use ${hint(window.handle)}.`);
 			if (open.length > 0) throw new Error(`No open place "${asked}". Open: ${handlesOf(open)}.`);
 			throw new Error(
-				"No Roblox Studio place is connected. Ask the user to open the place in Studio and press Connect in the Gizmo panel (Plugins tab), then repeat this call. gizmo.status() shows what the server sees.",
+				"No Roblox Studio place is connected. Ask the user to open the place in Studio and press Connect in the Tart panel (Plugins tab), then repeat this call. tart.status() shows what the server sees.",
 			);
 		}
 	};
@@ -218,7 +218,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		throw unknownTool(base, current.baseTools.map((candidate) => candidate.name));
 	};
 
-	/** A value as printed within `limit`, with the rest kept for `gizmo.out`. */
+	/** A value as printed within `limit`, with the rest kept for `tart.out`. */
 	const show = ({ printed, whole }: Pick<Returned, "printed" | "whole">, limit: number, chars: () => number): string => {
 		const marker = printed.left === undefined ? "" : spill.marker(printed, whole, chars());
 		const sections = printed.sections && `\n${spill.cap(printed.sections, Math.max(limit / 2, limit - printed.text.length))}`;
@@ -241,13 +241,13 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		const deadline = new Deadline(timeoutMs, limits);
 
 		const route = async (base: string, args: Record<string, unknown>, limits: CallLimits, place?: string): Promise<InvokeResult> => {
-			if (base === "gizmo_help") {
+			if (base === "tart_help") {
 				const current = await readLive();
 				const shown = current.windows.open.length > 0 ? current.baseTools : [...current.baseTools, ...pluginTools.filter((tool) => !disabled.has(tool.name))];
 				const asked = typeof args.tool === "string" ? args.tool : typeof args.query === "string" ? args.query : undefined;
 				return { kind: "reply", value: { text: searchCatalog(shown, asked, args.full === true) } };
 			}
-			if (base === "gizmo_out") {
+			if (base === "tart_out") {
 				const read = spill.read(typeof args.id === "string" ? args.id : "", {
 					offset: typeof args.offset === "number" ? args.offset : undefined,
 					limit: typeof args.limit === "number" ? args.limit : undefined,
@@ -256,22 +256,22 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 				if (!read.ok) throw new Error(read.text);
 				return { kind: "reply", value: { text: read.text } };
 			}
-			if (base === "gizmo_places") return { value: (await readLive()).windows.open.map((window) => window.handle) };
+			if (base === "tart_places") return { value: (await readLive()).windows.open.map((window) => window.handle) };
 			if (disabled.has(base)) throw new Error(`Tool "${base}" is disabled.`);
-			if (base === "gizmo_status") return callTool(base, base, args, limits);
+			if (base === "tart_status") return callTool(base, base, args, limits);
 
 			// Said before looking for a window: no plugin, however new, names a tool almost like one of these.
 			const known = pluginTools.map((tool) => tool.name);
 			if (!isPluginTool(base) && !SERVER_TOOLS.has(base) && findClosestToolName(base, known)) throw unknownTool(base, known);
 
 			const asked = place ?? (SERVER_TOOLS.has(base) && typeof args.place === "string" ? args.place : undefined);
-			const target = await findTarget(asked, (handle) => `gizmo.place("${handle}").${base}(...)`, limits);
+			const target = await findTarget(asked, (handle) => `tart.place("${handle}").${base}(...)`, limits);
 			if (SERVER_TOOLS.has(base)) return callTool(base, base, { ...args, place: target.window.handle }, limits);
 
 			const tool = resolveTool(target, base, await readLive());
 			const problem = findArgumentProblem(tool, withoutServerParams(args));
 			const signature = () => signatureOf({ ...tool, name: base });
-			if (problem) throw new Error(`gizmo.${base} ${problem}. Use ${signature()}`);
+			if (problem) throw new Error(`tart.${base} ${problem}. Use ${signature()}`);
 			// JSON by default, so the script can filter and count before it returns.
 			const asData = ANSWERS_AS_DATA.has(base) && args.format === undefined;
 			return callTool(nameIn(target, base), base, asData ? { ...args, format: "json" } : args, limits, signature);
@@ -335,7 +335,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			invoke: async (base, args, limits, place) => {
 				const reply = await route(base, args, limits, place);
 				answered += 1;
-				if (given.push({ tool: base.replace(/^gizmo_/, ""), reply }) > MAX_UNRETURNED) given.shift();
+				if (given.push({ tool: base.replace(/^tart_/, ""), reply }) > MAX_UNRETURNED) given.shift();
 				return reply;
 			},
 		});
@@ -393,11 +393,11 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 				}
 				if (code.trim().length === 0) {
 					if (typeof luau === "string" && luau.trim().length > 0) {
-						code = "return await gizmo.run_luau({ code: luau });";
+						code = "return await tart.run_luau({ code: luau });";
 					} else if (luau && typeof luau === "object") {
 						const keys = Object.keys(luau);
 						const first = keys[0] ?? "script";
-						return errorResult(`When \`luau\` is an object map (keys: ${keys.join(", ") || "none"}), also pass \`code\` (e.g. \`return await gizmo.run_luau({ code: luau.${first} });\`). Only a plain string \`luau\` runs automatically without \`code\`.`);
+						return errorResult(`When \`luau\` is an object map (keys: ${keys.join(", ") || "none"}), also pass \`code\` (e.g. \`return await tart.run_luau({ code: luau.${first} });\`). Only a plain string \`luau\` runs automatically without \`code\`.`);
 					} else {
 						return errorResult("`code` must be a non-empty string (or pass a non-empty string in `luau`).");
 					}
@@ -422,7 +422,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 					return errorResult((err as Error).message);
 				}
 			}
-			return errorResult(`Unknown tool "${name}". Use "execute" (with gizmo.${name} or gizmo.help()).`);
+			return errorResult(`Unknown tool "${name}". Use "execute" (with tart.${name} or tart.help()).`);
 		},
 		// The list never changes, so there is never anything to tell a client.
 		onChanged: () => {},

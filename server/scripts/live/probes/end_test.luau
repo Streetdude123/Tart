@@ -1,2 +1,2 @@
-game:GetService("StudioTestService"):EndTest("Gizmo live checks: stop didn't work")
+game:GetService("StudioTestService"):EndTest("Tart live checks: stop didn't work")
 return true

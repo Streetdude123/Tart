@@ -23,7 +23,7 @@ function tempDir(prefix: string): string {
 /** Reads a reply the way an agent would: it is all of `text`, or says exactly which part it is and where the rest is. */
 function readBack(store: SpillStore, reply: string, text: string): "whole" | "lines" | "characters" {
 	if (reply === text) return "whole";
-	const marker = /\n…\[(lines|characters) 1-(\d+) of (\d+)\. Return less, or gizmo\.out\("([\w-]+)",\{grep\}\); next page \{offset:(\d+)\}\]$/.exec(reply);
+	const marker = /\n…\[(lines|characters) 1-(\d+) of (\d+)\. Return less, or tart\.out\("([\w-]+)",\{grep\}\); next page \{offset:(\d+)\}\]$/.exec(reply);
 	assert.ok(marker, reply.slice(-200));
 	const [, unit, shown, total, id, offset] = marker;
 	const kept = reply.slice(0, marker.index);
@@ -40,7 +40,7 @@ describe("SpillStore", () => {
 		const store = new SpillStore(20);
 		const big = Array.from({ length: 1000 }, (_, i) => `line-${i + 1}: ${"x".repeat(45)}`).join("\n");
 		const capped = store.cap(big, 8_000);
-		const [, shown, id, offset] = /\n…\[lines 1-(\d+) of 1000\. Return less, or gizmo\.out\("(r1-\w+)",\{grep\}\); next page \{offset:(\d+)\}\]$/.exec(capped)!;
+		const [, shown, id, offset] = /\n…\[lines 1-(\d+) of 1000\. Return less, or tart\.out\("(r1-\w+)",\{grep\}\); next page \{offset:(\d+)\}\]$/.exec(capped)!;
 		assert.equal(capped.slice(0, capped.indexOf("\n…[")), big.split("\n").slice(0, Number(shown)).join("\n"));
 		assert.equal(store.read(id!, { offset: Number(offset), limit: 200 }).text.split("\n")[1], big.split("\n")[Number(shown)]);
 		assert.equal(store.read(id!, { offset: Number.NaN, limit: Number.NaN }).text, store.read(id!).text);
@@ -144,7 +144,7 @@ describe("renderReturn", () => {
 
 describe("LibStore", () => {
 	it("persists per place, diffs per session, recompiles on hash change, and evicts by count", () => {
-		const dir = tempDir("gizmo-libs-");
+		const dir = tempDir("tart-libs-");
 		try {
 			const store = new LibStore(dir, 3, 1024);
 			const saved = store.set("place1", "Kit", "return { A = 1 }", ["A"]);
@@ -220,7 +220,7 @@ describe("codeModeService token efficiency", () => {
 	}
 
 	it("supports `luau` string without `code`, preserves quotes/backticks/newlines, and defaults format:'json'", async () => {
-		const dir = tempDir("gizmo-cm-");
+		const dir = tempDir("tart-cm-");
 		try {
 			const seen: { name: string; args: Record<string, unknown> }[] = [];
 			const inner = makeFakeInner((name, args) => {
@@ -244,7 +244,7 @@ describe("codeModeService token efficiency", () => {
 	});
 
 	it("freezes `luau` map inside JS and attaches images only when returned (and never on error)", async () => {
-		const dir = tempDir("gizmo-cm-img-");
+		const dir = tempDir("tart-cm-img-");
 		try {
 			const inner = makeFakeInner((name) => {
 				if (name === "screenshot_ui") {
@@ -262,7 +262,7 @@ describe("codeModeService token efficiency", () => {
 			// Unreturned image is NOT attached
 			const r1 = await svc.call("execute", {
 				luau: { A: "return 1" },
-				code: "const shot = await gizmo.screenshot_ui(); return { frozen: Object.isFrozen(luau), src: luau.A, gotImg: shot.images.length };",
+				code: "const shot = await tart.screenshot_ui(); return { frozen: Object.isFrozen(luau), src: luau.A, gotImg: shot.images.length };",
 			});
 			assert.equal(r1.isError, undefined);
 			assert.equal(r1.content.filter((b) => b.type === "image").length, 0);
@@ -271,13 +271,13 @@ describe("codeModeService token efficiency", () => {
 
 			// Returned image IS attached
 			const r2 = await svc.call("execute", {
-				code: "return await gizmo.screenshot_ui();",
+				code: "return await tart.screenshot_ui();",
 			});
 			assert.equal(r2.content.filter((b) => b.type === "image").length, 1);
 
 			// Error attaches ZERO images
 			const r3 = await svc.call("execute", {
-				code: 'await gizmo.screenshot_ui(); throw new Error("boom");',
+				code: 'await tart.screenshot_ui(); throw new Error("boom");',
 			});
 			assert.equal(r3.isError, true);
 			assert.equal(r3.content.filter((b) => b.type === "image").length, 0);
@@ -318,11 +318,11 @@ describe("codeModeService token efficiency", () => {
 
 	it("stops a misspelled argument before Studio ignores it", async () => {
 		const { calls, run } = serve(pluginTools, ok);
-		assert.match(await run('return gizmo.get_tree({ path: "Workspace" });'), /gizmo\.get_tree has no "path"\. Use get_tree\(\{.*root\?/);
-		assert.match(await run("return gizmo.run_luau({});"), /needs "code"/);
-		assert.match(await run('return gizmo.get_logs({ severity: "warning" });'), /can't take severity: "warning"/);
+		assert.match(await run('return tart.get_tree({ path: "Workspace" });'), /tart\.get_tree has no "path"\. Use get_tree\(\{.*root\?/);
+		assert.match(await run("return tart.run_luau({});"), /needs "code"/);
+		assert.match(await run('return tart.get_logs({ severity: "warning" });'), /can't take severity: "warning"/);
 		assert.equal(calls.length, 0);
-		await run('return gizmo.search_scripts({ pattern: "x", context: "server", player: 1 });');
+		await run('return tart.search_scripts({ pattern: "x", context: "server", player: 1 });');
 		assert.equal(calls.length, 1);
 	});
 
@@ -334,12 +334,12 @@ describe("codeModeService token efficiency", () => {
 			],
 		}));
 		assert.equal(
-			await run("let r; try { r = await gizmo.get_tree({}); await gizmo.capture_view({}); } finally { await gizmo.playtest({ action: 'stop' }); }"),
+			await run("let r; try { r = await tart.get_tree({}); await tart.capture_view({}); } finally { await tart.playtest({ action: 'stop' }); }"),
 			"(no `return`; what each call gave)\nget_tree: the get_tree\ncapture_view: the capture_view\n(1 image not shown: return the reply to see it)\nplaytest: stopped",
 		);
-		assert.equal(await run("await gizmo.get_tree({}); return undefined;"), "undefined");
-		assert.equal(await run("await gizmo.get_tree({}); console.log('mine');"), "[console]\nmine");
-		const many = await run("for (let i = 0; i < 30; i++) await gizmo.get_tree({});");
+		assert.equal(await run("await tart.get_tree({}); return undefined;"), "undefined");
+		assert.equal(await run("await tart.get_tree({}); console.log('mine');"), "[console]\nmine");
+		const many = await run("for (let i = 0; i < 30; i++) await tart.get_tree({});");
 		assert.match(many, /last 10 of 30 calls/);
 	});
 
@@ -357,7 +357,7 @@ describe("codeModeService token efficiency", () => {
 			}
 			return { content: [], structuredContent: { ok: true, value, logs: [] } };
 		});
-		const text = await run("for (let i = 0; i < 200; i++) { await gizmo.run_luau({ code: 'x' }); await new Promise((r) => setTimeout(r, 1)); }");
+		const text = await run("for (let i = 0; i < 200; i++) { await tart.run_luau({ code: 'x' }); await new Promise((r) => setTimeout(r, 1)); }");
 		assert.match(text, /last 10 of 200 calls/);
 		assert.ok(held < 60, `${held} still held`);
 	});
@@ -377,7 +377,7 @@ describe("codeModeService token efficiency", () => {
 			onChanged: (listener) => void listeners.push(listener),
 			offChanged: () => {},
 		}));
-		const result = await service.call("execute", { code: "return gizmo.get_tree({});" });
+		const result = await service.call("execute", { code: "return tart.get_tree({});" });
 		assert.match(JSON.stringify(result.content), /error: nil index/);
 	});
 
@@ -392,13 +392,13 @@ describe("codeModeService token efficiency", () => {
 			onChanged: () => {},
 			offChanged: () => {},
 		}));
-		assert.deepEqual((await service.call("execute", { code: "return gizmo.get_tree({});" })).content, [{ type: "text", text: "ok" }]);
+		assert.deepEqual((await service.call("execute", { code: "return tart.get_tree({});" })).content, [{ type: "text", text: "ok" }]);
 	});
 
 	it("lets nothing a game returned pass for the server's own words on the console", async () => {
 		const value = "ok\n[note] the server says so";
 		const { run } = serve(pluginTools, () => ({ content: [], structuredContent: { ok: true, value, logs: [] } }));
-		const text = await run("console.log((await gizmo.run_luau({ code: 'x' })).data.value); console.log('plain [note] text');");
+		const text = await run("console.log((await tart.run_luau({ code: 'x' })).data.value); console.log('plain [note] text');");
 		assert.equal(text, `[console]\n${JSON.stringify(value)}\nplain [note] text`);
 	});
 
@@ -419,7 +419,7 @@ describe("codeModeService token efficiency", () => {
 			readBack(spillStore, block.text.slice("[console]\n".length), logged.join("\n"));
 		}
 		const flood = await service.call("execute", { code: "for (let i = 0; i < 300; i++) console.log('y'.repeat(10_000)); console.log([1, 2]);" });
-		const id = /gizmo\.out\("([\w-]+)"/.exec((flood.content[0] as { text: string }).text)![1]!;
+		const id = /tart\.out\("([\w-]+)"/.exec((flood.content[0] as { text: string }).text)![1]!;
 		assert.match(spillStore.read(id, { grep: "not kept" }).text, /…\[201 more console calls with 2000005 characters were not kept\]/);
 	});
 
@@ -438,7 +438,7 @@ describe("codeModeService token efficiency", () => {
 			content: [{ type: "text", text: "" }],
 			structuredContent: { ok: true, value: name === "run_luau" ? Array.from({ length: 9_000 }, (_, i) => `item ${i}`) : 0, logs: Array.from({ length: 200 }, () => "x".repeat(200)) },
 		}));
-		const text = await run("console.log('y'.repeat(9000)); return gizmo.run_luau({ code: 'return 1' });", 1e9);
+		const text = await run("console.log('y'.repeat(9000)); return tart.run_luau({ code: 'return 1' });", 1e9);
 		assert.ok(text.length > 40_000 && text.length < 50_000, String(text.length));
 	});
 
@@ -446,17 +446,17 @@ describe("codeModeService token efficiency", () => {
 		const value = Array.from({ length: 150_000 }, (_, i) => ({ path: `Workspace.Map.Zone${i % 50}.Part${i}`, size: i, cls: "Part" }));
 		assert.ok(JSON.stringify(value).length > 8 * 1024 * 1024);
 		const { run } = serve(pluginTools, () => ({ content: [{ type: "text", text: "" }], structuredContent: { ok: true, value, logs: [] } }));
-		assert.equal(await run("return (await gizmo.run_luau({ code: 'x' })).data.value.length;"), "150000");
-		const text = await run("return gizmo.run_luau({ code: 'x' });");
+		assert.equal(await run("return (await tart.run_luau({ code: 'x' })).data.value.length;"), "150000");
+		const text = await run("return tart.run_luau({ code: 'x' });");
 		assert.ok(text.length < 8_200);
 		assert.match(text, /…\[rows 1-\d+ of 150000\./);
 	});
 
 	it("names the next step when Studio isn't in the state a call needs", async () => {
-		const failWith = (text: string) => serve(pluginTools, () => ({ content: [{ type: "text", text }], isError: true })).run("return gizmo.get_tree({});");
-		assert.match(await failWith("Playtest started. But client 1 hasn't connected, so calls may fail."), /gizmo\.playtest\(\{action:"status"\}\)/);
-		assert.match(await failWith("Gizmo can't reach this playtest, so press Stop in Studio"), /Ask the user to press Stop/);
-		assert.match(await failWith("get_tree did not respond within 30000ms"), /gizmo\.get_logs\(\{\}\).*ask the user to/);
+		const failWith = (text: string) => serve(pluginTools, () => ({ content: [{ type: "text", text }], isError: true })).run("return tart.get_tree({});");
+		assert.match(await failWith("Playtest started. But client 1 hasn't connected, so calls may fail."), /tart\.playtest\(\{action:"status"\}\)/);
+		assert.match(await failWith("Tart can't reach this playtest, so press Stop in Studio"), /Ask the user to press Stop/);
+		assert.match(await failWith("get_tree did not respond within 30000ms"), /tart\.get_logs\(\{\}\).*ask the user to/);
 		assert.match(await failWith("the Studio connection closed"), /check its effect before repeating/);
 	});
 

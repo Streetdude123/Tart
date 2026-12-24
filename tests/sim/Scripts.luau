@@ -72,7 +72,7 @@ function Scripts.new(className: string, name: string, parent: any?, source: stri
 				end
 				if value then table.insert(rawget(value, "children"), self) end
 			end
-			if key == "Source" and broken("Source comes back changed") and raw.Source and string.find(raw.Source, "GIZMO_ORIGINAL", 1, true) then value ..= "\n" end
+			if key == "Source" and broken("Source comes back changed") and raw.Source and string.find(raw.Source, "TART_ORIGINAL", 1, true) then value ..= "\n" end
 			raw[key] = value
 			if key == "Source" then rawget(self, "changed").fire() end
 		end,

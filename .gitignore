@@ -1,5 +1,8 @@
 # Project place file
-/Gizmo.rbxlx
+/Tart.rbxlx
+
+# Built by npm ci
+/Tart.rbxmx
 
 # Roblox Studio lock files
 /*.rbxlx.lock

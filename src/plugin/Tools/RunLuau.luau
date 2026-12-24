@@ -17,7 +17,7 @@ local Reply = require(script.Parent.Parent.Exec.Reply)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 local Settle = require(script.Parent.Parent.Log.Settle)
 local Snippet = require(script.Parent.Parent.Exec.Snippet)
--- Loaded for what snippets see as `gizmo`, which it hands to Libs.
+-- Loaded for what snippets see as `tart`, which it hands to Libs.
 require(script.Parent.Parent.Env)
 
 local MAX_TIMEOUT = 60
@@ -33,15 +33,15 @@ Tool.Definition = {
 		.. "print as compact rows, and a repeated path prefix is named once (P1). context picks the "
 		.. "DataModel: plugin is Studio's edit session, server and client are a live playtest (start "
 		.. "one with the playtest tool first). server and client code runs in the game's own VM, "
-		.. "so require returns the live module. Helpers on `gizmo`: Find(roots?, "
+		.. "so require returns the live module. Helpers on `tart`: Find(roots?, "
 		.. "classOrPredicate?) lists descendants, of the place's services by default; Rows(instances, "
 		.. "{\"Name\", \"path\", \"lines\", label = function(instance)}) gives one row per instance, nil "
 		.. "where a property is missing; Count(instances) counts by ClassName; Grep(scriptOrSource, "
-		.. "luaPattern) returns \"line: text\" matches; Tool(name, args) calls another Gizmo tool. "
-		.. "Example: return gizmo.Rows(gizmo.Find(nil, \"LuaSourceContainer\"), {\"path\", \"ClassName\", "
-		.. "\"lines\"}). To get bytes onto disk without printing them, call gizmo.Render({ kind = "
+		.. "luaPattern) returns \"line: text\" matches; Tool(name, args) calls another Tart tool. "
+		.. "Example: return tart.Rows(tart.Find(nil, \"LuaSourceContainer\"), {\"path\", \"ClassName\", "
+		.. "\"lines\"}). To get bytes onto disk without printing them, call tart.Render({ kind = "
 		.. "\"file\", ext = \"bin\", data = <base64 string> }, \"x\"), which writes "
-		.. "~/.gizmo/files/x.bin (ext: bin, json, txt, csv, obj, glb, gltf, rbxm).",
+		.. "~/.tart/files/x.bin (ext: bin, json, txt, csv, obj, glb, gltf, rbxm).",
 	inputSchema = {
 		type = "object",
 		properties = {
@@ -85,7 +85,7 @@ Tool.Definition = {
 		},
 		required = { "code" },
 	},
-	example = 'gizmo.run_luau({code: "return gizmo.Count(gizmo.Find(workspace))"})',
+	example = 'tart.run_luau({code: "return tart.Count(tart.Find(workspace))"})',
 	tags = { title = "Run Luau", destructive = true },
 	timeoutMs = 70000,
 }

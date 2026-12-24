@@ -18,7 +18,7 @@ export interface RurRenderResult {
 	note: string;
 }
 
-// Once it has failed here, the plugin is asked for what Gizmo's own renderer draws instead.
+// Once it has failed here, the plugin is asked for what Tart's own renderer draws instead.
 let failure: string | undefined;
 
 /** Whether a serialized model can be drawn, or the plugin should describe the elements itself. */
@@ -33,7 +33,7 @@ function findRurBinary(): string | null {
 
 	const exe = process.platform === "win32" ? "rur-native.exe" : "rur-native";
 	const candidates = [
-		join(homedir(), ".gizmo", "bin", exe),
+		join(homedir(), ".tart", "bin", exe),
 		join(homedir(), ".rokit", "bin", exe),
 	];
 	for (const candidate of candidates) {
@@ -50,7 +50,7 @@ export async function renderUiWithRur(directive: RurUiDirective): Promise<RurRen
 	const bin = findRurBinary();
 	if (!bin) throw new Error("rur-native is gone");
 
-	const workDir = mkdtempSync(join(tmpdir(), "gizmo-rur-"));
+	const workDir = mkdtempSync(join(tmpdir(), "tart-rur-"));
 	try {
 		const modelPath = join(workDir, "ui.rbxm");
 		const outDir = join(workDir, "out");
@@ -93,7 +93,7 @@ export async function renderUiWithRur(directive: RurUiDirective): Promise<RurRen
 		return { png, note: "rendered via rur-native (Studio parity)" };
 	} catch (err) {
 		failure = (err as Error).message.split("\n")[0];
-		throw new Error(`rur-native failed (${failure}); run this again and Gizmo draws it itself`);
+		throw new Error(`rur-native failed (${failure}); run this again and Tart draws it itself`);
 	} finally {
 		try {
 			rmSync(workDir, { recursive: true, force: true });

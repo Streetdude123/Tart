@@ -63,7 +63,7 @@ export class BridgeLink implements ToolService {
 				// One that refused is asked again every time, but it isn't on its way back.
 				const waitMs = this.problem instanceof RefusedError ? 2 * this.retryMs : this.readyTimeoutMs;
 				timer = setTimeout(() => {
-					reject(new NoBridgeError(`Gizmo couldn't reach its bridge for ${waitMs / 1000}s: ${this.problem.message}. Nothing was sent to Studio.`));
+					reject(new NoBridgeError(`Tart couldn't reach its bridge for ${waitMs / 1000}s: ${this.problem.message}. Nothing was sent to Studio.`));
 				}, asked + waitMs - Date.now());
 			};
 			wait();

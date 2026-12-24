@@ -2,7 +2,7 @@
 
 -- This window's playtest, from the edit session's side.
 --
--- The Gizmo server keeps the playtest itself: what's attached, how old it is, whether it's over. This
+-- The Tart server keeps the playtest itself: what's attached, how old it is, whether it's over. This
 -- presses Studio's buttons and reports the one thing only the window can see, which is when a test ends.
 
 local Bridge = require(script.Parent.Parent.Bridge)

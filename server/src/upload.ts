@@ -7,7 +7,7 @@ import { config, log } from "./config.js";
  * itself (AssetService:CreateAssetAsync is not enabled everywhere yet).
  *
  * Needs an Open Cloud API key with the assets read/write scope, from ROBLOX_API_KEY or the file
- * ~/.gizmo/roblox-api-key. The asset is owned by the Studio user the plugin named, unless
+ * ~/.tart/roblox-api-key. The asset is owned by the Studio user the plugin named, unless
  * ROBLOX_GROUP_ID says a group should own it instead.
  */
 
@@ -59,7 +59,7 @@ export async function uploadImage(png: Buffer, request: UploadRequest): Promise<
 		JSON.stringify({
 			assetType: "Image",
 			displayName: request.name,
-			description: request.description ?? "Generated with Gizmo",
+			description: request.description ?? "Generated with Tart",
 			creationContext: { creator },
 		}),
 	);
@@ -85,7 +85,7 @@ export async function uploadImage(png: Buffer, request: UploadRequest): Promise<
 
 const ASSETS_PATH = join(config.stateDir, "images", "assets.json");
 
-/** Which PNG under ~/.gizmo/images became which asset id, so screenshot_ui can draw the real picture. */
+/** Which PNG under ~/.tart/images became which asset id, so screenshot_ui can draw the real picture. */
 export function readAssets(): Record<string, string> {
 	try {
 		return JSON.parse(readFileSync(ASSETS_PATH, "utf8")) as Record<string, string>;

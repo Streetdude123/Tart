@@ -67,7 +67,7 @@ export function queryCode(args: Record<string, unknown>): string {
 	// game:GetDescendants() is mostly Studio's own CoreGui, so an unnamed root means the place's services.
 	const wholePlace = args.root === undefined && args.roots === undefined && scope === "descendants";
 	const roots = args.roots === undefined ? [args.root === undefined ? "game" : args.root] : args.roots;
-	const source = wholePlace ? "gizmo.Find()" : scope === "self" ? "{root}" : scope === "children" ? "root:GetChildren()" : "root:GetDescendants()";
+	const source = wholePlace ? "tart.Find()" : scope === "self" ? "{root}" : scope === "children" ? "root:GetChildren()" : "root:GetDescendants()";
 	const filter = args.class === undefined ? "" : `if not instance:IsA(${literal(args.class)}) then continue end`;
 	const excluded = args.exclude === undefined ? "{}" : list(args.exclude);
 	const fields = list(args.fields === undefined ? ["path", "ClassName"] : args.fields);
@@ -110,6 +110,6 @@ for _, path: string in ${list(roots)} do
 		counts[className] = (counts[className] or 0) + 1` : "if total <= 60 then table.insert(selected, instance) end"}
 	end
 end
-${args.count ? "return {total = total, counts = counts}" : `return {total = total, rows = gizmo.Rows(selected, ${fields})}`}
+${args.count ? "return {total = total, counts = counts}" : `return {total = total, rows = tart.Rows(selected, ${fields})}`}
 `;
 }

@@ -19,7 +19,7 @@ Tool.Definition = {
 		.. "column (per-frame connections, while-true loops, connect count) since a 40-line Heartbeat "
 		.. "handler outranks a 2000-line shop. Skips any "
 		.. `script tagged {EXCLUDE_TAG} and anything under an instance with that tag -- tag LibMP, `
-		.. "vendored libraries and the Gizmo plugin itself so they don't dominate the list. This is "
+		.. "vendored libraries and the Tart plugin itself so they don't dominate the list. This is "
 		.. "the first step of a performance pass: the long scripts are where the frame time usually "
 		.. "is, so read the top of this list and hand the suspects to profile_scripts.",
 	inputSchema = {
@@ -170,7 +170,7 @@ function Tool.Run(arguments: { root: string?, maxResults: number?, minLines: num
 	if unreadable > 0 then
 		table.insert(
 			out,
-			`-- {unreadable} script(s) couldn't be read (allow script injection for Gizmo in Plugin Management)`
+			`-- {unreadable} script(s) couldn't be read (allow script injection for Tart in Plugin Management)`
 		)
 	end
 

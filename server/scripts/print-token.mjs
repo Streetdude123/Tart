@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-const path = join(process.env.GIZMO_HOME ?? join(homedir(), ".gizmo"), "token");
+const path = join(process.env.TART_HOME ?? join(homedir(), ".tart"), "token");
 
 try {
 	console.log(readFileSync(path, "utf8").trim());

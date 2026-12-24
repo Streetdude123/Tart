@@ -21,14 +21,14 @@ function safeSegment(raw: unknown, fallback: string): string {
 }
 
 const CAPTURE_PS = `
-$OutPath = $env:GIZMO_OUT_PATH
-$TitleHint = $env:GIZMO_TITLE_HINT
+$OutPath = $env:TART_OUT_PATH
+$TitleHint = $env:TART_TITLE_HINT
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
-public class GizmoWin32 {
+public class TartWin32 {
 	[DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
 	[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
 	[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
@@ -96,7 +96,7 @@ public class GizmoWin32 {
 	}
 }
 "@
-[void][GizmoWin32]::SetProcessDpiAwarenessContext([IntPtr](-4))
+[void][TartWin32]::SetProcessDpiAwarenessContext([IntPtr](-4))
 
 $procs = @(Get-Process -Name "RobloxStudioBeta" -ErrorAction SilentlyContinue)
 if ($procs.Count -eq 0) {
@@ -104,18 +104,18 @@ if ($procs.Count -eq 0) {
 	exit 2
 }
 [int[]]$pids = $procs | ForEach-Object { $_.Id }
-$hwnd = [GizmoWin32]::FindStudioWindow($pids, $TitleHint)
+$hwnd = [TartWin32]::FindStudioWindow($pids, $TitleHint)
 if ($hwnd -eq [IntPtr]::Zero) {
 	[Console]::Error.WriteLine("No visible Roblox Studio window found (is it minimized or hidden?).")
 	exit 2
 }
-if ([GizmoWin32]::IsIconic($hwnd)) {
+if ([TartWin32]::IsIconic($hwnd)) {
 	[Console]::Error.WriteLine("Roblox Studio window is minimized; restore it to capture 3D views.")
 	exit 3
 }
 
-$rect = New-Object GizmoWin32+RECT
-[void][GizmoWin32]::GetWindowRect($hwnd, [ref]$rect)
+$rect = New-Object TartWin32+RECT
+[void][TartWin32]::GetWindowRect($hwnd, [ref]$rect)
 $w = $rect.Right - $rect.Left
 $h = $rect.Bottom - $rect.Top
 if ($w -le 0 -or $h -le 0) {
@@ -126,7 +126,7 @@ if ($w -le 0 -or $h -le 0) {
 $bmp = New-Object System.Drawing.Bitmap($w, $h, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $hdc = $g.GetHdc()
-$ok = [GizmoWin32]::PrintWindow($hwnd, $hdc, 2)
+$ok = [TartWin32]::PrintWindow($hwnd, $hdc, 2)
 $g.ReleaseHdc($hdc)
 $g.Dispose()
 if (-not $ok) {
@@ -141,7 +141,7 @@ $locked = $bmp.LockBits($bounds, [System.Drawing.Imaging.ImageLockMode]::ReadOnl
 $pixels = New-Object int[] ($w * $h)
 [System.Runtime.InteropServices.Marshal]::Copy($locked.Scan0, $pixels, 0, $pixels.Length)
 $bmp.UnlockBits($locked)
-$viewport = [GizmoWin32]::FindViewport($pixels, $w, $h)
+$viewport = [TartWin32]::FindViewport($pixels, $w, $h)
 
 $outBmp = $bmp
 if ($viewport) {
@@ -156,9 +156,9 @@ Write-Output "OK"
 `;
 
 const STITCH_PS = `
-$OutPath = $env:GIZMO_OUT_PATH
-$MaxSide = [int]$env:GIZMO_MAX_SIDE
-$TilesJson = $env:GIZMO_TILES_JSON
+$OutPath = $env:TART_OUT_PATH
+$MaxSide = [int]$env:TART_MAX_SIDE
+$TilesJson = $env:TART_TILES_JSON
 Add-Type -AssemblyName System.Drawing
 $tiles = $TilesJson | ConvertFrom-Json
 if ($tiles.Count -eq 0) { [Console]::Error.WriteLine("No tiles to stitch"); exit 2 }
@@ -236,7 +236,7 @@ export function framePath(batchId: string, angle: unknown): string {
 	return join(viewsDir(), `${batchId}_${fileName}.png`);
 }
 
-const grabsWindow = process.platform === "win32" && process.env.GIZMO_CAPTURE === "window";
+const grabsWindow = process.platform === "win32" && process.env.TART_CAPTURE === "window";
 
 /** How the plugin should hand frames over. */
 export const captureMethod = grabsWindow ? "window" : TILE_FORMATS;
@@ -255,8 +255,8 @@ export async function captureStudioFrame(directive: Record<string, unknown>): Pr
 				timeout: 15_000,
 				env: {
 					...process.env,
-					GIZMO_OUT_PATH: outPath,
-					GIZMO_TITLE_HINT: titleHint,
+					TART_OUT_PATH: outPath,
+					TART_TITLE_HINT: titleHint,
 				},
 			},
 		);
@@ -317,9 +317,9 @@ export async function stitchContactSheet(
 				timeout: 20_000,
 				env: {
 					...process.env,
-					GIZMO_OUT_PATH: sheetPath,
-					GIZMO_MAX_SIDE: String(maxSide),
-					GIZMO_TILES_JSON: JSON.stringify(tiles),
+					TART_OUT_PATH: sheetPath,
+					TART_MAX_SIDE: String(maxSide),
+					TART_TILES_JSON: JSON.stringify(tiles),
 				},
 			},
 		);

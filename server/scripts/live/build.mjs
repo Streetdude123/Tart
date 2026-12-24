@@ -1,5 +1,5 @@
 // Everything a live run needs, built once into .local/live: the fixture place, and for each repo its server and a
-// plugin that only wakes up in the fixture, so neither the person's own Gizmo nor their open places are involved.
+// plugin that only wakes up in the fixture, so neither the person's own Tart nor their open places are involved.
 
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -12,7 +12,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export const REPO = join(HERE, "..", "..", "..");
 // Inside the repo and ignored by git, so a server copied here still finds this repo's node_modules.
 export const OUT = join(REPO, ".local", "live");
-export const FIXTURE = "GizmoLiveFixture";
+export const FIXTURE = "TartLiveFixture";
 export const FIXTURE_FILE = join(OUT, `${FIXTURE}.rbxl`);
 export const ORIGINAL = join(homedir(), "Gizmo");
 const PORTS = { this: 8801, original: 8802 };
@@ -60,22 +60,27 @@ export function rewireEntry(source, port, token) {
 }
 
 /**
- * Names the copies of Gizmo in one Studio would share: each would destroy the other's way into the game's VM, and take
+ * Names the copies of Tart in one Studio would share: each would destroy the other's way into the game's VM, and take
  * the other's hooks in _G for its own. A client's number is an attribute in CoreGui, given by each one's own server.
  */
-export function renameShared(plugin, label) {
-	const mine = `__GIZMOLIVE_${label}_`;
+export function renameShared(plugin, label, product = "Tart") {
+	const mine = `__TARTLIVE_${label}_`;
 	for (const entry of readdirSync(plugin, { recursive: true, withFileTypes: true })) {
 		if (!entry.name.endsWith(".luau")) continue;
 		const path = join(entry.parentPath ?? entry.path, entry.name);
 		const source = readFileSync(path, "utf8");
-		const own = source.replaceAll("__GIZMO_", mine).replace(/"Gizmo(_Panel|Player|ViewLend|ViewTake)"/g, `"GizmoLive_${label}_$1"`);
+		const own = source.replaceAll(`__${product.toUpperCase()}_`, mine).replace(new RegExp(`"${product}(_Panel|Player|ViewLend|ViewTake)"`, "g"), `"TartLive_${label}_$1"`);
 		if (own !== source) writeFileSync(path, own);
 	}
 }
 
+/** Tart was split off from Gizmo, so an older repo to compare with goes by that name. */
+function productOf(repo) {
+	return readFileSync(join(repo, "package.json"), "utf8").includes("/gizmo\"") ? "Gizmo" : "Tart";
+}
+
 function pluginFile(label) {
-	return join(OUT, "plugins", `GizmoLive-${label}.rbxmx`);
+	return join(OUT, "plugins", `TartLive-${label}.rbxmx`);
 }
 
 function buildRepo(label, repo) {
@@ -97,9 +102,11 @@ function buildRepo(label, repo) {
 	const entry = join(dir, "plugin", "init.server.luau");
 	cpSync(join(repo, "src", "plugin"), join(dir, "plugin"), { recursive: true });
 	writeFileSync(entry, rewireEntry(readFileSync(entry, "utf8").replaceAll("\r\n", "\n"), PORTS[label], token));
-	renameShared(join(dir, "plugin"), label);
+	const product = productOf(repo);
+	writeFileSync(join(dir, "product"), product);
+	renameShared(join(dir, "plugin"), label, product);
 	const project = join(dir, "plugin.project.json");
-	writeFileSync(project, JSON.stringify({ name: `GizmoLive-${label}`, tree: { $path: "plugin" } }));
+	writeFileSync(project, JSON.stringify({ name: `TartLive-${label}`, tree: { $path: "plugin" } }));
 	mkdirSync(join(OUT, "plugins"), { recursive: true });
 	execFileSync("rojo", ["build", project, "-o", pluginFile(label)], { stdio: "ignore" });
 
@@ -122,6 +129,7 @@ export function preparedBuild(label) {
 	if (!existsSync(join(dir, "built-from"))) return undefined;
 	return {
 		label,
+		product: readFileSync(join(dir, "product"), "utf8"),
 		port: PORTS[label],
 		home: join(dir, "home"),
 		dist: join(dir, "server", "dist"),

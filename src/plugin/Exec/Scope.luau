@@ -182,7 +182,7 @@ function Scope.Owe(undo: () -> ...any): () -> ...any
 	end
 end
 
--- What code sees as `gizmo.OnEnd`.
+-- What code sees as `tart.OnEnd`.
 function Scope.OnEnd(item: any): () -> ()
 	local scope = Scope.Current()
 	if not scope or scope.ended then error("OnEnd is for code that is still running, and this run has ended", 2) end
@@ -221,10 +221,10 @@ function Scope.Clean(scope: Scope)
 		local finished = Deadline.Gate()
 		Scope.Spawn(own, function()
 			local ok: boolean, problem: any = pcall(undo, cleanups[index].item)
-			if not ok then warn(`[Gizmo] a cleanup failed: {problem}`) end
+			if not ok then warn(`[Tart] a cleanup failed: {problem}`) end
 			finished.Open()
 		end)
-		if not finished.Wait(own.deadline) then warn(`[Gizmo] a cleanup was still running {Deadline.Spent(own.deadline)} and was stopped`) end
+		if not finished.Wait(own.deadline) then warn(`[Tart] a cleanup was still running {Deadline.Spent(own.deadline)} and was stopped`) end
 	end
 	Scope.Stop(own)
 end

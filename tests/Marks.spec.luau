@@ -150,7 +150,7 @@ local function profile(arguments: any, play: (world: any, hit: (line: number) ->
 		},
 	})
 	local shop = world.module("Shop", source or SHOP, if given.folder then world.module(given.folder, "") else nil)
-	if given.isWatched then world.inGame("_G.__GIZMO_Invokes = { calls = {}, total = 0, covered = {}, unseen = {} }") end
+	if given.isWatched then world.inGame("_G.__TART_Invokes = { calls = {}, total = 0, covered = {}, unseen = {} }") end
 	task.delay(0.1, play, world, function(line: number)
 		local breakpoint = set[line]
 		assert(breakpoint and breakpoint.ContinueExecution, `nothing is set on line {line}`)
@@ -164,7 +164,7 @@ local function profile(arguments: any, play: (world: any, hit: (line: number) ->
 	assert(most > 0, `no breakpoint was set: {reply.content[1].text}`)
 	assert(next(set) == nil, "breakpoints were left in the game")
 	assert(shop.Source == (source or SHOP), "the script was changed")
-	assert(world.inGame("return _G.__GIZMO_Mark == nil"), "the hook was left in the game")
+	assert(world.inGame("return _G.__TART_Mark == nil"), "the hook was left in the game")
 	return reply.content[1].text, reply, ever
 end
 
@@ -201,7 +201,7 @@ Spec["the reply names the VM that can reopen the capture"] = function()
 	world.plugin("Lib/Profile").LastBuffer = buffer.create(1)
 	local said = world.tool("ProfileScripts", { observe = { seconds = 0.1 } }).content[1].text
 	local vm = string.match(said, 'run_luau with vm = "(%w+)"')
-	local reply = world.tool("RunLuau", { code = "return gizmo.Profile.LastBuffer ~= nil", vm = vm })
+	local reply = world.tool("RunLuau", { code = "return tart.Profile.LastBuffer ~= nil", vm = vm })
 	expectContains(reply.content[1].text, "returned: true")
 end
 
@@ -300,18 +300,18 @@ Spec["times add up by run and by frame, and each reading starts from nothing"] =
 		end },
 	} })
 	local function run(ms: number)
-		G.__GIZMO_Mark(marks.Start(1))
+		G.__TART_Mark(marks.Start(1))
 		now += ms / 1000
-		G.__GIZMO_Mark(marks.Stop(1))
+		G.__TART_Mark(marks.Stop(1))
 	end
 	marks.Open(1)
 	run(1)
 	run(3)
 	beat()
 	run(2)
-	G.__GIZMO_Mark(marks.Start(1))
+	G.__TART_Mark(marks.Start(1))
 	beat()
-	G.__GIZMO_Mark(marks.Stop(1))
+	G.__TART_Mark(marks.Stop(1))
 	local tally = marks.Take()[1]
 	local function near(value: number, wanted: number)
 		assert(math.abs(value - wanted) < 1e-6, `{value} isn't {wanted}`)
@@ -323,7 +323,7 @@ Spec["times add up by run and by frame, and each reading starts from nothing"] =
 	local after = marks.Take()[1]
 	assert(after.count == 0 and after.total == 0 and after.unfinished == 0)
 	marks.Close()
-	assert(G.__GIZMO_Mark == nil and beat == nil)
+	assert(G.__TART_Mark == nil and beat == nil)
 end
 
 Spec["a breakpoint of the user's that a mark replaced is named, and only then"] = function()

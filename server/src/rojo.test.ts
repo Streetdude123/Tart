@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-process.env.GIZMO_HOME = mkdtempSync(join(tmpdir(), "gizmo-rojo-home-"));
+process.env.TART_HOME = mkdtempSync(join(tmpdir(), "tart-rojo-home-"));
 const { RojoMap } = await import("./rojo.js");
 
 function project() {
-	const dir = mkdtempSync(join(tmpdir(), "gizmo-rojo-"));
+	const dir = mkdtempSync(join(tmpdir(), "tart-rojo-"));
 	for (const folder of ["src/Card", "vendor"]) mkdirSync(join(dir, folder), { recursive: true });
 	writeFileSync(join(dir, "src/Card/Card.story.luau"), "return 1");
 	writeFileSync(join(dir, "src/Shop.luau"), "return 1");

@@ -3,7 +3,7 @@
 -- Starts a playtest that runs different Source in some scripts, for try_scripts.
 --
 -- This writes to the edit place, because nothing else can change what a test runs from its first line: Studio
--- copies the place as the test starts, and Gizmo's plugin loads in the test after the game's scripts do. So the
+-- copies the place as the test starts, and Tart's plugin loads in the test after the game's scripts do. So the
 -- write is kept as short as the copy, and undoable by itself: each replacement carries the text it replaced
 -- (Original.luau) and a tag that finds it, and Recover puts back whatever a crash left behind.
 
@@ -13,7 +13,7 @@ local Original = require(script.Parent.Original)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 local Session = require(script.Parent.Session)
 
-local TAG = "GizmoReplaced"
+local TAG = "TartReplaced"
 
 local Swap = {}
 
@@ -29,7 +29,7 @@ function Swap.ReadSource(instance: Instance): (string?, string?)
 		return (instance :: any).Source
 	end)
 	if not readable or type(source) ~= "string" then
-		return nil, `couldn't read {instance:GetFullName()} -- allow script injection for Gizmo in Plugin Management`
+		return nil, `couldn't read {instance:GetFullName()} -- allow script injection for Tart in Plugin Management`
 	end
 	return source, nil
 end
@@ -63,7 +63,7 @@ function Swap.Recover(): ({ string }, string?)
 		table.insert(problems, `{table.concat(edited, ", ")} still runs a replacement, because its end was edited before the original was put back`)
 	end
 	if #problems == 0 then return recovered, nil end
-	return recovered, `{table.concat(problems, ". ")}. The original is in the GIZMO_ORIGINAL comment at the end of each`
+	return recovered, `{table.concat(problems, ". ")}. The original is in the TART_ORIGINAL comment at the end of each`
 end
 
 local function putBack(): string?
@@ -76,7 +76,7 @@ local function untilCopied(): string?
 	local linked, settled = false, false
 	local problem: string? = nil
 	local connection: RBXScriptConnection? = nil
-	-- The first sign of a new test in this window, well before its server reaches Gizmo's.
+	-- The first sign of a new test in this window, well before its server reaches Tart's.
 	pcall(function()
 		connection = (game:GetService("PluginConnectionService" :: any) :: any).Connected:Connect(function(link: any)
 			if link.Type == (Enum :: any).PluginConnectionTargetType.Test then linked = true end

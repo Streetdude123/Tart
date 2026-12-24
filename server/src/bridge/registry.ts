@@ -75,9 +75,9 @@ export class SessionRegistry extends EventEmitter {
 	}
 
 	/** Starts a window's next playtest. It can only run one, so whichever it had is over. */
-	beginTest(owner: Session, byGizmo: boolean, id?: string): Playtest {
+	beginTest(owner: Session, byTart: boolean, id?: string): Playtest {
 		owner.test?.end("a newer playtest took its place");
-		owner.test = new Playtest(byGizmo, id);
+		owner.test = new Playtest(byTart, id);
 		return owner.test;
 	}
 
@@ -97,7 +97,7 @@ export class SessionRegistry extends EventEmitter {
 		this.returning.delete(session.sessionId);
 		// Only the window knows how a test it started is doing: it says which one it's still inside, if any.
 		const { test, testId } = session;
-		if (test?.live && test.byGizmo && test.id !== testId) test.end("the playtest ended");
+		if (test?.live && test.byTart && test.id !== testId) test.end("the playtest ended");
 		if (testId && test?.id !== testId) this.beginTest(session, true, testId);
 		this.manifest.record(session.placeId, session.placeName, session.tools);
 		log(`${session.placeName} connected with ${session.tools.length} tool(s)`);
@@ -135,7 +135,7 @@ export class SessionRegistry extends EventEmitter {
 		});
 	}
 
-	/** One line per live Studio session, then the few most recently seen remembered places, for gizmo_status. */
+	/** One line per live Studio session, then the few most recently seen remembered places, for tart_status. */
 	describe(): string[] {
 		const lines: string[] = [];
 		if (this.sessions.size === 0) lines.push("connected Studio sessions: none");

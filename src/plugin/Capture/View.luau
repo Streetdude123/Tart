@@ -12,8 +12,8 @@ local Scope = require(script.Parent.Parent.Exec.Scope)
 
 export type Aim = (position: Vector3, lookAt: Vector3, fov: number?) -> ()
 
-local LEND = "GizmoViewLend"
-local TAKE = "GizmoViewTake"
+local LEND = "TartViewLend"
+local TAKE = "TartViewTake"
 
 local View = {}
 

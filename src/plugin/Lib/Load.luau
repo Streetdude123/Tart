@@ -25,7 +25,7 @@ export type Options = {
 }
 
 export type ReadyOptions = {
-	-- Wait for the game's own GizmoServerReady / GizmoClientReady attributes. Only pass true when
+	-- Wait for the game's own TartServerReady / TartClientReady attributes. Only pass true when
 	-- the game sets them; otherwise readiness is guessed from the character settling.
 	marker: boolean?,
 	-- Seconds before giving up. Defaults to 30.
@@ -37,8 +37,8 @@ export type ReadyOptions = {
 local MOVE_KEYS = { "W", "A", "S", "D" }
 -- Set by the game on its Player: the server at the end of its per-player setup, the client once
 -- every controller has started. A client's own attribute doesn't replicate; each side reads its own.
-local SERVER_MARKER = "GizmoServerReady"
-local CLIENT_MARKER = "GizmoClientReady"
+local SERVER_MARKER = "TartServerReady"
+local CLIENT_MARKER = "TartClientReady"
 -- Without markers, ready means nothing was added to the character (or PlayerGui) for this long.
 local SETTLE_SECONDS = 1.5
 

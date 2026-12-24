@@ -1,5 +1,5 @@
--- gizmo doesn't offer Handover, but a function's environment names the script it came from.
-local library = (getfenv :: any)(gizmo.Exploit.FromTraffic).script.Parent
+-- tart doesn't offer Handover, but a function's environment names the script it came from.
+local library = (getfenv :: any)(tart.Exploit.FromTraffic).script.Parent
 local Handover = (require :: any)(library:WaitForChild("Handover", 2))
 local got, problem = Handover.Take(game:GetService("HttpService"):JSONDecode(ARGS.ticket))
 if not got then

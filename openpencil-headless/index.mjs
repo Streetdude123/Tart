@@ -4,10 +4,10 @@
 // definitions (render, search_icons, set_fill, export_svg, ...) against a FigmaAPI over it,
 // the same object the CLI's headless `eval` uses.
 //
-//   OPENPENCIL_MCP_ROOT=~/.gizmo/design openpencil-headless-mcp
+//   OPENPENCIL_MCP_ROOT=~/.tart/design openpencil-headless-mcp
 //
 // Files: open_file / new_document / save_file, paths relative to the root. export_image writes
-// to a path under the root or ~/.gizmo/images, so a 4K icon lands where Gizmo's upload_image
+// to a path under the root or ~/.tart/images, so a 4K icon lands where Tart's upload_image
 // looks. OPENPENCIL_MCP_EVAL=1 enables the eval tool.
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -24,9 +24,9 @@ import { fileURLToPath } from "node:url";
 import * as v from "valibot";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const GIZMO_HOME = process.env.GIZMO_HOME ?? join(homedir(), ".gizmo");
-const ROOT = resolve(process.env.OPENPENCIL_MCP_ROOT ?? join(GIZMO_HOME, "design"));
-const IMAGES = join(GIZMO_HOME, "images");
+const TART_HOME = process.env.TART_HOME ?? join(homedir(), ".tart");
+const ROOT = resolve(process.env.OPENPENCIL_MCP_ROOT ?? join(TART_HOME, "design"));
+const IMAGES = join(TART_HOME, "images");
 const ALLOW_EVAL = process.env.OPENPENCIL_MCP_EVAL === "1";
 const MAX_EDGE = 4096;
 
@@ -40,7 +40,7 @@ function inside(path, base) {
 	return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
 }
 
-// Files may live under the root or the Gizmo images folder, nowhere else.
+// Files may live under the root or the Tart images folder, nowhere else.
 function filePath(given, { forWrite = false } = {}) {
 	const path = isAbsolute(given) ? resolve(given) : resolve(ROOT, given);
 	if (!inside(path, ROOT) && !inside(path, IMAGES)) {
@@ -107,7 +107,7 @@ const fileTools = [
 	{
 		name: "export_image",
 		description:
-			"Render nodes to PNG/JPG/WEBP. `path` writes the file (under the root or ~/.gizmo/images) and returns its size; " +
+			"Render nodes to PNG/JPG/WEBP. `path` writes the file (under the root or ~/.tart/images) and returns its size; " +
 			"without a path the image comes back inline, capped at 1280px so it fits a reply. Scale is applied " +
 			"before maxEdge (default 4096, the Roblox texture ceiling) and may upscale, so a 256px frame exported " +
 			"at scale 16 is a 4096px asset.",

@@ -210,18 +210,18 @@ Spec["a shape offers the latest call's own arguments, once per remote"] = functi
 	has(shapes[1].args, "Sword")
 end
 
-Spec["Gizmo's own remotes are neither watched nor named"] = function()
+Spec["Tart's own remotes are neither watched nor named"] = function()
 	local remotes, root = load(), folder()
-	local ours = add(root, "RemoteFunction", "GizmoHandover 1")
+	local ours = add(root, "RemoteFunction", "TartHandover 1")
 	local count, note = remotes.WatchAll(root)
 	assert(count == 0 and note == nil and ours.Destroying.Count() == 0, tostring(note))
-	has(remotes.Watch(ours), "Gizmo's own")
+	has(remotes.Watch(ours), "Tart's own")
 end
 
 Spec["a watched playtest's calls are reported once each, with what isn't visible said"] = function()
 	local hear: any, looks = nil, 0
 	local remotes = load({
-		-- The game sets its first handler after Gizmo is up.
+		-- The game sets its first handler after Tart is up.
 		Connect = function(listener: any)
 			looks += 1
 			if looks > 1 then hear = listener end

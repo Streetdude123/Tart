@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { config } from "../config.js";
 import type { ProgressUpdate, Session } from "./session.js";
 import type { CallLimits } from "../limits.js";
 import { TartErrorCode, type ToolResult } from "../protocol.js";
@@ -29,9 +30,6 @@ export interface AskedCall {
 	/** The Rojo project of the chat it comes from. */
 	project?: string;
 }
-
-/** A plugin that loses its connection dials again after 1s, then after 2s more. */
-export const RETURN_MS = 3_500;
 
 /** The open calls of one connection, and how to tell its other end that one is over. */
 export class OpenCalls extends Map<string, OpenCall> {
@@ -142,7 +140,7 @@ export class DroppedCalls {
 				if (call.sent) cancelled.add(call.id);
 				call.fail(TartErrorCode.SessionClosed, call.sent ? unsure(call.name, reason) : `${reason} before ${call.name} was sent, so it didn't run`);
 			}
-		}, RETURN_MS);
+		}, config.returnMs);
 		giveUp.unref();
 		this.away.set(session.sessionId, { calls, cancelled, giveUp });
 	}

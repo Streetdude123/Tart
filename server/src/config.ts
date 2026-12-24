@@ -40,6 +40,8 @@ export const config = {
 	/** "code": 1-tool QuickJS sandbox; "hybrid": execute + direct core tools; "classic": all individual tools. */
 	mode: parseMode(process.env.TART_MODE),
 	disabledTools: parseDisabledTools(process.env.TART_DISABLED_TOOLS),
+	/** How long a window that dropped is waited for. Its plugin dials again after 1s, then after 2s more. */
+	returnMs: 3_500,
 	/** One runaway GetDescendants dump shouldn't be able to wedge the server. */
 	maxMessageBytes: (Number(process.env.TART_MAX_MESSAGE_MB) || DEFAULT_MAX_MESSAGE_MB) * 1024 * 1024,
 	/** A frame can arrive before its sender has shown a token. Larger messages come in parts. */

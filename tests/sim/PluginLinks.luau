@@ -8,7 +8,8 @@
 -- is called; one callback at a time; a lost link never comes back.
 -- https://create.roblox.com/docs/reference/engine/classes/PluginConnection
 --
--- Measured in Studio 0.751: 16-18 ms there and back, and links lost 0.4-0.9 s after a test ends, one after another.
+-- Measured in Studio 0.751: 16-18 ms there and back, and links lost 0.4-0.9 s after a test ends, one after another,
+-- which here takes a third of that.
 -- A guess, the harshest one: sending on a lost link errors.
 
 local task = require("@lune/task")
@@ -16,7 +17,7 @@ local task = require("@lune/task")
 local PluginLinks = {}
 
 PluginLinks.ONE_WAY = 0.008
-PluginLinks.LOST_AFTER = { first = 0.4, last = 0.9 }
+PluginLinks.LOST_AFTER = { first = 0.13, last = 0.3 }
 
 local targets = 0
 

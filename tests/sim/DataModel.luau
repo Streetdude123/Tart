@@ -63,11 +63,18 @@ export type Options = {
 	warn: ((...any) -> ())?,
 	-- `_G` for the plugin's modules.
 	globals: { [string]: any }?,
+	-- `task` for the plugin's modules with one of their own, by path.
+	tasks: { [string]: any }?,
+	-- Seconds it has been running for.
+	age: number?,
 }
 
 local MAX_STREAM_CLIENTS = 4
 
 local guidCount = 0
+
+-- Every DataModel of a run loads the same modules, and compiling them is most of what one costs.
+local compiled: { [string]: string } = {}
 
 function DataModel.HttpService(options: Options): any
 	-- One count for the whole DataModel, whoever opens them.
@@ -132,7 +139,7 @@ end
 -- Returns a `require` that takes a path under src/plugin, such as "Playtest/Session".
 function DataModel.new(options: Options): (path: string) -> any
 	local base = `{options.root}/src/plugin`
-	local born = os.clock()
+	local born = os.clock() - (options.age or 0)
 	local loaded: { [string]: any } = {}
 	local load: (path: string) -> any
 
@@ -226,13 +233,15 @@ function DataModel.new(options: Options): (path: string) -> any
 		if loaded[path] ~= nil then
 			return loaded[path]
 		end
-		local file = `{base}/{path}.luau`
-		if not fs.isFile(file) then
-			file = `{base}/{path}/init.luau`
+		local source = `{base}/{path}`
+		if not compiled[source] then
+			local file = `{source}.luau`
+			compiled[source] = luau.compile(fs.readFile(if fs.isFile(file) then file else `{source}/init.luau`))
 		end
 		local env = table.clone(environment)
 		env.script = node(path)
-		local result = luau.load(fs.readFile(file), { debugName = path, environment = env })()
+		env.task = (options.tasks or {} :: any)[path] or env.task
+		local result = luau.load(compiled[source], { debugName = path, environment = env })()
 		loaded[path] = result
 		return result
 	end

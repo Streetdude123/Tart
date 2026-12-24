@@ -3,7 +3,6 @@ import { config, log } from "../config.js";
 import type { Manifest } from "../manifest.js";
 import type { ToolDefinition } from "../protocol.js";
 import type { LinkedSocket } from "./links.js";
-import { RETURN_MS } from "./calls.js";
 import { Playtest } from "./playtest.js";
 import { Session } from "./session.js";
 import { handleFor, sanitizeName, type ReturningWindow, type Windows } from "./windows.js";
@@ -42,7 +41,7 @@ export class SessionRegistry extends EventEmitter {
 	/** By sessionId, and kept once given, so a window that reconnects is still called the same. */
 	private readonly handles = new Map<string, string>();
 	private readonly returning = new Map<string, ReturningWindow>();
-	private readonly settlesAt = Date.now() + RETURN_MS;
+	private readonly settlesAt = Date.now() + config.returnMs;
 	private announced = "";
 	private serving = 0;
 
@@ -108,7 +107,7 @@ export class SessionRegistry extends EventEmitter {
 	remove(session: Session): void {
 		if (this.sessions.get(session.sessionId) !== session) return;
 		const window = this.windows().open.find((open) => open.handle === this.handleOf(session));
-		if (window) this.returning.set(session.sessionId, { ...window, until: Date.now() + RETURN_MS });
+		if (window) this.returning.set(session.sessionId, { ...window, until: Date.now() + config.returnMs });
 		this.sessions.delete(session.sessionId);
 		log(`${session.placeName} disconnected`);
 		this.rebuild();

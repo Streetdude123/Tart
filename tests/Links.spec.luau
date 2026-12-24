@@ -11,6 +11,9 @@ local loadPlugin = require("./loadPlugin")
 local Spec: { [string]: () -> () } = {}
 
 local A_WHILE = PluginLinks.ONE_WAY * 12
+-- Link.luau waits 3 s for a socket, and these specs a tenth of that.
+local HURRY = 0.1
+local TOO_LONG = 3 * HURRY + A_WHILE
 
 local function linksOver(service: any): any
 	return loadPlugin("Bridge/Links", {
@@ -64,7 +67,7 @@ local function dial(service: any, sockets: boolean?): Peer
 	}
 	local Link = loadPlugin("Bridge/Transport/Link", {
 		modules = { Links = linksOver(service), WebSocket = WebSocket, script = {} },
-		globals = { task = { delay = function(seconds: number, fn: () -> ()) task.delay(seconds / 30, fn) end } },
+		globals = { task = { delay = function(seconds: number, fn: () -> ()) task.delay(seconds * HURRY, fn) end } },
 	})
 	peer.connection = Link.Dial("", {
 		opened = function(connection: any)
@@ -111,7 +114,7 @@ Spec["a DataModel talks over a socket of its own, and its link only says when"] 
 	task.wait(A_WHILE)
 	assert(#peer.sockets == 2, "it wasn't offered another")
 	relay.Down()
-	task.wait(A_WHILE * 2)
+	task.wait(TOO_LONG)
 	assert(peer.sockets[2].closed and peer.opened == 1, "it said hello to nobody")
 	relay.Up(hearing(relay, frames))
 	task.wait(A_WHILE)
@@ -136,7 +139,7 @@ Spec["a socket that drops or never opens leaves the link, and no other is tried"
 			socket.handlers.opened()
 			socket.handlers.closed()
 		end
-		task.wait(A_WHILE * 2)
+		task.wait(TOO_LONG)
 		assert(peer.say("m1"))
 		-- One that opens after all is too late.
 		socket.handlers.opened()

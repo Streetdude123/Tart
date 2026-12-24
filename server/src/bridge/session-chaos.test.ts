@@ -267,7 +267,9 @@ class Studio {
 	}
 
 	private toServer(number: number, message: object): void {
-		const session = this.sessions.get(number)!;
+		const session = this.sessions.get(number);
+		// The server had let go of its window before its hello came.
+		if (!session) return;
 		const { method, params } = message as Message;
 		if (method === "tool/ended") session.cancelled.delete(params.id);
 		else if (method) session.handleProgress(params as never);

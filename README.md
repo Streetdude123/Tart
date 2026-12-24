@@ -38,20 +38,20 @@ Tart automatically spawns a tiny detached bridge daemon on `127.0.0.1:8792`. Res
 
 ### Tart against Gizmo
 
-Tart was split off from [Gizmo](https://github.com/V4IN-GLORY/Gizmo), which is already lean, so that is what it has to beat. `claude-sonnet-5-6` at medium effort did 7 jobs in a small game with each, 3 rounds, with nothing else to help it. Medians:
+Tart was split off from [Gizmo](https://github.com/V4IN-GLORY/Gizmo), which is already lean, so that is what it has to beat. `claude-sonnet-5-6` at medium effort did 7 jobs in a small game with each, 5 rounds, with nothing else to help it. Medians:
 
 | | Gizmo | Tart | |
 |---|---:|---:|---:|
-| Right answers | 21 of 21 | 21 of 21 | |
-| **Jobs in a running game:** input tokens a job | 47.6k | **31.3k** | **-34%** |
-| time a job | 34.6 s | **18.5 s** | **-47%** |
-| **Jobs in the editor only:** input tokens a job | **25.3k** | 28.7k | +13% |
-| time a job | **16.6 s** | 18.7 s | +13% |
-| **A whole round:** cost | $0.391 | $0.364 | -7% |
-| input tokens | 257k | 244k | -5% |
-| time | 165 s | 155 s | -6% |
+| Right answers | 35 of 35 | 35 of 35 | |
+| **A whole round:** input tokens | 279k | **215k** | **-23%** |
+| cost | $0.391 | **$0.318** | **-19%** |
+| time | 165 s | 177 s | +7% |
+| **A job in a running game:** input tokens | 55.1k | **26.3k** | **-52%** |
+| time | 35.5 s | **19.7 s** | **-45%** |
+| **A job in the editor only:** input tokens | 29.2k | 27.4k | -6% |
+| time | 17.4 s | 17.6 s | +1% |
 
-Reach for Tart when the work needs a running game. For editing alone the two are about level, and the differences over a whole round are no bigger than those between one round and the next. The screen was off for these runs, so neither could take a picture, and the job of finding a slow script was left out. How it was done: [EVIDENCE.md](server/scripts/agent-bench/EVIDENCE.md).
+Tart read fewer tokens and cost less in all five rounds. It wins where the work needs a running game; for editing alone the two are level. It isn't faster over a whole round: one test in which the agent's own two scripts waited for each other took 80 s, and in others it asked for pictures that couldn't be taken, because the screen was off. The job of finding a slow script was left out for the same reason. How it was done: [EVIDENCE.md](server/scripts/agent-bench/EVIDENCE.md).
 
 The same calls timed in Studio, one at a time:
 

@@ -286,10 +286,9 @@ then sends each again with the same `id` and `"again"`:
 | never got it | what running it now gives |
 | can't tell | that it may or may not have run |
 
-Ids are `<process>-<number>`, numbered as calls are made. So an id above the newest that arrived from its process never
-got here, and any other unknown one can't be told apart from one that is forgotten. With `"again": true` the server
-isn't sure this is the DataModel the call first went to, so a process it never heard from tells it nothing. With
-`"again": "here"` it is sure.
+Ids are `<process>-<number>`, numbered as calls are made. With `"again": "here"` this is the DataModel the call was sent
+to, so an unknown id above the newest one forgotten from its process never got here. With `"again": true` the server isn't
+sure of that, so only an id above the newest one that arrived from its process counts as new.
 
 A plugin that doesn't say `remembersCalls` would run a call twice, so the server fails the call instead, saying it may or
 may not have run. A call the server never sent is simply sent.
@@ -324,8 +323,9 @@ A call can't be kept alive for ever: past `remainingMs` from its start it ends, 
 ```
 
 A notification, sent when the caller cancels or the call times out, before the caller hears of it. Don't start
-the call if it hasn't begun, stop it if you can, and undo what it leaves open. A reply is ignored. A call that ends
-while the connection is down is cancelled as soon as you're back.
+the call if it hasn't begun, stop it if you can, and undo what it leaves open. Reply once
+it has ended, even so. If it isn't running, send `tool/ended` with the same `params` instead. Until either comes, the
+server counts it as running, and repeats the cancel after a reconnect in case it was lost.
 
 ## 5. `place/revision` — flag that the place moved
 

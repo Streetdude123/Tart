@@ -51,7 +51,7 @@ test("a call that was running when the bridge went away runs once, and its answe
 	while (studio.calls.length < 2) await wait(5);
 	await owner.stop();
 	ends["while away"]();
-	await studio.back();
+	await studio.back(3_000);
 	ends["once back"]();
 	assert.deepEqual((await Promise.all(answers)).map(textOf), ["ended while away", "ended once back"]);
 	assert.equal(studio.calls.length, 2);

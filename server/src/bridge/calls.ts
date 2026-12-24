@@ -100,7 +100,7 @@ export class OpenCall {
 
 	/** Studio hears it first, so nothing of the call starts once its caller has been told it is over. */
 	private abandon(reason: Error): void {
-		this.among.cancel(this.id);
+		if (this.sent) this.among.cancel(this.id);
 		this.end(reason);
 		this.reject(reason);
 	}
@@ -128,8 +128,8 @@ export function settleCall(session: Session, call: OpenCall, here: boolean): voi
 
 interface Away {
 	calls: OpenCalls;
-	/** Calls that ended meanwhile, which the DataModel may still be running. */
-	over: ReadonlySet<string>;
+	/** Calls it may still be running that nobody waits for. A cancel can be lost with the connection, so each is sent again. */
+	cancelled: ReadonlySet<string>;
 	giveUp: NodeJS.Timeout;
 }
 
@@ -138,17 +138,19 @@ export class DroppedCalls {
 	private readonly away = new Map<string, Away>();
 
 	hold(session: Session, reason: string): void {
+		// A replaced connection is held then, and closes later. Its calls are already here.
+		if (!session.isOpen) return;
 		const calls = session.release();
-		const over = session.unheard;
-		if (calls.size === 0 && over.size === 0) return;
+		const { cancelled } = session;
+		if (calls.size === 0 && cancelled.size === 0) return;
 		const giveUp = setTimeout(() => {
 			for (const call of [...calls.values()]) {
-				over.add(call.id);
+				if (call.sent) cancelled.add(call.id);
 				call.fail(GizmoErrorCode.SessionClosed, call.sent ? unsure(call.name, reason) : `${reason} before ${call.name} was sent, so it didn't run`);
 			}
 		}, RETURN_MS);
 		giveUp.unref();
-		this.away.set(session.sessionId, { calls, over, giveUp });
+		this.away.set(session.sessionId, { calls, cancelled, giveUp });
 	}
 
 	giveBack(session: Session): void {
@@ -157,7 +159,7 @@ export class DroppedCalls {
 		this.away.delete(session.sessionId);
 		clearTimeout(back.giveUp);
 
-		for (const id of back.over) session.cancel(id);
+		if (session.remembersCalls) for (const id of back.cancelled) session.cancel(id);
 		for (const call of [...back.calls.values()]) settleCall(session, call, true);
 	}
 }

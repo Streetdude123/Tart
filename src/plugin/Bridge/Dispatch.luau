@@ -45,21 +45,22 @@ end
 
 local known: { [string]: Known } = {}
 local order: { string } = {}
--- The newest call number that arrived from each process, which outlives the calls themselves. A process numbers its
--- calls as it makes them, so one above this never got here.
+-- By process, the newest call number that arrived and the newest that has since been forgotten.
 local arrived: { [string]: number } = {}
+local forgotten: { [string]: number } = {}
 
 local function numbered(id: any): (string?, number)
 	local process, number = string.match(tostring(id), "^(.-)%-(%d+)$")
 	return process, tonumber(number) or 0
 end
 
--- `here` when the server knows this is the DataModel it was sent to. One that never heard from that process may not be.
+-- `here` when the server knows this is the DataModel it was sent to, so all it doesn't know is what it forgot. Otherwise
+-- another one may have had it, unless this one has since heard from that process: there is one at a time in each place.
 local function neverArrived(id: any, here: boolean): boolean
 	local process, number = numbered(id)
 	if not process then return false end
-	local newest: number? = arrived[process] or (if here then 0 else nil)
-	return newest ~= nil and number > newest
+	if here then return number > (forgotten[process] or 0) end
+	return arrived[process] ~= nil and number > arrived[process]
 end
 
 local function remember(id: any, name: string, deadline: Deadline.Deadline): Known
@@ -77,6 +78,10 @@ local function remember(id: any, name: string, deadline: Deadline.Deadline): Kno
 			if known[old].state == "running" then continue end
 			table.remove(order, index)
 			known[old] = nil
+			local from, forgot = numbered(old)
+			if from then
+				forgotten[from] = math.max(forgotten[from] or 0, forgot)
+			end
 			break
 		end
 	end
@@ -161,9 +166,13 @@ function Dispatch.Handle(send: Send, message: { [string]: any })
 	end
 
 	if message.method == "tool/cancel" then
-		local call: Known? = known[(message.params or {}).id]
-		if call then
+		local id: any = (message.params or {}).id
+		local call: Known? = known[id]
+		if call and call.state == "running" then
 			call.deadline.endsAt = os.clock()
+		else
+			-- Its answer may have been lost, and the server counts a cancelled call as running until it hears otherwise.
+			send({ jsonrpc = "2.0", method = "tool/ended", params = { id = id } })
 		end
 		return
 	end

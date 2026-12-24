@@ -200,8 +200,8 @@ export async function connectPlugin(box, { placeName, placeId, tools = pluginToo
 				asked.set(id, resolve);
 				socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
 			}),
-		/** Comes back after the bridge itself went away, a second later as the plugin does. */
-		back: () => new Promise((resolve) => setTimeout(resolve, RETRY_MS)).then(connect),
+		/** Comes back after the bridge itself went away. The plugin tries a second later, and then after two more. */
+		back: (ms = RETRY_MS) => new Promise((resolve) => setTimeout(resolve, ms)).then(connect),
 		/** Loses the connection and comes back the way the plugin does: the same session, a second later. */
 		drop: async () => {
 			await close();

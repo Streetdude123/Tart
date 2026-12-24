@@ -1,6 +1,6 @@
 import type { WebSocket } from "ws";
 import { config, log } from "../config.js";
-import { CLEANUP_MS, type CallLimits } from "../limits.js";
+import type { CallLimits } from "../limits.js";
 import { GizmoError, OpenCall, OpenCalls, nextCallId, settleCall, type AskedCall } from "./calls.js";
 import { SharedContext } from "./context.js";
 import type { LinkedPeers } from "./links.js";
@@ -28,10 +28,8 @@ export interface ProgressUpdate {
 export class Session {
 	private pending = this.openCalls();
 	private closed = false;
-	/** When a call was last given up on, whose code may still be running here. */
-	private abandonedAt = -Infinity;
-	/** Calls it was told nothing more of, because no connection could take that. */
-	readonly unheard = new Set<string>();
+	/** Calls that were cancelled and haven't answered yet, so their code may still be running here. */
+	readonly cancelled = new Set<string>();
 	/** Whether this DataModel can say what became of a call it was sent before. An older plugin would run it again. */
 	remembersCalls = false;
 
@@ -120,10 +118,10 @@ export class Session {
 
 	/** Tells the DataModel nobody waits for this call any more. */
 	cancel(id: string): void {
-		this.abandonedAt = Date.now();
+		this.cancelled.add(id);
 		if (this.socket.readyState === this.socket.OPEN) {
 			this.socket.send(JSON.stringify({ jsonrpc: "2.0", method: "tool/cancel", params: { id } }));
-		} else this.unheard.add(id);
+		}
 	}
 
 	/**
@@ -134,8 +132,8 @@ export class Session {
 		const parents = [...this.pending.values()];
 		const ending = new AbortController();
 		if (parents.length === 0) {
-			// Code left over from a call that was answered may go on; from one that was given up on, it may not.
-			if (Date.now() - this.abandonedAt > CLEANUP_MS) return undefined;
+			// Code left over from a call that was answered may go on; from one that was cancelled, it may not.
+			if (this.cancelled.size === 0) return undefined;
 			ending.abort(new Error("The call this ran for is over"));
 			return { signal: ending.signal, deadline: Date.now() };
 		}
@@ -181,6 +179,7 @@ export class Session {
 	private settle(response: JsonRpcResponse): void {
 		const call = this.pending.get(String(response.id));
 		if (!call) {
+			if (this.cancelled.delete(String(response.id))) return;
 			log(`ignoring a reply for unknown call ${response.id} from ${this.placeName}`);
 			return;
 		}

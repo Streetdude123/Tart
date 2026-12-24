@@ -6,8 +6,10 @@ import { sleep } from "./studio.mjs";
 
 const OFFER = /^peer (\d+) socket (ws:\/\/127\.0\.0\.1):\d+(\/playtest\/\S+)$/;
 const CALL = '"method":"tool/call"';
-/** No offer or first message is longer. */
+/** No offer is longer. */
 const HEAD_BYTES = 200;
+/** Nor any playtest DataModel's hello. */
+const HELLO_BYTES = 2_000;
 const ANSWER_BYTES = 5_000;
 
 /** One connection of Studio's: the edit window's, or a playtest DataModel's own. */
@@ -15,7 +17,6 @@ class Tapped {
 	isOpen = true;
 	role;
 	player;
-	answered = false;
 	/** Calls the server sent over it, those it only passes on to a DataModel's link included. */
 	calls = 0;
 
@@ -34,6 +35,8 @@ class Tapped {
 export class Wiretap {
 	/** Every connection there has been, in order. */
 	#all = [];
+	/** The DataModels each window connection relays for, by the address they were offered. */
+	#offered = new Map();
 	#listener;
 
 	/** Listens where Studio expects the server, which then listens on `serverPort` instead. */
@@ -67,23 +70,37 @@ export class Wiretap {
 		const over = () => tapped.cut();
 		for (const side of [down, up]) side.on("close", over).on("error", over);
 		down.on("message", (data, isBinary) => {
-			if (!tapped.role) this.#meet(tapped, data);
+			if (!tapped.role) this.#meet(tapped, data, url);
+			if (!tapped.own && !isBinary && data.length < HELLO_BYTES) this.#introduce(tapped, data.toString());
 			up.send(data, { binary: isBinary });
 		});
 		up.on("message", (data, isBinary) => {
 			const offer = data.length < HEAD_BYTES && OFFER.exec(data.toString());
 			if (!isBinary && data.includes(CALL)) tapped.calls += 1;
-			// The answer to a client's hello, which comes first, says which one it is.
-			if (tapped.own && !tapped.answered) {
-				tapped.answered = true;
-				tapped.player = JSON.parse(data.toString()).result?.player;
-			}
+			if (offer && !tapped.own) this.#offered.set(offer[3], ((tapped.peers ??= {})[offer[1]] ??= {}));
 			// Studio must come back through here with it.
 			down.send(offer ? `peer ${offer[1]} socket ${offer[2]}:${this.port}${offer[3]}` : data, { binary: isBinary });
 		});
 	}
 
-	#meet(tapped, data) {
+	/** A DataModel says over its window which client it is, and mostly its hello. */
+	#introduce(window, text) {
+		const [, number, body] = /^peer (\d+) (.*)$/s.exec(text) ?? [];
+		if (!number) return;
+		const peer = ((window.peers ??= {})[number] ??= {});
+		const player = /^ready (\d+)$/.exec(body)?.[1];
+		if (player) peer.player = Number(player);
+		if (!peer.role && body.startsWith("{")) peer.role = JSON.parse(body).params?.role;
+	}
+
+	/** One's hello comes over its socket when that opened before the hello was ready. */
+	#meet(tapped, data, url) {
+		if (tapped.own) {
+			const peer = this.#offered.get(url);
+			if (peer && !peer.role && data.length < HELLO_BYTES && data.toString().startsWith("{")) peer.role = JSON.parse(data.toString()).params?.role;
+			Object.assign(tapped, peer);
+			return;
+		}
 		const { params = {} } = JSON.parse(data.toString());
 		tapped.role = params.role ?? "window";
 	}

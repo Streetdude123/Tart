@@ -1,11 +1,13 @@
 --!strict
 
 -- A playtest DataModel's way to the server. The link to the edit window that spawned it (Bridge/Relay.luau) says when
--- the server is there, and where to open a socket that it will know for this DataModel's. Everything then goes over
--- that socket, which is quicker than through the window. Without one, it all goes over the link.
+-- the server is there, and everything starts over that link: a DataModel that is starting up has frames of up to half a
+-- second, and a socket takes three of them to open. The window also says where to open a socket that the server will
+-- know for this DataModel's. Once open, it takes over, since it is quicker than through the window.
 --
--- Whichever it is, it stays that until the window says otherwise or the socket drops, so messages can't overtake
--- each other. server/src/bridge/links.ts is the other half.
+-- Messages can't overtake each other then: `moved` is the last each side sends over the link, and what comes over the
+-- socket before it waits. If the socket drops, it says hello again over the link and stays there.
+-- server/src/bridge/links.ts is the other half.
 
 local Links = require(script.Parent.Parent.Links)
 local Transport = require(script.Parent)
@@ -23,10 +25,13 @@ local function dial(whoIs: () -> string, handlers: Transport.Handlers): (Transpo
 	local carrying: "link" | "socket" | nil = nil
 	-- The address it was given last, until it dials it or hears that the server is gone.
 	local offered: string? = nil
+	-- What came over the socket while the link may still have something older.
+	local early: { string }? = nil
 	local connection = {} :: Transport.Connection
 
 	local function leave()
 		offered = nil
+		early = nil
 		local open: Transport.Connection? = socket
 		socket = nil
 		if open then open.close() end
@@ -35,32 +40,50 @@ local function dial(whoIs: () -> string, handlers: Transport.Handlers): (Transpo
 		handlers.closed()
 	end
 
+	local function begin()
+		carrying = "link"
+		handlers.opened(connection)
+	end
+
 	local function openSocket(url: string)
-		leave()
 		local own: Transport.Connection? = nil
-		local function instead()
-			if socket ~= own then return end
-			leave()
-			carrying = "link"
-			handlers.opened(connection)
+		local function stay()
+			if socket ~= own or carrying ~= "link" then return end
+			socket = nil
+			if own then own.close() end
+			if link then pcall(link.SendMessage, link, "stay") end
 		end
 		own = WebSocket.Dial(url, {
 			opened = function()
-				if socket ~= own then return end
+				if socket ~= own or not own or not link then return end
+				if not pcall(link.SendMessage, link, "moved") then return end
+				own.send({ "carry" })
 				carrying = "socket"
-				handlers.opened(connection)
+				early = {}
 			end,
-			received = handlers.received,
-			closed = instead,
+			received = function(raw: string)
+				if early then
+					table.insert(early, raw)
+				else
+					handlers.received(raw)
+				end
+			end,
+			closed = function()
+				if socket ~= own then return end
+				if carrying == "link" then
+					stay()
+				else
+					leave()
+					begin()
+				end
+			end,
 		})
 		socket = own
-		if not own then
-			instead()
-			return
+		if own then
+			task.delay(OPEN_SECONDS, stay)
+		else
+			stay()
 		end
-		task.delay(OPEN_SECONDS, function()
-			if not carrying then instead() end
-		end)
 	end
 
 	function connection.send(frames: { string }): (boolean, string?)
@@ -99,9 +122,16 @@ local function dial(whoIs: () -> string, handlers: Transport.Handlers): (Transpo
 			elseif string.sub(text, 1, 3) == "up " then
 				leave()
 				found:SendMessage(text .. whoIs())
+				begin()
 			elseif text == "down" then
 				leave()
-			elseif carrying == "link" then
+			elseif text == "moved" then
+				local waiting: { string }? = early
+				early = nil
+				for _, raw in waiting or {} do
+					handlers.received(raw)
+				end
+			elseif carrying == "link" or early then
 				handlers.received(text)
 			end
 		end)

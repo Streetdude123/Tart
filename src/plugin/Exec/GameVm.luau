@@ -64,6 +64,8 @@ type Installed = {
 	libs: { [string]: string },
 	ready: boolean?,
 	problem: string?,
+	-- Opened when it is ready or can't be.
+	waiting: { Deadline.Gate },
 }
 
 -- Server code goes in ServerScriptService; client code goes in this player's PlayerScripts, which
@@ -105,6 +107,13 @@ local function bindable(name: string, parent: Instance): BindableFunction
 	return created
 end
 
+local function settled(made: Installed)
+	for _, gate in made.waiting do
+		gate.Open()
+	end
+	table.clear(made.waiting)
+end
+
 -- Gives `home` to whoever knows the secret, once. The secret alone proves too little: a script that swaps this for
 -- its own bindable is told it. So nothing may have come or gone in the bridge script either.
 local function handOver(home: Instance, made: Installed): string
@@ -112,6 +121,7 @@ local function handOver(home: Instance, made: Installed): string
 	local door = bindable("Door", made.script)
 	local function onChange()
 		made.problem = IN_THE_WAY
+		settled(made)
 	end
 	local connections: { RBXScriptConnection } = {
 		made.script.ChildAdded:Connect(onChange),
@@ -155,15 +165,17 @@ local function install(parent: Instance): Installed
 	local bridge: any = Instance.new(if RunService:IsServer() then "Script" else "LocalScript")
 	bridge.Name = BRIDGE_NAME
 	bridge.Archivable = false
-	local made: Installed = { script = bridge, toGame = bindable("ToGame", home), libs = {} }
+	local made: Installed = { script = bridge, toGame = bindable("ToGame", home), libs = {}, waiting = {} }
 	bindable("ToPlugin", home).OnInvoke = Wire.Answer(function(call: string, target: string, ...: any): ...any
 		if target == "Ready" then
 			made.ready = true
+			settled(made)
 			return
 		end
 		return answerGame(call, target, ...)
 	end)
 	bridge.Source = string.format(BRIDGE_SOURCE, handOver(home, made), IN_THE_WAY)
+	bridge:GetAttributeChangedSignal("Problem"):Connect(function() settled(made) end)
 	-- Last, because parenting is what starts the script.
 	bridge.Parent = parent
 	return made
@@ -189,8 +201,10 @@ local function ensure(deadline: Deadline.Deadline): Installed
 	local function failure(): string?
 		return now.problem or now.script:GetAttribute("Problem") :: string?
 	end
-	while not now.ready and not failure() and not Deadline.Passed(deadline) do
-		task.wait()
+	if not now.ready and not failure() then
+		local gate = Deadline.Gate()
+		table.insert(now.waiting, gate)
+		gate.Wait(deadline)
 	end
 	if now.ready then return now end
 

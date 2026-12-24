@@ -133,6 +133,11 @@ return function(options: Options?): any
 	end
 	function methods.SetAttribute(self: any, name: string, value: any)
 		self.attributes[name] = value
+		if self.fields[`{name}Changed`] then self.fields[`{name}Changed`]:Fire() end
+	end
+	function methods.GetAttributeChangedSignal(self: any, name: string): any
+		self.fields[`{name}Changed`] = self.fields[`{name}Changed`] or signal()
+		return self.fields[`{name}Changed`]
 	end
 	function methods.GetAttribute(self: any, name: string): any
 		return self.attributes[name]

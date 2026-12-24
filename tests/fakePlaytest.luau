@@ -310,8 +310,8 @@ return function(options: Options?): any
 		return {}
 	end }
 
-	plugin.required[root.Log.Settle] = { Run = function(run: () -> any): (any, { any })
-		return run(), world.logged
+	plugin.required[root.Log.Settle] = { Run = function(run: () -> any): (any, { any }, number)
+		return run(), world.logged, world.linesLost or 0
 	end }
 
 	world.container = container

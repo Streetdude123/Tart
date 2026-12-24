@@ -122,6 +122,12 @@ Spec["gizmo.Game reads the live module from either VM"] = function()
 	end
 end
 
+Spec["output the log let go of is counted, by run_luau and a timeline"] = function()
+	local world = fakePlaytest()
+	world.logged, world.linesLost = { { severity = "print", text = "the last one" } }, 200
+	expectContains(world.tool("RunLuau", { code = "return 1" }).content[1].text, "200 earlier lines are lost")
+end
+
 Spec["a module that can't load in the game says so"] = function()
 	local world = fakePlaytest()
 	world.plugin("Exec/GameVm")

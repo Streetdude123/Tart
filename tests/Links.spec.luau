@@ -2,13 +2,18 @@
 
 -- The edit window's relay and a test DataModel's end of it, over a stand-in for PluginConnectionService.
 
+local serde = require("@lune/serde")
 local task = require("@lune/task")
 local PluginLinks = require("./sim/PluginLinks")
+local loadBridge = require("./loadBridge")
 local loadPlugin = require("./loadPlugin")
 
 local Spec: { [string]: () -> () } = {}
 
 local A_WHILE = PluginLinks.ONE_WAY * 12
+-- Link.luau waits 3 s for a socket, and these specs a tenth of that.
+local HURRY = 0.1
+local TOO_LONG = 3 * HURRY + A_WHILE
 
 local function linksOver(service: any): any
 	return loadPlugin("Bridge/Links", {
@@ -23,13 +28,48 @@ local function relayOver(service: any): any
 	return loadPlugin("Bridge/Relay", { modules = { Links = linksOver(service) } })
 end
 
-type Peer = { received: { string }, opened: number, closed: number, connection: any, say: (text: string) -> boolean }
+-- What the server does with a window's frames: it keeps them in `into`, and offers each DataModel a socket.
+local function hearing(relay: any, into: { string }): (frame: string) -> ()
+	return function(frame: string)
+		table.insert(into, frame)
+		local number: string? = string.match(frame, "^peer (%d+) %+$")
+		if number then task.defer(relay.Receive, `peer {number} socket ws://own/{number}`) end
+	end
+end
 
--- A test DataModel that says hello whenever it can be heard, as the Bridge does.
-local function dial(service: any): Peer
-	local peer: Peer = { received = {}, opened = 0, closed = 0, connection = nil, say = nil :: any }
-	local Link = loadPlugin("Bridge/Transport/Link", { modules = { Links = linksOver(service), script = {} } })
-	peer.connection = Link.Dial({ port = "1", token = "" }, {
+type Socket = { url: string, sent: { string }, closed: boolean, handlers: any }
+type Peer = {
+	received: { string },
+	opened: number,
+	closed: number,
+	connection: any,
+	say: (text: string) -> boolean,
+	sockets: { Socket },
+}
+
+-- A test DataModel that says hello whenever it can be heard, as the Bridge does. Studio refuses it a socket unless
+-- `sockets`, and then the spec opens and drops each one it dials.
+local function dial(service: any, sockets: boolean?): Peer
+	local peer: Peer = { received = {}, opened = 0, closed = 0, connection = nil, say = nil :: any, sockets = {} }
+	local WebSocket = {
+		Dial = function(url: string, handlers: any): (any, string?)
+			if not sockets then return nil, "Too many stream clients" end
+			local socket: Socket = { url = url, sent = {}, closed = false, handlers = handlers }
+			table.insert(peer.sockets, socket)
+			return {
+				send = function(frames: { string }): boolean
+					table.move(frames, 1, #frames, #socket.sent + 1, socket.sent)
+					return true
+				end,
+				close = function() socket.closed = true end,
+			}, nil
+		end,
+	}
+	local Link = loadPlugin("Bridge/Transport/Link", {
+		modules = { Links = linksOver(service), WebSocket = WebSocket, script = {} },
+		globals = { task = { delay = function(seconds: number, fn: () -> ()) task.delay(seconds * HURRY, fn) end } },
+	})
+	peer.connection = Link.Dial("", {
 		opened = function(connection: any)
 			peer.opened += 1
 			connection.send({ `hello {peer.opened}` })
@@ -48,12 +88,74 @@ local function same(got: { string }, expected: { string })
 	assert(a == b, `got {string.sub(a, 1, 200)}, expected {string.sub(b, 1, 200)}`)
 end
 
+Spec["a DataModel talks over a socket of its own, and its link only says when"] = function()
+	local edit = PluginLinks.Edit()
+	local service, link = PluginLinks.Spawn(edit)
+	local frames: { string } = {}
+	local relay = relayOver(edit)
+	relay.Start("window")
+	relay.Up(hearing(relay, frames))
+	local peer = dial(service, true)
+	task.wait(A_WHILE)
+	assert(#peer.sockets == 1 and peer.sockets[1].url == "ws://own/1" and peer.opened == 0)
+	assert(peer.say("too soon") == false, "a message went before the hello")
+	peer.sockets[1].handlers.opened()
+	assert(peer.say("m1"))
+	peer.sockets[1].handlers.received("m2")
+	task.wait(A_WHILE * 2)
+	same(peer.sockets[1].sent, { "hello 1", "m1" })
+	same(peer.received, { "m2" })
+	same(frames, { "peer 1 +" })
+
+	relay.Down()
+	task.wait(A_WHILE)
+	assert(peer.sockets[1].closed and peer.closed == 1, "it kept its socket without a window")
+	relay.Up(hearing(relay, frames))
+	task.wait(A_WHILE)
+	assert(#peer.sockets == 2, "it wasn't offered another")
+	relay.Down()
+	task.wait(TOO_LONG)
+	assert(peer.sockets[2].closed and peer.opened == 1, "it said hello to nobody")
+	relay.Up(hearing(relay, frames))
+	task.wait(A_WHILE)
+	peer.sockets[3].handlers.opened()
+	link.lose()
+	task.wait()
+	assert(peer.sockets[3].closed and peer.closed == 2, "it outlived its link")
+end
+
+Spec["a socket that drops or never opens leaves the link, and no other is tried"] = function()
+	for _, opens in { true, false } do
+		local edit = PluginLinks.Edit()
+		local service = PluginLinks.Spawn(edit)
+		local frames: { string } = {}
+		local relay = relayOver(edit)
+		relay.Start("window")
+		relay.Up(hearing(relay, frames))
+		local peer = dial(service, true)
+		task.wait(A_WHILE)
+		local socket = peer.sockets[1]
+		if opens then
+			socket.handlers.opened()
+			socket.handlers.closed()
+		end
+		task.wait(TOO_LONG)
+		assert(peer.say("m1"))
+		-- One that opens after all is too late.
+		socket.handlers.opened()
+		task.wait(A_WHILE)
+		local hello: string = if opens then "hello 2" else "hello 1"
+		same(frames, { "peer 1 +", `peer 1 {hello}`, "peer 1 m1" })
+		assert(socket.closed and #peer.sockets == 1 and peer.closed == (if opens then 1 else 0))
+	end
+end
+
 Spec["a DataModel whose plugin isn't running yet still hears that the server is there"] = function()
 	local edit = PluginLinks.Edit()
 	local frames: { string } = {}
 	local relay = relayOver(edit)
 	relay.Start("window")
-	relay.Up(function(frame: string) table.insert(frames, frame) end)
+	relay.Up(hearing(relay, frames))
 	local service = PluginLinks.Spawn(edit)
 	task.wait(A_WHILE)
 	same(frames, { "peer 1 +" })
@@ -70,7 +172,7 @@ Spec["messages cross both ways in order, and nobody else hears them"] = function
 	local frames: { string } = {}
 	local relay = relayOver(edit)
 	relay.Start("window")
-	relay.Up(function(frame: string) table.insert(frames, frame) end)
+	relay.Up(hearing(relay, frames))
 	local first, second = dial(services[1]), dial(services[2])
 	task.wait(A_WHILE)
 	table.clear(frames)
@@ -93,12 +195,12 @@ Spec["what a DataModel sent to an earlier server connection never reaches the ne
 	local relay = relayOver(edit)
 	local before: { string }, after: { string } = {}, {}
 	relay.Start("window")
-	relay.Up(function(frame: string) table.insert(before, frame) end)
+	relay.Up(hearing(relay, before))
 	local peer = dial(service)
 	task.wait(A_WHILE)
 	peer.say("late")
 	relay.Down()
-	relay.Up(function(frame: string) table.insert(after, frame) end)
+	relay.Up(hearing(relay, after))
 	task.wait(A_WHILE)
 	same(before, { "peer 1 +", "peer 1 hello 1" })
 	same(after, { "peer 1 +", "peer 1 hello 2" })
@@ -117,7 +219,7 @@ Spec["a lost DataModel is reported once, and the others keep their numbers"] = f
 	relay.Start("window")
 	first.lose()
 	task.wait()
-	relay.Up(function(frame: string) table.insert(frames, frame) end)
+	relay.Up(hearing(relay, frames))
 	local _, third = PluginLinks.Spawn(edit)
 	task.wait()
 	third.lose()
@@ -132,12 +234,12 @@ Spec["a reloaded plugin takes over the links of the one before"] = function()
 	local old, new = relayOver(edit), relayOver(edit)
 	local frames: { string } = {}
 	old.Start("old")
-	old.Up(function() end)
+	old.Up(hearing(old, {}))
 	local peer = dial(service)
 	task.wait(A_WHILE)
 	old.Stop()
 	new.Start("new")
-	new.Up(function(frame: string) table.insert(frames, frame) end)
+	new.Up(hearing(new, frames))
 	task.wait(A_WHILE)
 	same(frames, { "peer 1 +", "peer 1 hello 2" })
 	assert(peer.closed == 1)
@@ -148,6 +250,67 @@ Spec["a Studio from before the service is recognised without an error"] = functi
 		globals = { game = { GetService = function(): any error("not a service") end } },
 	})
 	assert(links.supported == false and links.CanReach("Edit") == false)
+end
+
+-- What a window waits before each new try when the server accepts it and drops it `seconds` later, over and over.
+-- With `refused`, the server closes before it answers the hello.
+local function waits(seconds: number, times: number, refused: boolean?): { number }
+	local clock: number = 0
+	local waited: { number } = {}
+	local retry: (() -> ())? = nil
+	local handlers: any = nil
+	local connection = {
+		send = function(frames: { string }): boolean
+			if refused then return true end
+			local hello: any = serde.decode("json", frames[1])
+			handlers.received(serde.encode("json", { jsonrpc = "2.0", id = hello.id, result = { ok = true } }))
+			return true
+		end,
+		close = function() end,
+	}
+	local bridge = loadBridge({
+		ContextStore = {},
+		Dispatch = {},
+		PlaceIdentity = { For = function(): (string, string) return "1", "Place" end },
+		Registry = { definitions = {}, Collect = function() end },
+		WebSocket = {
+			returns = false,
+			Dial = function(_: string, given: any): any
+				handlers = given
+				return connection
+			end,
+		},
+	}, {
+		task = {
+			delay = function(wait: number, again: () -> ())
+				table.insert(waited, wait)
+				retry = again
+			end,
+		},
+		os = { clock = function(): number return clock end },
+	}, {
+		GenerateGUID = function(): string return "session" end,
+		JSONEncode = function(_: any, value: any): string return serde.encode("json", value) end,
+		JSONDecode = function(_: any, raw: string): any return serde.decode("json", raw) end,
+	}).bridge
+	bridge.Init({}, {})
+	bridge.Connect("1", "token")
+	for _ = 1, times do
+		handlers.opened(connection)
+		clock += seconds
+		retry = nil
+		handlers.closed()
+		assert(retry, "it gave up")
+		clock += waited[#waited];
+		(retry :: () -> ())()
+	end
+	return waited
+end
+
+Spec["a window never stops dialling, and slows down only while its connections don't last"] = function()
+	same(waits(1, 8) :: any, { 1, 2, 4, 8, 16, 30, 30, 30 } :: any)
+	same(waits(1, 7, true) :: any, { 1, 2, 4, 8, 16, 30, 30 } :: any)
+	same(waits(60, 5) :: any, { 1, 1, 1, 1, 1 } :: any)
 end
 
 return Spec

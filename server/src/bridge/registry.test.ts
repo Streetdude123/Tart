@@ -24,7 +24,7 @@ it("isBusy while a call is in flight or a playtest is attached, so the bridge wo
 	const peer = new Session(socket, "peer", "1", "Place", []);
 	peer.role = "server";
 	peer.linkId = "studio";
-	const attached = await registry.attachPeer(peer);
+	const attached = registry.attachPeer(peer);
 	assert.ok("test" in attached);
 	assert.equal(registry.isBusy(), true);
 	attached.test.leave(peer);

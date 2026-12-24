@@ -19,6 +19,7 @@ local Links = {}
 
 -- False only in a Studio from before the service.
 Links.supported = ok and service ~= nil
+Links.OLD_STUDIO = "this Studio is too old for Gizmo to reach its playtests; update Studio"
 
 local function kindOf(name: "Edit" | "Test"): any
 	return (Enum :: any).PluginConnectionTargetType[name]

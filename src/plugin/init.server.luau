@@ -30,14 +30,13 @@ end
 Bridge.Init(script.Tools, { GetPlaceGuid = getPlaceGuid })
 
 if not RunService:IsEdit() then
-	require(script.Playtest.Attach).Start(plugin:GetSetting("port") or DEFAULT_PORT, plugin:GetSetting("token"))
+	require(script.Playtest.Attach).Start()
 	-- studio caps live WebStreamClients per process and an unclosed one keeps its slot after the test ends
 	plugin.Unloading:Connect(Bridge.Unload)
 	return
 end
 
 local Panel = require(script.Panel)
-local Session = require(script.Playtest.Session)
 
 local PLUGIN_ICON = "rbxassetid://83198744986041"
 
@@ -189,8 +188,6 @@ end)
 if token and token ~= "" then
 	connect()
 end
-
-Session.Watch()
 
 local recovered, stuck = require(script.Playtest.Swap).Recover()
 if #recovered > 0 then

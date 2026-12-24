@@ -234,7 +234,7 @@ Gizmo builds with parts by default. Small details and natural shapes usually loo
 ## How it's laid out
 
 - `server/` — MCP server, QuickJS Code Mode sandbox, detached bridge daemon, auth, UI rasterizer, and updaters.
-- `src/plugin/` — Responsive dockable Studio panel, WebSocket/HTTP bridge, playtest & timeline runner, and Luau tools.
+- `src/plugin/` — Responsive dockable Studio panel, WebSocket bridge, playtest & timeline runner, and Luau tools.
 - `openpencil-headless/` — Optional standalone MCP server for SVG/icon work.
 - `.claude/skills/` — Workflow guides (`gizmo-*`) for building, UI, styling, timelines, debugging, optimization, and headless testing.
 

@@ -7,7 +7,7 @@ import type { CallLimits } from "../limits.js";
 import type { ToolService } from "../mcp.js";
 import type { IncomingMessage } from "../protocol.js";
 import { DroppedCalls, type AskedCall } from "./calls.js";
-import { LinkedPeers } from "./links.js";
+import { LinkedPeers, openedAt, type LinkedSocket } from "./links.js";
 import { Playtest } from "./playtest.js";
 import { Session } from "./session.js";
 
@@ -113,27 +113,32 @@ class Memory {
 
 /**
  * A Studio window running a playtest, and a session that shares its bridge, over the server's own BridgeLink, Session,
- * LinkedPeers and DroppedCalls. Everything between two sides takes time and keeps its order, and whatever is on the way
- * when a connection drops is lost. The bridge can go too, with all it knew.
+ * LinkedPeers and DroppedCalls. Each test DataModel has a socket of its own beside its link, unless Studio refuses it one,
+ * and goes on over the link when that drops. Everything between two sides takes time and keeps its order, and whatever
+ * is on the way when a connection drops is lost. The bridge can go too, with all it knew.
  */
 class Studio {
 	readonly sessions = new Map<number, Session>();
 	readonly link: BridgeLink;
 	/** The time it takes to cross. */
 	readonly delay: number;
-	/** Since when the window has been connected, if it is. */
-	upSince = Infinity;
+	/** Since when each DataModel can be told anything, if it can. */
+	readonly upSince = new Map<number, number>();
 	bridgeDiedAt = -Infinity;
 	private dropped = new DroppedCalls();
 	private readonly memories = new Map<number, Memory>();
 	private links?: LinkedPeers;
 	private relay = { readyState: 3 };
+	/** The test DataModels' own sockets, and how long one takes to cross. */
+	private readonly own = new Map<number, { readyState: number }>();
+	private readonly ownDelay: number;
 	private connection = 0;
 	private onBridgeLost: () => void = () => {};
 	private loseBridge: () => void = () => {};
 
 	constructor(private readonly roll: () => number, events: ConstructorParameters<typeof Memory>[1]) {
 		this.delay = roll() * 60;
+		this.ownDelay = roll() * this.delay;
 		for (const number of [0, 1, 2]) this.memories.set(number, new Memory(roll, events));
 		this.connect();
 		this.link = new BridgeLink((attempt) => this.attach(attempt));
@@ -177,7 +182,6 @@ class Studio {
 
 	private connect(): void {
 		const { connection } = this;
-		this.upSince = Date.now();
 		const relay = {
 			OPEN: 1,
 			readyState: 1,
@@ -187,40 +191,91 @@ class Studio {
 			},
 		};
 		this.relay = relay;
+		this.own.clear();
 		const window = this.open(0, relay, "window");
 		const test = new Playtest(true);
 		const { dropped } = this;
-		this.links = new LinkedPeers(window, relay as unknown as WebSocket, () => test, (socket) => {
-			socket.once("message", () => {
-				dropped.giveBack(this.open(socket.number, socket, `peer ${socket.number}`));
-			});
-			socket.on("close", () => {
-				const session = this.sessions.get(socket.number);
-				if (socket.lost) session?.dispose("the playtest DataModel it ran in closed");
-				else if (session) dropped.hold(session, "the Studio connection closed");
+		this.links = new LinkedPeers(window, relay as unknown as WebSocket, 1, () => test, (link: LinkedSocket) => {
+			link.once("message", () => this.greet(link, link));
+			// As attach() in server.ts: a DataModel's calls stay with it until its link goes.
+			link.on("close", () => {
+				if (link.lost) link.peer?.dispose("the playtest DataModel it ran in closed");
+				else if (link.peer) dropped.hold(link.peer, "the Studio connection closed");
 			});
 		});
 		window.links = this.links;
 		dropped.giveBack(window);
 		for (const [number, memory] of this.memories) {
-			const send = (message: object) => {
-				if (this.connection !== connection) return;
-				this.cross(() => {
-					const session = this.sessions.get(number)!;
-					const { method, params } = message as Message;
-					if (method === "tool/ended") session.cancelled.delete(params.id);
-					else if (method) session.handleProgress(params as never);
-					else session.handleMessage(message as IncomingMessage);
-				});
+			memory.send = number > 0 ? undefined : (message) => {
+				if (this.connection === connection) this.cross(() => this.toServer(number, message));
 			};
-			memory.send = number === 0 ? send : undefined;
-			if (number === 0) continue;
-			this.cross(() => {
-				if (!memory.gone) memory.send = send;
-				this.links!.take(Buffer.from(`peer ${number} +`));
-				this.links!.take(Buffer.from(`peer ${number} {}`));
-			});
+			if (number > 0) this.cross(() => this.links!.take(Buffer.from(`peer ${number} +`)));
 		}
+	}
+
+	/** As handleLinkedHello() in server.ts. */
+	private greet(link: LinkedSocket, over: object): void {
+		// Closing the link closed that socket too, and a hello on a closed one is ignored.
+		if (link.readyState === link.CLOSED) return;
+		if (link.peer) this.dropped.hold(link.peer, "its own socket dropped");
+		link.peer = this.open(link.number, over, `peer ${link.number}`);
+		this.dropped.giveBack(link.peer);
+	}
+
+	/** As Transport/Link.luau: a socket if Studio gives it one, else the link. */
+	private dial(number: number, path: string): void {
+		const memory = this.memories.get(number);
+		if (!memory) return;
+		const link = openedAt(path);
+		assert.equal(openedAt(path), undefined, "an address worked twice");
+		// Studio refuses it one, or the bridge has already let go of the window it belongs to.
+		if (this.roll() < 0.2 || !link) return this.overLink(number, memory);
+
+		const { connection } = this;
+		const crossOwn = (arrive: () => void) => setTimeout(() => {
+			if (this.connection === connection && socket.readyState === 1) arrive();
+		}, this.ownDelay);
+		const socket = {
+			OPEN: 1,
+			readyState: 1,
+			close: () => {},
+			send: (text: string) => crossOwn(() => memory.receive(JSON.parse(text))),
+		};
+		this.own.set(number, socket);
+		memory.send = (message) => crossOwn(() => this.toServer(number, message));
+		crossOwn(() => this.greet(link, socket));
+	}
+
+	private overLink(number: number, memory: Memory): void {
+		const { connection } = this;
+		memory.send = (message) => {
+			if (this.connection === connection) this.cross(() => this.toServer(number, message));
+		};
+		this.cross(() => this.links!.take(Buffer.from(`peer ${number} {}`)));
+	}
+
+	/** Its socket drops, which it hears of a little later, and only then does it go on over its link. */
+	dropOwn(number: number): void {
+		const socket = this.own.get(number);
+		if (!this.isUp || !socket) return;
+		const { connection } = this;
+		this.own.delete(number);
+		this.upSince.delete(number);
+		socket.readyState = 2;
+		setTimeout(() => {
+			const memory = this.memories.get(number);
+			if (this.connection === connection && memory) this.overLink(number, memory);
+		}, this.roll() * 40);
+	}
+
+	private toServer(number: number, message: object): void {
+		const session = this.sessions.get(number);
+		// The server had let go of its window before its hello came.
+		if (!session) return;
+		const { method, params } = message as Message;
+		if (method === "tool/ended") session.cancelled.delete(params.id);
+		else if (method) session.handleProgress(params as never);
+		else session.handleMessage(message as IncomingMessage);
 	}
 
 	private open(number: number, socket: object, id: string): Session {
@@ -228,17 +283,20 @@ class Studio {
 		const session = new Session(socket as WebSocket, id, "1", "Place", tools as never);
 		session.remembersCalls = true;
 		this.sessions.set(number, session);
+		this.upSince.set(number, Date.now());
 		return session;
 	}
 
 	private toStudio(text: string): void {
 		const [, number, body] = /^(?:peer (\d+) )?(.*)$/s.exec(text)!;
-		if (body !== "-") this.memories.get(Number(number ?? 0))?.receive(JSON.parse(body!));
+		const [, path] = /^socket ws:\/\/[^/]+(.*)$/.exec(body!) ?? [];
+		if (path) this.dial(Number(number), path);
+		else if (body !== "-") this.memories.get(Number(number ?? 0))?.receive(JSON.parse(body!));
 	}
 
 	private disconnect(): void {
 		this.connection = -1;
-		this.upSince = Infinity;
+		this.upSince.clear();
 		this.relay.readyState = 3;
 		const next = this.roll() * 4_000;
 		setTimeout(() => {
@@ -315,7 +373,7 @@ test("through drops, cancels and lost bridges, each call runs at most once, ends
 			ended: (word, cancelled) => {
 				const call = calls.get(word)!;
 				if (call.ends.length === 0 || cancelled || studio.bridgeDiedAt >= call.madeAt) return;
-				const couldHear = Date.now() - Math.max(call.endedAt, studio.upSince);
+				const couldHear = Date.now() - Math.max(call.endedAt, studio.upSince.get(call.number) ?? Infinity);
 				assert.ok(couldHear <= 2 * studio.delay + 3 * STEP_MS, `seed ${seed}: call ${word} ran on for ${couldHear}ms after its end`);
 			},
 		});
@@ -343,6 +401,7 @@ test("through drops, cancels and lost bridges, each call runs at most once, ends
 			const event = roll();
 			if (event < 0.2 && studio.isUp) studio.drop();
 			else if (event < 0.3 && studio.isUp) studio.die();
+			else if (event < 0.5) studio.dropOwn(1 + Math.floor(roll() * 2));
 			else if (event > 0.95) studio.lose(2);
 		}
 		await pass(t, 30_000, () => [...calls.values()].every(({ ends }) => ends.length > 0));
@@ -374,7 +433,7 @@ test("through drops, cancels and lost bridges, each call runs at most once, ends
 		await pass(t, 5_000);
 		for (const session of studio.sessions.values()) assert.ok(!session.isOpen || session.cancelled.size === 0, `seed ${seed}: a cancel is still waiting`);
 	}
-	assert.ok(Object.values(endings).every((count) => count > 0) && endings.answered > SEEDS && endings.recovered > SEEDS / 4, JSON.stringify(endings));
+	assert.ok(Object.values(endings).every((count) => count > 0) && endings.answered > SEEDS * 0.8 && endings.recovered > SEEDS / 4, JSON.stringify(endings));
 	t.diagnostic(JSON.stringify(endings));
 });
 

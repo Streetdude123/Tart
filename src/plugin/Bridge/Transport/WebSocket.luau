@@ -1,20 +1,18 @@
 --!strict
 
--- The edit window's connection, and a test client's in a Studio without plugin links.
+-- The edit window's connection, and the socket a playtest DataModel opens beside its link.
 
 local HttpService = game:GetService("HttpService")
 
 local Transport = require(script.Parent)
 
-local WebSocket = { kind = "websocket", returns = false }
+local WebSocket = { returns = false }
 
-function WebSocket.Dial(address: Transport.Address, handlers: Transport.Handlers): (Transport.Connection?, string?)
+function WebSocket.Dial(url: string, handlers: Transport.Handlers): (Transport.Connection?, string?)
 	-- No Origin header: the server refuses any connection carrying one, because a webpage can
 	-- reach localhost and a plugin never sends it.
 	local ok, socket = pcall(function()
-		return HttpService:CreateWebStreamClient(Enum.WebStreamClientType.WebSocket, {
-			Url = `ws://127.0.0.1:{address.port}`,
-		})
+		return HttpService:CreateWebStreamClient(Enum.WebStreamClientType.WebSocket, { Url = url })
 	end)
 	if not ok then
 		return nil, `Could not open a socket: {socket}`
@@ -22,7 +20,6 @@ function WebSocket.Dial(address: Transport.Address, handlers: Transport.Handlers
 
 	-- Closing a socket fires Closed on it, which must not count against the one that replaces it.
 	local current = true
-	local reached = false
 	local connection = {} :: Transport.Connection
 
 	function connection.send(frames: { string }): (boolean, string?)
@@ -44,7 +41,6 @@ function WebSocket.Dial(address: Transport.Address, handlers: Transport.Handlers
 
 	socket.Opened:Connect(function()
 		if current then
-			reached = true
 			handlers.opened(connection)
 		end
 	end)
@@ -62,7 +58,7 @@ function WebSocket.Dial(address: Transport.Address, handlers: Transport.Handlers
 	socket.Closed:Connect(function()
 		if current then
 			current = false
-			handlers.closed(reached)
+			handlers.closed()
 		end
 	end)
 	return connection, nil

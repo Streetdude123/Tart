@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { WebSocket } from "ws";
 import type { HelloParams } from "../protocol.js";
@@ -7,6 +8,22 @@ import type { Session } from "./session.js";
 const PREFIX = "peer ";
 const OPENED = "+";
 const GONE = "-";
+const SOCKETS = "/playtest/";
+
+/** Where a DataModel may open a socket of its own. Each works once, and is only ever said over that DataModel's link. */
+const addresses = new Map<string, LinkedSocket>();
+
+/** Whether a connection may open here: anywhere, but as a DataModel's own socket only at an address it was given. */
+export function mayOpen(path = "/"): boolean {
+	return !path.startsWith(SOCKETS) || addresses.has(path);
+}
+
+/** Whose own socket was just opened at this address, if it is one. */
+export function openedAt(path = "/"): LinkedSocket | undefined {
+	const owner = addresses.get(path);
+	addresses.delete(path);
+	return owner;
+}
 
 /** All a DataModel says of itself, because its window has already said the rest. */
 export type LinkedHello = Pick<HelloParams, "sessionId" | "role" | "alsoClient" | "uptime" | "remembersCalls"> & {
@@ -15,9 +32,10 @@ export type LinkedHello = Pick<HelloParams, "sessionId" | "role" | "alsoClient" 
 };
 
 /**
- * One playtest DataModel, reached through the Studio window that spawned it, looking like the socket it
- * would otherwise have opened. It exists from when Studio links the DataModel until that link is lost,
- * which is longer than its session: the plugin in there takes a moment to say hello.
+ * One playtest DataModel's link to the Studio window that spawned it, looking like a socket. It exists from when Studio
+ * links the DataModel until that link is lost, which is longer than its session: the plugin in there takes a moment to
+ * say hello. It says who the DataModel is and when it ends. Its messages go over a socket of its own, which is quicker,
+ * or over this when Studio refused one or it dropped.
  */
 export class LinkedSocket extends EventEmitter {
 	readonly OPEN = 1;
@@ -41,6 +59,13 @@ export class LinkedSocket extends EventEmitter {
 	/** Its window's connection carries it, so it can't be more open than that. */
 	get readyState(): number {
 		return this.closed ? this.CLOSED : this.relay.readyState;
+	}
+
+	offerSocket(port: number): void {
+		const path = `${SOCKETS}${randomUUID()}`;
+		addresses.set(path, this);
+		this.once("close", () => addresses.delete(path));
+		this.send(`socket ws://127.0.0.1:${port}${path}`);
 	}
 
 	send(data: string): void {
@@ -68,6 +93,7 @@ export class LinkedPeers {
 	constructor(
 		private readonly window: Session,
 		private readonly relay: WebSocket,
+		private readonly port: number,
 		/** The window's playtest that a new DataModel is part of. */
 		private readonly testFor: () => Playtest,
 		private readonly attach: (socket: LinkedSocket) => void,
@@ -91,6 +117,7 @@ export class LinkedPeers {
 			this.sockets.set(number, socket);
 			this.attach(socket);
 			socket.test.link(socket);
+			socket.offerSocket(this.port);
 		} else if (word === GONE) this.sockets.get(number)?.drop(true);
 		else this.sockets.get(number)?.emit("message", body);
 		return true;

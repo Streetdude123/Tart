@@ -5,7 +5,8 @@
 -- tool/call messages to Dispatch.
 --
 -- Bridge.Init(toolFolder, settings)   settings: { GetPlaceGuid: () -> string }
--- Bridge.Connect(port, token, as)     as: which playtest DataModel this is, and how it connects -- the edit session omits it
+-- Bridge.Connect(port, token)         the edit window's connection
+-- Bridge.Join(as)                     a playtest DataModel's, through the window that spawned it
 -- Bridge.Disconnect()                 deliberate; stops retrying
 -- Bridge.Unload()                     disconnects and lets go of everything a reloaded plugin will want
 -- Bridge.OnStatus(fn)                 fn(signal, word, line) -- drives the Panel
@@ -22,13 +23,9 @@
 -- in the handshake. That is how a call for a live context reaches a real running game. How each one
 -- reaches the server is Bridge/Transport's business; the edit session also relays for the others.
 --
--- The reconnect rule is not the one in docs/protocol.md. That table says to skip retrying on
--- close codes 1008 and 4000, but WebStreamClient's Closed event carries no arguments at all, so
--- the plugin never sees a code. What it can see is whether the handshake ever succeeded: 1008
--- (bad token, bad version, non-JSON) always closes before the hello reply, so a close that
--- happened after the socket opened but before the reply is a configuration problem and retrying
--- it forever is pointless noise. A close with no Opened behind it is just a server that isn't
--- listening yet, which is exactly what a restart looks like, so that one keeps retrying.
+-- WebStreamClient's Closed event carries no close code, so the plugin can't tell why a socket closed. It doesn't have
+-- to: the server refuses a hello with a reply, and only that stops it. Anything else is a server that is restarting or
+-- isn't there yet, so it dials again, less and less often, for as long as the person hasn't disconnected.
 
 local HttpService = game:GetService("HttpService")
 
@@ -48,21 +45,12 @@ local Wire = require(script.Wire)
 local PROTOCOL_VERSION = 3
 local BACKOFF_START = 1
 local BACKOFF_MAX = 30
--- A playtest doesn't last long enough to sit out a long backoff.
-local PEER_BACKOFF_MAX = 5
--- The one refusal worth retrying: the window this playtest belongs to isn't connected, or isn't clear, yet.
-local NO_SESSION = -32003
--- A supersede (close 4000) also lands after a good handshake, so two Studio windows sharing a
--- sessionId would retry each other forever. Dropping out after a few near-instant closes ends
--- that without needing the close code we can't read.
-local FLAP_WINDOW = 10
-local FLAP_LIMIT = 4
+-- Retries start over at a second only after a connection that lasted this long. Two windows sharing a sessionId take it
+-- from each other after good handshakes, and would otherwise do so every second.
+local GOOD_SECONDS = 10
 local OLD_SERVER = "the running Gizmo server is older than this plugin; restart it"
 
 local Bridge = {}
-
--- Which playtest a DataModel is in, and which window runs it.
-export type Link = { linkId: string, testId: string }
 
 -- How a playtest DataModel says which one it is and how it reaches the server.
 export type Peer = {
@@ -71,16 +59,13 @@ export type Peer = {
 	alsoClient: boolean?,
 	-- Which of the test's players this is, when Studio numbered them.
 	player: (() -> number?)?,
-	-- What it already knows of where it belongs, and who hears what the server settled on.
-	claim: (() -> Link?)?,
-	onLinked: ((link: Link) -> ())?,
 }
 
 local state = {
 	transport = WebSocket :: Transport.Transport,
 	connection = nil :: Transport.Connection?,
 	sessionId = HttpService:GenerateGUID(false),
-	port = nil :: string?,
+	url = "",
 	token = nil :: string?,
 	-- The server accepted the session.
 	handshakeOk = false,
@@ -89,12 +74,10 @@ local state = {
 	wantConnected = false,
 	backoff = BACKOFF_START,
 	connectedAt = 0,
-	flaps = 0,
 	role = "plugin",
-	link = nil :: Link?,
 	as = nil :: Peer?,
-	refusals = 0,
-	refusedForNow = false,
+	-- Connections in a row that didn't last.
+	shortLived = 0,
 	-- On the edit session: it passes messages on for its playtests.
 	relaying = false,
 	-- On the edit session: the playtest it is in the middle of running.
@@ -127,13 +110,13 @@ local function encode(message: { [string]: any }): (boolean, string)
 end
 
 -- A silent failure means Claude waits out the whole timeout for a reply that never comes, so the
--- reason goes back to the caller, or to `lost` when the message only fails on its way.
-local function send(message: { [string]: any }, lost: ((reason: string) -> ...any)?): (boolean, string?, number?)
+-- reason goes back to the caller.
+local function send(message: { [string]: any }): (boolean, string?, number?)
 	local ok, encoded = encode(message)
 	if not ok then
 		return false, encoded
 	end
-	local frames, problem = Wire.Frames(encoded, state.transport.kind, state.server)
+	local frames, problem = Wire.Frames(encoded, state.server)
 	if not frames then
 		return false, problem
 	end
@@ -141,7 +124,7 @@ local function send(message: { [string]: any }, lost: ((reason: string) -> ...an
 	if not connection then
 		return false, "socket is closed", #encoded
 	end
-	local sent, failure = connection.send(frames, lost)
+	local sent, failure = connection.send(frames)
 	return sent, failure, #encoded
 end
 
@@ -169,7 +152,7 @@ local scheduleRetry: () -> ()
 
 local function nextDelay(): number
 	local delay = state.backoff
-	state.backoff = math.min(delay * 2, if state.role == "plugin" then BACKOFF_MAX else PEER_BACKOFF_MAX)
+	state.backoff = math.min(delay * 2, BACKOFF_MAX)
 	return delay
 end
 
@@ -196,15 +179,8 @@ function handleRawMessage(raw: string)
 	if message.id == state.helloId and not state.handshakeOk then
 		if message.error then
 			report("Fault", "refused", message.error.message)
-			local forNow = state.role ~= "plugin" and message.error.code == NO_SESSION
-			state.refusals += 1
-			-- Coming up a moment before its window or its test server is ordinary; a second refusal isn't.
-			if state.role ~= "plugin" and state.refusals == (if forNow then 2 else 1) then
+			if state.as then
 				warn(`[Gizmo] this playtest isn't attached: {message.error.message}.`)
-			end
-			if forNow then
-				state.refusedForNow = true
-				return
 			end
 			-- Wrong token or wrong protocol version. Retrying can't fix either.
 			state.wantConnected = false
@@ -212,20 +188,10 @@ function handleRawMessage(raw: string)
 			return
 		end
 		state.handshakeOk = true
-		state.backoff = BACKOFF_START
-		state.flaps = 0
-		state.refusals = 0
 		local result = message.result or {}
 		state.server = result
 		local connection = state.connection :: Transport.Connection
-		connection.batch = result.batch == true
-		if result.linkId and result.testId then
-			state.link = { linkId = result.linkId, testId = result.testId }
-			if state.as and state.as.onLinked then
-				state.as.onLinked(state.link :: Link)
-			end
-		end
-		if state.role == "plugin" and Links.supported then
+		if not state.as and Links.supported then
 			if result.relay then
 				Relay.Up(function(frame: string)
 					connection.send({ frame })
@@ -270,7 +236,7 @@ local function buildHello(): { [string]: any }?
 	end
 	Registry.Collect(folder)
 	local as = state.as
-	if as and as.transport.kind == "link" then
+	if as then
 		-- The window has said the rest: its token, its place, and the tools, which are the same plugin's.
 		return {
 			jsonrpc = "2.0",
@@ -287,7 +253,6 @@ local function buildHello(): { [string]: any }?
 		}
 	end
 	local placeId, placeName = PlaceIdentity.For(game.PlaceId, game.Name, state.getPlaceGuid)
-	local link = state.link or (as and as.claim and as.claim())
 	return {
 		jsonrpc = "2.0",
 		id = state.helloId,
@@ -299,17 +264,13 @@ local function buildHello(): { [string]: any }?
 			placeId = placeId,
 			placeName = placeName,
 			tools = Registry.definitions,
-			role = state.role,
-			linkId = if link then link.linkId else nil,
-			testId = if link then link.testId else state.testId,
-			uptime = if as then time() else nil,
-			alsoClient = as ~= nil and as.alsoClient == true,
+			testId = state.testId,
 			remembersCalls = true,
 		},
 	}
 end
 
-local function onClosed(reached: boolean)
+local function onClosed()
 	local wasLive = state.handshakeOk
 	lose()
 	if state.transport.returns then
@@ -321,47 +282,21 @@ local function onClosed(reached: boolean)
 		report("Idle", "not connected", "Disconnected.")
 		return
 	end
-	-- Never opened: nothing was listening. Common and temporary -- Node restarts constantly
-	-- during development -- so back off and keep trying.
-	if not reached or state.refusedForNow then
-		scheduleRetry()
-		return
+	if wasLive then
+		local lasted = os.clock() - state.connectedAt >= GOOD_SECONDS
+		state.shortLived = if lasted then 0 else state.shortLived + 1
+		state.backoff = math.min(BACKOFF_START * 2 ^ math.max(0, state.shortLived - 1), BACKOFF_MAX)
 	end
-	if not wasLive then
-		report("Fault", "refused", "Server closed before the handshake. Check the port and token.")
-		state.wantConnected = false
-		return
-	end
-
-	if os.clock() - state.connectedAt < FLAP_WINDOW then
-		state.flaps += 1
-	else
-		state.flaps = 0
-	end
-	if state.flaps >= FLAP_LIMIT then
-		report("Fault", "superseded", "Kept getting dropped -- another Studio window may hold this session.")
-		state.wantConnected = false
-		return
-	end
-
 	scheduleRetry()
 end
 
 local function openConnection()
 	closeConnection()
-	state.refusedForNow = false
 
-	local port = state.port
-	local token = state.token
-	if not port or not token then
-		report("Fault", "no token", "Set a port and paste the auth token first.")
-		return
-	end
-
-	report("Work", "connecting", `Connecting to ws://127.0.0.1:{port}`)
+	report("Work", "connecting", `Connecting to {state.url}`)
 	state.connectedAt = os.clock()
 
-	local connection, problem = state.transport.Dial({ port = port, token = token }, {
+	local connection, problem = state.transport.Dial(state.url, {
 		opened = function(connection: Transport.Connection)
 			state.connection = connection
 			local hello = buildHello()
@@ -369,9 +304,7 @@ local function openConnection()
 				send(hello)
 			end
 		end,
-		received = function(raw: string)
-			handleRawMessage(raw)
-		end,
+		received = handleRawMessage,
 		closed = onClosed,
 	})
 	if not connection then
@@ -386,7 +319,10 @@ end
 
 function scheduleRetry()
 	local delay = nextDelay()
-	report("Work", "reconnecting", `Lost the server. Retrying in {delay}s.`)
+	local why = if state.shortLived > 1
+		then "The server keeps dropping this window; another one may hold its session."
+		else "Lost the server."
+	report("Work", "reconnecting", `{why} Retrying in {delay}s.`)
 
 	task.delay(delay, function()
 		if state.wantConnected and not state.connection then
@@ -414,12 +350,7 @@ local function ask(method: string, params: { [string]: any }, deadline: Deadline
 		answered(ok, payload)
 	end
 
-	local sent, failure = send({ jsonrpc = "2.0", id = id, method = method, params = params }, function(reason)
-		local waiting = pending[id]
-		if waiting then
-			waiting(false, `{method} didn't reach the Gizmo server: {reason}`)
-		end
-	end)
+	local sent, failure = send({ jsonrpc = "2.0", id = id, method = method, params = params })
 	if not sent then
 		pending[id](false, `couldn't send {method}: {failure}`)
 		return
@@ -504,22 +435,28 @@ function Bridge.ApplyUpdate(kind: "server" | "plugin", id: string): (boolean, st
 	return true, tostring(payload.note or payload.destination)
 end
 
--- `as` is how a playtest DataModel says which one it is. The edit session leaves it out.
-function Bridge.Connect(port: string, token: string, as: Peer?)
-	state.port = port
+local function start()
+	state.wantConnected = true
+	state.backoff = BACKOFF_START
+	state.shortLived = 0
+	openConnection()
+end
+
+function Bridge.Connect(port: string, token: string)
+	state.url = `ws://127.0.0.1:{port}`
 	state.token = token
-	if as then
-		state.as = as
-		state.role = as.role
-		state.transport = as.transport
-	elseif Links.supported and not state.relaying then
+	if Links.supported and not state.relaying then
 		state.relaying = true
 		Relay.Start(state.sessionId)
 	end
-	state.wantConnected = true
-	state.backoff = BACKOFF_START
-	state.flaps = 0
-	openConnection()
+	start()
+end
+
+function Bridge.Join(as: Peer)
+	state.as = as
+	state.role = as.role
+	state.transport = as.transport
+	start()
 end
 
 function Bridge.Disconnect()
@@ -534,18 +471,12 @@ function Bridge.Unload()
 end
 
 function Bridge.Connection(): {
-	port: string?,
-	token: string?,
 	sessionId: string,
 	role: string,
-	transport: string,
 }
 	return {
-		port = state.port,
-		token = state.token,
 		sessionId = state.sessionId,
 		role = state.role,
-		transport = state.transport.kind,
 	}
 end
 
@@ -556,6 +487,9 @@ end
 
 -- Waits as long as the server does: it holds the playtest's deadline, and a dropped connection ends the wait.
 function Bridge.Test(action: string, params: { [string]: any }?): (any?, string?)
+	if not Links.supported then
+		return nil, Links.OLD_STUDIO
+	end
 	if state.relaying and state.handshakeOk and not state.server.relay then
 		return nil, OLD_SERVER
 	end

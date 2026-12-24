@@ -24,7 +24,7 @@ import { rojoMap, type ScriptHash } from "../rojo.js";
 import { readLedger, writeLedger } from "../ledger.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { callWithLibs } from "../lib-ship.js";
-import { LinkedPeers, LinkedSocket, type LinkedHello } from "./links.js";
+import { LinkedPeers, LinkedSocket, mayOpen, openedAt, type LinkedHello } from "./links.js";
 import { PartJoiner } from "./parts.js";
 import type { Playtest } from "./playtest.js";
 import { routeFor, ownerOf } from "./routing.js";
@@ -42,7 +42,8 @@ const ROBLOX_ORIGIN = /^https:\/\/([a-z0-9-]+\.)*roblox\.com$/i;
 export function startBridge(registry: SessionRegistry, service: ToolService): Promise<WebSocketServer> {
 	return new Promise((resolve, reject) => {
 		const dropped = new DroppedCalls();
-		const connect = (socket: WebSocket, request: HttpRequest) => attach(socket, request, registry, service, dropped);
+		const connect = (socket: WebSocket, request: HttpRequest) =>
+			attach(socket, openedAt(request.url) ?? request, registry, service, dropped);
 		const httpPeers = createHttpPeerHandler(connect);
 		const httpServer = createServer(httpPeers.handle);
 		const wss = new WebSocketServer({
@@ -53,7 +54,7 @@ export function startBridge(registry: SessionRegistry, service: ToolService): Pr
 			// Origin so far, but a roblox.com one is allowed in case a build starts adding it.
 			verifyClient: (info: { origin?: string; req: HttpRequest }) => {
 				const origin = info.origin;
-				if (origin === undefined || ROBLOX_ORIGIN.test(origin)) return true;
+				if (origin === undefined || ROBLOX_ORIGIN.test(origin)) return mayOpen(info.req.url);
 				log(`refused an upgrade from ${info.req.socket.remoteAddress} -- origin ${origin}`);
 				return false;
 			},
@@ -83,7 +84,7 @@ export function startBridge(registry: SessionRegistry, service: ToolService): Pr
 	});
 }
 
-/** Where a connection comes from: a request to this server, or a window relaying for one of its playtest's DataModels. */
+/** Where a connection comes from: a request to this server, or a playtest DataModel, over its link or a socket of its own. */
 type Origin = HttpRequest | LinkedSocket;
 
 function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, service: ToolService, dropped: DroppedCalls): void {
@@ -92,9 +93,11 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 	let proxied = false;
 	const joiner = new PartJoiner(config.maxMessageBytes);
 	let greeted = false;
+	const link = origin instanceof LinkedSocket ? origin : undefined;
+	const overLink = Object.is(link, socket);
 
 	// Studio links a DataModel seconds before the plugin in it runs, so that one isn't timed.
-	const handshakeTimer = origin instanceof LinkedSocket ? undefined : setTimeout(() => {
+	const handshakeTimer = overLink ? undefined : setTimeout(() => {
 		reject(socket, "no session/hello within the handshake window");
 	}, HANDSHAKE_TIMEOUT_MS);
 
@@ -135,6 +138,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 					accepted.links = new LinkedPeers(
 						accepted,
 						socket,
+						(origin as HttpRequest).socket.localPort ?? config.port,
 						() => registry.openTest(accepted),
 						(linked) => attach(linked as unknown as WebSocket, linked, registry, service, dropped),
 					);
@@ -339,7 +343,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		cancelAllAsked(socket);
 		if (!session) return;
 		// A DataModel that is gone answers nothing, but one that only lost its connection may be back in a moment.
-		if (origin instanceof LinkedSocket && origin.lost) session.dispose("the playtest DataModel it ran in closed");
+		if (link?.lost) session.dispose("the playtest DataModel it ran in closed");
 		else dropped.hold(session, reason);
 		if (session.role !== "plugin") {
 			playtest?.leave(session);
@@ -351,8 +355,13 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		registry.remove(session);
 	};
 
-	socket.on("close", () => teardown("the Studio connection closed"));
-	socket.on("error", (err) => teardown(`the Studio connection errored: ${err.message}`));
+	socket.on("error", (err) => (link ? log(`a playtest's socket errored: ${err.message}`) : teardown(`the Studio connection errored: ${err.message}`)));
+	socket.on("close", () => clearTimeout(handshakeTimer));
+	// A DataModel whose own socket drops says hello again over its link, and until then its calls wait where they are.
+	(link ?? socket).on("close", () => {
+		teardown("the Studio connection closed");
+		if (link && !overLink) socket.close();
+	});
 }
 
 /** `accept` runs before the reply goes out, so the socket's owner is settled by the time anything follows it. */
@@ -371,7 +380,7 @@ async function handleHello(
 
 	const params = (msg.params ?? {}) as HelloParams;
 	if (origin instanceof LinkedSocket) {
-		handleLinkedHello(origin, msg, params, registry, dropped, accept);
+		handleLinkedHello(socket, origin, msg, params, registry, dropped, accept);
 		return;
 	}
 	if (!isValidToken(params.token)) {
@@ -429,15 +438,13 @@ async function handleHello(
 		session.reportedRevision = params.revision;
 	}
 
-	// Asked now, because the answer is only there while this connection is.
-	session.pid = registry.processes.pidOf(origin);
 	if (typeof params.testId === "string") session.testId = params.testId;
 
 	if (params.role === "server" || params.role === "client") {
 		session.alsoClient = params.alsoClient === true;
 		session.role = params.role;
 		session.linkId = params.linkId;
-		welcomePeer(socket, msg, session, await registry.attachPeer(session, uptimeOf(params)), accept, () =>
+		welcomePeer(socket, msg, session, registry.attachPeer(session, uptimeOf(params)), accept, () =>
 			dropped.giveBack(session));
 		return;
 	}
@@ -500,6 +507,7 @@ function welcomePeer(
 
 /** A DataModel its window vouches for: the token, the place and the tools are the window's, and so is the playtest. */
 function handleLinkedHello(
+	socket: WebSocket,
 	link: LinkedSocket,
 	msg: IncomingMessage,
 	params: LinkedHello,
@@ -507,7 +515,6 @@ function handleLinkedHello(
 	dropped: DroppedCalls,
 	accept: (as: Session, test: Playtest) => void,
 ): void {
-	const socket = link as unknown as WebSocket;
 	const { window } = link;
 	if (typeof params.sessionId !== "string" || (params.role !== "server" && params.role !== "client")) {
 		replyError(socket, msg, GizmoErrorCode.InvalidParams, "a playtest DataModel's hello needs sessionId and role");
@@ -519,6 +526,8 @@ function handleLinkedHello(
 	session.role = params.role;
 	session.alsoClient = params.alsoClient === true;
 	session.linkId = window.sessionId;
+	// It had a socket and lost it, so what that one was asked is this one's to settle.
+	if (link.peer) dropped.hold(link.peer, "its own socket dropped");
 	session.seat = typeof params.player === "number" ? params.player : link.number;
 	welcomePeer(socket, msg, session, registry.attachLinked(session, link, uptimeOf(params)), accept, () =>
 		dropped.giveBack(session));
@@ -568,9 +577,8 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 			}
 			return;
 		case "test/ended":
-			// Without an id the window saw a test end that it didn't start.
-			if (params?.id === undefined ? !test?.byGizmo : params.id === test?.id) {
-				test?.finish(typeof params?.reason === "string" ? params.reason : "the playtest ended");
+			if (test && params?.id === test.id) {
+				test.finish(typeof params.reason === "string" ? params.reason : "the playtest ended");
 			}
 			replyOk(socket, msg);
 			return;

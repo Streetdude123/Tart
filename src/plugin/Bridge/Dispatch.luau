@@ -15,8 +15,8 @@ local Scope = require(script.Parent.Parent.Exec.Scope)
 local Dispatch = {}
 
 -- Returns false plus the reason when the message can't be sent, then its size in bytes unless no connection could
--- take it. `lost` hears of one that failed on its way.
-type Send = (message: { [string]: any }, lost: ((reason: string) -> ...any)?) -> (boolean, string?, number?)
+-- take it.
+type Send = (message: { [string]: any }) -> (boolean, string?, number?)
 
 -- What a tool gets beside its arguments. When the call is cancelled the deadline is moved to now, so whatever
 -- keeps to it stops by itself and still cleans up.
@@ -82,25 +82,20 @@ local function remember(id: any, name: string, deadline: Deadline.Deadline): Kno
 end
 
 local function answer(send: Send, id: any, call: Known, name: string, result: any)
-	-- True when this reached the connection, which it can when the answer itself was refused.
-	local function explain(reason: string): boolean
-		local why = textResult(`{name} ran, but its result couldn't be sent: {reason}`, true)
-		-- The server would ship them again.
-		if type(result) == "table" then why.libsSynced = result.libsSynced end
-		local sent = send({ jsonrpc = "2.0", id = id, result = why })
-		if sent then
-			call.state, call.result = "finished", why
-		end
-		return sent
-	end
-
-	local sent, failure, bytes = send({ jsonrpc = "2.0", id = id, result = result }, explain)
+	local sent, failure, bytes = send({ jsonrpc = "2.0", id = id, result = result })
 	-- Kept even once sent, because a dying connection takes a message without a word.
 	local kept = bytes ~= nil and (bytes <= KEPT_BYTES or not sent)
 	call.state = if kept then "finished" else "unkept"
 	call.result = if kept then result else nil
 	if not sent then
-		explain(failure :: string)
+		local why = textResult(`{name} ran, but its result couldn't be sent: {failure}`, true)
+		-- The server would ship them again.
+		if type(result) == "table" then
+			why.libsSynced = result.libsSynced
+		end
+		if send({ jsonrpc = "2.0", id = id, result = why }) then
+			call.state, call.result = "finished", why
+		end
 	end
 end
 

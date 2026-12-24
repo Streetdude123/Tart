@@ -104,16 +104,24 @@ function Tool.Run(arguments: { script: string?, source: string?, check: string?,
 	local file: string = reply.file
 	local previousOnDisk: string = reply.previous
 
-	local function revert(reason: string): Result
+	local restartedAt: number? = nil
+	local function putBack(): string
 		local restored, failure = writeFile(instance:GetFullName(), instance.ClassName, previousOnDisk)
 		local note = if restored
 			then `{file} is back to what it was`
 			else `AND the revert failed ({tostring(failure)}) -- {file} holds the candidate, restore it by hand`
-		local stopFailure: string? = Session.Stop()
+		-- Until then, any playtest that is up is the user's own.
+		local stopFailure: string? = if restartedAt then Session.Stop() else nil
 		if stopFailure then
 			note ..= `\n{stopFailure}`
 		end
-		return text(`NOT applied: {reason}\n{note}`, true)
+		return note
+	end
+	-- The candidate stays only if this call gets to the end and says so.
+	local keepApplied = Scope.Cleanup(putBack)
+	local function revert(reason: string): Result
+		keepApplied()
+		return text(`NOT applied: {reason}\n{putBack()}`, true)
 	end
 
 	local synced = waitForSync(instance, arguments.source :: string)
@@ -124,12 +132,13 @@ function Tool.Run(arguments: { script: string?, source: string?, check: string?,
 		)
 	end
 
+	restartedAt = os.clock()
 	local failure = Swap.Start({}, arguments.players or 1)
 	if failure then
 		return revert(`the playtest wouldn't start: {failure}`)
 	end
 
-	local lines = { `applied to {file}; Studio synced; playtest restarted` }
+	local lines = { `applied to {file}; the playtest is running it, ready for the user to play` }
 	if type(arguments.check) == "string" and arguments.check ~= "" then
 		-- Only the test gets the previous version, so a check can require both in the same VM.
 		local placed, refusal = Bridge.Invoke("run_luau", {
@@ -166,7 +175,7 @@ function Tool.Run(arguments: { script: string?, source: string?, check: string?,
 		table.insert(lines, "check passed")
 	end
 
-	local reached, logs = Bridge.Invoke("get_logs", { context = "server", severity = "error", sinceSeconds = 30 }, 10)
+	local reached, logs = Bridge.Invoke("get_logs", { context = "server", severity = "error", sinceSeconds = math.ceil(os.clock() - (restartedAt :: number)) + 1 }, 10)
 	if not reached then return revert(`the server's log couldn't be read: {tostring(logs)}`) end
 	local errorText = ""
 	for _, item in logs.content or {} do
@@ -182,7 +191,7 @@ function Tool.Run(arguments: { script: string?, source: string?, check: string?,
 
 	local gone = string.match(errorText, "^no log lines matched; (%d+) older lines")
 	table.insert(lines, `no server errors {if gone then `in the lines still held; {gone} earlier ones are lost` else "since the restart"}`)
-	table.insert(lines, "The playtest is running the applied code -- have the user play it now.")
+	keepApplied()
 	return text(table.concat(lines, "\n"))
 end
 

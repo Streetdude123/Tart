@@ -296,8 +296,41 @@ Spec["apply_fix cancelled while it waits or checks writes the old file back"] = 
 		cancelledAfter(if syncs then 60 else 0.1)
 		local reply = fix.tool.Run({ script = "Shop", source = "return 2" })
 		assert(reply.isError and string.find(reply.content[1].text, "the call was cancelled", 1, true), reply.content[1].text)
-		assert(fix.source() == "return 1\n-- \"old\"" and fix.stops() > 0)
+		assert(fix.source() == "return 1\n-- \"old\"")
+		-- Before it starts one, a playtest that is up isn't its to end.
+		assert(fix.stops() == if syncs then 1 else 0)
 	end
+end
+
+Spec["apply_fix ended halfway, by an error or an unload, writes the old file back"] = function()
+	local fix = fixer(nil, function()
+		error("the bridge went away")
+	end)
+	local scope = Scope.Root(Deadline.In(nil), 0)
+	Scope.Adopt(scope)
+	assert(not pcall(fix.tool.Run, { script = "Shop", source = "return 2" }) and fix.source() == "return 2")
+	Scope.Clean(scope)
+	assert(fix.source() == "return 1\n-- \"old\"" and fix.stops() == 1)
+end
+
+Spec["apply_fix leaves the new file once it says it's applied"] = function()
+	local fix = fixer()
+	local scope = Scope.Root(Deadline.In(nil), 0)
+	Scope.Adopt(scope)
+	assert(not fix.tool.Run({ script = "Shop", source = "return 2" }).isError)
+	Scope.Clean(scope)
+	assert(fix.source() == "return 2" and fix.stops() == 0)
+end
+
+Spec["apply_fix reads every error since its restart, however long the check took"] = function()
+	local checked = false
+	local fix = fixer(nil, function()
+		if not checked then task.wait(2.1) end
+		checked = true
+	end)
+	fix.tool.Run({ script = "Shop", source = "return 2", check = "return true" })
+	local asked = fix.calls[#fix.calls]
+	assert(asked.severity == "error" and asked.sinceSeconds >= 3 and asked.sinceSeconds < 10, tostring(asked.sinceSeconds))
 end
 
 Spec["apply_fix gives the previous version to the test, never to the edit place"] = function()
@@ -369,6 +402,14 @@ Spec["a script with edits still in the editor isn't touched"] = function()
 	state.fields.Source = "return 1\r\nreturn 2"
 	state.typed = "return 1\nreturn 2"
 	assert(start(state) == nil and state.fields.Source == "return 1\r\nreturn 2")
+end
+
+Spec["one script given twice is refused before anything is written"] = function()
+	local state = newWorld(true)
+	local twice = { { instance = state.instance, source = "return 'a'" }, { instance = state.instance, source = "return 'b'" } }
+	local problem = state.Swap.Start(twice, 1)
+	assert(problem == "ServerScriptService.Shop is given twice", problem)
+	assert(state.fields.Source == "return 'old'" and state.starts == 0 and next(state.tagged) == nil)
 end
 
 Spec["a second start leaves the first one's replacement alone"] = function()

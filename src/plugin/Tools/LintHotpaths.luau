@@ -23,7 +23,8 @@ Tool.Definition = {
 		.. "ranked by how often they'd run: tree walks, Instance.new/Clone, string building and "
 		.. "physics queries inside Heartbeat/RenderStepped/Touched handlers or loops; polling "
 		.. "while-true loops; legacy wait/spawn; deep game.X.Y.Z paths and require inside "
-		.. "functions; connections made per run. Reads Studio's Source, so it sees Studio-only "
+		.. "functions; connections made per run. Follows handlers and what they call by name within a "
+		.. "script. Reads Studio's Source, so it sees Studio-only "
 		.. "scripts too. No playtest needed. It's a shortlist for profile_scripts, not a verdict -- a "
 		.. "high finding in code that runs once a match is fine. Skips anything tagged excludeLOC.",
 	inputSchema = {
@@ -50,7 +51,35 @@ Tool.Definition = {
 	timeoutMs = 60000,
 }
 
-type Row = { path: string, finding: Lint.Finding }
+type Row = { script: Instance, finding: Lint.Finding }
+
+-- One script's findings: a line per severity and context, with the lines each thing is on.
+local function renderScript(findings: { Lint.Finding }): { string }
+	local out: { string } = {}
+	local index = 1
+	while index <= #findings do
+		local first = findings[index]
+		local details: { string } = {}
+		local linesOf: { [string]: { string } } = {}
+		while findings[index] and findings[index].severity == first.severity and findings[index].context == first.context do
+			local finding = findings[index]
+			local lines = linesOf[finding.detail]
+			if not lines then
+				lines = {}
+				linesOf[finding.detail] = lines
+				table.insert(details, finding.detail)
+			end
+			table.insert(lines, tostring(finding.line))
+			index += 1
+		end
+		local parts: { string } = {}
+		for _, detail in details do
+			table.insert(parts, `{detail} {table.concat(linesOf[detail], ",")}`)
+		end
+		table.insert(out, `  {first.severity}, {first.context}: {table.concat(parts, "; ")}`)
+	end
+	return out
+end
 
 function Tool.Run(arguments: { root: string?, minSeverity: string?, maxResults: number? }): Result
 	local root: Instance = game
@@ -66,8 +95,9 @@ function Tool.Run(arguments: { root: string?, minSeverity: string?, maxResults: 
 
 	local scripts: { Instance }, excluded: number = Query.Scripts(root, EXCLUDE_TAG)
 	local rows: { Row } = {}
-	local scanned, unreadable, skipped = 0, 0, 0
-	local perScript: { [string]: number } = {}
+	local scanned, unreadable = 0, 0
+	local skipped: { string } = {}
+	local weights: { [Instance]: number } = {}
 	local broken: { string } = {}
 	for _, instance in scripts do
 		Scope.Breathe()
@@ -80,80 +110,74 @@ function Tool.Run(arguments: { root: string?, minSeverity: string?, maxResults: 
 		end
 		local _, newlines = string.gsub(source, "\n", "")
 		if newlines > MAX_LINES then
-			skipped += 1
+			table.insert(skipped, instance:GetFullName())
 			continue
 		end
-		local path = instance:GetFullName()
 		local findings, why = Lint.Script(source)
 		if not findings then
-			table.insert(broken, `{path} ({why})`)
+			table.insert(broken, `{instance:GetFullName()} ({why})`)
 			continue
 		end
 		scanned += 1
 		for _, finding in findings do
 			if Lint.Rank[finding.severity] >= floor then
-				table.insert(rows, { path = path, finding = finding })
-				perScript[path] = (perScript[path] or 0) + Lint.Rank[finding.severity]
+				table.insert(rows, { script = instance, finding = finding })
+				weights[instance] = (weights[instance] or 0) + Lint.Rank[finding.severity]
 			end
 		end
 	end
 
+	local paths: { [Instance]: string } = {}
+	local hitCount = 0
+	for instance in weights do
+		paths[instance] = instance:GetFullName()
+		hitCount += 1
+	end
+	-- Whatever maxResults cuts off is the mildest of all, then the lightest scripts'.
 	table.sort(rows, function(a, b)
 		local ra, rb = Lint.Rank[a.finding.severity], Lint.Rank[b.finding.severity]
-		if ra ~= rb then
-			return ra > rb
-		end
-		if a.path ~= b.path then
-			return a.path < b.path
-		end
+		if ra ~= rb then return ra > rb end
+		if weights[a.script] ~= weights[b.script] then return weights[a.script] > weights[b.script] end
+		if paths[a.script] ~= paths[b.script] then return paths[a.script] < paths[b.script] end
+		if a.finding.context ~= b.finding.context then return a.finding.context < b.finding.context end
 		return a.finding.line < b.finding.line
 	end)
-
-	local out = {
-		`{#rows} finding(s) at {arguments.minSeverity or "medium"} or worse across {scanned} script(s) under {if root == game then "the place" else root:GetFullName()}`,
-	}
-	if #rows > 0 then
-		-- Which scripts to open first: the sum of their severities.
-		local ranked = {}
-		for path, score in perScript do
-			table.insert(ranked, { path = path, score = score })
+	local shown: { Instance } = {}
+	local findingsOf: { [Instance]: { Lint.Finding } } = {}
+	for index = 1, math.min(limit, #rows) do
+		local row = rows[index]
+		if not findingsOf[row.script] then
+			findingsOf[row.script] = {}
+			table.insert(shown, row.script)
 		end
-		table.sort(ranked, function(a, b)
-			return a.score > b.score
-		end)
-		local names = {}
-		for index = 1, math.min(8, #ranked) do
-			table.insert(names, `{ranked[index].path} ({ranked[index].score})`)
-		end
-		table.insert(out, "scripts by weight: " .. table.concat(names, ", "))
-		table.insert(out, "")
+		table.insert(findingsOf[row.script], row.finding)
 	end
-	for index, row in rows do
-		if index > limit then
-			table.insert(out, `-- {#rows - limit} more; raise maxResults or minSeverity`)
-			break
+	table.sort(shown, function(a, b)
+		if weights[a] ~= weights[b] then return weights[a] > weights[b] end
+		return paths[a] < paths[b]
+	end)
+
+	local place = if root == game then "the place" else root:GetFullName()
+	local order = if hitCount > 1 then ", heaviest first" else ""
+	local out = {
+		`{#rows} finding(s) at {arguments.minSeverity or "medium"} or worse in {hitCount} of {scanned} script(s) under {place}{order}`,
+	}
+	for _, instance in shown do
+		table.insert(out, paths[instance])
+		for _, line in renderScript(findingsOf[instance]) do
+			table.insert(out, line)
 		end
-		local finding = row.finding
-		table.insert(
-			out,
-			string.format(
-				"%s %s:%d %s [%s] -- %s",
-				finding.severity,
-				row.path,
-				finding.line,
-				finding.pattern,
-				finding.context,
-				finding.detail
-			)
-		)
+	end
+	if #rows > limit then
+		table.insert(out, `-- {#rows - limit} more, none worse than {rows[limit].finding.severity}; raise maxResults or narrow root`)
 	end
 	if #broken > 0 then
 		table.insert(out, `-- {#broken} script(s) not checked, because their code is broken: {table.concat(broken, "; ", 1, math.min(8, #broken))}`)
 	end
-	if skipped > 0 then
+	if #skipped > 0 then
 		table.insert(
 			out,
-			`-- {skipped} script(s) over {MAX_LINES} lines skipped; tag them {EXCLUDE_TAG} or lint them alone`
+			`-- {#skipped} script(s) over {MAX_LINES} lines not checked: {table.concat(skipped, ", ", 1, math.min(8, #skipped))}`
 		)
 	end
 	if excluded > 0 then

@@ -15,6 +15,7 @@ local SPECS: { [string]: Spec } = {
 	Contract = require("./Contract.spec"),
 	GameVm = require("./GameVm.spec"),
 	Handover = require("./Handover.spec"),
+	HotPaths = require("./HotPaths.spec"),
 	Invokes = require("./Invokes.spec"),
 	JsonAndScene = require("./JsonAndScene.spec"),
 	LibCache = require("./LibCache.spec"),
@@ -22,6 +23,7 @@ local SPECS: { [string]: Spec } = {
 	Marks = require("./Marks.spec"),
 	MountStory = require("./MountStory.spec"),
 	LuauScan = require("./LuauScan.spec"),
+	Path = require("./Path.spec"),
 	PlaceIdentity = require("./PlaceIdentity.spec"),
 	Query = require("./Query.spec"),
 	Report = require("./Report.spec"),
@@ -39,6 +41,8 @@ local SPECS: { [string]: Spec } = {
 	Swap = require("./Swap.spec"),
 	ToolSnapshot = require("./ToolSnapshot.spec"),
 	Touch = require("./Touch.spec"),
+	UiTools = require("./UiTools.spec"),
+	UploadImage = require("./UploadImage.spec"),
 	Wire = require("./Wire.spec"),
 }
 

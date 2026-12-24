@@ -4,10 +4,8 @@
 -- that fails a pass before the critique runs: a stroke on every rounded box, one corner radius
 -- everywhere, an outline lighter than its fill, flat fills with no depth cue, bold on every label.
 -- Strokes, corners, gradients and shadows mostly arrive as `::` phantoms from rules and never
--- exist as children, so each rule's last compound (Class.Tag#Name) is matched against the tree.
--- Ancestry (`>`, `>>`) and state (`:Hover`) are ignored, which makes the counts approximate.
-
-local CollectionService = game:GetService("CollectionService")
+-- exist as children, so each rule's selector is matched against the tree by class, tag and name.
+-- What it says about ancestors isn't checked, which makes the counts approximate.
 
 local Path = require(script.Parent.Parent.Path)
 local Scope = require(script.Parent.Parent.Exec.Scope)
@@ -18,14 +16,8 @@ type Result = {
 	isError: boolean?,
 }
 
-type Compound = {
-	className: string?,
-	tags: { string },
-	name: string?,
-}
-
 type PhantomRule = {
-	compound: Compound,
+	compound: Style.Compound,
 	modifier: string,
 	properties: { [string]: any },
 }
@@ -65,7 +57,7 @@ Tool.Definition = {
 	inputSchema = {
 		type = "object",
 		properties = {
-			root = { type = "string", description = "Dotted path to the UI root. Defaults to StarterGui.GizmoStory." },
+			root = { type = "string", description = "Dotted path to the UI root; what's inside it counts, less what is hidden. Defaults to the mounted story." },
 			limits = {
 				type = "object",
 				description = "Overrides by check name, e.g. {\"flatShare\":0.8}.",
@@ -99,7 +91,7 @@ local DEFAULT_LIMITS: { [string]: number } = {
 	centeredBody = 0.3;
 }
 
-local STYLE_RESOLVE_WAIT = 0.2 -- the first frame after linking still reads class defaults
+local DEFAULT_ROOT = "StarterGui.GizmoStory.Target"
 local MIN_SURFACE_PIXELS = 4
 local LIGHT_RIM_MARGIN = 0.08 -- luminance a stroke has to clear its fill by to read as a highlight rim
 local OFFENDERS_SHOWN = 5
@@ -110,82 +102,27 @@ local function luminance(color: Color3): number
 end
 
 local function styled(instance: Instance, property: string): any
-	local ok, value = pcall(function()
-		return (instance :: any):GetStyled(property)
-	end)
+	local ok, value = pcall((instance :: any).GetStyled, instance, property)
 	return if ok then value else nil
 end
 
--- "Frame.Outline", ".Row.Active > Frame.RowPlate", "#CenterViewport:Hover" -> the last compound,
--- or nil when it carries a state, since a hover rule isn't the resting look.
-local function parseCompound(selector: string): Compound?
-	local last = selector:match("([^%s>]+)%s*$")
-	if not last or last:find(":") then
-		return nil
-	end
-	local compound: Compound = { className = last:match("^([%a][%w]*)"), tags = {}, name = last:match("#([%w_]+)") }
-	for tag in last:gmatch("%.([%w_]+)") do
-		table.insert(compound.tags, tag)
-	end
-	return compound
-end
-
-local function matches(compound: Compound, instance: Instance): boolean
-	if compound.className and not instance:IsA(compound.className) then
-		return false
-	end
-	if compound.name and instance.Name ~= compound.name then
-		return false
-	end
-	for _, tag in compound.tags do
-		if not CollectionService:HasTag(instance, tag) then
-			return false
-		end
-	end
-	return true
-end
-
-local function resolveToken(value: any, sheets: { StyleSheet }): any
-	if typeof(value) ~= "string" or value:sub(1, 1) ~= "$" then
-		return value
-	end
-	local tokenName = value:sub(2)
-	for _, sheet in sheets do
-		local tokenValue = sheet:GetAttribute(tokenName)
-		if tokenValue ~= nil then
-			return tokenValue
-		end
-	end
-	return nil
-end
-
+-- The phantoms that show at rest: a hover rule isn't the resting look.
 local function collectPhantoms(sheets: { StyleSheet }): { PhantomRule }
 	local phantoms: { PhantomRule } = {}
-	for _, sheet in sheets do
-		for _, rule in sheet:GetDescendants() do
-			if not rule:IsA("StyleRule") then
-				continue
-			end
-			local base, modifier = rule.Selector:match("^(.-)::(%w+)%s*$")
-			if not base or not modifier or not table.find(MODIFIERS, modifier) then
-				continue
-			end
-			local compound = parseCompound(base)
-			if not compound then
-				continue
-			end
-			local properties = {}
-			for propertyName, propertyValue in rule:GetProperties() do
-				properties[propertyName] = resolveToken(propertyValue, sheets)
-			end
-			table.insert(phantoms, { compound = compound, modifier = modifier :: string, properties = properties })
+	for _, selected in Style.Rules(sheets) do
+		-- A second stroke is told apart by a name after it ("UIStroke #Outer").
+		local modifier = string.match(selected.phantom or "", "^(%w+)%s*#?[%w_%-]*$")
+		if not modifier or not table.find(MODIFIERS, modifier) or selected.compound.isConditional then continue end
+		local properties = {}
+		for propertyName, propertyValue in selected.rule:GetProperties() do
+			properties[propertyName] = Style.Resolve(propertyValue, sheets)
 		end
+		table.insert(phantoms, { compound = selected.compound, modifier = modifier, properties = properties })
 	end
 	return phantoms
 end
 
--- Real modifier children first, then phantoms that match; a later phantom overrides an earlier one
--- the way the cascade usually would.
+-- Real modifier children first, then the phantoms that fit, property by property as the cascade does.
 local function modifiersOf(instance: GuiObject, phantoms: { PhantomRule }): { [string]: { [string]: any } }
 	local found: { [string]: { [string]: any } } = {}
 	for _, child in instance:GetChildren() do
@@ -205,9 +142,15 @@ local function modifiersOf(instance: GuiObject, phantoms: { PhantomRule }): { [s
 		}
 	end
 	for _, phantom in phantoms do
-		if matches(phantom.compound, instance) then
-			found[phantom.modifier] = phantom.properties
+		if not Style.Fits(phantom.compound, instance) then continue end
+		local properties = found[phantom.modifier] or {}
+		for name, value in phantom.properties do
+			properties[name] = value
 		end
+		found[phantom.modifier] = properties
+	end
+	for modifier, properties in found do
+		if properties.Enabled == false then found[modifier] = nil end
 	end
 	return found
 end
@@ -247,19 +190,28 @@ local function share(count: number, total: number): number
 	return if total > 0 then math.round(count / total * 100) / 100 else 0
 end
 
-local function audit(root: Instance, limits: { [string]: number }): { Check }
+-- What is on screen under `parent`. Whatever is in something hidden is hidden too.
+local function collectShown(parent: Instance, shown: { GuiObject })
+	for _, child in parent:GetChildren() do
+		Scope.Breathe()
+		if child:IsA("GuiObject") then
+			if styled(child, "Visible") == false then continue end
+			table.insert(shown, child)
+		elseif child:IsA("LayerCollector") and not child.Enabled then
+			continue
+		end
+		collectShown(child, shown)
+	end
+end
+
+local function audit(root: Instance, limits: { [string]: number }): ({ Check }, string)
 	local phantoms = collectPhantoms(Style.Sheets(root))
 	local surfaces: { Surface } = {}
 	local texts: { GuiObject } = {}
-	for _, descendant in root:GetDescendants() do
+	local shown: { GuiObject } = {}
+	collectShown(root, shown)
+	for _, guiObject in shown do
 		Scope.Breathe()
-		if not descendant:IsA("GuiObject") then
-			continue
-		end
-		local guiObject = descendant :: GuiObject
-		if not guiObject.Visible then
-			continue
-		end
 		if guiObject.AbsoluteSize.X < MIN_SURFACE_PIXELS or guiObject.AbsoluteSize.Y < MIN_SURFACE_PIXELS then
 			continue
 		end
@@ -306,9 +258,12 @@ local function audit(root: Instance, limits: { [string]: number }): { Check }
 		end
 	end
 
+	local sizeOf: { [GuiObject]: number } = {}
 	local textSizes: { number } = {}
 	for _, text in texts do
-		table.insert(textSizes, styled(text, "TextSize") or 14)
+		local size: number = styled(text, "TextSize") or 14
+		sizeOf[text] = size
+		table.insert(textSizes, size)
 	end
 	table.sort(textSizes)
 	local medianTextSize = textSizes[math.max(1, math.ceil(#textSizes / 2))] or 0
@@ -323,7 +278,7 @@ local function audit(root: Instance, limits: { [string]: number }): { Check }
 	for _, text in texts do
 		Scope.Breathe()
 		local fontFace: Font? = styled(text, "FontFace")
-		local textSize: number = styled(text, "TextSize") or 14
+		local textSize: number = sizeOf[text]
 		local isHeavy = fontFace ~= nil and fontFace.Weight.Value >= Enum.FontWeight.Bold.Value
 		if isHeavy then
 			table.insert(heavy, text)
@@ -352,18 +307,43 @@ local function audit(root: Instance, limits: { [string]: number }): { Check }
 		return { name = name, value = value, limit = limit, failed = failed, note = note, offenders = offenders }
 	end
 
-	return {
+	local checks = {
 		check("strokeAndCorner", share(#strokedAndCornered, #boxes), `{#strokedAndCornered} of {#boxes} boxes`, strokedAndCornered),
 		check("lightRim", #lightRims, "outlines lighter than their fill", lightRims),
-		check("radiusTiers", radiusCount, `{corneredCount} rounded boxes, radii: {radiusCount}`, {}, function(value, limit)
+		check("radiusTiers", radiusCount, `one radius on all {corneredCount} rounded boxes`, {}, function(value, limit)
 			return corneredCount >= 5 and value <= limit
 		end),
-		check("flatShare", share(#flatBoxes, #boxes), `{#flatBoxes} of {#boxes} boxes with no gradient or shadow (plates: {#surfaces - #boxes})`, flatBoxes),
+		check("flatShare", share(#flatBoxes, #boxes), `{#flatBoxes} of {#boxes} boxes with no gradient or shadow`, flatBoxes),
 		check("heavyText", share(#heavy, #texts), `{#heavy} of {#texts} labels`, heavy),
 		check("heavySmallText", share(#heavySmall, smallCount), `{#heavySmall} of {smallCount} labels under {medianTextSize}px`, heavySmall),
 		check("fontFamilies", familyCount, "distinct families", {}),
 		check("centeredBody", share(#centeredMultiLine, #multiLine), `{#centeredMultiLine} of {#multiLine} multi-line labels`, centeredMultiLine),
 	}
+	return checks, `{#boxes} boxes, {#surfaces - #boxes} painted plates, {#texts} labels`
+end
+
+-- Where the offenders are, seen from the root: "Row.Plate x12, Header.Title".
+local function nameOffenders(root: Instance, offenders: { GuiObject }): string
+	local countOf: { [string]: number } = {}
+	local names: { string } = {}
+	for _, offender in offenders do
+		local parts: { string } = {}
+		local node: Instance? = offender
+		while node and node ~= root do
+			table.insert(parts, 1, node.Name)
+			node = node.Parent
+		end
+		local name = table.concat(parts, ".")
+		if not countOf[name] then table.insert(names, name) end
+		countOf[name] = (countOf[name] or 0) + 1
+	end
+	local shown: { string } = {}
+	for index = 1, math.min(OFFENDERS_SHOWN, #names) do
+		local count = countOf[names[index]]
+		table.insert(shown, if count > 1 then `{names[index]} x{count}` else names[index])
+	end
+	if #names > OFFENDERS_SHOWN then table.insert(shown, `{#names - OFFENDERS_SHOWN} more`) end
+	return table.concat(shown, ", ")
 end
 
 local function fail(text: string): Result
@@ -371,7 +351,7 @@ local function fail(text: string): Result
 end
 
 function Tool.Run(arguments: { root: string?, limits: { [string]: number }? }): Result
-	local rootPath = arguments.root or "StarterGui.GizmoStory"
+	local rootPath = arguments.root or DEFAULT_ROOT
 	local found, problem = Path.Resolve(rootPath)
 	if not found then
 		return fail(problem :: string)
@@ -384,24 +364,21 @@ function Tool.Run(arguments: { root: string?, limits: { [string]: number }? }): 
 		end
 		limits[checkName] = limit
 	end
-	task.wait(STYLE_RESOLVE_WAIT)
 
-	local checks = audit(found :: Instance, limits)
-	local failedCount = 0
-	local lines = {}
+	local checks, counted = audit(found :: Instance, limits)
+	local failures: { string } = {}
+	local passes: { string } = {}
 	for _, result in checks do
-		if result.failed then
-			failedCount += 1
+		if not result.failed then
+			table.insert(passes, `{result.name} {result.value}/{result.limit}`)
+			continue
 		end
-		local verdict = if result.failed then "FAIL" else "pass"
-		table.insert(lines, `{verdict} {result.name} = {result.value} (limit {result.limit}) -- {result.note}`)
-		if result.failed then
-			for index = 1, math.min(OFFENDERS_SHOWN, #result.offenders) do
-				table.insert(lines, `    {result.offenders[index]:GetFullName()}`)
-			end
-		end
+		local where = if #result.offenders > 0 then `: {nameOffenders(found :: Instance, result.offenders)}` else ""
+		table.insert(failures, `FAIL {result.name} {result.value} (limit {result.limit}) -- {result.note}{where}`)
 	end
-	table.insert(lines, 1, `audit_ui {rootPath}: {failedCount} of {#checks} failed`)
+	local lines = { `{#failures} of {#checks} checks failed in {rootPath}: {counted}` }
+	table.move(failures, 1, #failures, 2, lines)
+	if #passes > 0 then table.insert(lines, `passed (value/limit): {table.concat(passes, ", ")}`) end
 	return { content = { { type = "text", text = table.concat(lines, "\n") } } }
 end
 

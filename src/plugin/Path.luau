@@ -17,29 +17,45 @@ local CLIENT_COPIES: { [string]: string } = {
 
 local Path = {}
 
-function Path.Resolve(path: string): (Instance?, string?)
-	local current: Instance = game
+local function split(path: string): { string }
+	local segments: { string } = {}
 	for segment in string.gmatch(path, "[^%.]+") do
-		if current == game then
-			if segment == "game" then
-				continue
-			end
-			-- A service that has never been touched isn't a child of game yet, so FindFirstChild
-			-- alone would miss half the DataModel.
-			local ok, service = pcall(game.GetService, game, segment)
-			if ok and service then
-				current = service
-				continue
-			end
-		end
-
-		local child = current:FindFirstChild(segment)
-		if not child then
-			return nil, `no instance at "{path}" -- "{segment}" isn't under {current:GetFullName()}`
-		end
-		current = child
+		table.insert(segments, segment)
 	end
-	return current, nil
+	return segments
+end
+
+-- A name can hold dots of its own ("Card.story"), so a segment is also tried joined to the ones after it.
+-- Returns what the segments name, or else how far they led: the last instance found and the segment missing there.
+local function descend(from: Instance, segments: { string }, at: number): (Instance?, Instance, number)
+	if at > #segments then return from, from, at end
+	local deepest: Instance, missing: number = from, at
+	for last = at, #segments do
+		local child = from:FindFirstChild(table.concat(segments, ".", at, last))
+		if not child then continue end
+		local found, reached, stuck = descend(child, segments, last + 1)
+		if found then return found, found, stuck end
+		if stuck > missing then deepest, missing = reached, stuck end
+	end
+	return nil, deepest, missing
+end
+
+function Path.Resolve(path: string): (Instance?, string?)
+	local segments = split(path)
+	local first: number = if segments[1] == "game" then 2 else 1
+	local start: Instance = game
+	if segments[first] then
+		-- A service that has never been touched isn't a child of game yet, so FindFirstChild
+		-- alone would miss half the DataModel.
+		local ok, service = pcall(game.GetService, game, segments[first])
+		if ok and service then
+			start = service
+			first += 1
+		end
+	end
+	local found, reached, missing = descend(start, segments, first)
+	if found then return found, nil end
+	return nil, `no instance at "{path}" -- "{segments[missing]}" isn't under {reached:GetFullName()}`
 end
 
 -- Like Resolve, but on a client it gives the player's own copy, which is the one that runs.
@@ -48,11 +64,9 @@ function Path.ResolveRunning(path: string): (Instance?, string?)
 	local plain = string.gsub(path, "^game%.", "")
 	for original, copy in CLIENT_COPIES do
 		if not player or string.sub(plain, 1, #original + 1) ~= original .. "." then continue end
-		local current: Instance? = if copy == "Character" then player.Character else player:FindFirstChild(copy)
-		for segment in string.gmatch(string.sub(plain, #original + 2), "[^%.]+") do
-			current = if current then current:FindFirstChild(segment) else nil
-		end
-		if current then return current, nil end
+		local container: Instance? = if copy == "Character" then player.Character else player:FindFirstChild(copy)
+		local found = if container then descend(container, split(string.sub(plain, #original + 2)), 1) else nil
+		if found then return found, nil end
 		return nil, `this player has no copy of {path} in {copy}, and the original doesn't run`
 	end
 	return Path.Resolve(path)

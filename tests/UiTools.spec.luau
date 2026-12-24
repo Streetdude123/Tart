@@ -1,0 +1,175 @@
+--!strict
+
+local roblox: any = require("@lune/roblox")
+local loadPlugin = require("./loadPlugin")
+local Serialize = require("../src/plugin/Exec/Serialize")
+
+local Color3, Vector2, UDim = roblox.Color3, roblox.Vector2, roblox.UDim
+local Enum: any = roblox.Enum
+
+local Spec: { [string]: () -> () } = {}
+
+local DEFAULTS: { [string]: { [string]: any } } = {
+	Frame = { BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0, Visible = true },
+	TextLabel = { BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 1, Visible = true, TextSize = 14, Text = "" },
+	ScreenGui = { Enabled = true },
+}
+local KINDS: { [string]: { string } } = {
+	GuiObject = { "Frame", "TextLabel" }, LayerCollector = { "ScreenGui" },
+}
+
+-- Stands in for an Instance: what is set on it, its class's defaults, and `styled` for what rules gave it.
+local function node(class: string, name: string, parent: any, fields: { [string]: any }?): any
+	local own: { [string]: any } = fields or {}
+	local children: { any } = {}
+	local self: any
+	local methods: { [string]: any } = {
+		ClassName = class,
+		Name = name,
+		Parent = parent,
+		AbsoluteSize = Vector2.new(100, 100),
+		TextBounds = Vector2.new(10, 10),
+		IsA = function(_: any, asked: string): boolean
+			return asked == class or KINDS[asked] ~= nil and table.find(KINDS[asked], class) ~= nil
+		end,
+		GetChildren = function(): any return children end,
+		GetFullName = function(): string
+			return if parent then `{parent:GetFullName()}.{name}` else name
+		end,
+		GetStyled = function(_: any, property: string): any
+			local given: any = own.styled and own.styled[property]
+			return if given ~= nil then given else self[property]
+		end,
+		GetAttribute = function(_: any, attribute: string): any return own.tokens and own.tokens[attribute] end,
+		GetProperty = function(_: any, property: string): any return own.sets[property] end,
+		GetProperties = function(): any return own.sets end,
+		Destroy = function() end,
+	}
+	self = setmetatable({}, { __index = function(_: any, key: string): any
+		if own[key] ~= nil then return own[key] end
+		if methods[key] ~= nil then return methods[key] end
+		local value = (DEFAULTS[class] or {})[key]
+		assert(value ~= nil or key == "Parent" or key == "tags", `{key} is not a valid member of {class}`)
+		return value
+	end })
+	function methods.GetDescendants(): any
+		local all: { any } = {}
+		for _, child in children do
+			table.insert(all, child)
+			for _, deeper in child:GetDescendants() do
+				table.insert(all, deeper)
+			end
+		end
+		return all
+	end
+	if parent then table.insert(parent:GetChildren(), self) end
+	return self
+end
+
+local function rule(parent: any, selector: string, sets: { [string]: any }, priority: number?, problem: string?): any
+	return node("StyleRule", selector, parent, { Selector = selector, sets = sets, Priority = priority or 0, SelectorError = problem or "" })
+end
+
+local function run(tool: string, root: any, arguments: any): string
+	local game = { GetService = function(): any
+		return {
+			GetTags = function(_: any, instance: any): any return instance.tags or {} end,
+			HasTag = function(_: any, instance: any, tag: string): boolean return table.find(instance.tags or {}, tag) ~= nil end,
+		}
+	end }
+	local function kindOf(value: any): string
+		return if type(value) == "table" and value.IsA then "Instance" else (roblox.typeof or typeof)(value)
+	end
+	local globals: any = {
+		game = game, Enum = Enum, Color3 = Color3, UDim = UDim, typeof = kindOf,
+		Instance = { new = function(class: string): any
+			assert(DEFAULTS[class], "Unable to create")
+			return node(class, class, nil)
+		end },
+	}
+	local reply = loadPlugin(`Tools/{tool}`, {
+		modules = {
+			Path = { Resolve = function(): any return root end },
+			Serialize = Serialize,
+			Style = loadPlugin("Lib/Style", { globals = globals }),
+		},
+		globals = globals,
+	}).Run(arguments)
+	assert(not reply.isError, reply.content[1].text)
+	return reply.content[1].text
+end
+
+local function contains(text: string, expected: string)
+	assert(string.find(text, expected, 1, true), `no "{expected}" in:\n{text}`)
+end
+
+-- A screen with a sheet linked to it.
+local function screen(tokens: { [string]: any }?): (any, any)
+	local gui, sheet = node("ScreenGui", "Hud", nil), node("StyleSheet", "Design", nil, { tokens = tokens })
+	node("StyleLink", "StyleLink", gui, { StyleSheet = sheet })
+	return gui, sheet
+end
+
+Spec["inspect_style shows the rules that fit, counts the rest, and says who won"] = function()
+	local gui, sheet = screen({ Surface = "$Dark", Dark = Color3.new(0, 0, 0) })
+	local card = node("Frame", "Shop", gui, { tags = { "Card" }, styled = { BackgroundColor3 = Color3.new(0, 0, 0) } })
+	rule(sheet, "Frame", { BackgroundColor3 = Color3.new(1, 0, 0) })
+	rule(sheet, ".Card", { BackgroundColor3 = "$Surface" }, 5)
+	rule(sheet, ".Row", { BackgroundColor3 = Color3.new(0, 1, 0) })
+	rule(sheet, "Frame:Hver", { Visible = false }, 0, "unknown state")
+	local text = run("InspectStyle", card, { root = "Hud.Shop" })
+	contains(text, "SELECTOR ERROR in Frame:Hver: unknown state")
+	contains(text, "BackgroundColor3 rgb(0, 0, 0), from a rule\n  [5] .Card = $Surface (rgb(0, 0, 0))\n  [0] Frame = rgb(255, 0, 0)\n  1 rule(s) that don't fit")
+	contains(text, "class default and in no rule: BackgroundTransparency")
+	assert(not string.find(text, "TextSize", 1, true) and not string.find(text, ".Row", 1, true), text)
+	contains(run("InspectStyle", card, { root = "Hud.Shop", properties = { "BackgroundColor3" } }), "1 rule(s) that don't fit: .Row")
+end
+
+Spec["inspect_style doesn't call a value direct when the class has no defaults to compare with"] = function()
+	local gui = screen()
+	local text = run("InspectStyle", node("CoreThing", "Bar", gui, { Visible = true }), { root = "x", properties = { "Visible" } })
+	contains(text, "Visible true, set on the instance, or the class default")
+end
+
+Spec["a nested rule carries its outer selector, and each side of a comma counts"] = function()
+	local gui, sheet = screen()
+	rule(rule(sheet, "Frame.Card, Frame.Row", {}), "::UICorner", { CornerRadius = UDim.new(0, 4) })
+	rule(rule(sheet, "Frame.Card", {}), ":Hover", { BackgroundTransparency = 0.5 })
+	local card = node("Frame", "A", gui, { tags = { "Card" } })
+	node("Frame", "B", gui, { tags = { "Row" } })
+	node("Frame", "C", gui)
+	contains(run("InspectStyle", card, { root = "x" }), "[0] Frame.Card:Hover = 0.5")
+	contains(run("InspectStyle", card, { root = "x", properties = { "CornerRadius" } }), "phantoms that set it:\n  [0] Frame.Card::UICorner = ")
+	rule(sheet, "Frame.Card::UIStroke", { Color = Color3.new(0, 0, 0) })
+	contains(run("AuditUi", gui, {}), "FAIL strokeAndCorner 0.33 (limit 0.25) -- 1 of 3 boxes: A")
+end
+
+Spec["audit_ui leaves out whatever is inside something hidden"] = function()
+	local gui = screen()
+	node("Frame", "Shown", gui)
+	node("Frame", "Inner", node("Frame", "Closed", gui, { Visible = false }))
+	node("Frame", "Inner", node("ScreenGui", "Off", gui, { Enabled = false }))
+	node("Frame", "Inner", node("Frame", "StyledAway", gui, { styled = { Visible = false } }))
+	contains(run("AuditUi", gui, {}), "1 boxes, 0 painted plates, 0 labels")
+end
+
+Spec["audit_ui names each kind of offender once, and says how many it leaves out"] = function()
+	local gui = screen()
+	for _ = 1, 12 do
+		node("Frame", "Plate", gui)
+	end
+	for index = 1, 7 do
+		node("Frame", `Box{index}`, gui)
+	end
+	contains(run("AuditUi", gui, {}), "19 of 19 boxes with no gradient or shadow: Plate x12, Box1, Box2, Box3, Box4, 3 more")
+end
+
+Spec["a higher priority phantom wins whatever order the rules are in"] = function()
+	local gui, sheet = screen()
+	rule(sheet, "Frame::UIStroke", { Color = Color3.new(1, 1, 1) }, 9)
+	rule(sheet, "Frame::UIStroke", { Color = Color3.new(0, 0, 0) }, 1)
+	node("Frame", "A", gui, { BackgroundColor3 = Color3.new(0, 0, 0) })
+	contains(run("AuditUi", gui, { limits = { lightRim = 0 } }), "FAIL lightRim 1")
+end
+
+return Spec

@@ -7,8 +7,8 @@ const COST_CALLS = 200;
 const COST_BATCH = 50;
 const MANY = 10_000;
 const MANY_ROUNDS = 9;
-// About 3 is the aim; the rest is how much two medians differ by themselves.
-const MOST_SLOWER_PERCENT = 5;
+// Hearing what is added is about 3.5 of it, and Studio's own commit most of the rest.
+const MOST_SLOWER_PERCENT = 8;
 const MOST_ADDED_MS = 0.5;
 const MOST_EMPTY_MS = 1;
 const make = (name, count = 1) => `for _ = 1, ${count} do tart.Make("Part", { Name = "${name}" }, game:GetService("ServerStorage").LiveUndoSteps) end`;

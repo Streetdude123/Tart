@@ -164,6 +164,7 @@ function DataModel.new(options: Options): (path: string) -> any
 			PreAnimation = signal(1 / 120, not (options.isServer and options.isClient)),
 			Heartbeat = signal(1 / 60, true),
 		},
+		GuiService = {},
 		UserInputService = {},
 	}
 	for name, service in options.services do

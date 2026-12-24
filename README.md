@@ -176,9 +176,9 @@ On the **pure code-generation slice alone** (excluding reference inspection and 
 
 ### Where Tart shines most
 - **Multi-step Studio inspection, auditing, and refactoring:** Cutting 5–10 tool turns down to 1 Code Mode `execute` call saves **80–93% of input tokens** and halves wall-clock time (`h01–h10`, `L01–L02`, `t01–t10`).
-- **Live playtest & server/client verification:** `playtest({ action: "run" })` and `run_timeline` run server + client Luau, capture logs, assert replication/physics, and stop in a single round-trip.
+- **Live playtest & server/client verification:** `playtest({ action: "run" })` and `run_timeline` run server + client Luau, capture logs, assert replication/physics, and stop in a single round-trip. Errors the game threw at any point show up in the reply, asked for or not.
 - **Multi-angle 3D visual review & scene linting:** `capture_view` stitches up to 6 custom exterior/interior camera angles into one high-res JPEG contact sheet (2 calls instead of 20 `screen_capture` calls on the Cathedral benchmark), and `tart.Scene.Lint(root)` audits bounds, part counts, collisions, floating parts, buried parts, and z-fighting (flickering surfaces) in one shot, lists repeated mistakes once with a count, and says what it skipped.
-- **Iterative modular Luau sessions:** `define({ name, source })` / `define({ libs })` persists reusable Luau libraries per place as `tart.lib.<Name>`, avoiding helper re-emission across turns, while automatic 8k output caps + `tart.out(id)` spill storage keep context lean.
+- **Iterative modular Luau sessions:** `define({ name, source })` / `define({ libs })` persists reusable Luau libraries per place as `tart.lib.<Name>`, avoiding helper re-emission across turns, `"@path/to/file.luau"` runs Luau that is already on disk, while automatic 8k output caps + `tart.out(id)` spill storage keep context lean.
 
 ### Where the edge narrows (agentic trade-offs)
 - **One-shot procedural generation from scratch:** When an agent spends most of its budget emitting 15k+ tokens of new Luau (output tokens at `$40/M` = ~75% of cost) and only calls Studio once, the MCP transport barely moves the needle — Tart's build-only edge narrows to ~5–6% (`$0.85` vs `$0.90` on the Cathedral code-gen slice).

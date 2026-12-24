@@ -65,6 +65,15 @@ test("runPlaytestOnce starts, runs server/client + logs, and stops in one call",
 	assert.doesNotMatch(text, /Playtest stopped/);
 });
 
+test("a run ends with the game's errors, once, and is no failure", async () => {
+	const line = "game errors: 2 on the server: ServerScriptService.Shop:12: boom";
+	const text = (...texts) => ({ content: texts.map((text) => ({ type: "text", text })) });
+	const service = { call: async (name, { action }) => (action === "start" ? text("Playtest started.", line) : action === "stop" ? text("Playtest stopped.", line) : text("returned: 1", line)) };
+	const run = (args) => runPlaytestOnce(service, "playtest", { action: "run", ...args });
+	assert.deepEqual(await run({ server: "return 1" }), text(`server:\nreturned: 1\n\n${line}`));
+	assert.deepEqual(await run({}), text(`Playtest stopped.\n${line}`));
+});
+
 test("runPlaytestOnce always stops playtest even if server snippet throws", async () => {
 	const actions = [];
 	const service = {

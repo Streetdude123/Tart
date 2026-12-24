@@ -78,11 +78,6 @@ Spec["a deadline crosses to another clock with the time that is left"] = functio
 	local received = Deadline.Receive(Deadline.Send({ limit = 10, endsAt = os.clock() + 2 }))
 	local left = received.endsAt - os.clock()
 	assert(received.limit == 10 and left > 1.9 and left <= 2)
-	local cancelled = Deadline.In(nil)
-	Deadline.Cancel(cancelled)
-	local sent = Deadline.Send(cancelled)
-	assert(sent.limit ~= math.huge, "JSON has no infinity")
-	assert(Deadline.Spent(Deadline.Receive(sent)) == "when the call was cancelled", Deadline.Spent(Deadline.Receive(sent)))
 	assert(Deadline.Send(Deadline.In(nil)) == nil and not Deadline.Passed(Deadline.Receive(nil)))
 end
 

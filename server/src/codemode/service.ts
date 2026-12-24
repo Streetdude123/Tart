@@ -10,6 +10,7 @@ import { Deadline } from "./deadline.js";
 import { QuickJsExecutor, type CodeExecutor, type InvokeResult, type Returned } from "./executor.js";
 import { findClosestToolName, withErrorHint } from "./error-hints.js";
 import { LuauHistory, type LuauEdit, type LuauPayload } from "./luau-history.js";
+import { luauFiles } from "../luau-files.js";
 import { isPluginTool, limitOf, pluginTools } from "./plugin-tools.js";
 import { printReturn, renderReturn } from "./render.js";
 import { asReply } from "./wire.js";
@@ -100,7 +101,7 @@ const EXECUTE_SCHEMA: Tool["inputSchema"] = {
 	properties: {
 		code: { type: "string", description: "Async JS body. Omit to just run a `luau` string." },
 		luau: {
-			description: "Luau source, or {name: source}. `code` reads it as `luau`.",
+			description: "Luau, `@file.luau` or {name: Luau}. `code` reads it as `luau`.",
 			oneOf: [{ type: "string" }, { type: "object", additionalProperties: { type: "string" } }],
 		},
 		edits: {
@@ -377,6 +378,11 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 					} else {
 						return errorResult("`luau` must be a string or Record<string, string>.");
 					}
+					try {
+						luau = luauFiles.load(luau);
+					} catch (err) {
+						return errorResult((err as Error).message);
+					}
 				}
 
 				let code = typeof args.code === "string" ? args.code : "";
@@ -389,6 +395,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 					const outcome = history.edit(edits);
 					if (!outcome.ok) return errorResult(outcome.error);
 					luau = outcome.sent.luau;
+					luauFiles.edited(outcome.from, luau);
 					if (code.trim().length === 0) code = outcome.sent.code;
 				}
 				if (code.trim().length === 0) {

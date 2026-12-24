@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { GameErrors } from "./game-errors.js";
 import type { LinkedSocket } from "./links.js";
 import { Session } from "./session.js";
 
@@ -29,6 +30,8 @@ export class Playtest {
 	server?: Session;
 	/** Those that are open, by number. */
 	readonly clients: Session[] = [];
+	/** What its game threw. Still there once it's over, for the reply that ended it. */
+	readonly errors = new GameErrors();
 	/** Set once it's over, to what ended it. */
 	ended?: string;
 	private readonly links = new Set<LinkedSocket>();

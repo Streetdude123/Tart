@@ -10,11 +10,13 @@ local RunService = game:GetService("RunService")
 local Bridge = require(script.Bridge)
 local Scope = require(script.Exec.Scope)
 local LogBuffer = require(script.Log.Buffer)
+local LogErrors = require(script.Log.Errors)
 
 local DEFAULT_PORT = "8792"
 
 -- Started before anything else can log: get_logs is only useful if it was already recording when
 -- the interesting error happened.
+if not RunService:IsEdit() then LogBuffer.heard = LogErrors.Heard end
 LogBuffer.Start()
 local unloading: any = (plugin :: any).Unloading
 unloading:Connect(Scope.CleanAll)

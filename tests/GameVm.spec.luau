@@ -118,8 +118,22 @@ Spec["gizmo.Game reads the live module from either VM"] = function()
 	for _, vm in { "plugin", "game" } do
 		assert(run(world, "return select(3, gizmo.Game.Require('PlayerScripts.Shop', 'queue.1.total'))", { vm = vm }).value == 9)
 		assert(run(world, "return select(3, gizmo.Game.Run('return 4'))", { vm = vm }).value == 4)
-		assert(run(world, "return select(2, gizmo.Game.Require('PlayerScripts.Gone'))", { vm = vm }).value == "nothing at PlayerScripts.Gone")
+		expectContains(run(world, "return select(2, gizmo.Game.Require('PlayerScripts.Gone'))", { vm = vm }).value, '"Gone" isn\'t under')
 	end
+end
+
+Spec["on a client, gizmo.Game reads the player's own copy of a starter module"] = function()
+	local world = fakePlaytest({ isServer = false })
+	world.module("Shop", SHOP)
+	local path = "StarterPlayer.StarterPlayerScripts"
+	assert(run(world, `return select(3, gizmo.Game.Require('{path}.Shop', 'night'))`).value == 1)
+	expectContains(run(world, `return select(2, gizmo.Game.Require('{path}.Gone'))`).value, "the original doesn't run")
+end
+
+Spec["a module in an Actor isn't required, since that would start a second copy"] = function()
+	local world = fakePlaytest()
+	world.module("Shop", SHOP).fields.actor = true
+	expectContains(run(world, "return select(2, gizmo.Game.Require('PlayerScripts.Shop'))").value, "runs in an Actor")
 end
 
 Spec["output the log let go of is counted, by run_luau and a timeline"] = function()

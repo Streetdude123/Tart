@@ -3,8 +3,6 @@
 -- Counts calls and times line ranges in the running game without changing or restarting it: a breakpoint on
 -- each line that never stops, whose condition reports to Lib/Marks.luau. Sampling can't count, so this does.
 
-local Players = game:GetService("Players")
-
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local GameVm = require(script.Parent.Parent.Exec.GameVm)
 local Breakpoints = require(script.Parent.Parent.Playtest.Breakpoints)
@@ -26,37 +24,14 @@ local GAME_SECONDS = 10
 local MAX_MARKS = 300
 local MAX_IDLE_NAMES = 12
 
--- What a client runs are copies of these, made as it joined.
-local CLIENT_COPIES: { [string]: string } = {
-	["StarterPlayer.StarterPlayerScripts"] = "PlayerScripts",
-	["StarterPlayer.StarterCharacterScripts"] = "Character",
-	StarterGui = "PlayerGui",
-	StarterPack = "Backpack",
-}
-
 local Marker = {}
 
 local function inGame(method: string, ...: any): any
 	return GameVm.Call(Deadline.In(GAME_SECONDS), "Marks", method, ...)
 end
 
--- The script that runs in this DataModel for a path as the edit place has it.
-local function resolve(path: string): (any, string?)
-	local player: any = Players.LocalPlayer
-	local plain = string.gsub(path, "^game%.", "")
-	for original, copy in CLIENT_COPIES do
-		if not player or string.sub(plain, 1, #original + 1) ~= original .. "." then continue end
-		local current: Instance? = if copy == "Character" then player.Character else player:FindFirstChild(copy)
-		for segment in string.gmatch(string.sub(plain, #original + 2), "[^%.]+") do
-			current = if current then current:FindFirstChild(segment) else nil
-		end
-		if current then return current, nil end
-	end
-	return Path.Resolve(path)
-end
-
 local function read(path: string): (any, string)
-	local instance, why = resolve(path)
+	local instance, why = Path.ResolveRunning(path)
 	if not instance then error(why, 0) end
 	if not instance:IsA("LuaSourceContainer") then error(`{path} is a {instance.ClassName}, not a script`, 0) end
 	if instance:GetActor() then error(`{path} runs in an Actor, whose VM Gizmo can't count in; its functions are still sampled`, 0) end

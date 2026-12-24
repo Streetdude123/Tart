@@ -70,8 +70,8 @@ return function(options: Options?): any
 	function methods.IsA(self: any, class: string): boolean
 		return self.fields.ClassName == class or class == "LuaSourceContainer" and self.fields.Source ~= nil
 	end
-	function methods.GetActor(): any
-		return nil
+	function methods.GetActor(self: any): any
+		return self.fields.actor
 	end
 	function methods.GetFullName(self: any): string
 		return self.fields.Name
@@ -198,6 +198,7 @@ return function(options: Options?): any
 				return {}
 			end,
 			GetService = function(_: any, name: string): any
+				if name == "PlayerScripts" then error("'PlayerScripts' is not a valid Service name") end
 				if pluginOnly[name] then
 					return if vm.isGame then error(`{name} needs a plugin (lacking capability Plugin)`) else pluginOnly[name]
 				end

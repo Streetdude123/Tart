@@ -32,7 +32,7 @@ type Config = {
 
 local config: Config = serde.decode("json", process.args[1])
 -- When Studio links a test's DataModels after it starts, as measured, but this much sooner.
-local HURRY = 0.02
+local HURRY = 0.04
 local LINKED_AT = {
 	solo = { server = 0.35, clients = 2.4, each = 0 },
 	multiplayer = { server = 6.4, clients = 16.1, each = 1 },

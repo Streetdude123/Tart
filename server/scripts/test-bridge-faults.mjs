@@ -259,6 +259,16 @@ describe("one bridge", { concurrency: true }, () => {
 		assert.deepEqual(own.heard, []);
 	});
 
+	test("a second server means the window's first playtest is over, though its links are still there", async (t) => {
+		const { window, hello } = await linkedWindow(t);
+		window.socket.send(`peer 1 ${hello}`);
+		await window.next("welcome", /^peer 1 .*"ok":true/);
+		for (const said of ["+", "ready", hello.replace('"p"', '"next"')]) window.socket.send(`peer 2 ${said}`);
+		await window.next("welcome for the next", /^peer 2 .*"ok":true/);
+		await window.next("end of the first", /^peer 1 -$/);
+		assert.ok(!window.heard.includes("peer 2 -"));
+	});
+
 	test("an address Studio didn't use is worth nothing once its DataModel says it stays on the link", async (t) => {
 		const { window, address, hello } = await linkedWindow(t);
 		window.socket.send(`peer 1 ${hello}`);

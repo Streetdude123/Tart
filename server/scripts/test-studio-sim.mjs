@@ -183,7 +183,7 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 		it("a timeline starts and stops its own multiplayer test, and a failure keeps the write log", async (t) => {
 			const { sessions, call } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
 			const run = await call(0, "run_timeline", {
-				duration: 0,
+				duration: 0.5,
 				events: [server("ctx.a = 1 ctx.a = 2 error('boom')"), client("ctx.b = ctx:Await('a')", 2, 0.1)],
 			});
 			assert.match(run.text, /^FAIL -- server failed\nctx:/);
@@ -210,16 +210,18 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 			await call(1, "hands", { press: "multiplayer", players: 3 });
 			await until("the multiplayer test to attach", () => attached(sessions[1]) === 4);
 			assert.equal(attached(sessions[0]), 2);
+			const { test } = sessions[1];
 			await call(1, "hands", { press: "stop" });
 			await call(1, "hands", { press: "multiplayer", players: 1 });
-			await until("the next test to replace it", () => attached(sessions[1]) === 2);
+			// The first one's own DataModels go one by one meanwhile, so a count alone would mean either.
+			await until("the next test to replace it", () => sessions[1].test !== test && sessions[1].peers.server && attached(sessions[1]) === 2);
 		});
 
 		it("each DataModel has a socket of its own, and Studio's numbers", async (t) => {
 			const { bridge, sessions, call } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
 			await call(0, "playtest", { action: "start", players: 8 });
 			assert.equal(attached(sessions[0]), 9);
-			assert.equal(bridge.clients.size, 10);
+			await until("their sockets", () => bridge.clients.size === 10);
 			// Studio linked player 8 first, and client 1 is player 1 all the same.
 			const players = [1, 2, 3, 4, 5, 6, 7, 8];
 			const replies = await Promise.all(players.map((player) => call(0, "reply", { context: "client", player })));
@@ -238,7 +240,7 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 			// One a person ends is asked about while its links are still going.
 			await call(0, "playtest", { action: "start", players: 2 });
 			await call(0, "hands", { press: "stop" });
-			await until("the first link to go", () => sessions[0].test.closing);
+			await sessions[0].test.until(() => sessions[0].test.closing, 5_000);
 			assert.equal((await call(0, "playtest", { action: "status" })).text, "No playtest is attached to this window.");
 			assert.equal(await openLinks(call), 0);
 		});
@@ -287,9 +289,8 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 			const { bridge, sessions, call, own } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
 			await call(0, "playtest", { action: "start", players: 2 });
 			const answers = [0, 1, 2].map((player) => call(0, "reply", { context: player ? "client" : "server", player, wait: 0.5 }));
+			await until("their moves", () => [...sessions[0].test.links].filter((link) => link.isCarried).length === 3);
 			await pause(200);
-			const { size } = own();
-			assert.equal(size, 3);
 			const dropped = Promise.all([...own().values()].map((socket) => once(socket, "close")));
 			for (const socket of own().values()) socket.terminate();
 			answers.push(call(0, "reply", { context: "server" }));
@@ -305,6 +306,7 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 		it("an address for a socket works once, and one nobody was given never does", async (t) => {
 			const { sessions, call, own } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
 			await call(0, "playtest", { action: "start" });
+			await until("their sockets", () => own().size === 2);
 			for (const path of [...own().keys(), "/playtest/guessed"]) {
 				const socket = new WebSocket(`ws://127.0.0.1:${sessions[0].links.port}${path}`);
 				const outcome = await Promise.race([once(socket, "error"), once(socket, "open")]);

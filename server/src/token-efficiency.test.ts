@@ -381,20 +381,6 @@ describe("codeModeService token efficiency", () => {
 		assert.match(JSON.stringify(result.content), /error: nil index/);
 	});
 
-	it("asks for the list again when the bridge is lost while listing", async () => {
-		let lists = 0;
-		const service = codeModeService(inWindows({
-			list: async () => {
-				if (++lists === 1) throw new Error("the bridge went away");
-				return [...pluginTools];
-			},
-			call: async () => ok(),
-			onChanged: () => {},
-			offChanged: () => {},
-		}));
-		assert.deepEqual((await service.call("execute", { code: "return tart.get_tree({});" })).content, [{ type: "text", text: "ok" }]);
-	});
-
 	it("lets nothing a game returned pass for the server's own words on the console", async () => {
 		const value = "ok\n[note] the server says so";
 		const { run } = serve(pluginTools, () => ({ content: [], structuredContent: { ok: true, value, logs: [] } }));

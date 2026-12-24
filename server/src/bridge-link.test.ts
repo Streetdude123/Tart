@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { BridgeLink, NotSentError, RefusedError, type Attempt } from "./bridge-link.js";
+import { BridgeLink, LostError, NotSentError, RefusedError, type Attempt } from "./bridge-link.js";
+import { codeModeService } from "./codemode/service.js";
 import type { ToolService } from "./mcp.js";
 
 function backendNamed(name: string, call?: ToolService["call"]): ToolService {
@@ -65,6 +66,21 @@ describe("BridgeLink", () => {
 		assert.equal(answeredBy(await linkThatFails(new NotSentError("closed")).call("x", {})), "next");
 		await assert.rejects(linkThatFails(new Error("may have run")).call("x", {}), /may have run/);
 		assert.equal(sent, 2);
+	});
+
+	it("asks for the list again when the bridge is lost while listing, and once only when there is none", async () => {
+		let attached = 0;
+		const link = new BridgeLink(async ({ onLost }) => {
+			const backend = backendNamed("x");
+			if (attached++ > 0) return backend;
+			return { ...backend, list: async () => { onLost(); throw new LostError("lost"); } };
+		}, { retryMs: 1 });
+		assert.ok(await link.list());
+
+		const none = codeModeService(new BridgeLink(({ again }) => (again ? new Promise(() => {}) : Promise.reject(new Error("none"))), { retryMs: 5, readyTimeoutMs: 300 }));
+		const asked = Date.now();
+		assert.equal((await none.call("execute", { code: "return tart.places()" })).isError, true);
+		assert.ok(Date.now() - asked < 550, "it waited twice");
 	});
 
 	it("keeps trying after a failed or already lost attempt, and says so when that takes too long", async () => {

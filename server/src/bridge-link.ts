@@ -77,8 +77,15 @@ export class BridgeLink implements ToolService {
 		}
 	}
 
-	list() {
-		return this.whenAttached((backend) => backend.list());
+	async list() {
+		const list = () => this.whenAttached((backend) => backend.list());
+		try {
+			return await list();
+		} catch (err) {
+			// Listing changes nothing, so a bridge lost halfway through is no reason to fail.
+			if (err instanceof LostError) return list();
+			throw err;
+		}
 	}
 
 	async call(name: string, args: Record<string, unknown>, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits): Promise<CallToolResult> {

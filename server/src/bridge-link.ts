@@ -7,11 +7,15 @@ import type { ToolService } from "./mcp.js";
 
 const RETRY_MS = 1_000;
 const READY_TIMEOUT_MS = 15_000;
+const GONE = new Error("it isn't running");
 
 /** A call that never left this process, so sending it again can't run it twice. */
 export class NotSentError extends Error {}
 
 class NoBridgeError extends Error {}
+
+/** A bridge is there and won't have this process, so starting another can't help. */
+export class RefusedError extends Error {}
 
 /** A call whose bridge went away before it answered. Studio still knows what became of it, so the next bridge can ask. */
 export class LostError extends Error {}
@@ -36,6 +40,8 @@ export class BridgeLink implements ToolService {
 	private readonly retryMs: number;
 	private readonly readyTimeoutMs: number;
 	private current: Promise<ToolService>;
+	/** Why the last attempt to attach failed. */
+	private problem = GONE;
 
 	constructor(
 		private readonly attach: (attempt: Attempt) => Promise<ToolService>,
@@ -49,8 +55,11 @@ export class BridgeLink implements ToolService {
 	async ready(): Promise<ToolService> {
 		let timer: NodeJS.Timeout | undefined;
 		const timeout = new Promise<never>((_resolve, reject) => {
-			const message = `Gizmo's bridge hasn't answered for ${this.readyTimeoutMs / 1000}s. Nothing was sent to Studio.`;
-			timer = setTimeout(() => reject(new NoBridgeError(message)), this.readyTimeoutMs);
+			// One that refused is asked again every time, but it isn't on its way back.
+			const waitMs = this.problem instanceof RefusedError ? 2 * this.retryMs : this.readyTimeoutMs;
+			timer = setTimeout(() => {
+				reject(new NoBridgeError(`Gizmo couldn't reach its bridge for ${waitMs / 1000}s: ${this.problem.message}. Nothing was sent to Studio.`));
+			}, waitMs);
 		});
 		try {
 			return await Promise.race([this.current, timeout]);
@@ -116,12 +125,14 @@ export class BridgeLink implements ToolService {
 				const backend = await this.attach({ again, onLost });
 				if (!lost) {
 					inUse = true;
+					this.problem = GONE;
 					backend.onChanged(() => this.notify());
 					if (again) this.notify();
 					return backend;
 				}
 			} catch (err) {
-				log("couldn't attach to a bridge:", (err as Error).message);
+				this.problem = err as Error;
+				log("couldn't attach to a bridge:", this.problem.message);
 			}
 			again = true;
 			await new Promise((resolve) => setTimeout(resolve, this.retryMs));

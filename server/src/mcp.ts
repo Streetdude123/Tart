@@ -369,7 +369,7 @@ async function findTarget(registry: SessionRegistry, name: string, args: Record<
 	const recoverBy = Date.now() + RECOVER_MS;
 	for (;;) {
 		const exposed = registry.resolve(name);
-		const { target, problem } = exposed?.session?.isOpen ? routeFor(exposed.session, args) : {};
+		const { target, problem } = exposed?.session?.isOpen ? await routeFor(exposed.session, args) : {};
 		// Its playtest comes back after the window does, and nothing announces that.
 		if (target || (problem && !asked?.again)) return { exposed, target, problem };
 		const until = asked?.again ? recoverBy : registry.expectedBy(name);

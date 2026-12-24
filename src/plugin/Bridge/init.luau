@@ -265,6 +265,7 @@ local function buildHello(): { [string]: any }?
 			placeName = placeName,
 			tools = Registry.definitions,
 			testId = state.testId,
+			linked = Relay.Count(),
 			remembersCalls = true,
 		},
 	}
@@ -456,6 +457,7 @@ function Bridge.Join(as: Peer)
 	state.as = as
 	state.role = as.role
 	state.transport = as.transport
+	Dispatch.oneOfSeveral = as.role == "client"
 	start()
 end
 

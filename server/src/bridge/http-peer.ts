@@ -176,12 +176,13 @@ export function createHttpPeerHandler(
 	const peers = new Map<string, HttpPeerSocket>();
 
 	const handle = (req: IncomingMessage, res: ServerResponse): void => {
-		const url = new URL(req.url ?? "/", "http://127.0.0.1");
-		if (!url.pathname.startsWith("/peer/")) {
+		// Checked before it is parsed: a webpage can ask for anything, and URL throws at a path like "//".
+		if (!req.url?.startsWith("/peer/")) {
 			res.writeHead(404);
 			res.end("not found");
 			return;
 		}
+		const url = new URL(req.url, "http://127.0.0.1");
 
 		const origin = req.headers.origin;
 		if (origin !== undefined && !ROBLOX_ORIGIN.test(origin)) {

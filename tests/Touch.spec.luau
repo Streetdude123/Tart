@@ -169,22 +169,21 @@ Spec["a press that failed waits for nothing"] = function()
 	assert(#input.problems == 3, table.concat(input.problems, "|"))
 end
 
-Spec["with the display off a run waits once, says so once for its pointer, and goes on when it's back"] = function()
+Spec["with the display off a run waits long only once, says so once for its pointer, and goes on when it's back"] = function()
 	local input, _, studio = newInput()
 	studio.isDrawing = false
 	input:Tap("Q", 0)
 	assert(#input.problems == 0, input.problems[1])
 	local startedAt = os.clock()
-	for _ = 1, 20 do
+	for _ = 1, 3 do
 		input:Move(5, 100)
 	end
-	assert(os.clock() - startedAt < 0.05, "a later call waited again")
+	assert(os.clock() - startedAt < 1, "a later call waited as long again")
 	assert(#input.problems == 1 and input.problems[1] == "Studio isn't drawing", table.concat(input.problems, "|"))
 	studio.isDrawing = true
-	task.wait(0.3)
 	table.clear(studio.frames)
 	input:Move(7, 100)
-	assert(studio.frames[1] == "at 7", "it still took the display for off")
+	assert(string.find(studio.frames[1] or "", "at 7$"), "it still took the display for off")
 	input:ReleaseEverything()
 end
 

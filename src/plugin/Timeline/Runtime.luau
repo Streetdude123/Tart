@@ -141,6 +141,8 @@ local TAP_SECONDS = 0.05
 local SWIPE_SECONDS = 0.2
 -- A window in the background draws about every fourth frame, so a game at 5 fps can take most of a second to.
 local SEEN_SECONDS = 2
+-- Once the display is off, each call only looks whether it's back.
+local ASLEEP_SECONDS = 0.1
 
 -- Every one of these throws on contact with the topbar, a core-bound key like Escape, a button
 -- that's already down, or a mouse delta without a locked cursor. A failed keypress should cost
@@ -152,7 +154,7 @@ function Runtime.Input(): any
 	local down: { [string]: Vector2? } = {}
 	local fingers: { [number]: Vector2? } = {}
 	local input = { problems = {} :: { string } }
-	local frozen, toldFrozen, isOver = false, false, false
+	local frozen, toldFrozen = false, false
 
 	local function attempt(what: string, action: () -> ...any): boolean
 		local ok, err = pcall(action)
@@ -164,18 +166,10 @@ function Runtime.Input(): any
 
 	-- A game is handed its input once per drawn frame. So each call ends with this, and a hold is timed from it.
 	local function seen(isPointer: boolean)
-		if not frozen and not Drawn.Frames(1, SEEN_SECONDS) then
-			-- The run's own time ran out, which says nothing about the display.
-			if Deadline.Passed(Scope.Deadline()) then return end
-			if not frozen then
-				frozen = true
-				-- One thread waits for the display, so no later call pays for it again. It outlives the call that started it.
-				task.spawn(function()
-					repeat until isOver or Drawn.Frames(1, SEEN_SECONDS)
-					frozen = false
-				end)
-			end
-		end
+		local drawn = Drawn.Frames(1, if frozen then ASLEEP_SECONDS else SEEN_SECONDS)
+		-- The run's own time ran out, which says nothing about the display.
+		if not drawn and Deadline.Passed(Scope.Deadline()) then return end
+		frozen = not drawn
 		if frozen and isPointer and not toldFrozen then
 			toldFrozen = true
 			table.insert(input.problems, Drawn.FROZEN)
@@ -400,7 +394,6 @@ function Runtime.Input(): any
 	-- Runs at teardown however the run ended, because a Hold whose Release never came -- an event
 	-- that errored between the two, say -- leaves that key down for everything after it. It never waits: the run is over.
 	function input.ReleaseEverything(_: any)
-		isOver = true
 		for name in held do
 			keyUp(name)
 		end

@@ -24,11 +24,15 @@ function Drawn.Frames(count: number?, seconds: number?): boolean
 	local connection: RBXScriptConnection = RunService.RenderStepped:Connect(function(): ()
 		drawn += 1
 	end)
+	-- A run can be stopped in the middle of this.
+	local stop = Scope.Owe(function()
+		connection:Disconnect()
+	end)
 	local deadline = Deadline.Within(Scope.Deadline(), seconds or FRAME_TIMEOUT)
 	while drawn < wanted and not Deadline.Passed(deadline) do
 		RunService.Heartbeat:Wait()
 	end
-	connection:Disconnect()
+	stop()
 	return drawn >= wanted
 end
 

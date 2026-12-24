@@ -12,6 +12,7 @@ local task = require("@lune/task")
 local luau = require("@lune/luau")
 
 local DataModel = require("./DataModel")
+local Snippets = require("./Snippets")
 
 type Config = { root: string, port: string, token: string, windows: { { name: string, placeId: number } } }
 
@@ -155,6 +156,7 @@ local function boot(window: any, role: string, pid: number, test: any?, extraToo
 		end,
 	})
 
+	local snippets: { any } = Snippets.Tools(window, role, life)
 	local Registry = load("Bridge/Registry")
 	Registry.Collect = function()
 		table.clear(Registry.definitions)
@@ -163,9 +165,11 @@ local function boot(window: any, role: string, pid: number, test: any?, extraToo
 			Registry.byName[tool.Definition.name] = tool
 			table.insert(Registry.definitions, tool.Definition)
 		end
-		for _, tool in extraTools or {} do
-			Registry.byName[tool.Definition.name] = tool
-			table.insert(Registry.definitions, tool.Definition)
+		for _, extra in { extraTools or {}, snippets } do
+			for _, tool in extra do
+				Registry.byName[tool.Definition.name] = tool
+				table.insert(Registry.definitions, tool.Definition)
+			end
 		end
 	end
 	local Bridge = load("Bridge")
@@ -177,6 +181,7 @@ local function runTest(window: any, players: number, args: any, ownProcesses: bo
 	local attributes: { [string]: any } = {}
 	local changed = DataModel.Event()
 	local members: { any } = {}
+	window.members, window.endedAt = members, nil
 	local done = false
 	local thread = coroutine.running()
 	local test = {
@@ -202,6 +207,7 @@ local function runTest(window: any, players: number, args: any, ownProcesses: bo
 			return
 		end
 		done = true
+		window.endedAt = os.clock()
 		for _, member in members do
 			member.life.dead = true
 			if ownProcesses then

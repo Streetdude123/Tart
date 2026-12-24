@@ -1,0 +1,104 @@
+// Everything a live run needs, built once into .local/live: the fixture place, and for each repo its server and a
+// plugin that only wakes up in the fixture, so neither the person's own Gizmo nor their open places are involved.
+
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const REPO = join(HERE, "..", "..", "..");
+// Inside the repo and ignored by git, so a server copied here still finds this repo's node_modules.
+export const OUT = join(REPO, ".local", "live");
+export const FIXTURE = "GizmoLiveFixture";
+export const FIXTURE_FILE = join(OUT, `${FIXTURE}.rbxl`);
+export const ORIGINAL = join(homedir(), "Gizmo");
+const PORTS = { this: 8801, original: 8802 };
+
+const WAKE_ONLY_IN_FIXTURE = `
+-- Added by server/scripts/live/build.mjs: marks when the plugin ran, and stops here in any other place.
+do
+	local RunService = game:GetService("RunService")
+	if not RunService:IsEdit() and RunService:GetAttribute("LivePluginAt") == nil then
+		RunService:SetAttribute("LivePluginAt", os.clock())
+	end
+	local function isFixture(): boolean
+		return string.find(game.Name, "^${FIXTURE}") ~= nil or workspace:GetAttribute("${FIXTURE}") == true
+	end
+	local deadline = os.clock() + 20
+	while not isFixture() do
+		if os.clock() > deadline then return end
+		task.wait()
+	end
+end
+`;
+
+/** The plugin's entry script, tied to one server and to the fixture. Throws if the script no longer has the parts it replaces. */
+export function rewireEntry(source, port, token) {
+	const replace = (text, from, to) => {
+		if (!text.includes(from)) throw new Error(`src/plugin/init.server.luau no longer contains ${from}; update rewireEntry in build.mjs`);
+		return text.replaceAll(from, to);
+	};
+	let entry = replace(source, "--!strict\n", `--!strict\n${WAKE_ONLY_IN_FIXTURE}`);
+	entry = replace(entry, 'plugin:GetSetting("port")', `"${port}"`);
+	entry = replace(entry, 'plugin:GetSetting("token")', `"${token}"`);
+	// The rest are its own keys, in case Studio files settings for both copies together.
+	return entry.replaceAll('plugin:GetSetting("', 'plugin:GetSetting("live_').replaceAll('plugin:SetSetting("', 'plugin:SetSetting("live_');
+}
+
+function pluginFile(label) {
+	return join(OUT, "plugins", `GizmoLive-${label}.rbxmx`);
+}
+
+function buildRepo(label, repo) {
+	const dir = join(OUT, label);
+	const server = join(dir, "server");
+	rmSync(server, { recursive: true, force: true });
+	rmSync(join(dir, "plugin"), { recursive: true, force: true });
+	mkdirSync(join(dir, "home"), { recursive: true });
+
+	const tsc = join(REPO, "node_modules", "typescript", "bin", "tsc");
+	execFileSync(process.execPath, [tsc, "-p", join(repo, "server", "tsconfig.json"), "--outDir", join(server, "dist")], { stdio: "inherit" });
+	for (const name of ["package.json", "plugin-tools.json"]) {
+		if (existsSync(join(repo, "server", name))) cpSync(join(repo, "server", name), join(server, name));
+	}
+
+	const tokenPath = join(dir, "home", "token");
+	if (!existsSync(tokenPath)) writeFileSync(tokenPath, randomBytes(32).toString("hex"));
+	const token = readFileSync(tokenPath, "utf8").trim();
+	const entry = join(dir, "plugin", "init.server.luau");
+	cpSync(join(repo, "src", "plugin"), join(dir, "plugin"), { recursive: true });
+	writeFileSync(entry, rewireEntry(readFileSync(entry, "utf8").replaceAll("\r\n", "\n"), PORTS[label], token));
+	const project = join(dir, "plugin.project.json");
+	writeFileSync(project, JSON.stringify({ name: `GizmoLive-${label}`, tree: { $path: "plugin" } }));
+	mkdirSync(join(OUT, "plugins"), { recursive: true });
+	execFileSync("rojo", ["build", project, "-o", pluginFile(label)], { stdio: "ignore" });
+
+	const git = (...args) => execFileSync("git", ["--no-optional-locks", "-C", repo, ...args], { encoding: "utf8" }).trim();
+	const edited = git("status", "--porcelain") ? " with uncommitted edits" : "";
+	writeFileSync(join(dir, "built-from"), `${git("log", "-1", "--format=%h %s")}${edited}`);
+}
+
+export function prepare(original) {
+	mkdirSync(OUT, { recursive: true });
+	execFileSync("rojo", ["build", join(HERE, "fixture", "default.project.json"), "-o", FIXTURE_FILE], { stdio: "ignore" });
+	buildRepo("this", REPO);
+	if (existsSync(join(original, "src", "plugin"))) buildRepo("original", original);
+	return ["this", "original"].filter((label) => existsSync(pluginFile(label))).map(pluginFile);
+}
+
+/** How to reach a prepared build, or undefined before `--prepare`. */
+export function preparedBuild(label) {
+	const dir = join(OUT, label);
+	if (!existsSync(join(dir, "built-from"))) return undefined;
+	return {
+		label,
+		port: PORTS[label],
+		home: join(dir, "home"),
+		dist: join(dir, "server", "dist"),
+		plugin: join(dir, "plugin"),
+		builtFrom: readFileSync(join(dir, "built-from"), "utf8"),
+	};
+}

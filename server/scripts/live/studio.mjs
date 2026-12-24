@@ -1,0 +1,163 @@
+// Drives one Studio window through `execute`, the only tool an agent has, and never any place but the fixture.
+
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { startClient } from "../harness.mjs";
+import { FIXTURE } from "./build.mjs";
+
+const PROBES = join(dirname(fileURLToPath(import.meta.url)), "probes");
+const GONE_WITHIN_MS = 20_000;
+const MARK = "@@live@@";
+
+export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export function median(samples) {
+	const sorted = [...samples].sort((a, b) => a - b);
+	const middle = sorted.length >> 1;
+	return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+function toLuau(value) {
+	if (value === null || value === undefined) return "nil";
+	if (Array.isArray(value)) return `{${value.map(toLuau).join(",")}}`;
+	if (typeof value === "object") return `{${Object.entries(value).map(([key, item]) => `[${toLuau(key)}]=${toLuau(item)}`).join(",")}}`;
+	return JSON.stringify(value);
+}
+
+/** A file from probes/, with ARGS on its first line so line numbers still match the file. */
+export function probe(name, args = {}) {
+	return `local ARGS = ${toLuau(args)}; ${readFileSync(join(PROBES, `${name}.luau`), "utf8")}`;
+}
+
+export class Refused extends Error {}
+
+export class Studio {
+	#client;
+	#place;
+	mayBeRunning = false;
+
+	constructor({ home, port, dist }) {
+		// A bridge that outlives this run would hold its port, and git must not mistake .local for a checkout.
+		const env = { ...process.env, GIZMO_HOME: home, GIZMO_PORT: String(port), GIZMO_NO_DAEMON: "1", GIZMO_MODE: "", GIZMO_PLUGINS_DIR: home };
+		this.#client = startClient({ env }, { dist });
+	}
+
+	/** Resolves once the fixture answers. Refuses when anything else is what's connected. */
+	async connect(waitMs, onWaiting) {
+		await this.#client.initialize();
+		const deadline = Date.now() + waitMs;
+		let told = false;
+		for (;;) {
+			const open = await this.#run("return gizmo.places();");
+			const ours = open.filter((name) => name.startsWith(FIXTURE));
+			if (ours.length > 1) throw new Refused(`${FIXTURE} is open in ${ours.length} windows; close all but one`);
+			if (ours.length === 1) {
+				const handle = ours[0];
+				const name = await this.#run(`return (await gizmo.place(${JSON.stringify(handle)}).run_luau({ code: "return game.Name" })).data.value;`);
+				if (!new RegExp(`^${FIXTURE}(\\.rbxlx?)?$`).test(name)) throw new Refused(`the connected place is "${name}", not ${FIXTURE}`);
+				this.#place = handle;
+				return name;
+			}
+			if (open.length > 0) throw new Refused(`the connected place is ${open.join(", ")}, not ${FIXTURE}`);
+			if (Date.now() > deadline) throw new Refused(`${FIXTURE} never connected`);
+			if (!told) onWaiting?.();
+			told = true;
+			await sleep(500);
+		}
+	}
+
+	async #run(code, luau) {
+		const wrapped = `const answer = await (async () => { ${code}\n})(); return "${MARK}" + JSON.stringify(answer ?? null) + "${MARK}";`;
+		const reply = await this.#client.execute({ code: wrapped, luau, maxReturnChars: 60_000 });
+		const text = reply.content.map((block) => block.text ?? "").join("\n");
+		if (reply.isError) throw new Error(text);
+		const [, json] = text.split(MARK);
+		if (json === undefined) throw new Error(`unreadable reply: ${text.slice(0, 200)}`);
+		return JSON.parse(json);
+	}
+
+	/** `code` is what an agent would send, with `studio` for the fixture in place of `gizmo`. */
+	run(code, luau) {
+		return this.#run(`const studio = gizmo.place(${JSON.stringify(this.#place)}); ${code}`, luau);
+	}
+
+	/** The reply exactly as an agent gets it, pictures included. */
+	async raw(code, luau) {
+		const reply = await this.#client.execute({ code: `const studio = gizmo.place(${JSON.stringify(this.#place)}); ${code}`, luau });
+		if (reply.isError) throw new Error(reply.content.map((block) => block.text ?? "").join("\n"));
+		return {
+			text: reply.content.filter((block) => block.type === "text").map((block) => block.text).join("\n"),
+			images: reply.content.filter((block) => block.type === "image").map((block) => Buffer.from(block.data, "base64")),
+		};
+	}
+
+	/** Runs a file from probes/ and gives back what it returned. */
+	probe(name, { args, ...where } = {}) {
+		return this.luau(probe(name, args), where);
+	}
+
+	luau(source, where = {}) {
+		return this.run(`return (await studio.run_luau({ code: luau, ...${JSON.stringify(where)} })).data.value;`, source);
+	}
+
+	tool(name, args = {}) {
+		return this.run(`return (await studio.${name}(${JSON.stringify(args)}));`);
+	}
+
+	links() {
+		return this.probe("links");
+	}
+
+	async start(args = {}) {
+		this.mayBeRunning = true;
+		const startedAt = performance.now();
+		await this.tool("playtest", { action: "start", ...args });
+		return performance.now() - startedAt;
+	}
+
+	/** How long `stop` took to answer, how many playtest windows were still linked when it did, and when none were. */
+	async stop() {
+		const startedAt = performance.now();
+		await this.tool("playtest", { action: "stop" });
+		const answered = performance.now() - startedAt;
+		const leftOver = await this.links();
+		const gone = leftOver === 0 ? answered : await this.#untilGone(startedAt);
+		if (gone !== undefined) this.mayBeRunning = false;
+		return { answered, leftOver, gone };
+	}
+
+	async #untilGone(since = performance.now(), withinMs = GONE_WITHIN_MS) {
+		while (performance.now() - since < withinMs) {
+			if ((await this.links()) === 0) return performance.now() - since;
+			await sleep(100);
+		}
+		return undefined;
+	}
+
+	/** Ends any playtest by whatever works, and says what it took. `clean` only when no window is linked any more. */
+	async cleanUp() {
+		const startedAt = performance.now();
+		const problems = [];
+		const attempts = [
+			["stop", () => this.tool("playtest", { action: "stop" })],
+			["EndTest", () => this.probe("end_test", { context: "server", vm: "plugin" })],
+		];
+		try {
+			for (const [name, attempt] of attempts) {
+				if ((await this.links()) === 0) break;
+				await attempt().catch((err) => problems.push(`${name}: ${err.message.split("\n")[0]}`));
+				await this.#untilGone();
+			}
+			const links = await this.links();
+			this.mayBeRunning = links !== 0;
+			return { clean: links === 0, detail: [`${links} playtest links`, `${Math.round(performance.now() - startedAt)} ms`, ...problems].join(", ") };
+		} catch (err) {
+			return { clean: false, detail: `couldn't count playtest links: ${err.message.split("\n")[0]}` };
+		}
+	}
+
+	close() {
+		return this.#client.stop();
+	}
+}

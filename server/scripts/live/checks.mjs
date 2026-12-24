@@ -1,0 +1,452 @@
+// What to find out from a real Studio. Each check returns { ok, value } or { skip: why }, and throws when a call failed.
+
+import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { measurePicture } from "./pictures.mjs";
+import { median, sleep } from "./studio.mjs";
+
+const BIG_STRING_CHUNKS = 196_608;
+const HAND_START_WAIT_MS = 30_000;
+const SETTLE_ROUNDS = 8;
+const LATE_BY_AT_MOST_MS = 1_500;
+// The playtest option that records RemoteFunction calls, used when this build's playtest tool has it.
+const WATCH_OPTION = "watchInvokes";
+const PLAYER = { context: "client", player: 1 };
+const IN_PLUGIN_VM = { vm: "plugin" };
+
+const ms = (value) => `${Math.round(value)} ms`;
+const percent = (share) => `${(share * 100).toFixed(1)}%`;
+
+function luauSet(source, name) {
+	const body = source.match(new RegExp(`local ${name}[^=]*= \\{([^}]*)\\}`))?.[1];
+	if (!body) throw new Error(`src/plugin/Lib/Query.luau has no ${name} list`);
+	return [...body.matchAll(/(\w+) = true/g)].map(([, entry]) => entry);
+}
+
+const edit = [
+	{
+		name: "nested-prints",
+		proves: "LogService.MessageOut has fired for every print, even ones inside nested task.defer, by the time run_luau answers",
+		async run({ studio }) {
+			const source = readFileSync(new URL("../check-settle.luau", import.meta.url), "utf8");
+			const quick = source.replace("local ROUNDS = 40", `local ROUNDS = ${SETTLE_ROUNDS}`);
+			if (quick === source) throw new Error("check-settle.luau no longer sets ROUNDS = 40");
+			const { lost, lines, settleMs } = await studio.luau(quick, { timeoutSeconds: 60 });
+			return { ok: lost === 0 && lines > 0, value: `${lost} of ${lines} lines lost, waiting for them costs ${settleMs.median} ms` };
+		},
+	},
+	{
+		name: "list-5000",
+		proves: "a returned list of 5,000 items crosses the plugin's socket whole",
+		async run({ studio }) {
+			const { count, sum } = await studio.run(
+				`const list = (await studio.run_luau({ code: luau })).data.value;
+				return { count: list.length, sum: list.reduce((total, item) => total + item, 0) };`,
+				"local list = table.create(5000) for index = 1, 5000 do list[index] = index end return list",
+			);
+			return { ok: count === 5000 && sum === 12_502_500, value: `${count} items, sum ${sum}` };
+		},
+	},
+	{
+		name: "log-bad-byte",
+		proves: "a printed byte that isn't UTF-8 reaches the log and doesn't break the message that carries it",
+		async run({ studio }) {
+			await studio.luau('print("live byte [\\255] end")');
+			const reply = await studio.tool("get_logs", { match: "live byte", count: 5 });
+			const line = (reply.text ?? JSON.stringify(reply.data)).split("\n").at(-1);
+			return { ok: /live byte \[.*\] end/.test(line), value: line };
+		},
+	},
+	{
+		name: "studio-services",
+		proves: "every service that holds something in a known place is either the place's or on Query.luau's list of Studio's own",
+		async run({ studio, pluginSource }) {
+			const source = readFileSync(join(pluginSource, "Lib", "Query.luau"), "utf8");
+			const args = { own: luauSet(source, "STUDIO_OWN"), ours: luauSet(source, "SHOWN_WHEN_EMPTY") };
+			const { children, invalid, missing, absent } = await studio.probe("services", { args });
+			const problems = [
+				...(missing.length ? [`not on the list: ${missing.join(", ")}`] : []),
+				...(invalid.length ? [`not a service: ${invalid.join(", ")}`] : []),
+			];
+			const summary = `${args.own.length} listed, ${absent} of them not created, ${children} services in game`;
+			return { ok: problems.length === 0, value: [...problems, summary].join("; ") };
+		},
+	},
+	{
+		name: "query-descendants",
+		proves: 'QueryDescendants("LuaSourceContainer") matches by inheritance, exactly as an IsA loop does',
+		async run({ studio }) {
+			const { looped, queried, different, loopMs, queryMs } = await studio.probe("query_descendants");
+			return {
+				ok: different === 0 && looped > 0,
+				value: `${queried} found, ${looped} by loop, ${different} differ; ${queryMs.toFixed(3)} ms against ${loopMs.toFixed(3)} ms`,
+			};
+		},
+	},
+	{
+		name: "message-context",
+		proves: "MessageOut's third argument carries the context table of a structured log, and is nil for a print",
+		async run({ studio }) {
+			const { structured, plain } = await studio.probe("message_context");
+			const describe = (heard) => (heard ? `${heard.count} arguments, third is ${heard.kind}` : "never heard");
+			return {
+				ok: structured?.burrito === "carnitas" && plain?.kind === "nil",
+				value: `structured: ${describe(structured)}; print: ${describe(plain)}`,
+			};
+		},
+	},
+];
+
+/** Starts, checks and stops the solo test again and again. Three checks read the same starts. */
+async function starts(run) {
+	const { studio } = run;
+	const sides = { server: [], client: [] };
+	const started = [];
+	const stops = [];
+	for (let round = 0; round < run.starts; round++) {
+		// The first round uses the test the checks before this one ran in.
+		started.push(round === 0 && studio.mayBeRunning ? run.startMs : await studio.start());
+		sides.server.push(await studio.probe("boot_order", { context: "server", ...IN_PLUGIN_VM }));
+		sides.client.push(await studio.probe("boot_order", { ...PLAYER, ...IN_PLUGIN_VM }));
+		stops.push(await studio.stop());
+		if (stops.at(-1).gone === undefined) break;
+	}
+	return { sides, started, stops };
+}
+
+function bootOrder(side) {
+	return {
+		name: `plugin-first-${side}`,
+		proves: `Studio runs the plugin before the game's first script in the test ${side}, on every start`,
+		async run(run) {
+			run.cycles ??= starts(run);
+			const marks = (await run.cycles).sides[side];
+			if (marks.some((mark) => mark.plugin === undefined || mark.plugin === null)) return { skip: "this plugin build doesn't mark when it ran; use --prepare's" };
+			const first = marks.filter((mark) => mark.sawPlugin === true).length;
+			const gaps = marks.map((mark) => (mark.game - mark.plugin) * 1000);
+			return {
+				ok: first === marks.length,
+				value: `plugin first in ${first} of ${marks.length}; ahead by ${gaps.map((gap) => gap.toFixed(1)).join(" ")} ms`,
+			};
+		},
+	};
+}
+
+const solo = [
+	{
+		name: "both-answer",
+		proves: "the plugin is loaded into the solo test's server and client, as separate DataModels",
+		async run({ studio, startMs }) {
+			const [server, client] = await Promise.all([
+				studio.probe("where", { context: "server" }),
+				studio.probe("where", PLAYER),
+			]);
+			const links = await studio.links();
+			return {
+				ok: server.server && !server.client && client.client && !client.server && links === 2,
+				value: `up in ${ms(startMs)}, ${links} links, server "${server.name}", client "${client.name}" as ${client.player}`,
+			};
+		},
+	},
+	{
+		name: "module-state",
+		proves: "require in the game's VM returns the module the game is running, not a fresh copy",
+		async run({ studio }) {
+			const logs = await studio.tool("get_logs", { context: "server", match: "%[fixture%] token" });
+			const printed = (logs.text ?? "").match(/token ([\w-]+)/)?.[1];
+			const read = await studio.probe("live_state", { context: "server", vm: "game" });
+			const byDefault = await studio.probe("live_state", { context: "server" });
+			return {
+				ok: printed !== undefined && read.token === printed && read.advanced > 0,
+				value: `read ${read.token}, printed ${printed}; without vm it's ${byDefault.token === printed ? "live too" : "a copy"}`,
+			};
+		},
+	},
+	{
+		name: "game-errors",
+		proves: "a print and an error from the game's first frame are both in the test server's log",
+		async run({ studio }) {
+			const { text = "" } = await studio.tool("get_logs", { context: "server", match: "noisy" });
+			const [printed, failed] = [text.includes("noisy printed"), text.includes("noisy failed")];
+			return { ok: printed && failed, value: `print ${printed ? "seen" : "lost"}, error ${failed ? "seen" : "lost"}` };
+		},
+	},
+	{
+		name: "remote-functions",
+		proves: "calls to a RemoteFunction are recorded, whether its handler is a named or an anonymous function",
+		async run({ studio }) {
+			const { note, named, anonymous, plain } = await studio.probe("remote_calls", { context: "server" });
+			if (!named && !anonymous && /not watched/.test(note ?? "")) return { skip: `this build says "${note.split("\n")[0]}"` };
+			const show = (call) => call ?? "not seen";
+			return {
+				ok: Boolean(named && anonymous && plain),
+				value: `named ${show(named)}; anonymous ${show(anonymous)}; event ${plain ? "seen" : "not seen"}${note ? `; note: ${note.replaceAll("\n", " / ")}` : ""}`,
+			};
+		},
+	},
+	{
+		name: "captured-arguments",
+		proves: "a remote hands a buffer, an Instance, a nil hole and a 500-item table back to a client unchanged",
+		async run({ studio }) {
+			const { ticket, signature } = await studio.probe("odd_offer", { context: "server", ...IN_PLUGIN_VM });
+			if (!ticket) return { skip: "this build has no Lib/Handover" };
+			const { count, expected, changed } = await studio.probe("odd_take", { args: { ticket }, ...PLAYER, ...IN_PLUGIN_VM });
+			return {
+				ok: count === expected && changed.length === 0,
+				value: `${count} of ${expected} arguments (${signature.join(", ")}), ${changed.length ? `changed ${changed.join("; ")}` : "none changed"}`,
+			};
+		},
+	},
+	{
+		name: "big-string",
+		proves: "3 MB fits from the test server, past HttpService's 1024 KB request limit",
+		async run({ studio }) {
+			const startedAt = performance.now();
+			const { length, same } = await studio.run(
+				`const text = (await studio.run_luau({ code: luau, context: "server" })).data.value;
+				return { length: text.length, same: text === "0123456789abcdef".repeat(${BIG_STRING_CHUNKS}) };`,
+				`return string.rep("0123456789abcdef", ${BIG_STRING_CHUNKS})`,
+			);
+			return { ok: same, value: `${(length / 1024 / 1024).toFixed(2)} MB ${same ? "intact" : "changed"} in ${ms(performance.now() - startedAt)}` };
+		},
+	},
+	{
+		name: "shared-ctx",
+		proves: "ctx written in the test server is seen by the client, and the other way round",
+		async run({ studio }) {
+			const reply = await studio.tool("run_timeline", {
+				duration: 0,
+				keepOpen: true,
+				events: [
+					{ at: 0, context: "server", code: "ctx.fromServer = 41 ctx.back = ctx:Await('fromClient', 3)" },
+					{ at: 0, context: "client", code: "ctx.fromClient = ctx:Await('fromServer', 3) + 1" },
+				],
+				assertion: "return ctx.fromServer == 41 and ctx.fromClient == 42 and ctx.back == 42",
+			});
+			const text = reply.text ?? JSON.stringify(reply.data);
+			return { ok: text.startsWith("PASS"), value: text.split("\n")[0] };
+		},
+	},
+	{
+		name: "timeout",
+		proves: "a call that outlives timeoutSeconds is given up on time, and says so",
+		async run({ studio }) {
+			const limitMs = 2_000;
+			const startedAt = performance.now();
+			const problem = await studio.luau("task.wait(20) return 1", { context: "server", timeoutSeconds: limitMs / 1000 }).then(
+				(value) => `returned ${value}`,
+				(err) => err.message.split("\n")[0],
+			);
+			const took = performance.now() - startedAt;
+			const onTime = took >= limitMs - 100 && took <= limitMs + LATE_BY_AT_MOST_MS;
+			return { ok: onTime && /time|limit|longer|still running|\b2(\.0)? ?s/i.test(problem), value: `after ${ms(took)}: ${problem.slice(0, 160)}` };
+		},
+	},
+];
+
+/** Takes one picture as an agent would, saves it, and measures the fixture's marker colours in it. */
+async function picture(run, name, args) {
+	const { text, images } = await run.studio.raw("return await studio.capture_view(" + JSON.stringify({ ...PLAYER, ...args }) + ");");
+	if (images.length !== 1) throw new Error(`${images.length} pictures came back: ${text}`);
+	const path = join(run.out, `${name}.jpg`);
+	writeFileSync(path, images[0]);
+	return { path, ...measurePicture(path) };
+}
+
+function needsView(check) {
+	return {
+		...check,
+		async run(run) {
+			run.canCapture ??= run.studio.probe("can_capture", { ...PLAYER, ...IN_PLUGIN_VM });
+			if (!(await run.canCapture)) {
+				return { skip: "StudioCaptureService:CanCaptureScreenshot() is false: pass --allow-capture and accept Studio's prompt, and keep the test's view visible" };
+			}
+			return check.run(run);
+		},
+	};
+}
+
+const viewState = (run) => run.studio.probe("view_state", { ...PLAYER, ...IN_PLUGIN_VM });
+const atRedWall = { cameras: [{ name: "red", pos: [-60, 20, -35], lookAt: [-60, 20, -60], fov: 40 }] };
+
+/** Six cameras that see the board's text at one interface pixel per screen pixel. */
+function boardCameras(height, count) {
+	const distance = height / (2 * 50 * Math.tan((40 * Math.PI) / 360));
+	return Array.from({ length: count }, (_, index) => ({ name: `board ${index + 1}`, pos: [80, 9, 79.5 - distance], lookAt: [80, 9, 80], fov: 40 }));
+}
+
+const screenshots = [
+	{
+		name: "player-view",
+		proves: "UICaptureMode.All gives exactly the player's view, HUD included",
+		async run(run) {
+			const { width, height } = await viewState(run);
+			const shot = await picture(run, "player-view", {});
+			if (shot.hud === undefined) return { skip: `saved ${shot.path}; no PowerShell here to measure it` };
+			const expected = (240 * 120) / (width * height);
+			const sameShape = Math.abs(shot.width / shot.height - width / height) < 0.02;
+			return {
+				ok: shot.hud > expected * 0.5 && shot.hud < expected * 2 && sameShape,
+				value: `HUD block covers ${percent(shot.hud)}, ${percent(expected)} expected; ${shot.width}x${shot.height} of ${width}x${height}: ${shot.path}`,
+			};
+		},
+	},
+	{
+		name: "custom-camera",
+		proves: "a posed camera is what gets drawn, and UICaptureMode.None leaves the HUD out without touching it",
+		async run(run) {
+			const before = await viewState(run);
+			const shot = await picture(run, "custom-camera", atRedWall);
+			const after = await viewState(run);
+			const next = await picture(run, "after-custom-camera", {});
+			if (shot.hud === undefined) return { skip: `saved ${shot.path}; no PowerShell here to measure it` };
+			return {
+				ok: shot.red > 0.6 && shot.hud < 0.001 && next.hud > 0.001 && before.hidden.join() === after.hidden.join(),
+				value: `${percent(shot.red)} red wall, ${percent(shot.hud)} HUD, ${percent(next.hud)} HUD in the next player view: ${shot.path}`,
+			};
+		},
+	},
+	{
+		name: "camera-back",
+		proves: "the game's own camera script carries on from where it was after a capture",
+		async run(run) {
+			const before = await viewState(run);
+			await picture(run, "camera-back", atRedWall);
+			const after = await viewState(run);
+			const moved = Math.max(...before.pose.map((value, index) => Math.abs(value - after.pose[index])));
+			return { ok: moved < 0.05 && before.lens === after.lens, value: `moved ${moved.toFixed(4)} studs, ${before.lens} then ${after.lens}` };
+		},
+	},
+	{
+		name: "text-sizes",
+		proves: "pictures of 10, 14, 18 and 24 px text come back at each scale a sheet uses (a person judges what's readable)",
+		async run(run) {
+			const { height } = await viewState(run);
+			const shots = [
+				["text-single", {}],
+				["text-hud-at-2x2-scale", { maxSide: 784 }],
+				["text-hud-at-3-column-scale", { maxSide: 682 }],
+				["text-2x2", { cameras: boardCameras(height, 4) }],
+				["text-3-column", { cameras: boardCameras(height, 6) }],
+			];
+			const saved = [];
+			for (const [name, args] of shots) saved.push(`${name} ${(await picture(run, name, args)).width ?? "?"} px wide`);
+			return { ok: true, value: `${saved.join(", ")} in ${run.out}` };
+		},
+	},
+].map(needsView);
+
+const stopTruth = {
+	name: "stop-is-true",
+	proves: "when stop reports success no playtest DataModel is linked to the edit window any more",
+	async run(run) {
+		run.cycles ??= starts(run);
+		const { started, stops } = await run.cycles;
+		const lied = stops.filter((stop) => stop.leftOver > 0).length;
+		const stuck = stops.filter((stop) => stop.gone === undefined).length;
+		return {
+			ok: lied === 0 && stops.length === run.starts,
+			value: `${stops.length} stops, ${lied} with links left${stuck ? `, ${stuck} never ended` : ""}; answered in ${ms(median(stops.map((stop) => stop.answered)))} (longest ${ms(Math.max(...stops.map((stop) => stop.answered)))}), starts took ${ms(median(started))}`,
+		};
+	},
+};
+
+/** Undefined when this machine can't say. */
+function studioWindows() {
+	if (process.platform !== "win32") return undefined;
+	const { status, stdout } = spawnSync("tasklist", ["/FI", "IMAGENAME eq RobloxStudioBeta.exe", "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true });
+	return status === 0 ? stdout.split("\n").filter((line) => line.includes("RobloxStudioBeta")).length : undefined;
+}
+
+const twoClients = [
+	{
+		name: "two-attach",
+		proves: "every process of a multiplayer test links to the edit window, and its clients are numbered 1 and 2",
+		async run({ studio, startMs }) {
+			const [links, { text }] = [await studio.links(), await studio.tool("playtest", { action: "status" })];
+			return { ok: links === 3 && /2 client/.test(text), value: `up in ${ms(startMs)}, ${links} links, status "${text}"` };
+		},
+	},
+	{
+		name: "two-reach",
+		proves: "run_luau with player 1 and player 2 lands in two different clients of the same server",
+		async run({ studio }) {
+			const [server, one, two] = await Promise.all([
+				studio.probe("where", { context: "server" }),
+				studio.probe("where", { context: "client", player: 1 }),
+				studio.probe("where", { context: "client", player: 2 }),
+			]);
+			const both = [one.player, two.player];
+			return {
+				ok: one.player !== two.player && both.every((name) => server.players.includes(name)),
+				value: `client 1 is ${one.player}, client 2 is ${two.player}, server has ${server.players.join(" and ")}`,
+			};
+		},
+	},
+	{
+		name: "two-stop",
+		proves: "ending a multiplayer test closes the server's and both clients' windows",
+		async run({ studio, windowsBefore }) {
+			const during = studioWindows();
+			const { answered, leftOver, gone } = await studio.stop();
+			const deadline = Date.now() + 10_000;
+			while (during > windowsBefore && studioWindows() > windowsBefore && Date.now() < deadline) await sleep(250);
+			const after = studioWindows();
+			const counted = during > windowsBefore;
+			return {
+				ok: leftOver === 0 && (!counted || after === windowsBefore),
+				value: `answered in ${ms(answered)} with ${leftOver} links left${gone === undefined ? " that never went" : ""}; Studio processes ${counted ? `${windowsBefore} before, ${during} during, ${after} after` : "didn't rise, so only links were counted"}`,
+			};
+		},
+	},
+];
+
+const byHand = [
+	{
+		name: "hand-started",
+		proves: "a test a person starts attaches to its window, and stop ends it",
+		async run({ studio, tell }) {
+			tell(`Press Play (F5) in the fixture's window now. Waiting ${HAND_START_WAIT_MS / 1000} seconds.`);
+			const deadline = Date.now() + HAND_START_WAIT_MS;
+			let status = "";
+			studio.mayBeRunning = true;
+			while (!/^Running/.test(status)) {
+				if (Date.now() > deadline) return { skip: "nobody pressed Play" };
+				await sleep(500);
+				status = (await studio.tool("playtest", { action: "status" })).text;
+			}
+			while (!/1 client/.test(status) && Date.now() < deadline) {
+				await sleep(500);
+				status = (await studio.tool("playtest", { action: "status" })).text;
+			}
+			const { answered, leftOver } = await studio.stop();
+			return { ok: leftOver === 0, value: `found as "${status}", stopped in ${ms(answered)} with ${leftOver} links left` };
+		},
+	},
+];
+
+async function startWith(run, args) {
+	const { text = "" } = await run.studio.run('return gizmo.help("playtest", { full: true });');
+	run.startMs = await run.studio.start(text.includes(WATCH_OPTION) ? { ...args, [WATCH_OPTION]: true } : args);
+}
+
+export const phases = [
+	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: edit },
+	{
+		name: "solo",
+		opens: "Play Solo in the fixture window, started and stopped once per --starts",
+		prepare: (run) => startWith(run, {}),
+		checks: [...solo, ...screenshots, stopTruth, bootOrder("server"), bootOrder("client")],
+	},
+	{
+		name: "two",
+		opens: "one multiplayer test: three extra Studio windows, a server and two clients",
+		prepare(run) {
+			run.windowsBefore = studioWindows();
+			return startWith(run, { players: 2 });
+		},
+		checks: twoClients,
+	},
+	{ name: "by-hand", opens: "whatever you start: it asks you to press Play", checks: byHand },
+];

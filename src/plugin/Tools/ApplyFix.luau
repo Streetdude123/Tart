@@ -7,8 +7,6 @@
 -- Everything before this in the loop was reversible by stopping a playtest. This is reversible
 -- by the same tool, automatically, which is what lets it run unattended.
 
-local ServerStorage = game:GetService("ServerStorage")
-
 local Bridge = require(script.Parent.Parent.Bridge)
 local Path = require(script.Parent.Parent.Path)
 local Session = require(script.Parent.Parent.Playtest.Session)
@@ -123,21 +121,27 @@ function Tool.Run(arguments: { script: string?, source: string?, check: string?,
 		)
 	end
 
-	-- The previous version rides into the playtest as a sibling module, so a check can require
-	-- both and compare them in the same VM. Archivable stays on: the playtest copies the place the
-	-- way a save would, and Swap destroys it the moment the copy exists.
-	local previous: Instance = Instance.new("ModuleScript")
-	previous.Name = PREVIOUS_PREFIX .. instance.Name;
-	(previous :: ModuleScript).Source = before
-	previous.Parent = ServerStorage
-
-	local failure = Swap.Start({}, math.clamp(arguments.players or 1, 1, 8), "server", nil, { previous })
+	local failure = Swap.Start({}, arguments.players or 1)
 	if failure then
 		return revert(`the playtest wouldn't start: {failure}`)
 	end
 
 	local lines = { `applied to {file}; Studio synced; playtest restarted` }
 	if type(arguments.check) == "string" and arguments.check ~= "" then
+		-- Only the test gets the previous version, so a check can require both in the same VM.
+		local placed, refusal = Bridge.Invoke("run_luau", {
+			context = "server",
+			vm = "plugin",
+			code = string.format(
+				'gizmo.Make("ModuleScript", { Name = %q, Source = %q }, game:GetService("ServerStorage"))',
+				PREVIOUS_PREFIX .. instance.Name,
+				before
+			),
+		}, 30)
+		if not placed or refusal.isError then
+			local reason = if placed then refusal.content[1].text else tostring(refusal)
+			return revert(`the playtest couldn't be given the previous version: {reason}`)
+		end
 		local reached, result = Bridge.Invoke("run_luau", {
 			context = "server",
 			vm = "game",

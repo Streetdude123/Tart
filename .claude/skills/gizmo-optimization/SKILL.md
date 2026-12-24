@@ -11,13 +11,13 @@ Find the workload that misses the target, measure it, and compare the smallest u
 
 1. **Workload and target.** Use the place, flow, device or client count the user named. Ask only when a missing detail changes the load or the success condition. Read `optimization_ledger { action = "read" }` to reuse measurements and skip rejected fixes.
 2. **Baseline under that load.** Idle measures idle cost. `profile_scripts` with `observe` when the flow is already running. If it needs setup, input or coordination, schedule those plus `gizmo.Profile.Observe` in one `run_timeline`, capturing once players and controllers are ready. Record flow, client count and capture settings. Unknown hotspots or startup problems: [full-game sweep](references/full-game-sweep.md).
-3. **Rank and measure.** Self time, p95, worst frames. Check what else ran in a slow frame before blaming the named function. `count_lines` and `lint_hotpaths` shortlist scripts; the baseline says what's worth fixing. Read Rojo source from disk and trace every affected caller. `autoSections` when function labels are missing; `targets` and `sections` when you know what to measure.
+3. **Rank and measure.** Self time, p95, worst frames. Check what else ran in a slow frame before blaming the named function. `count_lines` and `lint_hotpaths` shortlist scripts; the baseline says what's worth fixing. Read Rojo source from disk and trace every affected caller. Both modes list the busiest Luau functions unasked; `autoSections` adds exact call counts; `targets` and `sections` when you know what to measure.
 4. **One candidate.** Prefer cutting how often or how much work runs. Trace return shapes, state, side-effect order, timing and errors. Changes crossing functions or files, altering data shapes or replacing a system get explained and agreed before writing. Compare in one `run_timeline`: stage in the playtest, warm both, `gizmo.Profile.Hammer` and `Compare`, check `gizmo.Equiv.Check`, drift and server errors. Same inputs and load for both. Report any difference.
 5. **Hand over, then verify the real workload.** Report cost, change, before/after numbers, behavior and risk. All replacement scripts go in one `try_scripts` call for the user. Once approved, `apply_fix` with a game-VM check comparing old and new; it rolls back if the check, sync or server logs fail. Re-observe at the same load. Revert a candidate whose gain disappears under real load, and write the outcome to the ledger.
 
 ## Batching
 
-- Up to eight known `targets`, plus `sections` and `autoSections`, in one `profile_scripts` call. Targets run in sequence. Instrumentation can restart a running playtest.
+- Up to eight known `targets`, plus `sections` and `autoSections`, in one `profile_scripts` call. Targets run in sequence. None of them changes a script or restarts a running playtest.
 - Setup, events and assertions answering one question go in one `run_timeline` (blocking setup or `ctx:Await` for dependencies). Several facts from one DataModel: one `run_luau` returning a table.
 - Keep separate: the baseline that picks a target, the comparison that judges a candidate, and approval to apply. Each changes what happens next.
 
@@ -50,7 +50,7 @@ Find the workload that misses the target, measure it, and compare the smallest u
 
 - Collect worst frame, p95, per-call time, allocation per call and heap growth as relevant. `Profile.Compare` needs >15% better per-call time or worst frame, or >25% allocation, within its regression limits. Confirm the observed workload got better before keeping. Borderline results: [candidate verification](references/candidate-workflow.md#keep-it-only-if-the-game-feels-it).
 - Check the target actually ran. Missing labels, errors or implausibly small timings mean setup or an early return broke the capture. Realistic inputs, reset mutated state, no external service calls in a hammer loop (profile local work alone or stub the effect).
-- Profiling needs LibMP in the place; `installLibMP = true` inserts it (a place edit). Instrumentation and swaps need Studio's script injection permission. `apply_fix` needs Rojo syncing the target file.
+- Named functions, `sections` and `autoSections` need nothing in the place. Frames, scopes and heap need LibMP; `installLibMP = true` inserts it (a place edit). `try_scripts` needs Studio's script injection permission. `apply_fix` needs Rojo syncing the target file.
 
 ## References
 

@@ -9,9 +9,9 @@ Open this reference when a result looks wrong.
 
 - **Observe shows nothing script-shaped** → nobody was playing during the window, or the load
   driver hadn't started yet. Put the `Observe` a second after the `Wander` events begin.
-- **`autoSections` broke the script** → the instrumenter misread a body start (an exotic return
-  type annotation, say). `get_logs` shows the compile error; fall back to hand `sections` for that
-  script and tell me the construct.
+- **`autoSections` shows `?` for calls** → the row says why. A function on one line, or one that starts
+  with a loop, has no line that runs once per call; its time is still sampled.
+- **Calls are 0 but there's time** → the function was already running when the window opened.
 - **`apply_fix` says the sync never landed** → the Rojo plugin isn't connected. It already reverted
   the file; connect Rojo and call it again.
 - **Equiv reports differing error messages on probes only** → the two versions fail the same
@@ -21,18 +21,15 @@ Open this reference when a result looks wrong.
   label has a typo, the capture evicted it (load longer than frameLimit), or the scope was in a
   context you didn't capture (`where`). In Play Solo server and client are one DataModel, so
   `where = "server"` sees both.
-- **`$Script` dominates** → un-labelled Luau. Add sections, or the cost is in a script you haven't
-  looked at yet: use `get_logs` and `search_scripts` for other `Heartbeat` connections.
+- **`$Script` dominates** → un-labelled Luau. The list of sampled functions names it; or use `get_logs` and `search_scripts` for other `Heartbeat` connections.
 - **Heap climbs every run and never drops** → leak. Connections not disconnected, tables keyed by
   instances that are gone, `Clone()` without `Destroy()`. Profile the *cleanup* path too.
 - **LibMP won't load** → wrong version for this Studio build (`IsBackendReady()` false), or it was
   pasted into a script with script analysis on and Studio truncated it. Get the release file.
 - **Capture too big** → lower `frameLimit`, or fewer threads' worth of work in the frame (stop
   other test clients).
-- **`sections` failed with a syntax error** → the range ended mid-block. `get_logs` shows the
-  script's compile error with the (shifted) line.
 - **Playtest restart lost state** → the user had something set up in a running playtest and
-  `sections` or `try_scripts` restarted it. Warn before either when a playtest is already up.
+  `try_scripts` or `apply_fix` restarted it. Warn before either when a playtest is already up.
 - **Two Studio windows** → playtest DataModels attach to whichever window's plugin connected
   last, so `where = "server"` can point at the wrong window's test and the first window's socket
   can drop when a test starts. One Studio window while profiling.

@@ -129,6 +129,7 @@ local BUTTONS: { [string]: Enum.UserInputType } = {
 }
 
 local TAP_SECONDS = 0.05
+local SWIPE_SECONDS = 0.2
 
 -- Every one of these throws on contact with the topbar, a core-bound key like Escape, a button
 -- that's already down, or a mouse delta without a locked cursor. A failed keypress should cost
@@ -137,6 +138,7 @@ function Runtime.Input(): any
 	local virtual = (UserInputService :: any):CreateVirtualInput()
 	local held: { [string]: Enum.KeyCode? } = {}
 	local down: { [string]: Enum.UserInputType? } = {}
+	local fingers: { [number]: Vector2? } = {}
 	local input = { problems = {} :: { string } }
 
 	local function attempt(what: string, action: () -> ...any): boolean
@@ -243,6 +245,78 @@ function Runtime.Input(): any
 		end)
 	end
 
+	-- A finger is the points it goes through, {x, y, x, y, ...}; pass a list of them for several. They touch
+	-- down together, move for `seconds` and lift together, so one point is a tap or a hold and two a drag.
+	function input.Touch(_: any, gesture: any, seconds: number?)
+		local paths: { { Vector2 } } = {}
+		local longest = 0
+		for _, numbers in if type(gesture) == "table" and type(gesture[1]) == "table" then gesture else { gesture } do
+			local path: { Vector2 } = {}
+			for index = 1, if type(numbers) == "table" then #numbers - 1 else 0, 2 do
+				table.insert(path, Vector2.new(numbers[index], numbers[index + 1]))
+			end
+			if #path == 0 or #numbers % 2 ~= 0 then
+				table.insert(input.problems, "Touch wants {x, y}, {x1, y1, x2, y2, ...} or a list of those")
+				return
+			end
+			longest = math.max(longest, #path)
+			table.insert(paths, path)
+		end
+
+		local ids: { number } = {}
+		local function lift()
+			for finger, id in ids do
+				local at = fingers[id]
+				fingers[id] = nil
+				if at then
+					attempt(`Lift finger {finger}`, function()
+						virtual:SendTouch(id, Enum.UserInputState.End, at)
+					end)
+				end
+			end
+		end
+		for finger, path in paths do
+			local id = 1
+			while fingers[id] do
+				id += 1
+			end
+			local touched = attempt(`Touch at {path[1].X},{path[1].Y}`, function()
+				virtual:SendTouch(id, Enum.UserInputState.Begin, path[1])
+			end)
+			if not touched then
+				lift()
+				return
+			end
+			ids[finger], fingers[id] = id, path[1]
+		end
+
+		local length = seconds or (if longest > 1 then SWIPE_SECONDS else TAP_SECONDS)
+		local started = os.clock()
+		local progress = 0
+		while progress < 1 do
+			task.wait()
+			progress = if length > 0 then math.min((os.clock() - started) / length, 1) else 1
+			for finger, path in paths do
+				-- Teardown lifts a finger whose event is still going.
+				if #path == 1 or not fingers[ids[finger]] then continue end
+				local along = progress * (#path - 1)
+				local leg = math.min(math.floor(along) + 1, #path - 1)
+				local at = path[leg]:Lerp(path[leg + 1], along - leg + 1)
+				local moved = attempt("Touch move", function()
+					virtual:SendTouch(ids[finger], Enum.UserInputState.Change, at)
+				end)
+				if not moved then
+					lift()
+					return
+				end
+				fingers[ids[finger]] = at
+			end
+		end
+		lift()
+		-- The engine handles a touch on a later frame, and the next line may check what this one did.
+		task.wait()
+	end
+
 	function input.Type(_: any, text: string)
 		attempt(`Type {#text} chars`, function()
 			virtual:SendTextInput(text)
@@ -268,6 +342,12 @@ function Runtime.Input(): any
 			down[name] = nil
 			attempt(`Release {name} button`, function()
 				virtual:SendMouseButton(Vector2.zero, which, false)
+			end)
+		end
+		for id, at in fingers do
+			fingers[id] = nil
+			attempt(`Lift finger {id}`, function()
+				virtual:SendTouch(id, Enum.UserInputState.End, at)
 			end)
 		end
 	end

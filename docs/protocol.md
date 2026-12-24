@@ -666,6 +666,7 @@ failure into an `isError` result.
 
 | Close code | Meaning | Retry? |
 |---|---|---|
+| `1001` | The bridge was asked to stop. Only the connection that sent `bridge/stop` sees it; others just drop | Yes |
 | `1008` | Bad token, bad handshake, wrong version, or non-JSON | **No** — fix it first |
 | `1009` | A single frame went over the size cap (8MB, `GIZMO_MAX_MESSAGE_MB`) | No — send it in parts |
 | `4000` | Superseded by a newer connection for the same `sessionId` | No, that's the new one's job |

@@ -1,26 +1,18 @@
 --!strict
 
--- Hammers functions in the running game under the MicroProfiler and says what the frame time went
--- on. Two halves in one module, told apart by which DataModel it's running in:
+-- Says where the running game's time goes. Three measurements over the same window: the script profiler
+-- names every Luau function, LibMP reads the MicroProfiler's frames, and breakpoints that never stop count
+-- calls and time line ranges. None of them writes to a script or restarts a playtest.
 --
---   edit session   builds instrumented Source for the sections, starts a playtest running it
---                  (Playtest/Swap -- the place never keeps it), hands the run to the live context.
---   playtest       builds the load loop, runs it in the game's own VM under a LibMP capture,
---                  reads the capture, and posts it to the Gizmo server as a .gprx dump.
---
--- Nothing here changes what the game does. Instrumentation is a pair of profiler calls around
--- lines you chose, applied in Studio only for as long as the tool is running, and the load calls
--- the same functions the game would with arguments you made up in `setup`.
+-- The edit session makes sure there's a playtest and passes the call on; the live context does the rest.
 
 local RunService = game:GetService("RunService")
 
 local Bridge = require(script.Parent.Parent.Bridge)
 local Env = require(script.Parent.Parent.Env)
-local Instrument = require(script.Parent.Parent.Lib.Instrument)
-local Path = require(script.Parent.Parent.Path)
+local Marker = require(script.Parent.Parent.Lib.Marker)
 local Profile = require(script.Parent.Parent.Lib.Profile)
 local Session = require(script.Parent.Parent.Playtest.Session)
-local Swap = require(script.Parent.Parent.Playtest.Swap)
 
 local DEFAULT_SECONDS = 2
 local MAX_TARGETS = 8
@@ -31,37 +23,26 @@ type Result = {
 	isError: boolean?,
 }
 
-type Section = {
-	script: string,
-	fromLine: number,
-	toLine: number,
-	label: string,
-}
-
 local Tool = {}
 
 Tool.Definition = {
 	name = "profile_scripts",
-	description = "Profiles the live game with the MicroProfiler. Two modes, usable together: `observe` "
-		.. "captures the game running on its own for N seconds (the real-load baseline -- what "
-		.. "actually costs frame time while someone plays), and `targets` hammer specific functions "
-		.. "thousands of times with fake data. Reports your labels with per-call, allocation-per-call "
-		.. "and worst-frame numbers, "
-		.. "the top scopes by self time across every thread, the slowest frames and what filled them, "
-		.. "and the Luau heap delta. Each target is a `setup` Luau body that runs once in the game's "
-		.. "own VM (so require() returns the live module with its real state) and returns the "
-		.. "function to hammer; the tool wraps every call in debug.profilebegin(label). `sections` "
-		.. "additionally brackets line ranges inside scripts with profilebegin/profileend so a slow "
-		.. "loop inside a function shows up as its own scope, and `autoSections` does that for every "
-		.. "named function in a script at once -- the edits live only in the playtest, never the place. "
-		.. "Needs LibMP in the place (pass "
-		.. "installLibMP to insert it). Starts a playtest if none is running; if sections are given "
-		.. "and one is already running, restarts it so the instrumented code is what runs. Each "
-		.. "capture is also written to disk as a .gprx dump for LibMP under Lute. Batch: put every "
-		.. "function you want numbers for in one call's targets, and for old-vs-new comparisons or "
-		.. "anything that also needs setup, output checks or state reads, call gizmo.Profile.Hammer "
-		.. "from a run_timeline server event instead so the whole pass is one call. Load the "
-		.. "gizmo-optimization skill before using this.",
+	description = "Says where the running game's time goes. Two modes, usable together: `observe` "
+		.. "watches the game run on its own for N seconds (the real-load baseline -- what actually "
+		.. "costs frame time while someone plays), and `targets` hammer specific functions thousands of "
+		.. "times with fake data, reporting per-call, allocation-per-call and worst-frame numbers. Both "
+		.. "list the Luau functions that took the most time, named and with their line, whether or not "
+		.. "you asked about them. With LibMP in the place (installLibMP inserts it) they add the top "
+		.. "scopes by self time across every thread, the slowest frames and what filled them, the Luau "
+		.. "heap delta, and a .gprx dump for LibMP under Lute. Each target is a `setup` Luau body that "
+		.. "runs once in the game's own VM (so require() returns the live module with its real state) and "
+		.. "returns the function to hammer. `autoSections` adds an exact call count for every function in "
+		.. "a script; `sections` times line ranges inside a function. Both use breakpoints that never "
+		.. "stop, so scripts aren't changed and a running playtest isn't restarted; one is started if "
+		.. "there's none. Batch: put every function you want numbers for in one call's targets, and for "
+		.. "old-vs-new comparisons or anything that also needs setup, output checks or state reads, call "
+		.. "gizmo.Profile.Hammer from a run_timeline server event instead so the whole pass is one call. "
+		.. "Load the gizmo-optimization skill before using this.",
 	inputSchema = {
 		type = "object",
 		properties = {
@@ -79,9 +60,8 @@ Tool.Definition = {
 			},
 			autoSections = {
 				type = "array",
-				description = "Scripts to instrument function-by-function: every named function gets its own "
-					.. 'scope, labelled <ScriptName>.<function>. The fastest way from "this script is slow" to '
-					.. '"it\'s this function".',
+				description = "Scripts to list function by function: calls, time with and without what each one "
+					.. 'calls, and time per call. The fastest way from "this script is slow" to "it\'s this function".',
 				items = { type = "string", description = 'Dotted path, like "ServerScriptService.Combat".' },
 			},
 			targets = {
@@ -131,10 +111,9 @@ Tool.Definition = {
 			},
 			sections = {
 				type = "array",
-				description = "Line ranges to wrap in debug.profilebegin(label)/profileend() while the run "
-					.. "happens. Lines are 1-based and inclusive, in the script's current Source. Pick "
-					.. "whole statements: a range that ends inside a block or contains an early return "
-					.. "reads wrong.",
+				description = "Line ranges to time: runs, total, average, max and worst frame. Lines are 1-based "
+					.. "and inclusive, in the script's current Source. Cover whole statements, and a whole loop "
+					.. "rather than part of its body. Runs that yield or return early are counted, not timed.",
 				items = {
 					type = "object",
 					properties = {
@@ -230,29 +209,15 @@ local function checkTargets(targets: any, observing: boolean): (string?, number)
 	return nil, total
 end
 
--- The playtest half. Everything real is Profile.Hammer, so a timeline event can do the same thing
--- without a tool call per target.
-local function capture(arguments: any): Result
+local function measure(arguments: any, marker: Profile.Marker?): ({ string }, boolean)
 	local observe = arguments.observe
-	local problem = checkTargets(arguments.targets, observe ~= nil)
-	if problem then
-		return text(problem, true)
-	end
-	local labels = {}
-	for _, section in arguments.sections or {} do
-		table.insert(labels, section.label)
-	end
-	for _, label in arguments.autoLabels or {} do
-		table.insert(labels, label)
-	end
-
-	local parts = {}
+	local parts: { string } = {}
 	local failed = false
 	if observe then
 		local watched = Profile.Observe(observe.seconds, {
 			frameLimit = arguments.frameLimit,
 			top = arguments.top,
-			labels = labels,
+			marker = marker,
 			dump = arguments.dump ~= false,
 			name = arguments.name,
 		})
@@ -266,121 +231,39 @@ local function capture(arguments: any): Result
 			top = arguments.top,
 			dump = arguments.dump,
 			name = arguments.name,
-			labels = labels,
+			marker = marker,
 		})
 		table.insert(parts, body)
 		failed = hammerFailed
 	end
-	table.insert(
-		parts,
-		"The last capture is still open in this context: a run_luau or timeline event here can "
-			.. "reopen it with gizmo.Profile.Session() and walk it with LibMP directly."
-	)
+	if Profile.LastBuffer then
+		table.insert(
+			parts,
+			"The last capture is still open in this context: a run_luau or timeline event here can "
+				.. "reopen it with gizmo.Profile.Session() and walk it with LibMP directly."
+		)
+	end
+	return parts, failed
+end
+
+-- The playtest half. Everything real is Profile.Hammer, so a timeline event can do the same thing
+-- without a tool call per target.
+local function capture(arguments: any): Result
+	local problem = checkTargets(arguments.targets, arguments.observe ~= nil)
+	if problem then
+		return text(problem, true)
+	end
+	local marker: Profile.Marker? = nil
+	if arguments.sections or arguments.autoSections then
+		local placed, result = pcall(Marker.Place, arguments.autoSections or {}, arguments.sections or {})
+		if not placed then return text(tostring(result), true) end
+		marker = result
+	end
+
+	local ran, parts, failed = pcall(measure, arguments, marker)
+	if marker then marker.Remove() end
+	if not ran then return text(tostring(parts), true) end
 	return text(table.concat(parts, "\n\n"), failed)
-end
-
-local function splitLines(source: string): { string }
-	local lines = {}
-	for line in string.gmatch(source .. "\n", "([^\n]*)\n") do
-		table.insert(lines, line)
-	end
-	return lines
-end
-
--- Builds each script's Source with the profiler calls in. Sections on one script are merged in a
--- single pass over the original line numbers, so they can nest or overlap without shifting each
--- other. Nothing is written here -- Swap does that, briefly.
-local function instrument(sections: { Section }, autoScripts: { string }): ({ Swap.Replacement }, { string }, string?)
-	local byScript: { [Instance]: { Section } } = {}
-	local autoLabels: { string } = {}
-	local autoOn: { [Instance]: boolean } = {}
-	for _, path in autoScripts do
-		local instance, why = Path.Resolve(path)
-		if not instance then
-			return {}, {}, why
-		end
-		if not instance:IsA("LuaSourceContainer") then
-			return {}, {}, `{path} is a {instance.ClassName}, not a script`
-		end
-		autoOn[instance] = true
-		byScript[instance] = byScript[instance] or {}
-	end
-	for index, section in sections do
-		local instance, why = Path.Resolve(section.script)
-		if not instance then
-			return {}, {}, why
-		end
-		if not instance:IsA("LuaSourceContainer") then
-			return {}, {}, `{section.script} is a {instance.ClassName}, not a script`
-		end
-		if type(section.label) ~= "string" or section.label == "" then
-			return {}, {}, `section {index} needs a label`
-		end
-		local list = byScript[instance]
-		if not list then
-			list = {}
-			byScript[instance] = list
-		end
-		table.insert(list, section)
-	end
-
-	local replacements: { Swap.Replacement } = {}
-	for instance, list in byScript do
-		local source, why = Swap.ReadSource(instance)
-		if not source then
-			return {}, {}, why
-		end
-		-- Function scopes go in first; they're inserted inline, so the line numbers the sections
-		-- were written against still hold.
-		if autoOn[instance] then
-			local labels
-			source, labels = Instrument.Functions(source :: string, instance.Name)
-			for _, label in labels do
-				table.insert(autoLabels, label)
-			end
-		end
-		local lines = splitLines(source :: string)
-		for _, section in list do
-			if section.fromLine > section.toLine or section.toLine > #lines then
-				return {},
-					{},
-					`section "{section.label}" wants lines {section.fromLine}-{section.toLine} but {instance:GetFullName()} has {#lines}`
-			end
-		end
-
-		local out = {}
-		for number, line in lines do
-			-- Outer sections open first, and close last.
-			local opening = {}
-			for _, section in list do
-				if section.fromLine == number then
-					table.insert(opening, section)
-				end
-			end
-			table.sort(opening, function(a, b)
-				return a.toLine > b.toLine
-			end)
-			for _, section in opening do
-				table.insert(out, `debug.profilebegin({string.format("%q", section.label)})`)
-			end
-			table.insert(out, line)
-			local closing = {}
-			for _, section in list do
-				if section.toLine == number then
-					table.insert(closing, section)
-				end
-			end
-			table.sort(closing, function(a, b)
-				return a.fromLine > b.fromLine
-			end)
-			for _ in closing do
-				table.insert(out, "debug.profileend()")
-			end
-		end
-
-		table.insert(replacements, { instance = instance, source = table.concat(out, "\n") })
-	end
-	return replacements, autoLabels, nil
 end
 
 local function orchestrate(arguments: any): Result
@@ -392,66 +275,37 @@ local function orchestrate(arguments: any): Result
 		totalSeconds += (arguments.observe.seconds or 3)
 	end
 
-	if not Profile.Find() then
-		if not arguments.installLibMP then
-			return text(
-				"LibMP isn't in this place. Put the LibMP ModuleScript in ReplicatedStorage (Creator "
-					.. "Store asset 109009378620272, or github.com/Roblox/libmp/releases), or call again "
-					.. "with installLibMP = true.",
-				true
-			)
-		end
+	local installed = arguments.installLibMP and not Profile.Find()
+	if installed then
 		local _, why = Profile.Install()
 		if why then
 			return text(why, true)
 		end
 	end
 
-	local notes = {}
-	local sections: { Section } = arguments.sections or {}
-	local autoScripts: { string } = arguments.autoSections or {}
-	local autoLabels: { string } = {}
 	local context = arguments.where or "server"
-	local players = math.clamp(arguments.players or 1, 1, 8)
-	local startedHere = false
-
-	if #sections > 0 or #autoScripts > 0 then
-		local replacements, labels, why = instrument(sections, autoScripts)
-		if why then
-			return text(why, true)
-		end
-		autoLabels = labels
-		local failure, restarted = Swap.Start(replacements, players, context, arguments.player)
+	local client: number? = if context == "client" then arguments.player or 1 else nil
+	local notes: { string } = {}
+	if not Session.IsRunning() then
+		local failure = Session.Start(math.clamp(arguments.players or 1, client or 1, 8))
 		if failure then
 			return text(failure, true)
 		end
-		startedHere = true
-		if restarted then
-			table.insert(notes, "stopped the running playtest so the instrumented scripts would be the ones that ran")
-		end
-		table.insert(
-			notes,
-			`{#replacements} script(s) run instrumented in this playtest only; Studio's Source was never left changed`
-		)
-	elseif Session.IsRunning() then
-		local notUp = Swap.WaitFor(context, arguments.player)
-		if notUp then
-			return text(notUp, true)
-		end
-	else
-		local failure = Swap.Start({}, players, context, arguments.player)
-		if failure then
-			return text(failure, true)
-		end
-		startedHere = true
+		table.insert(notes, 'the playtest is still open -- stop it with playtest { action = "stop" } when you\'re done')
+	elseif installed then
+		table.insert(notes, "LibMP is in the place now, but the playtest that was already running started without it")
+	end
+	local notUp = Session.Await(client or 0)
+	if notUp then
+		return text(`the {context} never came up ({notUp})`, true)
 	end
 
 	local reached, result = Bridge.Invoke("profile_scripts", {
 		context = context,
 		player = arguments.player,
 		targets = arguments.targets,
-		sections = sections,
-		autoLabels = autoLabels,
+		sections = arguments.sections,
+		autoSections = arguments.autoSections,
 		observe = arguments.observe,
 		vm = arguments.vm,
 		frameLimit = arguments.frameLimit,
@@ -470,11 +324,8 @@ local function orchestrate(arguments: any): Result
 			table.insert(body, item.text)
 		end
 	end
-	if startedHere then
-		table.insert(notes, 'the playtest is still open -- stop it with playtest { action = "stop" } when you\'re done')
-	end
 	if #notes > 0 then
-		table.insert(body, "-- " .. table.concat(notes, "\n-- "))
+		table.insert(body, `-- {table.concat(notes, "\n-- ")}`)
 	end
 	return text(table.concat(body, "\n\n"), result.isError == true)
 end

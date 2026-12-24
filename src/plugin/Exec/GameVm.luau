@@ -21,6 +21,7 @@ local Deadline = require(script.Parent.Deadline)
 local Host = require(script.Parent.Host)
 local Libs = require(script.Parent.Libs)
 local Query = require(script.Parent.Parent.Lib.Query)
+local Sampler = require(script.Parent.Parent.Lib.Sampler)
 local Snippet = require(script.Parent.Snippet)
 local Wire = require(script.Parent.Wire)
 
@@ -66,7 +67,7 @@ local function answerGame(target: string, method: string, ...: any): ...any
 	if target == "Bridge" then
 		return Wire.Pack((Bridge :: any)[method](Wire.Unpack((...))))
 	end
-	local modules: { [string]: any } = { Host = Host, Query = Query }
+	local modules: { [string]: any } = { Host = Host, Query = Query, Sampler = Sampler }
 	return modules[target][method](...)
 end
 

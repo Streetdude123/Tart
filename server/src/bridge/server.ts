@@ -110,7 +110,8 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		}
 
 		if (proxied) {
-			handleProxy(socket, msg, service);
+			if (!isResponse(msg) && msg.method === "bridge/stop") handleStop(socket, msg, registry);
+			else handleProxy(socket, msg, service);
 			return;
 		}
 
@@ -698,6 +699,15 @@ function attachProxy(socket: WebSocket, service: ToolService): void {
 	service.onChanged(changed);
 	socket.on("close", () => service.offChanged(changed));
 	log("a proxy attached");
+}
+
+/** Only the detached bridge can stop on request. One that lives inside a session ends with that session. */
+function handleStop(socket: WebSocket, msg: IncomingMessage, registry: SessionRegistry): void {
+	if (registry.listenerCount("stop") === 0) {
+		replyError(socket, msg, GizmoErrorCode.InvalidRequest, "the bridge runs inside an agent's session; close that session");
+		return;
+	}
+	registry.emit("stop", socket);
 }
 
 /** The MCP surface, over the socket, for a proxy. Progress goes back tagged with the request id. */

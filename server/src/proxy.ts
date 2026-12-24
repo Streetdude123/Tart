@@ -2,10 +2,12 @@ import WebSocket from "ws";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { config, log } from "./config.js";
 import { currentToken } from "./auth.js";
-import { PROTOCOL_VERSION, type JsonRpcResponse } from "./protocol.js";
+import { GizmoCloseCode, PROTOCOL_VERSION, type JsonRpcResponse } from "./protocol.js";
 import { NotSentError } from "./bridge-link.js";
 import type { ToolService } from "./mcp.js";
 import type { ProgressUpdate } from "./bridge/session.js";
+
+const STOP_TIMEOUT_MS = 5_000;
 
 interface Pending {
 	resolve: (result: unknown) => void;
@@ -87,5 +89,32 @@ export function connectProxy(onClose: () => void): Promise<ToolService> {
 		};
 		socket.on("close", () => drop("connection closed"));
 		socket.on("error", (err) => drop(err.message));
+	});
+}
+
+/** Asks whatever bridge holds the port to quit, and says how that went. Only a Gizmo that shares our token will. */
+export function stopBridge(): Promise<string> {
+	return new Promise((resolve) => {
+		const socket = new WebSocket(`ws://${config.host}:${config.port}`, { handshakeTimeout: STOP_TIMEOUT_MS });
+		const finish = (outcome: string) => {
+			clearTimeout(timer);
+			resolve(outcome);
+			socket.terminate();
+		};
+		const timer = setTimeout(() => finish(`Port ${config.port} is held by something that isn't answering as Gizmo.`), STOP_TIMEOUT_MS);
+		const send = (id: string, method: string, params: unknown) => socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+
+		socket.on("open", () => send("hello", "session/hello", { token: currentToken(), role: "proxy", protocolVersion: PROTOCOL_VERSION }));
+		socket.on("message", (raw) => {
+			const reply = JSON.parse(raw.toString()) as JsonRpcResponse;
+			if (reply.error) finish(`The bridge on port ${config.port} didn't stop: ${reply.error.message}`);
+			else if (reply.id === "hello") send("stop", "bridge/stop", {});
+		});
+		socket.on("close", (code) =>
+			finish(code === GizmoCloseCode.Stopping ? "The bridge has stopped." : `The bridge closed the connection without stopping (code ${code}).`),
+		);
+		socket.on("error", (err: NodeJS.ErrnoException) =>
+			finish(err.code === "ECONNREFUSED" ? "No bridge is running." : `Couldn't reach the bridge: ${err.message}`),
+		);
 	});
 }

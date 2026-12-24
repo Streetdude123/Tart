@@ -16,7 +16,6 @@ local Env: { [string]: any } = {
 	Canvas = require(script.Parent.Lib.Canvas),
 	Equiv = require(script.Parent.Lib.Equiv),
 	Exploit = require(script.Parent.Lib.Exploit),
-	Instrument = require(script.Parent.Lib.Instrument),
 	Lint = require(script.Parent.Lib.Lint),
 	Load = require(script.Parent.Lib.Load),
 	Profile = require(script.Parent.Lib.Profile),

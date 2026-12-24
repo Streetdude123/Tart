@@ -12,11 +12,11 @@ Two moves, usually one call each — and if you already know the function, one c
 { "observe": { "seconds": 4 }, "autoSections": ["ServerScriptService.Combat"], "top": 30 }
 ```
 
-Every named function in `Combat` gets a `debug.profilebegin("Combat.<name>")` scope for the
-duration of the playtest (early returns handled; anonymous handlers skipped — name the function
-you want seen). The observe then reports `::Combat.ResolveHit 3.02ms avg, worst frame 31ms`
-instead of `$Script 40ms`. That's the whole "which function is it" step in one round-trip, under
-real load. `autoSections` combines with `targets` and with `observe`; it restarts the playtest.
+Every function in `Combat` gets a row: exact calls (counted by breakpoints that never stop), time with
+and without what it calls (sampled 1000 times a second), and time per call. Functions that never ran
+are named too. That's the whole "which function is it" step in one round-trip, under real load, in the
+playtest that's already up. `autoSections` combines with `targets` and with `observe`. Sampling can't
+see one slow call among many: for a function's worst frame, cover its body with a `section`.
 
 ### How much and why: `targets` + `sections`
 
@@ -40,11 +40,10 @@ and every section you want. Ask for `top = 40` up front rather than a second cal
 reports calls made, **allocation per call** (`~11.2 KB allocated per call` — the number behind a
 climbing heap), and the full capture report.
 
-What happens, in order: sections and auto-instrumentation are written into the scripts' Source in
-Studio; a playtest is started (or restarted); Studio's Source is put back the moment the test is
-up; the load runs in the live context with every call wrapped in `debug.profilebegin(label)` and
-`debug.setmemorycategory(label)`; LibMP snapshots the last `frameLimit` frames; the snapshot is
-read and written to `~/.gizmo/profiles/<name>-<label>.gprx`.
+What happens, in order: a playtest is started if there's none; breakpoints go on the lines asked for;
+the load runs in the live context with every call wrapped in `debug.profilebegin(label)` and
+`debug.setmemorycategory(label)`; the breakpoints come off; LibMP, if it's in the place, snapshots the
+last `frameLimit` frames, which are read and written to `~/.gizmo/profiles/<name>-<label>.gprx`.
 
 ### Running the measurement
 
@@ -58,7 +57,7 @@ time you write a `setup` or `sections` in a pass:
 - **Sizing the load** — hammer at the game's real call rate, not 300/s, and rank by
   `per-call us x calls/s x live instances = ms/s`. `seconds` ≤ `frameLimit / 60`.
 - **Capturing without costing frames** — rules for any LibMP code you write yourself.
-- **Sections** — whole statements only, no early `return` inside, lines against Studio's Source.
+- **Sections** — whole statements only, whole loops only, lines against Studio's Source.
 - **Reading the report**, **Digging deeper** (LibMP snippets against `gizmo.Profile.Session()`
   and the API cheat sheet), **Measuring a slope**, **the Step 10 timeline**.
 
@@ -66,7 +65,7 @@ Reading a report, the parts that change a decision:
 
 - Rank by **self** time; a big inclusive with small self is a container. Read **worst frame and
   p95**, not mean — then check what else filled that frame before blaming your function.
-- Your labels come back as `::label`. `$Script` is un-labelled Luau: add sections. Check for a
+- Your labels come back as `::label`. `$Script` is un-labelled Luau, named in the list of sampled functions. Check for a
   `Script_<Name>` row before deciding the capture has no script attribution.
 - `Sleep` [Runtime] on top is headroom, not cost. `Lua/GC` with a climbing heap means the
   function allocates — fix the allocation, not the GC.
@@ -190,8 +189,8 @@ faster, with one line saying why.
 
 The candidate keeps a `debug.profilebegin`/`debug.profileend` pair around the hot section it
 changed, so LibMP sees it by name — in the Step 10 benchmark, the Step 13 re-observe and every
-later pass — instead of it vanishing into `$Script`. Name it `<Module>.<function>`, the same as
-`autoSections` does, so numbers line up across passes. If the game already has labels there, keep
+later pass — instead of it vanishing into `$Script`. Name it `<Module>.<function>`, so numbers line up
+across passes. If the game already has labels there, keep
 them.
 
 ```lua
@@ -330,9 +329,9 @@ The Step 11 report goes out first. Then, in the same reply, start the playtest t
 { "scripts": [ { "script": "ServerScriptService.Combat", "source": "...the whole module with the fix..." } ] }
 ```
 
-`try_scripts` writes the replacement into Studio for the few seconds the playtest takes to boot,
-then puts the original back; the playtest keeps the swapped copy. The place isn't marked changed
-in any way that survives, nothing reaches disk, and Rojo never sees it. Every script the fix
+`try_scripts` writes the replacement into Studio while the playtest copies the place (under a second for
+one player), then puts the original back; the playtest keeps the swapped copy. The original rides along
+in a comment, so if Studio dies in between, Gizmo puts it back when it next loads. Every script the fix
 touches goes in the one call. If a playtest is already up, it's restarted — say so.
 
 Then **stop and wait**. Tell the user what to try: the specific flows that go through the

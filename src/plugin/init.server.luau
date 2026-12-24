@@ -191,3 +191,11 @@ if token and token ~= "" then
 end
 
 Session.Watch()
+
+local recovered, stuck = require(script.Playtest.Swap).Recover()
+if #recovered > 0 then
+	warn(`[Gizmo] Studio stopped while try_scripts was starting a playtest; put back the original Source of {table.concat(recovered, ", ")}`)
+end
+if stuck then
+	warn(`[Gizmo] {stuck}`)
+end

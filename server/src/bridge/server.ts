@@ -367,12 +367,6 @@ async function handleHello(
 
 	const params = (msg.params ?? {}) as HelloParams;
 	if (origin instanceof LinkedSocket) {
-		await origin.numbered;
-		// Its window went first. It comes back with another address, and an error would make the plugin give up.
-		if (origin.readyState !== origin.OPEN) {
-			socket.close();
-			return;
-		}
 		handleLinkedHello(socket, origin, msg, params as unknown as LinkedHello, registry, dropped, accept);
 		return;
 	}

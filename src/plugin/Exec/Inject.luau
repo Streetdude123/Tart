@@ -36,7 +36,9 @@ function Inject.Compile(source: string, parameters: string?): (((...any) -> ...a
 		`return function(task, coroutine, {parameters or "gizmo"}) {source}\nend`
 	)
 	if not made then
-		return nil, `{INJECTION_DENIED} ({created})`
+		-- Only when Studio refuses even an empty script is the permission what's missing.
+		local allowed: boolean = pcall(Host.NewScript, "ModuleScript", "")
+		return nil, if allowed then `this code didn't run: {created}` else `{INJECTION_DENIED} ({created})`
 	end
 
 	local module: ModuleScript = created

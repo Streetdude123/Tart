@@ -83,6 +83,7 @@ local state = {
 	-- On the edit session: the playtest it is in the middle of running.
 	testId = nil :: string?,
 	server = {} :: Wire.Server,
+	join = Wire.Joiner(),
 	onUpdates = nil :: ((state: any) -> ())?,
 	toolFolder = nil :: Instance?,
 	getPlaceGuid = nil :: (() -> string)?,
@@ -160,7 +161,9 @@ function handleRawMessage(raw: string)
 	if Relay.Receive(raw) then
 		return
 	end
-	local decoded, message = pcall(HttpService.JSONDecode, HttpService, raw)
+	local whole = state.join(raw)
+	if not whole then return end
+	local decoded, message = pcall(HttpService.JSONDecode, HttpService, whole)
 	if not decoded then
 		warn(`[Gizmo] server sent something that wasn't JSON: {message}`)
 		return
@@ -295,6 +298,7 @@ local function openConnection()
 	local connection, problem = state.transport.Dial(state.url, {
 		opened = function(connection: Transport.Connection)
 			state.connection = connection
+			state.join = Wire.Joiner()
 			local hello = buildHello()
 			if hello then
 				send(hello)

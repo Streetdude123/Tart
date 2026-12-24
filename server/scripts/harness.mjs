@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { LinkedSocket } from "../dist/bridge/links.js";
+import { PartJoiner } from "../dist/bridge/parts.js";
 import { PROTOCOL_VERSION } from "../dist/protocol.js";
 
 const SERVER_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -191,13 +192,16 @@ async function connectSession(open, hello, onCall, takes = () => false) {
 	const connect = async () => {
 		socket = await open();
 		const own = socket;
+		const joiner = new PartJoiner(Infinity);
 		const send = (message) => own.send(JSON.stringify({ jsonrpc: "2.0", ...message }));
 		own.on("error", () => {}); // the server is often killed first
 
 		const accepted = new Promise((resolve, reject) => {
 			own.on("message", async (raw) => {
 				if (takes(raw.toString())) return;
-				const message = JSON.parse(raw.toString());
+				const whole = joiner.take(raw);
+				if (!whole) return;
+				const message = JSON.parse(whole.toString());
 				if (message.id === 0 && message.method === undefined) {
 					if (message.error) reject(new Error(message.error.message));
 					else resolve(message.result);

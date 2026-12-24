@@ -593,7 +593,10 @@ test("a replaced connection that closes later doesn't lose the calls it left", a
 });
 
 test("a player that is neither a number nor a name is refused, rather than run the code in another one", async () => {
-	const { target, problem } = await routeFor({} as Session, { context: "client", player: 1.5 });
-	assert.equal(target, undefined);
-	assert.match(problem!, /or its player's name, not 1\.5/);
+	const window = { isOpen: true, test: { live: true, peer: async () => ({}) } } as unknown as Session;
+	for (const player of [1.5, true, [2]]) {
+		const { target, problem } = await routeFor(window, { context: "client", player });
+		assert.equal(target, undefined);
+		assert.ok(problem?.endsWith(`or its player's name, not ${JSON.stringify(player)}`), problem);
+	}
 });

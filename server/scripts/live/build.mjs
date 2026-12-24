@@ -14,6 +14,9 @@ export const REPO = join(HERE, "..", "..", "..");
 export const OUT = join(REPO, ".local", "live");
 export const FIXTURE = "TartLiveFixture";
 export const FIXTURE_FILE = join(OUT, `${FIXTURE}.rbxl`);
+/** The same with LibMP in it, for the agent benchmark: both products profile better with it, and neither may have to fetch it. */
+export const BENCH_FILE = join(OUT, `${FIXTURE}Bench.rbxl`);
+const LIBMP = join(REPO, ".claude", "skills", "tart-optimization", "LibMP.luau");
 export const ORIGINAL = join(homedir(), "Gizmo");
 /** On the place while --bench runs, which is the only time the build to compare with has a server to reach. */
 export const COMPARING = "TartLiveComparing";
@@ -123,9 +126,20 @@ function buildRepo(label, repo) {
 	writeFileSync(join(dir, "built-from"), `${git("log", "-1", "--format=%h %s")}${edited}`);
 }
 
+function buildBenchPlace() {
+	const fixture = join(HERE, "fixture");
+	const withFullPaths = (node) => Object.fromEntries(Object.entries(node).map(([name, value]) => [name, name === "$path" ? join(fixture, value) : value?.constructor === Object ? withFullPaths(value) : value]));
+	const { tree } = withFullPaths(JSON.parse(readFileSync(join(fixture, "default.project.json"), "utf8")));
+	tree.ReplicatedStorage.LibMP = { $path: LIBMP };
+	const project = join(OUT, "bench.project.json");
+	writeFileSync(project, JSON.stringify({ name: `${FIXTURE}Bench`, tree }));
+	execFileSync("rojo", ["build", project, "-o", BENCH_FILE], { stdio: "ignore" });
+}
+
 export function prepare(original) {
 	mkdirSync(OUT, { recursive: true });
 	execFileSync("rojo", ["build", join(HERE, "fixture", "default.project.json"), "-o", FIXTURE_FILE], { stdio: "ignore" });
+	buildBenchPlace();
 	buildRepo("this", REPO);
 	execFileSync("rojo", ["build", join(HERE, "person", "default.project.json"), "-o", pluginFile("person")], { stdio: "ignore" });
 	if (existsSync(join(original, "src", "plugin"))) buildRepo("original", original);

@@ -7,7 +7,8 @@ local PLAYER_CONTAINERS = { "StarterPlayerScripts", "StarterCharacterScripts" }
 
 local function empty(parent: Instance)
 	for _, child in parent:GetChildren() do
-		if not child:IsA("Terrain") and not child:IsA("Camera") then child:Destroy() end
+		-- LibMP comes with the place, since it's too long to be set from code.
+		if not child:IsA("Terrain") and not child:IsA("Camera") and child.Name ~= "LibMP" then child:Destroy() end
 	end
 end
 

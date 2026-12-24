@@ -4,11 +4,15 @@ local loadPlugin = require("./loadPlugin")
 
 local Spec = {}
 
-local function load(): any
-	local service: any = setmetatable({}, { __index = function(): any return {} end })
+local function load(given: any?): any
+	local signal = { Connect = function(): any return { Disconnect = function() end } end, Wait = function() end }
+	local service: any = setmetatable({ Heartbeat = signal }, { __index = function(): any return {} end })
 	local modules: any = {}
 	for _, name in { "Bridge", "Failure", "GameVm", "Sampler", "Samples", "Snippet" } do
 		modules[name] = {}
+	end
+	for name, module in given or {} do
+		modules[name] = module
 	end
 	return loadPlugin("Lib/Profile", { modules = modules, globals = { game = { GetService = function(): any return service end } } })
 end
@@ -41,6 +45,28 @@ end
 Spec["a comparison without captures says that time wasn't compared"] = function()
 	local delta = load().Compare(outcome({}), outcome({}))
 	assert(string.find(delta.text, "time wasn't measured", 1, true) and not string.find(delta.text, "no meaningful change", 1, true), delta.text)
+end
+
+Spec["a capture without frames still lists the functions the script profiler named"] = function()
+	local Profile = load({
+		Sampler = { Start = function() end, Stop = function() end, Read = function(): any return {} end },
+		Samples = { Render = function(): string return "Buoys.sway 40%" end },
+		Scope = { Owe = function(run: () -> ()): () -> () return run end, Wait = function() end },
+	})
+	local control = setmetatable({ CaptureToBufferSync = function(): buffer return buffer.create(1) end }, { __index = function(): any return function() end end })
+	local session = {
+		IsValid = function(): boolean return true end,
+		Dispose = function() end,
+		FetchGlobalDesc = function(): any return { TickToMsCpu = 1 } end,
+		GetFrameIdMin = function(): number return 0 end,
+		GetFrameIdMax = function(): number return 0 end,
+	}
+	function Profile.LibMP(): any
+		return { Control = control, Session = { OpenFromBuffer = function(): any return session end } }
+	end
+	local text = Profile.Observe(1, { dump = true })
+	assert(string.find(text, "Buoys.sway 40%", 1, true) and string.find(text, "recorded no frames", 1, true), text)
+	assert(Profile.LastBuffer == nil, "it offers a capture that holds nothing")
 end
 
 return Spec

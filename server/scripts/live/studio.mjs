@@ -77,7 +77,7 @@ export class Studio {
 				const handle = ours[0];
 				this.#handle = prefixed ? `${this.#global}.place(${JSON.stringify(handle)})` : this.#global;
 				const name = await this.run('return (await studio.run_luau({ code: "return game.Name" })).data.value;');
-				if (!new RegExp(`^${FIXTURE}(\\.rbxlx?)?$`).test(name)) throw new Refused(`the connected place is "${name}", not ${FIXTURE}`);
+				if (!new RegExp(`^${FIXTURE}(Bench)?(\\.rbxlx?)?$`).test(name)) throw new Refused(`the connected place is "${name}", not ${FIXTURE}`);
 				return name;
 			}
 			if (open.length > 0) throw new Refused(`the connected place is ${open.join(", ")}, not ${FIXTURE}`);

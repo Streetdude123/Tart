@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { COMPARING } from "../live/build.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GAME = join(HERE, "game");
@@ -39,9 +40,11 @@ export class Place {
 		this.#sink = sink;
 	}
 
-	/** Builds the place anew and gives back what it then holds. */
-	async reset() {
+	/** Builds the place anew for `product` and gives back what it then holds. */
+	async reset(product) {
 		await this.#studio.luau(`${asLuau("SCRIPTS", gameScripts(this.#sink.url))}${file("reset.luau")}`, { timeoutSeconds: LUAU_SECONDS });
+		// The original's plugin runs in playtests only while the place says so.
+		await this.#studio.luau(`workspace:SetAttribute("${COMPARING}", ${product === "original" ? "true" : "nil"})`);
 		this.#sink.events.length = 0;
 		return this.read();
 	}

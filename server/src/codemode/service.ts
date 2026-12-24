@@ -357,7 +357,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		});
 
 		const sections: string[] = [];
-		if (execResult.logs.length > 0) sections.push(`[console]\n${spill.cap(execResult.logs.join("\n"), MAX_CONSOLE_CHARS)}`);
+		if (execResult.logs.length > 0) sections.push(`[console]\n${spill.cap(execResult.logs.join("\n"), Math.min(MAX_CONSOLE_CHARS, maxReturnChars / 2))}`);
 
 		if (execResult.error) {
 			sections.push(withErrorHint(execResult.error, { code, tools: pluginTools.map((tool) => tool.name) }));

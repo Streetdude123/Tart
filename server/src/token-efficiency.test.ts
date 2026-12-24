@@ -373,6 +373,11 @@ describe("codeModeService token efficiency", () => {
 		assert.equal(text, `[console]\n${JSON.stringify(value)}\nplain [note] text`);
 	});
 
+	it("shows what went wrong however much was logged first", async () => {
+		const { run } = serve(pluginTools, ok);
+		assert.match(await run('for (let i = 0; i < 200; i++) console.log("line " + i); throw new Error("the cause");', 1_000), /the cause/);
+	});
+
 	it("shows every console line or says exactly how many are missing", async () => {
 		const spillStore = new SpillStore();
 		const service = codeModeService({ list: async () => [...pluginTools], call: async () => ({ content: [] }), onChanged() {}, offChanged() {} }, { spillStore });

@@ -132,6 +132,64 @@ for how, operation in { Undo = COMMIT, Cancel = CANCEL } do
 		return module.Source == "return 1"
 	end)
 end
+ask("destroyedRefusesParent", function()
+	local box = add("Box")
+	local inside, moved = add("Inside", box), add("Moved")
+	box:Destroy()
+	moved.Parent = nil
+	local elsewhere = Instance.new("Folder")
+	local function takes(instance) return pcall(function() instance.Parent = elsewhere end) end
+	return not takes(box) and not takes(inside) and takes(moved)
+end)
+local isImmediate = false
+local event = Instance.new("BindableEvent")
+event.Event:Connect(function() isImmediate = true end)
+event:Fire()
+answers.signals = if isImmediate then "immediate" else "deferred"
+ask("removalsHeard", function()
+	local box = add("Box")
+	add("Inside", box)
+	local heard, isIn = 0, 0
+	local connection = game.DescendantRemoving:Connect(function(instance)
+		heard += 1
+		if instance:IsDescendantOf(home) then isIn += 1 end
+	end)
+	box:Destroy()
+	task.wait()
+	connection:Disconnect()
+	return heard == 2 and (isIn == 2 or not isImmediate)
+end)
+ask("movesHeardAsRemovals", function()
+	local box, part = add("Box"), add("Part")
+	local heard = false
+	local connection = game.DescendantRemoving:Connect(function() heard = true end)
+	part.Parent = box
+	task.wait()
+	connection:Disconnect()
+	return heard
+end)
+ask("sourceHeard", function()
+	local module = Instance.new("ModuleScript")
+	module.Parent = home
+	local heard = false
+	local connection = game.ItemChanged:Connect(function(instance, property)
+		if instance == module and property == "Source" then heard = true end
+	end)
+	module.Source = "return 2"
+	task.wait()
+	connection:Disconnect()
+	return heard
+end)
+ask("unarchivableMovedOutComesBack", function()
+	local part = Instance.new("Part")
+	part.Archivable = false
+	part.Name = "Loose"
+	part.Parent = home
+	record(nothing)
+	record(function() part.Parent = nil end)
+	pcall(History.Undo, History)
+	return has("Loose")
+end)
 ask("appendJoins", function()
 	local first = record(function() add("First") end)
 	record(function() add("Second") end, APPEND)

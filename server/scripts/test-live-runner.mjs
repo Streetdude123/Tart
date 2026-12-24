@@ -66,7 +66,7 @@ const statuses = (results) => Object.fromEntries(Object.entries(results).map(([n
 
 describe("the live runner", { concurrency: 4 }, () => {
 // The sim can't mount a story, has no second plugin, and has no frames worth timing.
-const UNDO_CHECKS = ["facts", "step", "read", "rollback", "waited", "overlap", "redo", "late", "try-scripts"].map((name) => `undo-${name}`);
+const UNDO_CHECKS = ["facts", "step", "read", "rollback", "whole", "waited", "overlap", "redo", "late", "try-scripts"].map((name) => `undo-${name}`);
 
 test("the undo checks pass where the history works as measured", { skip }, async (t) => {
 	const { output, results } = await live(t, ["--only", UNDO_CHECKS.join(",")]);

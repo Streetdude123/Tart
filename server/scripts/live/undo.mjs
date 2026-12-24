@@ -5,6 +5,7 @@ import { median, sleep } from "./studio.mjs";
 const PARTS = 50;
 const COST_CALLS = 200;
 const COST_BATCH = 50;
+const MANY = 10_000;
 const MOST_ADDED_MS = 0.5;
 const MOST_EMPTY_MS = 1;
 const make = (name, count = 1) => `for _ = 1, ${count} do tart.Make("Part", { Name = "${name}" }, game:GetService("ServerStorage").LiveUndoSteps) end`;
@@ -24,10 +25,16 @@ const QUESTIONS = {
 	othersKeptByUndo: ["false", "code that waited must not be rolled back, as built", "roll back code that waited too"],
 	othersKeptByCancel: ["false", "Cancel is no better than Undo", "roll back code that waited too, with Cancel"],
 	cancelTakesBack: ["at once", "Cancel would do as a rollback", "Cancel is no use as a rollback"],
-	destroyedBackAfterUndo: ["false", "the reply is right that Destroy() isn't rolled back", "drop Destroy() from the rollback reply"],
+	destroyedBackAfterUndo: ["false", "a run that destroyed something keeps its changes, as built", "drop the count of destroyed instances from Steps.luau"],
 	clearedBackAfterUndo: ["false", "the same goes for ClearAllChildren", "ClearAllChildren comes back, so only Destroy() needs saying"],
 	unparentedBackAfterUndo: ["true", "Parent = nil is the undoable way to remove", "removals never come back: say so in the reply"],
-	sourceBackAfterUndo: ["false", "Source isn't tracked: Ctrl+Z can't bring a try_scripts replacement back, and apply_fix leaves no step", "Source is tracked: record the swap and apply_fix, and drop it from the rollback reply"],
+	sourceBackAfterUndo: ["false", "Source isn't tracked: Ctrl+Z can't bring a try_scripts replacement back, and apply_fix leaves no step", "Source is tracked: record the swap and apply_fix, and drop WAYS_TO_SOURCE from Steps.luau"],
+	signals: [undefined, "whether this place hears of a change at once; the other kind only the specs cover"],
+	destroyedRefusesParent: ["true", "a destroyed instance is told by its locked Parent, as built", "tell it another way in Steps.luau"],
+	removalsHeard: ["true", "each instance of a destroyed tree is heard, and where it was, as built", "count the tree another way in Steps.luau"],
+	movesHeardAsRemovals: [undefined, "either is fine: what is still in the place isn't counted"],
+	sourceHeard: ["true", "a set Source is heard, as built", "compare the Source of scripts, or refuse to roll back any code that can set it"],
+	unarchivableMovedOutComesBack: ["false", "what isn't Archivable stays out, and counts as lost, as built", "drop the untracked count from Steps.luau"],
 	unarchivableTracked: ["false", "a mount_story preview stays out of the history, as built", "previews leave a step again: take them out as Steps.Passing does"],
 	tagPutBackLeavesStep: ["true", "try_scripts has to take its tag out of the history, as built", "Steps.Passing isn't needed"],
 	swapUnrecorded: [undefined, "one Undo after replacing and restoring Source; \"replacement\" would be the danger"],
@@ -78,6 +85,14 @@ export const undo = [
 			return { ok: changes.length === 0, value: changes.join("; ") || `${explained.length + 1} answers fit the design` };
 		},
 	},
+	{
+		name: "undo-kinds",
+		proves: "an undo takes back attributes, tags, services, terrain and model scale; what it names is lost, and Steps.luau has to tell it",
+		async run({ studio }) {
+			const kept = await studio.probe("undo_kinds", { timeoutSeconds: 30 });
+			return { ok: kept === "none", value: `not taken back: ${kept}` };
+		},
+	},
 	check("undo-step", `a call that makes ${PARTS} parts is one named step, and tart.Undo() removes them all`, async ({ state, run, want }) => {
 		await run(`-- Build ${PARTS} parts\n${make("Built", PARTS)}`);
 		const built = await state();
@@ -103,6 +118,23 @@ export const undo = [
 		want(made.Half === undefined && made.Others === 1, `left ${JSON.stringify(made)}`);
 		want(/rolled back/.test(said), `the reply didn't say so: ${said}`);
 		want(!/rolled back/.test(await run('error("a read, on purpose")')), "a failed read said it was rolled back");
+	}),
+	check("undo-whole", "a failed call whose undo would lose something leaves everything, in one short line, and a tart.Undo() of it leaves no lines of Studio's in the reply", async ({ state, run, want }) => {
+		const home = 'game:GetService("ServerStorage").LiveUndoSteps';
+		await run(make("Old", 41));
+		const said = await run(`${home}:ClearAllChildren() ${make("New", 5)} error("on purpose")`);
+		const { made } = await state();
+		want(made.New === 5 && made.Old === undefined, `left ${JSON.stringify(made)}`);
+		want(/still there: it destroyed 41 instances/.test(said) && !/is locked/.test(said), `the reply: ${said}`);
+		const undone = await run("return tart.Undo()");
+		want(/destroyed 41 instances/.test(undone) && !/output during the run/.test(undone), `tart.Undo() said: ${undone}`);
+		want((await state()).made.New === undefined, "tart.Undo() left the new parts");
+		await run('tart.Make("ModuleScript", { Name = "Module", Source = "return 1" }, ' + home + ')');
+		const source = await run(`${home}.Module.Source = "return 2" error("on purpose")`);
+		want(/set the Source of 1 script/.test(source), `after setting Source: ${source}`);
+		const scratch = await run(`${make("Scratch")} ${home}.Scratch:Destroy() ${home}.Module.Parent = nil error("on purpose")`);
+		const after = await state();
+		want(/rolled back/.test(scratch) && after.made.Module === 1 && !after.made.Scratch, `with a scratch part: ${scratch}, ${JSON.stringify(after.made)}`);
 	}),
 	check("undo-waited", "a call that fails or runs out of time after a wait keeps what it made and names the way back", async ({ state, run, want }) => {
 		for (const [code, options] of [[`${make("Failed")} task.wait(0.1) error("on purpose")`, {}], [`${make("Failed")} task.wait(30)`, { timeoutSeconds: 1 }]]) {

@@ -27,5 +27,43 @@ if ARGS.rounds then
 		end
 	end
 end
+if ARGS.many then
+	local ways = {
+		{ "removing", "home:ClearAllChildren()" },
+		{ "removing, in code that names Source,", "home:ClearAllChildren()", " -- Source" },
+		{ "removing, then failing,", "home:ClearAllChildren() error('on purpose')" },
+	}
+	local home = Instance.new("Folder")
+	home.Name = "Many"
+	home.Parent = game:GetService("ServerStorage").LiveUndoSteps
+	local function build()
+		for _ = 1, ARGS.many do Instance.new("Part", home) end
+	end
+	local function timed(job, code)
+		local startedAt = os.clock()
+		task.spawn(function() Runner.Run(job, { deadline = Deadline.In(30), code = code }) end)
+		local spent = (os.clock() - startedAt) * 1000
+		task.wait(0.2)
+		return spent
+	end
+	took.making, took["making, in code that names Source,"] = {}, {}
+	for name, record in { on = Steps.Begin, off = false } do
+		Runner.Record = record or nil
+		took.making[name] = timed(build, "build")
+		home:ClearAllChildren()
+		took["making, in code that names Source,"][name] = timed(build, "Source")
+		home:ClearAllChildren()
+		for _, way in ways do
+			build()
+			task.wait(0.2)
+			took[way[1]] = took[way[1]] or {}
+			took[way[1]][name] = timed(function()
+				home:ClearAllChildren()
+				if string.find(way[2], "error") then error("on purpose") end
+			end, way[2] .. (way[3] or ""))
+			home:ClearAllChildren()
+		end
+	end
+end
 Runner.Record = if ARGS.on then Steps.Begin else nil
 return took

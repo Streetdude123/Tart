@@ -50,7 +50,7 @@ export function tsBreakages(file, source, lines) {
 			offer(node, start, end, `(${node.getText()} + 1)`);
 		} else if (ts.isExpressionStatement(node) && !ts.isStringLiteral(node.expression)) {
 			offer(node, start, end, ";");
-		} else if (ts.isReturnStatement(node) && node.expression) {
+		} else if (ts.isReturnStatement(node) && node.expression && node.expression.getText() !== "undefined") {
 			offer(node, start, end, "return undefined;");
 		}
 		ts.forEachChild(node, visit);

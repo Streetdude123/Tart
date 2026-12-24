@@ -279,9 +279,9 @@ function runTest(test, copy, limitMs, extra = {}, heard = undefined) {
 function relatedTests(breakage, tests) {
 	const { file, line } = breakage;
 	if (file.endsWith(".ts")) {
-		// A server started as its own process can reach any line, so those tests are tried last.
 		const sure = tests.filter((test) => test.covers?.get(file)?.has(line));
-		return [...sure, ...tests.filter((test) => test.kind === "node" && SPAWNS_SERVERS.test(test.source) && !sure.includes(test))];
+		// A server started as its own process may reach the line too, but those tests are slow, so they're only for lines nothing else runs.
+		return sure.length > 0 ? sure : tests.filter((test) => test.kind === "node" && SPAWNS_SERVERS.test(test.source));
 	}
 	const inSim = tests.filter((test) => test.name === SIM_TEST && IN_SIM.test(file));
 	return [...tests.filter((test) => test.reaches?.has(file)), ...inSim];
@@ -337,7 +337,8 @@ async function main() {
 		const text = source.split("\n");
 		breakages.push(...(isTs ? tsBreakages : luauBreakages)(file, source, lines).filter(({ line }) => !LEAVE_ALONE.test(text[line - 1])));
 	}
-	breakages = shuffled(dropUnparsable(breakages, sources, first));
+	const isNumber = ({ to }) => Number(to.endsWith(" + 1)"));
+	breakages = shuffled(dropUnparsable(breakages, sources, first)).sort((a, b) => isNumber(a) - isNumber(b));
 	const tests = await readTests(first);
 	say(`${breakages.length} breakages, ${tests.length} test files, ${WORKERS} at a time; ready after ${Math.round((Date.now() - startedAt) / 1000)} s`);
 

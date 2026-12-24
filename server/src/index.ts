@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 import { execFile, spawn } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import type { WebSocketServer } from "ws";
+import type { WebSocket, WebSocketServer } from "ws";
 import { BridgeLink, type Attempt } from "./bridge-link.js";
 import { build } from "./build-stamp.js";
 import { config, log } from "./config.js";
@@ -12,8 +10,9 @@ import { loadOrCreateToken } from "./auth.js";
 import { Manifest } from "./manifest.js";
 import { SessionRegistry } from "./bridge/registry.js";
 import { startBridge } from "./bridge/server.js";
+import { GizmoCloseCode } from "./protocol.js";
 import { localService, startMcp, type ToolService } from "./mcp.js";
-import { connectProxy } from "./proxy.js";
+import { connectProxy, stopBridge } from "./proxy.js";
 import { isApplyingServerUpdate } from "./server-update.js";
 
 const CONNECT_DELAY_MS = 100;
@@ -22,52 +21,6 @@ const SPAWN_CONNECT_ATTEMPTS = 50;
 const RETURN_CONNECT_ATTEMPTS = 15;
 const WMI_SPAWN_TIMEOUT_MS = 15_000;
 const BUILD_CHECK_MS = 5_000;
-
-function readBridgePid(): number | undefined {
-	try {
-		const pid = Number(readFileSync(config.bridgePidPath, "utf8").trim());
-		return Number.isInteger(pid) && pid > 0 ? pid : undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-function writeBridgePid(): void {
-	try {
-		mkdirSync(dirname(config.bridgePidPath), { recursive: true });
-		writeFileSync(config.bridgePidPath, `${process.pid}\n`);
-	} catch (err) {
-		log("couldn't write bridge pid file:", (err as Error).message);
-	}
-}
-
-function clearBridgePid(): void {
-	try {
-		if (readBridgePid() === process.pid) {
-			rmSync(config.bridgePidPath, { force: true });
-		}
-	} catch {
-		// already gone
-	}
-}
-
-function stopBridge(): boolean {
-	const pid = readBridgePid();
-	if (!pid) {
-		rmSync(config.bridgePidPath, { force: true });
-		return false;
-	}
-	try {
-		process.kill(pid);
-		log(`stopped Gizmo bridge (pid ${pid})`);
-		rmSync(config.bridgePidPath, { force: true });
-		return true;
-	} catch (err) {
-		log(`bridge pid ${pid} was not running: ${(err as Error).message}`);
-		rmSync(config.bridgePidPath, { force: true });
-		return false;
-	}
-}
 
 /** Runs only the WebSocket bridge on ws://127.0.0.1:<port>, independent of any MCP client's stdio. */
 async function runBridgeDaemon(): Promise<void> {
@@ -88,16 +41,14 @@ async function runBridgeDaemon(): Promise<void> {
 		throw err;
 	}
 
-	writeBridgePid();
 	log(`bridge daemon pid ${process.pid} ready on ws://${config.host}:${config.port}`);
 
-	const shutdown = () => {
-		clearBridgePid();
-		process.exit(0);
-	};
-	process.on("SIGINT", shutdown);
-	process.on("SIGTERM", shutdown);
-	process.on("exit", clearBridgePid);
+	registry.once("stop", (asker: WebSocket) => {
+		log("asked to stop");
+		bridge.close(() => process.exit(0));
+		for (const client of bridge.clients) if (client !== asker) client.terminate();
+		asker.close(GizmoCloseCode.Stopping);
+	});
 	restartOnNewBuild(registry, bridge);
 }
 
@@ -111,7 +62,6 @@ function restartOnNewBuild(registry: SessionRegistry, bridge: WebSocketServer): 
 
 		clearInterval(timer);
 		log("dist/ holds a different build — restarting the bridge");
-		clearBridgePid();
 		bridge.once("close", () => void spawnBridgeDaemon().finally(() => process.exit(0)));
 		bridge.close();
 		for (const client of bridge.clients) client.terminate();
@@ -196,7 +146,8 @@ async function attachToBridge({ again, onLost }: Attempt, serveHere: () => Promi
 
 async function main(): Promise<void> {
 	if (process.argv.includes("--stop-bridge")) {
-		stopBridge();
+		loadOrCreateToken();
+		console.log(await stopBridge());
 		return;
 	}
 	if (process.argv.includes("--bridge")) {

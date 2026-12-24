@@ -1,8 +1,8 @@
 --!strict
 
 -- Starts a playtest in which some scripts run replacement Source, so the user can play a
--- candidate fix before it's written anywhere. The place, the file on disk and Studio's own copy
--- are all untouched by the time this returns; stopping the playtest is the whole revert.
+-- candidate fix before it's applied. Studio's copy holds the candidate only while the test copies the
+-- place (Playtest/Swap.luau); stopping the playtest is the whole revert.
 
 local Path = require(script.Parent.Parent.Path)
 local Swap = require(script.Parent.Parent.Playtest.Swap)
@@ -20,8 +20,8 @@ Tool.Definition = {
 	name = "try_scripts",
 	description = "Starts a playtest that runs the Source you pass in place of the named scripts -- "
 		.. "for handing the user a candidate fix to play before anything is applied. The swap "
-		.. "happens only for the seconds the playtest takes to boot; Studio's Source is back to "
-		.. "the original before this returns, nothing is saved and nothing reaches disk. Stopping "
+		.. "lasts only while the playtest copies the place, under a second for one player, and a crash in "
+		.. "between is undone when Gizmo next loads. Stopping "
 		.. 'the playtest (playtest { action = "stop" }, or the user\'s Stop button) is the revert. '
 		.. "A playtest already running is stopped and restarted. Batch every script the fix "
 		.. "touches into one call; pass the whole Source, not a diff.",
@@ -85,7 +85,7 @@ function Tool.Run(arguments: { scripts: { { script: string, source: string } }?,
 		table.insert(names, instance:GetFullName())
 	end
 
-	local failure, restarted = Swap.Start(replacements, arguments.players or 1, "server")
+	local failure, restarted = Swap.Start(replacements, arguments.players or 1)
 	if failure then
 		return text(failure, true)
 	end

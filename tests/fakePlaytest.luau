@@ -14,16 +14,22 @@ local Roblox = require("@lune/roblox")
 local serde = require("@lune/serde")
 local task = require("@lune/task")
 
-export type Options = { isServer: boolean?, isEdit: boolean?, bridge: any? }
+export type Options = {
+	isServer: boolean?,
+	isEdit: boolean?,
+	bridge: any?,
+	-- More services only the plugin may use, by name.
+	pluginServices: { [string]: any }?,
+}
 
-type Vm = { isGame: boolean, required: { [any]: any } }
+type Vm = { isGame: boolean, required: { [any]: any }, globals: any }
 
 return function(options: Options?): any
 	local given: Options = options or {}
 	local isServer = given.isServer ~= false
 	local methods: any = {}
-	local plugin: Vm = { isGame = false, required = {} }
-	local running: Vm = { isGame = true, required = {} }
+	local plugin: Vm = { isGame = false, required = {}, globals = {} }
+	local running: Vm = { isGame = true, required = {}, globals = {} }
 	local world: any = { notes = {} :: { string }, ctx = {} :: { [string]: any }, bridgeCalls = {} :: { any }, sent = {} :: { string } }
 	local execute: (instance: any, vm: Vm) -> any
 
@@ -61,6 +67,9 @@ return function(options: Options?): any
 	end
 	function methods.IsA(self: any, class: string): boolean
 		return self.fields.ClassName == class or class == "LuaSourceContainer" and self.fields.Source ~= nil
+	end
+	function methods.GetActor(): any
+		return nil
 	end
 	function methods.GetFullName(self: any): string
 		return self.fields.Name
@@ -177,8 +186,15 @@ return function(options: Options?): any
 		end },
 	}
 
+	for name, service in given.pluginServices or {} do
+		pluginOnly[name] = service
+	end
+
 	local function gameFor(vm: Vm): any
 		return {
+			QueryDescendants = function(): { any }
+				return {}
+			end,
 			GetService = function(_: any, name: string): any
 				if pluginOnly[name] then
 					return if vm.isGame then error(`{name} needs a plugin (lacking capability Plugin)`) else pluginOnly[name]
@@ -204,6 +220,7 @@ return function(options: Options?): any
 		local environment: any = {
 			game = gameFor(vm),
 			script = instance,
+			_G = vm.globals,
 			task = task,
 			collectgarbage = function(): number
 				return 0
@@ -309,6 +326,12 @@ return function(options: Options?): any
 		module.Source = source
 		module.Parent = parent or container
 		return module
+	end
+	-- Runs code as a script of the game would.
+	function world.inGame(source: string): any
+		local module = new("ModuleScript", plugin)
+		module.Source = source
+		return execute(module, running)
 	end
 	-- Requires one of the plugin's modules in the plugin's VM.
 	function world.plugin(path: string): any

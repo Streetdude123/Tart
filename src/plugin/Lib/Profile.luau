@@ -22,6 +22,8 @@ local Bridge = require(script.Parent.Parent.Bridge)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Failure = require(script.Parent.Parent.Exec.Failure)
 local GameVm = require(script.Parent.Parent.Exec.GameVm)
+local Sampler = require(script.Parent.Sampler)
+local Samples = require(script.Parent.Samples)
 local Snippet = require(script.Parent.Parent.Exec.Snippet)
 
 local Profile = {}
@@ -40,6 +42,8 @@ local DEFAULT_FRAME_LIMIT = 128
 Profile.LastBuffer = nil :: buffer?
 -- How many of LastBuffer's newest frames belong to its window; older ones are an earlier window's.
 Profile.LastFrames = nil :: number?
+-- The Luau functions sampled during the last window, which needs no LibMP.
+Profile.LastSamples = nil :: Samples.Samples?
 
 export type TimerRow = {
 	timerId: number,
@@ -78,8 +82,17 @@ export type HammerOptions = {
 	top: number?,
 	dump: boolean?,
 	name: string?,
-	-- Extra scope names to report alongside the targets' own labels (section labels, usually).
+	-- Extra scope names to report alongside the targets' own labels.
 	labels: { string }?,
+	marker: Marker?,
+}
+
+-- Counts and timings taken during a window by something else (Lib/Marker.luau).
+export type Marker = {
+	Begin: () -> (),
+	End: () -> (),
+	Render: (samples: Samples.Samples?) -> string,
+	Remove: () -> (),
 }
 
 -- One target's outcome: the load line's facts plus the capture's report.
@@ -106,6 +119,7 @@ export type Report = {
 	labels: { TimerRow },
 	top: { TimerRow },
 	spikes: { FrameRow },
+	samples: Samples.Samples?,
 }
 
 local cached: any = nil
@@ -171,11 +185,26 @@ function Profile.Install(): (ModuleScript?, string?)
 end
 
 -- Turns the profiler on, runs `load`, and snapshots the last `frameLimit` frames. The buffer is
--- what everything else reads; the live session is never touched after this.
+-- what everything else reads; the live session is never touched after this. Without LibMP there's no
+-- buffer, but the load still runs and its functions are still sampled.
 function Profile.Capture(frameLimit: number?, load: () -> ()): (buffer?, string?)
+	Profile.LastSamples = nil
+	local unsampled: string? = nil
+	local function sampled(): (boolean, any)
+		unsampled = Sampler.Start()
+		local ran, problem = pcall(load :: any)
+		if not unsampled then Sampler.Stop() end
+		return ran, problem
+	end
+	local function readSamples()
+		Profile.LastSamples = if unsampled then Samples.Failed(unsampled) else Sampler.Read()
+	end
+
 	local lib, why = Profile.LibMP()
 	if not lib then
-		return nil, why
+		local ran, problem = sampled()
+		readSamples()
+		return nil, if ran then why else `the load errored: {problem}`
 	end
 	local control = lib.Control
 	local limit = math.clamp(frameLimit or 128, 8, MAX_FRAME_LIMIT)
@@ -191,7 +220,7 @@ function Profile.Capture(frameLimit: number?, load: () -> ()): (buffer?, string?
 	RunService.Heartbeat:Wait()
 	RunService.Heartbeat:Wait()
 
-	local ok, failure = pcall(load :: any)
+	local ok, failure = sampled()
 
 	-- The last call's scope closes in the frame after it ran.
 	RunService.Heartbeat:Wait()
@@ -201,6 +230,7 @@ function Profile.Capture(frameLimit: number?, load: () -> ()): (buffer?, string?
 	local captured, buf = pcall(function()
 		return control:CaptureToBufferSync()
 	end)
+	readSamples()
 	if not ok then
 		return nil, `the load errored: {failure}`
 	end
@@ -480,6 +510,7 @@ function Profile.Analyze(buf: buffer, options: AnalyzeOptions?): (Report?, strin
 		labels = labels,
 		top = top,
 		spikes = spikes,
+		samples = if buf == Profile.LastBuffer then Profile.LastSamples else nil,
 	},
 		nil
 end
@@ -572,6 +603,10 @@ function Profile.Summarise(report: Report): string
 		)
 	end
 
+	if report.samples then
+		table.insert(lines, "")
+		table.insert(lines, Samples.Render(report.samples))
+	end
 	return table.concat(lines, "\n")
 end
 
@@ -676,6 +711,22 @@ local function postDump(capture: buffer, name: string): string
 	return if posted then outcome else `dump failed: {outcome} (a lower frameLimit makes it smaller)`
 end
 
+local function marked(marker: Marker?, load: () -> ()): () -> ()
+	return function()
+		if marker then marker.Begin() end
+		load()
+		if marker then marker.End() end
+	end
+end
+
+-- What a window without a MicroProfiler capture still says.
+local function withoutCapture(why: string?): (string, boolean)
+	local samples = Profile.LastSamples
+	local text = `no MicroProfiler capture: {why}`
+	if not samples then return text, false end
+	return `{text}\n{Samples.Render(samples)}`, samples.problem == nil
+end
+
 -- Runs every target under its own capture, one after another, and hands back the report text for
 -- all of them. This is what profile_scripts does in the playtest; a timeline `server` event calls
 -- it directly as gizmo.Profile.Hammer so old-vs-new plus the output check fit in one run.
@@ -697,9 +748,10 @@ function Profile.Hammer(targets: { Target }, options: HammerOptions?): (string, 
 	for _, target in targets do
 		local loadResult: any = nil
 		local loadProblem: string? = nil
-		local buf, why = Profile.Capture(settings.frameLimit or DEFAULT_FRAME_LIMIT, function()
+		local buf, why = Profile.Capture(settings.frameLimit or DEFAULT_FRAME_LIMIT, marked(settings.marker, function()
 			loadResult, loadProblem = runLoad(target, settings.vm, settings.env)
-		end)
+		end))
+		if not loadResult and not loadProblem then loadProblem = why end
 
 		local outcome: Outcome = {
 			label = target.label,
@@ -732,10 +784,14 @@ function Profile.Hammer(targets: { Target }, options: HammerOptions?): (string, 
 			table.insert(header, line)
 		end
 
+		if settings.marker and not loadProblem then
+			table.insert(header, settings.marker.Render(Profile.LastSamples))
+		end
 		if not buf then
-			table.insert(header, `no capture: {why}`)
+			local text, sampled = withoutCapture(why)
+			table.insert(header, text)
 			table.insert(parts, table.concat(header, "\n"))
-			failed = true
+			failed = failed or not sampled
 			continue
 		end
 
@@ -851,22 +907,33 @@ end
 -- A capture of whatever the game is doing on its own for `seconds` -- the real-load baseline.
 -- Nothing is hammered; whatever drives the game (the user, a client timeline event walking and
 -- firing remotes) is the load. Returns the report text and the report.
-export type ObserveOptions = { frameLimit: number?, top: number?, labels: { string }?, dump: boolean?, name: string? }
+export type ObserveOptions = {
+	frameLimit: number?,
+	top: number?,
+	labels: { string }?,
+	dump: boolean?,
+	name: string?,
+	marker: Marker?,
+}
 
 function Profile.Observe(seconds: number?, options: ObserveOptions?): (string, Report?)
 	local settings: ObserveOptions = options or {}
 	local hold = math.max(seconds or 3, 0.1)
-	local buf, why = Profile.Capture(settings.frameLimit or MAX_FRAME_LIMIT, function()
+	local held = false
+	local buf, why = Profile.Capture(settings.frameLimit or MAX_FRAME_LIMIT, marked(settings.marker, function()
 		task.wait(hold)
-	end)
+		held = true
+	end))
+	local title = `== observed {string.format("%.1f", hold)}s of the game as it runs ==\n`
+	if held and settings.marker then title ..= `{settings.marker.Render(Profile.LastSamples)}\n\n` end
 	if not buf then
-		return `no capture: {why}`, nil
+		return title .. withoutCapture(why), nil
 	end
 	local report, problem = Profile.Analyze(buf, { labels = settings.labels, top = settings.top or 25 })
 	if not report then
-		return `couldn't read the capture: {problem}`, nil
+		return `{title}couldn't read the capture: {problem}`, nil
 	end
-	local text = `== observed {string.format("%.1f", hold)}s of the game as it runs ==\n` .. Profile.Summarise(report)
+	local text = title .. Profile.Summarise(report)
 	if settings.dump then
 		text ..= "\n" .. postDump(buf, `{safeName(settings.name or os.date("%Y%m%d-%H%M%S"))}-observe`)
 	end

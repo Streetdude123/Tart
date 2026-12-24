@@ -14,6 +14,7 @@ return function(home: Instance, plugin: BindableFunction): (...any) -> ...any
 	local Bridge: any = require(root.Bridge)
 	local Env: any = require(root.Env)
 	local Libs = require(root.Exec.Libs)
+	local Marks: any = require(root.Lib.Marks)
 	local Part = require(root.Timeline.Part)
 	local Query = require(root.Lib.Query)
 	local Snippet = require(root.Exec.Snippet)
@@ -43,6 +44,9 @@ return function(home: Instance, plugin: BindableFunction): (...any) -> ...any
 
 	local operations: { [string]: (...any) -> ...any } = {
 		Learn = Bridge.Learn,
+		Marks = function(method: string, ...: any): ...any
+			return Marks[method](...)
+		end,
 		Seed = Bridge.Seed,
 		Snippet = function(request: any): any
 			request.deadline = Deadline.Receive(request.deadline)

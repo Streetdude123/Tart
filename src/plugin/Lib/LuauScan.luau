@@ -5,7 +5,7 @@
 -- A token stream for Luau source with block structure on top: which function, loop or `if` each
 -- token sits inside. Not a parser -- it knows nothing about expressions -- but it's exactly enough
 -- to answer "is this call inside a per-frame handler" (Lint) and "where does this function's body
--- start, and which returns are its own" (Instrument) without either of them lexing strings and
+-- start, and which returns are its own" (MarkLines) without either of them lexing strings and
 -- comments themselves.
 
 local LuauScan = {}
@@ -378,8 +378,8 @@ local function connectedTo(tokens: { Token }, at: number): string?
 	return nil
 end
 
-function LuauScan.Scan(source: string): Scan
-	local tokens = tokenize(source)
+-- The same, for tokens from elsewhere, such as LuauLexer's.
+function LuauScan.Blocks(tokens: { Token }): Scan
 	local blocks: { Block } = {}
 	local blockOf: { number? } = table.create(#tokens)
 	local stack: { number } = {}
@@ -443,6 +443,10 @@ function LuauScan.Scan(source: string): Scan
 	end
 
 	return { tokens = tokens, blocks = blocks, blockOf = blockOf }
+end
+
+function LuauScan.Scan(source: string): Scan
+	return LuauScan.Blocks(tokenize(source))
 end
 
 -- The innermost enclosing block of `kind` for token `index`, walking parents.

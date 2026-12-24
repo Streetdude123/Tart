@@ -464,8 +464,10 @@ function Bridge.Test(action: string, params: { [string]: any }?): (any?, string?
 	if not Links.supported then
 		return nil, Links.OLD_STUDIO
 	end
+	local sent: { [string]: any } = table.clone(params or {})
+	sent.test = Scope.Test()
 	-- Only a wait ends with the call that asked for it: a cancelled call still has to stop what it started.
-	local ok, payload = request(`test/{action}`, params or {}, if action == "await" then Scope.Deadline() else Deadline.In(nil))
+	local ok, payload = request(`test/{action}`, sent, if action == "await" then Scope.Deadline() else Deadline.In(nil))
 	if not ok then return nil, payload end
 	return payload, nil
 end
@@ -484,12 +486,15 @@ function Bridge.Invoke(name: string, arguments: { [string]: any }?, timeout: num
 		name = name,
 		arguments = arguments or {},
 		depth = Scope.Depth(),
+		test = Scope.Test(),
 		remainingMs = math.ceil(sent.left * 1000),
 		fromGame = fromGame,
 	}, deadline)
 	if not ok then
 		return false, payload
 	end
+	-- The tool restarted the playtest this run was about.
+	if payload.result.test then Scope.SetTest(payload.result.test) end
 	return true, payload.result
 end
 

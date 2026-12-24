@@ -7,6 +7,7 @@ local fs = require("@lune/fs")
 local roblox: any = require("@lune/roblox")
 local task = require("@lune/task")
 
+local Attributes = require("./Attributes")
 local DataModel = require("./DataModel")
 local Debugger = require("./Debugger")
 local History = require("./History")
@@ -122,7 +123,6 @@ end
 function World.new(window: any, role: string, test: any?, number: number?, life: any): any
 	local place = if test then Scripts.copy(test.place) else window.place
 	local own: any = if test and number then test.players[number] else nil
-	local attributes: { [string]: any } = {}
 
 	window.debugging = window.debugging or Debugger.Shared()
 	-- A held DataModel answers nobody.
@@ -151,11 +151,8 @@ function World.new(window: any, role: string, test: any?, number: number?, life:
 		world.services[name] = place[name]
 	end
 	world.services.ChangeHistoryService = History.new(if role == "edit" then place else Scripts.new("DataModel", "none"))
-	world.workspace = {
-		GetChildren = function(): { any } return {} end,
-		GetAttribute = function(_: any, name: string): any return attributes[name] end,
-		SetAttribute = function(_: any, name: string, value: any) attributes[name] = value end,
-	}
+	world.workspace = Attributes({})
+	world.workspace.GetChildren = function(): { any } return {} end
 	function world.find(): { any }
 		local found = {}
 		Scripts.each(place, function(instance)

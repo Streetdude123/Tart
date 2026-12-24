@@ -13,6 +13,9 @@ import { LinkedSocket } from "../dist/bridge/links.js";
 import { PartJoiner } from "../dist/bridge/parts.js";
 import { PROTOCOL_VERSION } from "../dist/protocol.js";
 
+/** The playtest that a DataModel is part of unless it says another. */
+export const PLAYTEST = "0".repeat(36);
+
 const SERVER_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CONNECT_TIMEOUT_MS = 10_000;
 /** Studio has one id per machine for every place that was never saved. */
@@ -202,12 +205,12 @@ export async function connectPlugin(box, { placeName, placeId, tools = pluginToo
 		addresses.get(number)?.(url);
 		return frame.startsWith("peer ");
 	});
-	const playtest = async ({ onCall: answer, player = 1, ...hello }) => {
+	const playtest = async ({ onCall: answer, player = 1, test = PLAYTEST, ...hello }) => {
 		const number = String(++links);
 		const url = await new Promise((resolve) => {
 			addresses.set(number, resolve);
 			window.send(`peer ${number} +`);
-			window.send(`peer ${number} ready${hello.role === "client" || hello.alsoClient ? ` ${player}` : ""}`);
+			window.send(`peer ${number} ready ${test}${hello.role === "client" || hello.alsoClient ? ` ${player}` : ""}`);
 		});
 		const open = () => new Promise((resolve, reject) => {
 			const socket = new WebSocket(url);
@@ -312,7 +315,7 @@ export async function openAsPeer(registry, id, port) {
 	const window = registry.get(id);
 	let url;
 	const relay = { OPEN: 1, readyState: 1, send: (frame) => (url = frame.split(" ")[3]) };
-	const link = new LinkedSocket(1, window, relay, registry.openTest(window));
+	const link = new LinkedSocket(1, window, relay);
 	link.test.link(link);
 	link.ready(1);
 	link.offerSocket(port);

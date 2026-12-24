@@ -4,8 +4,10 @@
 -- window vouches for it.
 
 local CoreGui = game:GetService("CoreGui")
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local TestService: any = game:GetService("TestService")
 
 local Bridge = require(script.Parent.Parent.Bridge)
 local Links = require(script.Parent.Parent.Bridge.Links)
@@ -13,6 +15,7 @@ local Errors = require(script.Parent.Parent.Log.Errors)
 local Link = require(script.Parent.Parent.Bridge.Transport.Link)
 
 local NUMBER = "TartPlayer"
+local TEST = "TartTest"
 
 local Attach = {}
 
@@ -28,6 +31,26 @@ local function numbered(given: number?)
 	Errors.Tell(Bridge.ReportErrors)
 end
 
+-- Names the playtest this DataModel is part of. A test that Tart started was given its name by Session.Start; for one that a
+-- person started, its server makes one up. Its clients read it from an attribute, which they have from their first frame.
+local function testName(isServer: boolean): string
+	if not isServer then
+		while not TestService:GetAttribute(TEST) do
+			TestService:GetAttributeChangedSignal(TEST):Wait()
+		end
+		return TestService:GetAttribute(TEST)
+	end
+	-- What a reloaded plugin finds. A place file can hold the other one, saved from inside a test.
+	local name: string? = CoreGui:GetAttribute(TEST)
+	if not name then
+		local given: any = (game:GetService("StudioTestService") :: any):GetTestArgs()
+		name = if type(given) == "table" and type(given.tart) == "string" then given.tart else HttpService:GenerateGUID(false)
+		CoreGui:SetAttribute(TEST, name)
+	end
+	TestService:SetAttribute(TEST, name)
+	return name :: string
+end
+
 function Attach.Start()
 	if not Links.supported then
 		warn(`[Tart] this playtest isn't attached: {Links.OLD_STUDIO}.`)
@@ -40,10 +63,10 @@ function Attach.Start()
 	local isServer = RunService:IsServer()
 	-- A test with no separate client DataModel answers as client 1 as well.
 	local alsoClient = isServer and RunService:IsClient()
+	local test = testName(isServer)
 	local function whoIs(): string
-		local player = ` {CoreGui:GetAttribute(NUMBER) or 0} {studioPlayer()}`
-		if not isServer then return player end
-		return if alsoClient then player .. " server" else ""
+		if isServer and not alsoClient then return ` {test}` end
+		return ` {test} {CoreGui:GetAttribute(NUMBER) or 0} {studioPlayer()}`
 	end
 	Bridge.Join({
 		role = if isServer then "server" else "client",

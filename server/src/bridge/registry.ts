@@ -2,8 +2,7 @@ import { EventEmitter } from "node:events";
 import { config, log } from "../config.js";
 import type { Manifest } from "../manifest.js";
 import type { ToolDefinition } from "../protocol.js";
-import type { LinkedSocket } from "./links.js";
-import { Playtest } from "./playtest.js";
+import { Playtests } from "./playtests.js";
 import { Session } from "./session.js";
 import { handleFor, sanitizeName, type ReturningWindow, type Windows } from "./windows.js";
 
@@ -54,46 +53,15 @@ export class SessionRegistry extends EventEmitter {
 		return this.sessions.get(sessionId);
 	}
 
-	/** A playtest DataModel joins its window's playtest and not the registry, which would list every tool a second time. */
-	attachLinked(peer: Session, link: LinkedSocket, uptimeSeconds: number): Playtest {
-		const owner = link.window;
-		if (peer.role === "server") {
-			// Studio links a test's server before its clients, so a second server begins the next test, with all that was linked after it.
-			if ((link.test.serverNumber ?? link.number) !== link.number) this.beginTest(owner, false, undefined, link.test.linkedFrom(link));
-			link.test.serverNumber = link.number;
-		}
-		const { test } = link;
-		link.peer = peer;
-		test.join(peer, uptimeSeconds);
-		log(`playtest ${peer.role === "server" ? "server" : `client ${peer.player}`} attached to ${owner.placeName}`);
-		return test;
-	}
-
-	/** The playtest a DataModel that Studio has just linked to this window is part of, as far as can be told before a server says hello. */
-	openTest(owner: Session): Playtest {
-		const { test } = owner;
-		if (test?.live && !test.closing) return test;
-		// One that hasn't said hello may be the new test's server. If it's the old test's, its link goes in a moment.
-		return this.beginTest(owner, false, undefined, test?.silent);
-	}
-
-	/** Starts a window's next playtest, with `links` from the one before. It can only run one, so that one is over. */
-	beginTest(owner: Session, byTart: boolean, id?: string, links: LinkedSocket[] = []): Playtest {
-		const next = new Playtest(byTart, id);
-		for (const link of links) next.link(link);
-		owner.test?.end("a newer playtest took its place");
-		owner.test = next;
-		return next;
-	}
-
 	add(session: Session): void {
 		// A plugin reload can leave the old socket alive; evict it so it doesn't hold names.
 		const previous = this.sessions.get(session.sessionId);
 		if (previous) {
-			// The playtest and its context are the window's, not the connection's.
-			session.test = previous.test;
+			// The playtests and their context are the window's, not the connection's.
+			session.tests = previous.tests;
 			session.context = previous.context;
-			previous.test = undefined;
+			// Its socket closing ends the playtests it has.
+			previous.tests = new Playtests();
 			previous.dispose(`replaced by a new connection from ${session.placeName}`);
 			previous.closeSocket();
 		}
@@ -101,9 +69,9 @@ export class SessionRegistry extends EventEmitter {
 		this.sessions.set(session.sessionId, session);
 		this.returning.delete(session.sessionId);
 		// Only the window knows how a test it started is doing: it says which one it's still inside, if any.
-		const { test, testId } = session;
-		if (test?.live && test.byTart && test.id !== testId) test.end("the playtest ended");
-		if (testId && test?.id !== testId) this.beginTest(session, true, testId);
+		const { tests, testId } = session;
+		for (const test of tests.live) if (test.byTart && test.id !== testId) test.end("the playtest ended");
+		if (testId && !tests.get(testId)) tests.start(testId);
 		this.manifest.record(session.placeId, session.placeName, session.tools);
 		log(`${session.placeName} connected with ${session.tools.length} tool(s)`);
 		this.rebuild();
@@ -146,7 +114,7 @@ export class SessionRegistry extends EventEmitter {
 	/** True while a call is in flight or a playtest is running, when dropping the sockets would lose work. */
 	isBusy(): boolean {
 		return this.serving > 0 || [...this.sessions.values()].some((session) => {
-			return session.hasPendingCalls || session.test?.live === true;
+			return session.hasPendingCalls || session.tests.live.length > 0;
 		});
 	}
 

@@ -15,9 +15,8 @@ it("a DataModel's session moves from its link to its own socket, and back when t
 	for (const socketFirst of [true, false]) {
 		const relayed: string[] = [];
 		const relay = { ...socket, send: (text: string) => relayed.push(text) } as unknown as WebSocket;
-		const registry = new SessionRegistry(manifest);
 		const window = new Session(relay, "studio", "1", "Place", []);
-		const link = new LinkedSocket(1, window, relay, registry.openTest(window));
+		const link = new LinkedSocket(1, window, relay);
 		const sent: string[] = [];
 		const own = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: (text: string) => sent.push(text), close: () => {}, terminate: () => {} });
 		const heard: string[] = [];
@@ -67,15 +66,16 @@ it("isBusy while a call is in flight or a playtest is attached, so the bridge wo
 
 	const peer = new Session(socket, "peer", "1", "Place", []);
 	peer.role = "server";
-	const link = new LinkedSocket(1, studio, socket, registry.openTest(studio));
-	link.test.link(link);
-	const test = registry.attachLinked(peer, link, 0);
+	const link = new LinkedSocket(1, studio, socket);
+	const { test } = link;
+	test.link(link);
+	studio.tests.join(link, peer);
 	assert.equal(registry.isBusy(), true);
 	test.leave(peer);
 	link.drop(true);
 	assert.equal(registry.isBusy(), false);
 
-	registry.beginTest(studio, true);
+	studio.tests.start();
 	assert.equal(registry.isBusy(), true, "nothing has attached yet, but Studio is launching it");
 });
 
@@ -168,6 +168,9 @@ function* orders(lists: string[][]): Generator<string[]> {
 	}
 }
 
+/** What a playtest's DataModels call it. */
+const idOf = (name: string) => name.at(-1)!.repeat(36);
+
 /** A window whose first playtest was just stopped: `old` says which of its DataModels had said hello by then. */
 class StoppedWindow {
 	private readonly registry = new SessionRegistry(manifest);
@@ -178,20 +181,20 @@ class StoppedWindow {
 	private count = 0;
 	readonly first: Playtest;
 
-	constructor(old: Record<string, boolean>, byTart: boolean) {
+	constructor(old: Record<string, boolean>, byTart: boolean, isStopped = byTart, private readonly isNamed = true) {
 		this.connect();
-		if (byTart) this.registry.beginTest(this.window, true);
+		if (byTart) this.window.tests.start(idOf("1"));
 		for (const name of Object.keys(old)) this.do(`${name} links`);
 		for (const name of Object.keys(old)) if (old[name]) this.do(`${name} greets`);
 		this.first = this.window.test!;
-		if (byTart) this.first.finish("the person stopped it");
+		if (isStopped) this.first.finish("the person stopped it");
 	}
 
 	private connect(): void {
 		const window = new Session(socket, "studio", "1", "Place", []);
 		this.registry.add(window);
 		this.window = window;
-		this.peers = new LinkedPeers(window, socket, 1, () => this.registry.openTest(window), (link) => {
+		this.peers = new LinkedPeers(window, socket, 1, (link) => {
 			// As attach() in server.ts.
 			link.on("close", () => link.peer && link.test.leave(link.peer, link.lost));
 			[...this.linked.values()].at(-1)!.link = link;
@@ -212,11 +215,11 @@ class StoppedWindow {
 			const it = this.linked.get(name)!;
 			it.greeted = true;
 			const isServer = name.startsWith("server");
-			this.frame(name, isServer ? "ready" : "ready 1");
+			this.frame(name, `ready${this.isNamed ? ` ${idOf(name)}` : ""}${isServer ? "" : " 1"}`);
 			if (it.link!.readyState !== it.link!.OPEN) return;
 			const peer = new Session(it.link as unknown as WebSocket, name, "1", "Place", []);
 			Object.assign(peer, isServer ? { role: "server" } : { role: "client", player: 1 });
-			this.registry.attachLinked(peer, it.link!, 0);
+			this.window.tests.join(it.link!, peer);
 		} else if (does === "goes") {
 			this.frame(name, "-");
 			this.linked.delete(name);
@@ -231,6 +234,10 @@ class StoppedWindow {
 			// A stopped one never answers again.
 			for (const [name, { greeted }] of before.reverse()) if (greeted && name.endsWith("2")) this.do(`${name} greets`);
 		}
+	}
+
+	get described(): string | undefined {
+		return this.window.tests.describe(this.window.test);
 	}
 
 	/** Who is in the window's playtest, as those who ask it see. */
@@ -262,4 +269,56 @@ it("a playtest started while the last one is closing keeps its own server and cl
 		}
 	}
 	assert.equal(wrong.length, 0, `${wrong.length} of ${tried} orders, such as\n${wrong.slice(0, 5).join("\n")}`);
+});
+
+it("a person's playtest beside Tart's keeps its own server and clients, however the two mix, and Tart's is the one asked", () => {
+	for (const order of orders([["server2 links", "client2 links"], ["client1 links", "client1 greets"], ["server2 greets"], ["client2 greets"]])) {
+		if (order.indexOf("server2 greets") < order.indexOf("server2 links") || order.indexOf("client2 greets") < order.indexOf("client2 links")) continue;
+		const window = new StoppedWindow({ server1: true }, true, false);
+		for (const step of order) window.do(step);
+		const { first } = window;
+		assert.deepEqual(window.state, { live: true, server: "server1", clients: ["client1"], closing: false, others: false }, String(order));
+		assert.match(window.described!, /1 client; 1 other playtest still open$/);
+		first.finish("it ended");
+		for (const step of ["server1 goes", "client1 goes"]) window.do(step);
+		assert.equal(first.live, false);
+		assert.deepEqual(window.state, { live: true, server: "server2", clients: ["client2"], closing: false, others: false }, String(order));
+		assert.match(window.described!, /1 client, started outside Tart$/);
+	}
+});
+
+it("a request that names a playtest never gets another one, and a guess that came to nothing isn't the last one", () => {
+	const window = new Session(socket, "studio", "1", "Place", []);
+	const { tests } = window;
+	const link = (id?: string) => {
+		const link = new LinkedSocket(1, window, socket);
+		link.test.link(link);
+		if (id) tests.place(link, id);
+		return link;
+	};
+	const ours = tests.start(idOf("1"));
+	const [first, theirs] = [link(idOf("1")), link(idOf("2"))];
+	assert.equal(tests.about(idOf("2")), theirs.test);
+	ours.finish("it ended");
+	const late = link(idOf("1"));
+	assert.equal(late.test, ours);
+	for (const one of [first, late]) one.drop(true);
+	assert.equal(tests.about(idOf("1")), ours, "over, and still not the other one");
+	assert.equal(tests.current, theirs.test);
+	assert.equal(tests.about("unheard of"), undefined);
+	assert.equal(tests.describe(tests.about("unheard of")), undefined);
+	theirs.drop(true);
+	link().drop(true);
+	assert.equal(tests.current, theirs.test);
+});
+
+it("from a plugin that names no playtest, a restart is a new one with its own clients, whether or not the first server is gone", () => {
+	for (const order of orders([["server2 links", "client2 links"], ["server2 greets"], ["client2 greets"], ["server1 goes"]])) {
+		// Studio links a server before its clients, and nothing here can tell them apart otherwise.
+		if (order.indexOf("server2 greets") < order.indexOf("server2 links") || order.indexOf("client2 greets") < order.indexOf("client2 links")) continue;
+		if (order.indexOf("server1 goes") < order.indexOf("client2 links")) continue;
+		const window = new StoppedWindow({ server1: true, client1: true }, false, false, false);
+		for (const step of order) window.do(step);
+		assert.deepEqual(window.state, { live: true, server: "server2", clients: ["client2"], closing: false, others: false }, String(order));
+	}
 });

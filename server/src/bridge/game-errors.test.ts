@@ -10,7 +10,8 @@ const text = (value: string): ToolResult => ({ content: [{ type: "text", text: v
 
 function windowWith(live = true, couldShowVariables = false) {
 	const errors = new GameErrors();
-	return { errors, window: { test: { live, errors, couldShowVariables } } as unknown as Session };
+	const test = { live, errors, couldShowVariables };
+	return { errors, window: { test, tests: { current: test } } as unknown as Session };
 }
 
 it("a snippet's data says there are new game errors, once, and stopping still says it", () => {

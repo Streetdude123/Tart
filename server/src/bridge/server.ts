@@ -139,7 +139,6 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 						accepted,
 						socket,
 						(origin as HttpRequest).socket.localPort ?? config.port,
-						() => registry.openTest(accepted),
 						(linked) => attach(linked as unknown as WebSocket, linked, registry, service, dropped),
 					);
 				}
@@ -183,12 +182,12 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		}
 
 		if (msg.method === "test/linked") {
-			session.test?.linked();
+			session.tests.linked();
 			return;
 		}
 
 		if (msg.method === "test/errors") {
-			ownerOf(session, (id) => registry.get(id))?.test?.errors.report(session, msg.params);
+			link?.test.errors.report(session, msg.params);
 			return;
 		}
 
@@ -341,7 +340,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		}
 		// An edit session going away takes its playtest with it -- those DataModels die with the
 		// Studio window they belong to.
-		session.test?.end("the Studio window closed");
+		session.tests.end("the Studio window closed");
 		registry.remove(session);
 	};
 
@@ -444,7 +443,7 @@ async function handleHello(
 	const last = registry.get(session.sessionId);
 	if (last) dropped.hold(last, "the Studio connection was replaced");
 	registry.add(session);
-	if (Array.isArray(params.players)) registry.openTest(session).resume(params.players);
+	if (params.players) session.tests.resume(params.players);
 	replyOk(socket, msg, welcome());
 	catchUp(session, session);
 	dropped.giveBack(session);
@@ -501,9 +500,10 @@ function handleLinkedHello(
 	if (isClient) session.player = link.player;
 	// It had a socket and lost it, so what that one was asked is this one's to settle.
 	if (link.peer) dropped.hold(link.peer, "its own socket dropped");
-	const test = registry.attachLinked(session, link, typeof params.uptime === "number" ? params.uptime : 0);
+	window.tests.join(link, session, typeof params.uptime === "number" ? params.uptime : 0);
+	log(`playtest ${session.role === "server" ? "server" : `client ${session.player}`} attached to ${window.placeName}`);
 	if (socket.readyState !== socket.OPEN) {
-		test.leave(session);
+		link.test.leave(session);
 		return;
 	}
 	accept(session);
@@ -534,41 +534,42 @@ async function updatesState(maxAgeMs?: number) {
 
 /** The edit session starting, asking about, or reporting the end of its window's playtest — see bridge/playtest.ts. */
 async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Session, registry: SessionRegistry): Promise<void> {
-	const { method, params } = msg as JsonRpcRequest<{ id?: unknown; reason?: unknown; players?: unknown; variables?: unknown; clients?: unknown; named?: unknown; ours?: unknown }>;
+	const { method, params } = msg as JsonRpcRequest<{ id?: unknown; test?: string; reason?: unknown; players?: unknown; variables?: unknown; clients?: unknown; named?: unknown; ours?: unknown }>;
 	if (window.role !== "plugin") {
 		replyError(socket, msg, TartErrorCode.InvalidRequest, "only the edit session runs playtests");
 		return;
 	}
+	const { tests } = window;
+	const about = () => (method === "test/start" ? tests.current : tests.about(params?.test));
 	// Asked in the moment between a test ending and the last of it being gone, the answer is a moment away.
-	if (method !== "test/ended") await window.test?.settled();
-	const test = window.test?.live ? window.test : undefined;
+	if (method !== "test/ended") await about()?.settled();
+	const test = about();
 
 	switch (method) {
 		case "test/start":
-			if (test) {
-				replyError(socket, msg, TartErrorCode.InvalidRequest, `a playtest is already running (${test.describe()})`);
+			const other = tests.live.find(({ holdsStudio }) => holdsStudio);
+			if (other) {
+				replyError(socket, msg, TartErrorCode.InvalidRequest, `a playtest is already running (${other.describe()})`);
 				return;
 			}
-			const started = registry.beginTest(window, true);
+			const started = tests.start();
 			started.expect(typeof params?.players === "number" ? params.players : 1, params?.variables === true);
 			replyOk(socket, msg, { id: started.id });
 			return;
 		case "test/ended":
-			if (test && params?.id === test.id) {
-				test.finish(typeof params.reason === "string" ? params.reason : "the playtest ended");
-			}
+			tests.get(String(params?.id))?.finish(typeof params?.reason === "string" ? params.reason : "the playtest ended");
 			replyOk(socket, msg);
 			return;
 		case "test/status":
-			replyOk(socket, msg, { running: test?.describe() });
+			replyOk(socket, msg, { running: tests.describe(test), id: test?.id });
 			return;
 		case "test/await":
 			if (typeof params?.clients !== "number") {
 				replyError(socket, msg, TartErrorCode.InvalidParams, "test/await needs clients");
 				return;
 			}
-			if (!test) {
-				replyOk(socket, msg, { ready: false, reason: window.test?.ended ?? "no playtest is running" });
+			if (!test?.live) {
+				replyOk(socket, msg, { ready: false, reason: test?.ended ?? (params.test === undefined ? "no playtest is running" : "the playtest ended") });
 				return;
 			}
 			replyOk(socket, msg, { ...await test.ready(params.clients, Array.isArray(params.named) ? params.named : []) });
@@ -582,7 +583,7 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 			replyOk(socket, msg);
 			return;
 		case "test/stop":
-			replyOk(socket, msg, { problem: await test?.stop() });
+			replyOk(socket, msg, { problem: test?.live ? await test.stop() : undefined });
 			return;
 		default:
 			replyError(socket, msg, TartErrorCode.MethodNotFound, `unknown method "${method}"`);
@@ -595,7 +596,7 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
  */
 function publishContext(owner: Session, method: "ctx/set" | "ctx/clear", params: object, except?: Session): void {
 	const message = JSON.stringify({ jsonrpc: "2.0", method, params });
-	const peers = new Set([owner, owner.peers.server, ...owner.peers.clients]);
+	const peers = new Set([owner, ...owner.tests.live.flatMap(({ server, clients }) => [server, ...clients])]);
 	// The writer has the value already, and its reply says where in the order it landed.
 	for (const peer of peers) if (peer !== except) peer?.notify(message);
 }
@@ -667,7 +668,7 @@ async function invokeTool(
 	caller: Session,
 	registry: SessionRegistry,
 ): Promise<void> {
-	const params = (msg.params ?? {}) as { name?: string; arguments?: unknown; depth?: number; remainingMs?: number; fromGame?: unknown };
+	const params = (msg.params ?? {}) as { name?: string; arguments?: unknown; depth?: number; test?: unknown; remainingMs?: number; fromGame?: unknown };
 	const depth = typeof params.depth === "number" ? params.depth : 0;
 	if (depth >= MAX_INVOKE_DEPTH) {
 		replyError(socket, msg, TartErrorCode.InvalidRequest, `tools are ${depth} deep — this is a loop`);
@@ -701,15 +702,17 @@ async function invokeTool(
 		replyError(socket, msg, TartErrorCode.InvalidRequest, "Luau can't set the API key, and only the edit session can upload; call upload_image itself");
 		return;
 	}
+	// What runs inside a playtest means that one, and a call of the edit session says which it is about.
+	const about = caller.link?.test.id ?? (typeof params.test === "string" ? params.test : undefined);
 	const [project, ...others] = caller.projects;
 	const from: AskedCall = { id: nextCallId(), again: false, project: others.length > 0 ? undefined : project };
 	try {
 		// Through the same finishing pass as a direct MCP call, so a snippet that draws a Canvas
 		// gets the PNG written whichever side asked for the tool.
 		const reply = await whileAsked(socket, msg.id, params.remainingMs, async (limits) => {
-			const { target, problem } = await routeFor(owner, args, limits.signal);
+			const { target, problem } = await routeFor(owner, args, limits.signal, about);
 			if (!target) throw new Error(problem ?? "the Studio window's connection dropped, so it didn't run");
-			return callWithLibs(owner, target, name, { ...args, __depth: depth + 1 }, undefined, limits, from);
+			return callWithLibs(owner, target, name, { ...args, __depth: depth + 1, __test: about }, undefined, limits, from);
 		});
 		replyOk(socket, msg, { result: await settle(name, reply) });
 	} catch (err) {

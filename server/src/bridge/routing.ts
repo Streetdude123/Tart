@@ -15,12 +15,12 @@ export interface Routed {
 
 const NO_PLAYTEST = 'no playtest is running. Start one with playtest({action:"start"}), or use run_timeline, which starts and stops its own.';
 
-/** Finds nothing, and no problem either, when the window's connection drops meanwhile. */
-export async function routeFor(plugin: Session, args: Record<string, unknown>, signal?: AbortSignal): Promise<Routed> {
+/** `about` is the playtest it is for, when that isn't whichever is current. Finds nothing, and no problem either, when the window's connection drops meanwhile. */
+export async function routeFor(plugin: Session, args: Record<string, unknown>, signal?: AbortSignal, about?: string): Promise<Routed> {
 	const { context, player } = args;
 	if (context === undefined || context === "plugin" || context === "edit") return { target: plugin };
 	if (context !== "server" && context !== "client") return { problem: `context must be plugin, server or client — got "${String(context)}"` };
-	const { test } = plugin;
+	const test = plugin.tests.about(about);
 	const isNamed = context === "client" && typeof player === "string" && !/^\d+$/.test(player);
 	const number = typeof player === "string" ? Number(player) : (player ?? undefined);
 	if (context === "client" && !isNamed && number !== undefined && !Number.isInteger(number)) {
@@ -28,7 +28,7 @@ export async function routeFor(plugin: Session, args: Record<string, unknown>, s
 	}
 	const found = test?.live ? await (isNamed ? test.called(player, signal) : test.peer(context, number as number | undefined, signal)) : undefined;
 	if (!plugin.isOpen) return {};
-	if (!test?.live || found === undefined) return { problem: NO_PLAYTEST };
+	if (!test?.live || found === undefined) return { problem: about === undefined ? NO_PLAYTEST : "the playtest this call was about has ended" };
 	return typeof found === "string" ? { problem: found } : { target: found };
 }
 

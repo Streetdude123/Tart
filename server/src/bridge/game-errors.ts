@@ -95,11 +95,11 @@ export class GameErrors {
 }
 
 /** Called before a tool runs. Gives what puts the game's errors into its reply, for the playtest it ran in, started or ended. */
-export function errorsDuring(window: Session): (tool: string, inGame: boolean, reply: ToolResult) => ToolResult {
-	const before = window.test;
-	const running: Playtest | undefined = before?.live ? before : undefined;
+export function errorsDuring(window: Session, target: Session = window): (tool: string, inGame: boolean, reply: ToolResult) => ToolResult {
+	const { started, current } = window.tests;
+	const running: Playtest | undefined = target.link?.test ?? (current?.live ? current : undefined);
 	return (tool, inGame, reply) => {
-		const test = window.test === before ? running : window.test;
+		const test = window.tests.started === started ? running : window.tests.started;
 		if (!test) return reply;
 		const { errors } = test;
 		const data = reply.structuredContent;

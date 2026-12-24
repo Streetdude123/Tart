@@ -404,7 +404,7 @@ async function callLocal(
 		}
 	}
 
-	const withErrors = errorsDuring(session);
+	const withErrors = errorsDuring(session, target);
 	try {
 		const { apiKey, ...withoutKey } = args;
 		// Stored here: it's the caller's secret, which Studio has no use for.

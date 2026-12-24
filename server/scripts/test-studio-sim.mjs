@@ -234,6 +234,39 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 			assert.deepEqual(wrong, []);
 		});
 
+		it("with a person's playtest open beside Tart's, a call stays with the one it is about", async (t) => {
+			const { sessions, call } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
+			const { tests } = sessions[0];
+			const timeline = call(0, "run_timeline", { players: 2, duration: 30, events: [server("task.wait(30)")] });
+			await until(() => tests.started && attached(sessions[0]) === 3, "the timeline's own");
+			const { started: ours } = tests;
+			await call(0, "hands", { press: "multiplayer", players: 1 });
+			await until(() => tests.live.some((test) => test !== ours && test.server && test.clients.length === 1), "the person's");
+			const theirs = tests.live.find((test) => test !== ours);
+			assert.match((await call(0, "playtest", { action: "status" })).text, /2 clients; 1 other playtest still open/);
+
+			const nested = await theirs.server.call("run_luau", { code: 'local _, said = tart.Tool("reply", { context = "client", player = 2 }) return said' });
+			assert.match(JSON.stringify(nested), /this playtest has no client 2; open: client 1/);
+			await ours.server.call("peer", { action: "stop" }).catch(() => {});
+			assert.equal((await timeline).isError, true);
+			assert.equal(ours.live, false);
+			assert.ok(theirs.live && !theirs.closing, "ending its own playtest ended the person's");
+			assert.match((await call(0, "playtest", { action: "status" })).text, /1 client, started outside Tart\.$/);
+		});
+
+		it("a timeline's event that restarts the playtest reaches the new one", async (t) => {
+			const { sessions, call } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
+			await call(0, "playtest", { action: "start" });
+			const { test: first } = sessions[0];
+			const code = `for _, action in { "stop", "start" } do tart.Tool("playtest", { action = action }) end
+				local _, said = tart.Tool("reply", { context = "client" })
+				ctx.said = said`;
+			const run = await call(0, "run_timeline", { duration: 4, events: [{ at: 0, context: "plugin", code }, server("return")], assertion: "return ctx.said == 'player 1'" });
+			assert.match(run.text, /said = "?player 1/);
+			assert.equal(first.live, false);
+			assert.ok(sessions[0].test.live && sessions[0].test !== first);
+		});
+
 		it("each DataModel has a socket of its own, and Studio's numbers", async (t) => {
 			const { bridge, sessions, call } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
 			await call(0, "playtest", { action: "start", players: 8 });

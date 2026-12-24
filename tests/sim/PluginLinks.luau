@@ -29,6 +29,15 @@ local function signal(): any
 			listeners[key] = fn
 			return { Disconnect = function() listeners[key] = nil end }
 		end,
+		Wait = function(self: any)
+			local waiting = coroutine.running()
+			local connection
+			connection = self:Connect(function()
+				connection.Disconnect()
+				task.spawn(waiting)
+			end)
+			coroutine.yield()
+		end,
 		fire = function(...: any)
 			for _, fn in table.clone(listeners) do
 				task.spawn(fn, ...)

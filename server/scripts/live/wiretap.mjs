@@ -49,7 +49,7 @@ export class Wiretap {
 	/** The DataModels each window connection relays for, by the address they were offered. */
 	#offered = new Map();
 	#listener;
-	/** The playtest DataModels in the order Studio linked them, with when each came and went. */
+	/** The playtest DataModels, with when each came and went. */
 	linked = [];
 
 	/** Listens where Studio expects the server, which then listens on `serverPort` instead. */
@@ -100,9 +100,9 @@ export class Wiretap {
 		const [, number, body] = /^peer (\d+) (.*)$/s.exec(text) ?? [];
 		if (!number) return;
 		const peer = window.peer(number);
-		if (body === "+") this.linked.push(Object.assign(peer, { window, cameAt: performance.now() }));
+		if (body === "+") this.linked.push(Object.assign(peer, { cameAt: performance.now() }));
 		if (body === "-") peer.wentAt = performance.now();
-		const player = /^ready (\d+)$/.exec(body)?.[1];
+		const player = /^ready(?: \S+)? (\d+)$/.exec(body)?.[1];
 		if (player) peer.player = Number(player);
 		if (!peer.role && body.startsWith("{")) peer.role = JSON.parse(body).params?.role;
 	}
@@ -144,7 +144,7 @@ export class Wiretap {
 	/** What `find` finds once it finds something, or undefined when time is over. */
 	async until(find, withinMs = 10_000) {
 		for (const deadline = Date.now() + withinMs; Date.now() < deadline; await sleep(20)) {
-			const found = find();
+			const found = await find();
 			if (found) return found;
 		}
 		return undefined;

@@ -1,14 +1,16 @@
 --!strict
 
--- A DataModel's frames, in the order measured in Studio 0.751: arrivals (sockets, HTTP answers) and the delivery
--- of printed lines to MessageOut in one step, then, in a playtest, PreAnimation, PreSimulation and PostSimulation,
--- then Heartbeat. In edit only Heartbeat fires. What nobody could tell from outside is chosen against the caller:
--- - lines are delivered before the code that arrives runs, so whatever it prints misses that frame
+-- A DataModel's frames, in the order measured in Studio 0.752: what arrived (sockets, HTTP answers), then, in a
+-- playtest, PreAnimation, PreSimulation and PostSimulation, then Heartbeat. In edit only Heartbeat fires.
+-- - Threads deferred by what arrived wait for the frame's first signal. They run in rounds: what a round defers is the
+--   next one's.
+-- - Printed lines reach MessageOut after the round that printed them.
+-- What nobody could tell from outside is chosen against the caller:
+-- - the server's answer to an echo is already there when the next round is over
 -- - `waitsLast` resumes task.wait after the Heartbeat handlers instead of before
 -- task.wait never ends in the frame it began: two of them after a message took 33 ms.
--- Deferred threads run at the end of the step that deferred them.
 
-export type Options = { playtest: boolean?, paused: boolean?, waitsLast: boolean? }
+export type Options = { playtest: boolean?, paused: boolean?, waitsLast: boolean?, noServer: boolean? }
 
 local function resume(target: any, ...: any): thread
 	local thread: thread = if type(target) == "function" then coroutine.create(target) else target
@@ -26,13 +28,27 @@ return function(options: Options): any
 	local listeners: { [string]: { [any]: () -> () } } = {}
 	local world: any = { frame = 0, logged = logged }
 
+	local echoes: { any } = {}
+	local resumeAll: (threads: { any }) -> ()
+
+	local function deliver()
+		table.move(printed, 1, #printed, #logged + 1, logged)
+		table.clear(printed)
+		world.buffer.written = #logged
+		resumeAll(echoes)
+	end
 	local function step(run: () -> ())
 		run()
-		while #deferred > 0 do
-			resume(table.unpack(table.remove(deferred, 1) :: any))
-		end
+		repeat
+			local round = table.clone(deferred)
+			table.clear(deferred)
+			for _, call in round do
+				resume(table.unpack(call))
+			end
+			deliver()
+		until #deferred == 0
 	end
-	local function resumeAll(threads: { any })
+	function resumeAll(threads: { any })
 		local due = table.clone(threads)
 		table.clear(threads)
 		for _, thread in due do
@@ -104,16 +120,18 @@ return function(options: Options): any
 		world.arrive(coroutine.running())
 		coroutine.yield()
 	end
+	world.bridge = { Request = function(): boolean
+		if options.noServer then return false end
+		table.insert(echoes, coroutine.running())
+		coroutine.yield()
+		return true
+	end }
 	function world.step()
 		world.frame += 1
 		local due = table.clone(waiting)
 		table.clear(waiting)
-		step(function()
-			table.move(printed, 1, #printed, #logged + 1, logged)
-			table.clear(printed)
-			world.buffer.written = #logged
-			resumeAll(arriving)
-		end)
+		resumeAll(arriving)
+		deliver()
 		if options.playtest then
 			for _, name in { "PreAnimation", "PreSimulation", "PostSimulation" } do
 				if not (options.paused and name == "PreAnimation") then fire(name) end

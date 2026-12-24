@@ -23,10 +23,10 @@ function asks(name, ask, proves, wanted) {
 
 export const styles = [
 	asks("style-unset", "unset", "StyleRule:GetProperty gives nil, and no error, for a property the rule doesn't set", { ok: true, value: "nil", set: "7" }),
-	asks("style-nested", "nested", "a rule inside a rule adds to its selector (a bare class name as a descendant), each side of a comma counts, and the higher priority wins", {
-		phantom: "0, 11", tag: "12", child: "13", class: "14", left: "15", right: "15", listed: "16", strong: "17",
+	asks("style-nested", "nested", "a rule inside a rule adds to its selector (a bare class name narrows it, and only an arrow reaches into it), each side of a comma counts, and the higher priority wins", {
+		phantom: "0, 11", tag: "12", child: "13", class: "14", left: "15", right: "15", listed: "16", strong: "17", narrow: "19", under: "0",
 	}),
-	asks("style-phantom", "phantom", "GetStyled reads a phantom by its selector, a named one included, and raises when there is none", {
+	asks("style-phantom", "phantom", "GetStyled reads a phantom by its selector, a named one by its name too, and raises when there is none", {
 		corner: "0, 9", off: "false", named: "4", gradient: "true", shadow: "true", missingCorner: MISSING, missingStroke: MISSING, plain: "0",
 	}),
 	asks("style-tokens", "tokens", "a token can stand for another token, and a rule gives back the token rather than its value", { one: "21", two: "21", stored: "$LiveAlias" }),

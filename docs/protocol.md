@@ -396,7 +396,7 @@ says who the DataModel is and when it's gone. Over its own socket, the edit sess
 
 A client's number is its own for the whole test. The window gives it, because the window outlives every connection and
 the server: the number Studio gave its player, or, when another client has had that one, one above the highest ever used.
-It goes with `ready`, before the address that the DataModel says hello at, and the hello reply passes it on as `player`.
+It goes with `ready`. The address goes out before that, at `peer <number> +`, so a hello there waits for the number, and its reply passes it on as `player`.
 The window's own hello lists every number given (`players`), so a server that is new can still tell a client that left
 from one that never was. A call for a number reaches that client or nobody: it waits while the client may still
 come, then says that it left and which ones are open. A call that names none reaches the lowest open number.
@@ -588,6 +588,11 @@ Luau asks for the rest with a request of its own, such as `tart.Render`:
 
 The reply is `{ "outcome": "[wrote the image to ...]" }`. The kinds are `REQUESTS` in the same file. Names can't hold
 a path. Any DataModel may ask, but only the edit session may upload.
+
+### `echo`
+
+`{ "method": "echo" }` has no params and gets an empty reply at once. The plugin asks for one after a snippet has run,
+because Studio takes in a message only once the lines printed before it are delivered.
 
 ### The API key
 

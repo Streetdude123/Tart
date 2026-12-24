@@ -115,7 +115,7 @@ local function imagePixels(image: EditableImage): { px: string, pw: number, ph: 
 	return result
 end
 
-type Walk = { nodes: { any }, origin: Vector2, count: number, skipped: number, global: boolean }
+type Walk = { nodes: { any }, origin: Vector2, count: number, skipped: number, global: boolean, named: { string } }
 
 local function describe(state: Walk, gui: GuiObject, clip: Rect?)
 	local pos = gui.AbsolutePosition - state.origin
@@ -133,15 +133,15 @@ local function describe(state: Walk, gui: GuiObject, clip: Rect?)
 		z = styled(gui, "ZIndex"),
 	}
 
-	for _, read in Style.Modifiers(gui, "UIStroke") do
+	for _, read in Style.Modifiers(gui, "UIStroke", state.named) do
 		if read("ApplyStrokeMode") ~= Enum.ApplyStrokeMode.Border then continue end
 		node.stroke = { color = rgb(read("Color")), a = 1 - read("Transparency"), t = read("Thickness") }
 	end
-	for _, read in Style.Modifiers(gui, "UICorner") do
+	for _, read in Style.Modifiers(gui, "UICorner", state.named) do
 		local radius: UDim = read("CornerRadius")
 		node.corner = radius.Offset + radius.Scale * math.min(size.X, size.Y)
 	end
-	for _, read in Style.Modifiers(gui, "UIGradient") do
+	for _, read in Style.Modifiers(gui, "UIGradient", state.named) do
 		local colors, alphas = {}, {}
 		for _, key in (read("Color") :: ColorSequence).Keypoints do
 			table.insert(colors, { key.Time, key.Value.R, key.Value.G, key.Value.B })
@@ -344,7 +344,7 @@ function Tool.Run(arguments: { root: string?, scale: number?, name: string? }): 
 	end
 
 	table.clear(pixelCache)
-	local state: Walk = { nodes = {}, origin = origin, count = 0, skipped = 0, global = false }
+	local state: Walk = { nodes = {}, origin = origin, count = 0, skipped = 0, global = false, named = Style.NamedPhantoms(root) }
 	for _, layer in layers do
 		state.global = layer.global
 		local order = {}

@@ -102,10 +102,13 @@ Must be your **first** message, within 5 seconds of connecting, or the socket cl
 The server replies:
 
 ```json
-{ "jsonrpc": "2.0", "id": 1, "result": { "ok": true, "protocolVersion": 3, "maxMessageBytes": 8388608 } }
+{ "jsonrpc": "2.0", "id": 1, "result": { "ok": true, "protocolVersion": 3, "maxMessageBytes": 67108864, "parts": true } }
 ```
 
-`maxMessageBytes` is the largest single message this server takes. An older server leaves it out.
+`maxMessageBytes` is the largest message this server takes. `parts` says it can be sent in pieces, which it must be past
+8 MB on a WebSocket, or past the 1024 KB `HttpService` allows in a request body. Send the pieces in order, each as its own
+frame: `part <name> <index> <count> <text>`, with a `name` of up to 32 letters and digits that no other unfinished message
+uses, and `index` counting from 1. The texts joined are the message. An older server sends neither field and takes 8 MB.
 
 **`protocolVersion` is required and must be `3`.** A mismatch is refused at the handshake
 with an error naming both versions (`plugin speaks v2, this server speaks v3`) rather than
@@ -586,7 +589,7 @@ failure into an `isError` result.
 | Close code | Meaning | Retry? |
 |---|---|---|
 | `1008` | Bad token, bad handshake, wrong version, or non-JSON | **No** — fix it first |
-| `1009` | A single message went over the size cap (8MB, `GIZMO_MAX_MESSAGE_MB`) | No — send less |
+| `1009` | A single frame went over the size cap (8MB, `GIZMO_MAX_MESSAGE_MB`) | No — send it in parts |
 | `4000` | Superseded by a newer connection for the same `sessionId` | No, that's the new one's job |
 | anything else | Server stopped, network blip | Yes, with backoff |
 

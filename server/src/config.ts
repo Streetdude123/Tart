@@ -4,7 +4,8 @@ import { join } from "node:path";
 const DEFAULT_PORT = 8791;
 const DEFAULT_CALL_TIMEOUT_MS = 30_000;
 const DEFAULT_CODE_TIMEOUT_MS = 120_000;
-const DEFAULT_MAX_MESSAGE_MB = 8;
+const DEFAULT_MAX_MESSAGE_MB = 64;
+const DEFAULT_MAX_FRAME_MB = 8;
 
 const stateDir = process.env.GIZMO_HOME ?? join(homedir(), ".gizmo");
 
@@ -40,6 +41,8 @@ export const config = {
 	disabledTools: parseDisabledTools(process.env.GIZMO_DISABLED_TOOLS),
 	/** One runaway GetDescendants dump shouldn't be able to wedge the server. */
 	maxMessageBytes: (Number(process.env.GIZMO_MAX_MESSAGE_MB) || DEFAULT_MAX_MESSAGE_MB) * 1024 * 1024,
+	/** A frame can arrive before its sender has shown a token. A plugin from before parts sends one per message. */
+	maxFrameBytes: (Number(process.env.GIZMO_MAX_MESSAGE_MB) || DEFAULT_MAX_FRAME_MB) * 1024 * 1024,
 	/**
 	 * Off by default: a remembered place counts toward the namespacing rule, so listing
 	 * closed places renames every tool as soon as the server has seen a second one.

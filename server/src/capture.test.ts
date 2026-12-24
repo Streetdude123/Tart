@@ -24,7 +24,7 @@ test("an older plugin is still asked for the pixels it knows how to send", () =>
 
 test("frames become one JPEG, on disk and in the reply, naming any view that never came", async () => {
 	const pixels = Buffer.alloc(64 * 36 * 4, 90);
-	const part = { batchId: "b1", angle: "front", width: 64, height: 36, offset: 0, total: pixels.length, pixels: pixels.toString("base64") };
+	const part = { batchId: "b1", angle: "front", width: 64, height: 36, pixels: pixels.toString("base64") };
 	assert.equal(await captureStudioFrame(part), "ok:");
 	const { text, png, mimeType } = await stitchContactSheet({ batchId: "b1", angles: ["front", "back"], maxSide: 2048, name: "shot" });
 	assert.equal(mimeType, "image/jpeg");

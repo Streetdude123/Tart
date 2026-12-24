@@ -180,7 +180,7 @@ export function createHttpPeerHandler(
 		}
 
 		if (req.method === "POST" && url.pathname === "/peer/send") {
-			void readBody(req, config.maxMessageBytes)
+			void readBody(req, config.maxFrameBytes)
 				.then((raw) => {
 					let peer = peers.get(sessionId);
 					if (!peer) {

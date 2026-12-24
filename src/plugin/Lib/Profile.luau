@@ -13,6 +13,7 @@
 -- open it again with `gizmo.Profile.Session()` and dig deeper than the summary went.
 
 local CollectionService = game:GetService("CollectionService")
+local EncodingService = game:GetService("EncodingService")
 local HttpService = game:GetService("HttpService")
 local InsertService = game:GetService("InsertService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -33,16 +34,6 @@ local DEFAULT_SECONDS = 2
 local DEFAULT_WARMUP = 5
 local DEFAULT_FRAME_LIMIT = 128
 local RESULT_NAME = "__GIZMO_ProfileResult"
-local DUMP_ENVELOPE_BYTES = 4_096
-
--- Base64 turns 3 bytes into 4, and all of it has to fit one message to the server.
-local function maxDumpBytes(): number
-	return (Bridge.Connection().maxMessageBytes - DUMP_ENVELOPE_BYTES) // 4 * 3
-end
-
-local function tooBig(size: number): string
-	return `(capture is {size // 1024} KB, over the {maxDumpBytes() // 1024} KB one message holds -- lower frameLimit, or raise GIZMO_MAX_MESSAGE_MB on the server)`
-end
 
 Profile.LastBuffer = nil :: buffer?
 -- How many of LastBuffer's newest frames belong to its window; older ones are an earlier window's.
@@ -683,6 +674,16 @@ local function safeName(name: string): string
 	return (string.gsub(name, "[^%w_%-]", "_"):sub(1, 48))
 end
 
+-- Has the server write the capture to disk. Returns the line to report.
+local function postDump(capture: buffer, name: string): string
+	local posted, outcome = Bridge.Post({
+		kind = "gprx",
+		name = name,
+		data = buffer.tostring(EncodingService:Base64Encode(capture)),
+	})
+	return if posted then outcome else `dump failed: {outcome} (a lower frameLimit makes it smaller)`
+end
+
 -- Runs every target under its own capture, one after another, and hands back the report text for
 -- all of them. This is what profile_scripts does in the playtest; a timeline `server` event calls
 -- it directly as gizmo.Profile.Hammer so old-vs-new plus the output check fit in one run.
@@ -759,17 +760,7 @@ function Profile.Hammer(targets: { Target }, options: HammerOptions?): (string, 
 		end
 
 		if settings.dump ~= false then
-			local size = buffer.len(buf)
-			if size > maxDumpBytes() then
-				table.insert(header, tooBig(size))
-			else
-				local posted, written = Bridge.Post({
-					kind = "gprx",
-					name = `{prefix}-{safeName(target.label)}`,
-					data = Profile.Base64(buf),
-				})
-				table.insert(header, if posted then written else `dump failed: {written}`)
-			end
+			table.insert(header, postDump(buf, `{prefix}-{safeName(target.label)}`))
 		end
 
 		table.insert(parts, table.concat(header, "\n"))
@@ -889,60 +880,9 @@ function Profile.Observe(seconds: number?, options: ObserveOptions?): (string, R
 	end
 	local text = `== observed {string.format("%.1f", hold)}s of the game as it runs ==\n` .. Profile.Summarise(report)
 	if settings.dump then
-		local size = buffer.len(buf)
-		if size <= maxDumpBytes() then
-			local posted, outcome = Bridge.Post({
-				kind = "gprx",
-				name = `{safeName(settings.name or os.date("%Y%m%d-%H%M%S"))}-observe`,
-				data = Profile.Base64(buf),
-			})
-			text ..= "\n" .. (if posted then outcome else `dump failed: {outcome}`)
-		else
-			text ..= "\n" .. tooBig(size)
-		end
+		text ..= "\n" .. postDump(buf, `{safeName(settings.name or os.date("%Y%m%d-%H%M%S"))}-observe`)
 	end
 	return text, report
-end
-
-local ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-local CHARS = {}
-for index = 1, 64 do
-	CHARS[index - 1] = string.sub(ALPHABET, index, index)
-end
-
--- The capture has to cross the socket as JSON to get written to disk, and JSON has no bytes.
-function Profile.Base64(buf: buffer): string
-	local length = buffer.len(buf)
-	local out = table.create(math.ceil(length / 3))
-	local index = 0
-	while index + 3 <= length do
-		local a, b, c = buffer.readu8(buf, index), buffer.readu8(buf, index + 1), buffer.readu8(buf, index + 2)
-		local word = a * 65536 + b * 256 + c
-		table.insert(
-			out,
-			CHARS[bit32.rshift(word, 18)]
-				.. CHARS[bit32.band(bit32.rshift(word, 12), 63)]
-				.. CHARS[bit32.band(bit32.rshift(word, 6), 63)]
-				.. CHARS[bit32.band(word, 63)]
-		)
-		index += 3
-	end
-	local rest = length - index
-	if rest == 1 then
-		local a = buffer.readu8(buf, index)
-		table.insert(out, CHARS[bit32.rshift(a, 2)] .. CHARS[bit32.band(bit32.lshift(a, 4), 63)] .. "==")
-	elseif rest == 2 then
-		local a, b = buffer.readu8(buf, index), buffer.readu8(buf, index + 1)
-		local word = a * 256 + b
-		table.insert(
-			out,
-			CHARS[bit32.rshift(word, 10)]
-				.. CHARS[bit32.band(bit32.rshift(word, 4), 63)]
-				.. CHARS[bit32.band(bit32.lshift(word, 2), 63)]
-				.. "="
-		)
-	end
-	return table.concat(out)
 end
 
 return Profile

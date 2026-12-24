@@ -31,6 +31,8 @@ local HttpService = game:GetService("HttpService")
 
 local Dispatch = require(script.Dispatch)
 local Registry = require(script.Registry)
+local Serialize = require(script.Parent.Exec.Serialize)
+local Wire = require(script.Wire)
 
 local PROTOCOL_VERSION = 3
 local BACKOFF_START = 1
@@ -40,8 +42,6 @@ local BACKOFF_MAX = 30
 -- that without needing the close code we can't read.
 local FLAP_WINDOW = 10
 local FLAP_LIMIT = 4
--- What a server that doesn't say so accepts.
-local DEFAULT_MAX_MESSAGE_BYTES = 8 * 1024 * 1024
 
 local Bridge = {}
 local contextValues: { [string]: any } = {}
@@ -69,7 +69,7 @@ local state = {
 	alsoClient = false,
 	-- Assigned by the server: 0 for a test server, 1+ for each test client.
 	peerIndex = nil :: number?,
-	maxMessageBytes = DEFAULT_MAX_MESSAGE_BYTES,
+	server = {} :: Wire.Server,
 	onUpdates = nil :: ((state: any) -> ())?,
 	toolFolder = nil :: Instance?,
 	getPlaceGuid = nil :: (() -> string)?,
@@ -80,6 +80,8 @@ local state = {
 -- here; tool/call goes the other direction.
 local pending: { [number]: (ok: boolean, payload: any) -> () } = {}
 local httpOutbox: { string } = {}
+-- Who to tell when a queued frame never reaches the server; they would otherwise wait out a timeout.
+local onLost: { [string]: ((reason: string) -> ())? } = {}
 local handleRawMessage: (raw: string) -> ()
 local flushHttpOutbox: () -> ()
 
@@ -130,6 +132,17 @@ local function deliverHttpPayload(responseBody: string)
 	end
 end
 
+local function settleFrames(body: string, lostTo: string?)
+	for frame in string.gmatch(body, "[^\n]+") do
+		local lost = onLost[frame]
+		onLost[frame] = nil
+		if lost and lostTo then
+			-- A body HttpService refuses fails before the sender has begun to wait.
+			task.defer(lost, lostTo)
+		end
+	end
+end
+
 function flushHttpOutbox()
 	if state.httpSending then
 		return
@@ -141,9 +154,10 @@ function flushHttpOutbox()
 			local encoded = table.remove(httpOutbox, 1) :: string
 			local ok, response = httpRequest("POST", "/peer/send", encoded)
 			if ok and response and response.StatusCode == 200 then
+				settleFrames(encoded)
 				deliverHttpPayload(response.Body)
 			else
-				warn(`[Gizmo] HTTP peer send failed`)
+				settleFrames(encoded, if response then `the server answered {response.StatusCode}` else "the request failed; Studio's output says why")
 			end
 		end
 		state.httpSending = false
@@ -153,19 +167,35 @@ function flushHttpOutbox()
 	end)
 end
 
--- Encoding is the only way this fails, and a silent failure means Claude waits out the whole
--- timeout for a reply that never comes, so the reason goes back to the caller.
-local function send(message: { [string]: any }): (boolean, string?)
+local function encode(message: { [string]: any }): (boolean, string)
 	local ok, encoded = pcall(HttpService.JSONEncode, HttpService, message)
+	if ok and utf8.len(encoded) then
+		return true, encoded
+	end
+	-- Only bytes that aren't UTF-8 can be helped, and looking for them is only worth it once something failed.
+	return pcall(HttpService.JSONEncode, HttpService, Serialize.Encodable(message))
+end
+
+-- A silent failure means Claude waits out the whole timeout for a reply that never comes, so the
+-- reason goes back to the caller, or to `lost` when the message only fails on its way.
+local function send(message: { [string]: any }, lost: ((reason: string) -> ())?): (boolean, string?)
+	local ok, encoded = encode(message)
 	if not ok then
-		return false, tostring(encoded)
+		return false, encoded
+	end
+	local frames, problem = Wire.Frames(encoded, if state.httpMode then "http" else "websocket", state.server)
+	if not frames then
+		return false, problem
 	end
 
 	if state.httpMode then
 		if not state.wantConnected then
 			return false, "socket is closed"
 		end
-		table.insert(httpOutbox, encoded)
+		for _, frame in frames do
+			onLost[frame] = lost
+			table.insert(httpOutbox, frame)
+		end
 		flushHttpOutbox()
 		return true, nil
 	end
@@ -175,7 +205,9 @@ local function send(message: { [string]: any }): (boolean, string?)
 		return false, "socket is closed"
 	end
 
-	socket:Send(encoded)
+	for _, frame in frames do
+		socket:Send(frame)
+	end
 	return true, nil
 end
 
@@ -194,6 +226,7 @@ local function closeSocket()
 	if state.httpMode then
 		state.httpGeneration += 1
 		table.clear(httpOutbox)
+		table.clear(onLost)
 		state.httpSending = false
 		local port = state.port
 		local token = state.token
@@ -252,7 +285,7 @@ function handleRawMessage(raw: string)
 		state.backoff = BACKOFF_START
 		state.flaps = 0
 		state.peerIndex = if message.result then message.result.peerIndex else nil
-		state.maxMessageBytes = message.result and message.result.maxMessageBytes or DEFAULT_MAX_MESSAGE_BYTES
+		state.server = message.result or {}
 		local count = #Registry.definitions
 		report("Live", "connected", `{count} tool{if count == 1 then "" else "s"} registered.`)
 		return
@@ -497,10 +530,15 @@ function Bridge.Request(method: string, params: { [string]: any }, timeout: numb
 		task.spawn(thread, ok, payload)
 	end
 
-	local sent, failure = send({ jsonrpc = "2.0", id = id, method = method, params = params })
+	local sent, failure = send({ jsonrpc = "2.0", id = id, method = method, params = params }, function(reason)
+		local waiting = pending[id]
+		if waiting then
+			waiting(false, `{method} didn't reach the Gizmo server: {reason}`)
+		end
+	end)
 	if not sent then
 		pending[id] = nil
-		return false, failure :: any
+		return false, `couldn't send {method}: {failure}`
 	end
 
 	task.delay(timeout or 15, function()
@@ -585,14 +623,13 @@ function Bridge.Disconnect()
 	report("Idle", "not connected", "Disconnected.")
 end
 
-function Bridge.Connection(): { port: string?, token: string?, sessionId: string, role: string, peerIndex: number?, maxMessageBytes: number }
+function Bridge.Connection(): { port: string?, token: string?, sessionId: string, role: string, peerIndex: number? }
 	return {
 		port = state.port,
 		token = state.token,
 		sessionId = state.sessionId,
 		role = state.role,
 		peerIndex = state.peerIndex,
-		maxMessageBytes = state.maxMessageBytes,
 	}
 end
 

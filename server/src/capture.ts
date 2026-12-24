@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { type Frame, receiveFramePart, stitchTiles, takeFrames, TILE_FORMATS } from "./capture-pixels.js";
+import { type Frame, receiveFrame, stitchTiles, takeFrames, TILE_FORMATS } from "./capture-pixels.js";
 import { config, log } from "./config.js";
 import { encodeJpeg } from "./jpeg.js";
 
@@ -248,7 +248,7 @@ export async function captureStudioFrame(directive: Record<string, unknown>): Pr
 	const batchId = safeSegment(directive.batchId, `batch-${Date.now()}`);
 	if (!grabsWindow) {
 		if (directive.pixels === undefined) return "[capture_view needs a newer Gizmo plugin here — update it from the Studio panel]";
-		return receiveFramePart({ ...directive, batchId });
+		return receiveFrame({ ...directive, batchId });
 	}
 	const titleHint = typeof directive.placeName === "string" ? directive.placeName.slice(0, 64) : "";
 	const outPath = framePath(batchId, directive.angle);

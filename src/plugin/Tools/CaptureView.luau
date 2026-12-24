@@ -32,9 +32,6 @@ local ANGLE_DIRS: { [string]: Vector3 } = {
 
 local FRAME_TIMEOUT = 5
 local PERMISSION_TIMEOUT = 25
--- Bytes per message before base64 adds a third. The server takes 8 MB over a socket; HttpService,
--- which a test server uses, refuses a body over 1 MB.
-local PART_BYTES: { [string]: number } = { websocket = 3 * 1024 * 1024, http = 700 * 1024 }
 -- 1568 px is 56 vision patches of 28 px: two columns stay readable for 42% fewer tokens than 2048.
 local DEFAULT_MAX_SIDE = 1568
 local DEFAULT_MAX_SIDE_THREE_COLUMNS = 2048
@@ -247,27 +244,16 @@ local function send(batchId: string, name: string, capture: any, zstd: boolean):
 	if zstd then
 		pixels = EncodingService:CompressBuffer(pixels, Enum.CompressionAlgorithm.Zstd, 1)
 	end
-	local total = buffer.len(pixels)
-	local partBytes = PART_BYTES[(Bridge.Connection() :: any).transport or "websocket"] or PART_BYTES.http
-	for offset = 0, total - 1, partBytes do
-		local part = buffer.create(math.min(partBytes, total - offset))
-		buffer.copy(part, 0, pixels, offset, buffer.len(part))
-		local ok, reply = Bridge.Post({
-			kind = "capture_frame",
-			batchId = batchId,
-			angle = name,
-			width = capture.Resolution.X,
-			height = capture.Resolution.Y,
-			zstd = zstd,
-			offset = offset,
-			total = total,
-			pixels = buffer.tostring(EncodingService:Base64Encode(part)),
-		})
-		if not ok or (reply ~= "more" and string.sub(reply, 1, 3) ~= "ok:") then
-			return reply
-		end
-	end
-	return nil
+	local ok, reply = Bridge.Post({
+		kind = "capture_frame",
+		batchId = batchId,
+		angle = name,
+		width = capture.Resolution.X,
+		height = capture.Resolution.Y,
+		zstd = zstd,
+		pixels = buffer.tostring(EncodingService:Base64Encode(pixels)),
+	})
+	return if ok and string.sub(reply, 1, 3) == "ok:" then nil else reply
 end
 
 type CameraSpec = {

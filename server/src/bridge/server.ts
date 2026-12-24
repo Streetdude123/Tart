@@ -22,6 +22,7 @@ import { rojoMap, type ScriptHash } from "../rojo.js";
 import { readLedger, writeLedger } from "../ledger.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { callWithLibs } from "../lib-ship.js";
+import { PartJoiner } from "./parts.js";
 import { routeFor, ownerOf } from "./routing.js";
 import { Session, type ProgressUpdate } from "./session.js";
 import type { SessionRegistry } from "./registry.js";
@@ -40,7 +41,7 @@ export function startBridge(registry: SessionRegistry, service: ToolService): Pr
 		const httpServer = createServer(httpPeers.handle);
 		const wss = new WebSocketServer({
 			server: httpServer,
-			maxPayload: config.maxMessageBytes,
+			maxPayload: config.maxFrameBytes,
 			// A webpage can open a socket to localhost, so browser origins are refused. The token is
 			// the real gate; this just keeps a stray tab from even reaching it. Studio has sent no
 			// Origin so far, but a roblox.com one is allowed in case a build starts adding it.
@@ -79,15 +80,18 @@ export function startBridge(registry: SessionRegistry, service: ToolService): Pr
 function attach(socket: WebSocket, request: HttpRequest, registry: SessionRegistry, service: ToolService): void {
 	let session: Session | undefined;
 	let proxied = false;
+	const joiner = new PartJoiner(config.maxMessageBytes);
 
 	const handshakeTimer = setTimeout(() => {
 		reject(socket, "no session/hello within the handshake window");
 	}, HANDSHAKE_TIMEOUT_MS);
 
 	socket.on("message", (raw) => {
+		const whole = session ? joiner.take(raw as Buffer) : raw;
+		if (!whole) return;
 		let msg: IncomingMessage;
 		try {
-			msg = JSON.parse(raw.toString());
+			msg = JSON.parse(whole.toString());
 		} catch {
 			reject(socket, "message was not valid JSON");
 			return;
@@ -372,7 +376,7 @@ function handleHello(
 	}
 
 	// The plugin can't see this process's settings, so it is told how much one message may hold.
-	const welcome = { protocolVersion: PROTOCOL_VERSION, maxMessageBytes: config.maxMessageBytes };
+	const welcome = { protocolVersion: PROTOCOL_VERSION, maxMessageBytes: config.maxMessageBytes, parts: true };
 	if (params.role === "server" || params.role === "client") {
 		session.alsoClient = params.alsoClient === true;
 		session.role = params.role;

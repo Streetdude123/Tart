@@ -7,6 +7,7 @@ local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local serde = require("@lune/serde")
 
+local Serialize = require("../src/plugin/Exec/Serialize")
 local loadPlugin = require("./loadPlugin")
 
 local Spec = {}
@@ -203,7 +204,12 @@ local function connectedBridge(role: string, answer: any): (any, { string })
 		end,
 	}
 	local bridge = loadPlugin("Bridge/init", {
-		modules = { Dispatch = {}, Registry = { definitions = {}, Collect = function() end } },
+		modules = {
+			Dispatch = {},
+			Registry = { definitions = {}, Collect = function() end },
+			Serialize = Serialize,
+			Wire = loadPlugin("Bridge/Wire", { modules = { Serialize = Serialize } }),
+		},
 		globals = {
 			task = { spawn = resume, delay = function() end },
 			game = {

@@ -184,6 +184,12 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 			return;
 		}
 
+		// The plugin only wants a message to arrive. See Log/Settle.luau.
+		if (msg.method === "echo") {
+			replyOk(socket, msg);
+			return;
+		}
+
 		if (msg.method === "updates/check") {
 			replyOk(socket, msg, await updatesState());
 			return;
@@ -361,6 +367,12 @@ async function handleHello(
 
 	const params = (msg.params ?? {}) as HelloParams;
 	if (origin instanceof LinkedSocket) {
+		await origin.numbered;
+		// Its window went first. It comes back with another address, and an error would make the plugin give up.
+		if (origin.readyState !== origin.OPEN) {
+			socket.close();
+			return;
+		}
 		handleLinkedHello(socket, origin, msg, params as unknown as LinkedHello, registry, dropped, accept);
 		return;
 	}

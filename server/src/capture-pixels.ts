@@ -42,10 +42,12 @@ export function takeFrames(batchId: string): Map<string, Frame> {
 	return frames;
 }
 
+export function fileFrame(batchId: string, angle: string, frame: Frame): void {
+	batchOf(batchId).done.set(angle, frame);
+}
+
 /** Files one RGBA frame. */
 export function receiveFrame(directive: Record<string, unknown>): string {
-	const batch = batchOf(String(directive.batchId));
-	const angle = String(directive.angle);
 	const fail = (why: string) => `[capture_frame failed: ${why}]`;
 
 	const width = Number(directive.width);
@@ -65,7 +67,7 @@ export function receiveFrame(directive: Record<string, unknown>): string {
 		}
 	}
 	if (pixels.length !== size) return fail(`expected ${size} bytes, got ${pixels.length}`);
-	batch.done.set(angle, { width, height, pixels });
+	fileFrame(String(directive.batchId), String(directive.angle), { width, height, pixels });
 	return "ok:";
 }
 

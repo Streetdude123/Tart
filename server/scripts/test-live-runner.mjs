@@ -74,12 +74,11 @@ test("the live runner checks edit and a solo test, starts it as often as asked, 
 		// The sim has none of what these need.
 		"profile-counts": "FAIL",
 		"captured-arguments": "FAIL",
-		"player-view": "skip",
+		"player-view": "FAIL",
 		"clean after tools": "pass",
 		"clean after the run": "pass",
 	}, output);
 	assert.match(results["stop-is-true"].value, /^3 stops, 0 with links left/);
-	assert.match(results["player-view"].value, /CanCaptureScreenshot\(\) is false/);
 	assert.match(results["clean after the run"].value, /^0 playtest links/);
 	assert.equal(code, 1);
 });
@@ -114,12 +113,14 @@ test("two clients are told apart, and a test started by hand is found and stoppe
 		"two-leaves-nothing": "pass",
 		"two-attach": "pass",
 		"two-reach": "pass",
+		// The sim has nothing to take a picture of.
+		"two-views": "FAIL",
 		"two-stop": "skip",
 		"hand-started": "pass",
 		"clean after the run": "pass",
 	}, output);
 	assert.match(results["hand-started"].value, /started outside Tart/);
-	assert.equal(code, 0);
+	assert.equal(code, 1);
 });
 
 const statusOf = async (t, only, broken) => {
@@ -187,7 +188,7 @@ test("--bench times every job and still ends the playtest", { skip }, async (t) 
 test("the style checks pass on the answers hoped for, and each fails on one that isn't", async () => {
 	const hoped = {
 		unset: { ok: true, value: "nil", set: "7" },
-		nested: { phantom: "0, 11", tag: "12", child: "13", class: "14", left: "15", right: "15", listed: "16", strong: "17" },
+		nested: { phantom: "0, 11", tag: "12", child: "13", class: "14", left: "15", right: "15", listed: "16", strong: "17", narrow: "19", under: "0" },
 		phantom: {
 			corner: "0, 9", off: "false", named: "4", gradient: "true", shadow: "true", plain: "0",
 			missingCorner: "raised GetStyled: Selector segment 'UICorner' not found (pseudo-instance does not exist)",

@@ -27,7 +27,7 @@ export type Selected = {
 	rule: StyleRule,
 	selector: string,
 	compound: Compound,
-	-- The phantom it makes ("UICorner") instead of styling the instance itself.
+	-- The phantom it makes ("UICorner", or "UIStroke #Outer" for one with a name) instead of styling the instance itself.
 	phantom: string?,
 }
 
@@ -134,10 +134,15 @@ end
 
 local function readSelector(rule: StyleRule, selector: string): Selected
 	local base, phantom = string.match(selector, "^(.-)%s*::%s*(%w.*)$")
-	local own = string.match(base or selector, "([^%s>]*)%s*$") :: string
+	local own = string.match(base or selector, "([^>]*)$") :: string
 	local plain, conditions = string.gsub(own, "[:@][%w_]+", "")
+	local className: string? = nil
+	-- Two class names are an error to Studio, but the rule then still styles the last one.
+	for word in string.gmatch(` {plain}`, "%s(%a%w*)") do
+		className = word
+	end
 	local compound: Compound = {
-		className = string.match(plain, "^%a%w*"),
+		className = className,
 		tags = {},
 		name = string.match(plain, "#([%w_%-]+)"),
 		isConditional = conditions > 0,
@@ -162,7 +167,7 @@ function Style.Rules(sheets: { StyleSheet }): { Selected }
 			for _, own in string.split(child.Selector, ",") do
 				own = string.match(own, "^%s*(.-)%s*$") :: string
 				for _, before in outer do
-					-- Only a class name can't follow on directly.
+					-- A space keeps names apart and asks nothing of ancestors: only `>` and `>>` do.
 					local gap = if before ~= "" and string.find(own, "^[%w>]") then " " else ""
 					table.insert(full, `{before}{gap}{own}`)
 				end
@@ -188,9 +193,28 @@ end
 -- A property each class always has, to ask for when the question is whether there is one.
 local PROBES: { [string]: string } = { UICorner = "CornerRadius" }
 
+-- The named phantoms that rules make under a root. Studio finds one only by its whole selector, so they are listed.
+function Style.NamedPhantoms(root: Instance): { string }
+	local sheets, seen = Style.Sheets(root), {}
+	for _, link in root:GetDescendants() do
+		if not link:IsA("StyleLink") then continue end
+		for _, sheet in Style.Sheets(link.Parent :: Instance) do
+			if not table.find(sheets, sheet) then table.insert(sheets, sheet) end
+		end
+	end
+	local out: { string } = {}
+	for _, selected in Style.Rules(sheets) do
+		local phantom = selected.phantom
+		if not phantom or not string.find(phantom, "#", 1, true) or seen[phantom] then continue end
+		seen[phantom] = true
+		table.insert(out, phantom)
+	end
+	return out
+end
+
 -- The modifiers of one class that are at work on an instance, each as a function that reads a property of it: those
--- that are its children, then the one rules make. Studio raises for a phantom that isn't there.
-function Style.Modifiers(instance: Instance, className: string): { (property: string) -> any }
+-- that are its children, then those that rules make. Studio raises for a phantom that isn't there.
+function Style.Modifiers(instance: Instance, className: string, named: { string }): { (property: string) -> any }
 	local found: { (property: string) -> any } = {}
 	local function add(target: any, phantom: string?)
 		local function read(property: string): any
@@ -203,6 +227,9 @@ function Style.Modifiers(instance: Instance, className: string): { (property: st
 		if child:IsA(className) then add(child, nil) end
 	end
 	add(instance, `::{className}`)
+	for _, phantom in named do
+		if string.match(phantom, "^%w+") == className then add(instance, `::{phantom}`) end
+	end
 	return found
 end
 

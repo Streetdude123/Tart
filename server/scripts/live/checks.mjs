@@ -15,7 +15,7 @@ const BIG_STRING_CHUNKS = 196_608;
 const HAND_START_WAIT_MS = 30_000;
 const SETTLE_ROUNDS = 8;
 // To the next frame, where the code starts, and one more for its lines.
-const MOST_CALL_FRAMES = 2.5;
+const MOST_CALL_FRAMES = 1.9;
 const LATE_BY_AT_MOST_MS = 1_500;
 const CANCELLED_WITHIN_SECONDS = 1;
 const RAN_OUT = /time.?out|timed out|still running|took longer/i;
@@ -301,7 +301,7 @@ const readMark = `return game:GetService("RunService"):GetAttribute("LiveAgent")
 solo.push(
 	{
 		name: "settle-in-test",
-		proves: "run_luau in a test's server and client returns every line its code printed, within two frames",
+		proves: "run_luau in a test's server and client returns every line its code printed, and in less than two frames",
 		async run({ studio, rounds }) {
 			const source = rounds ? settleRounds({ ROUNDS: rounds, WAITING_ROUNDS: Math.ceil(rounds / 5) }) : settleSource;
 			const reports = await studio.luau(source, { timeoutSeconds: 60 });
@@ -394,13 +394,11 @@ async function picture(run, name, args) {
 function needsView(check) {
 	return {
 		...check,
-		async run(run) {
-			run.canCapture ??= run.studio.probe("can_capture", { ...PLAYER, ...IN_PLUGIN_VM });
-			if (!(await run.canCapture)) {
-				return { skip: "StudioCaptureService:CanCaptureScreenshot() is false: pass --allow-capture and accept Studio's prompt, and keep the test's view visible" };
-			}
-			return check.run(run);
-		},
+		run: (run) =>
+			check.run(run).catch((err) => {
+				if (!/needs the user's OK/.test(err.message)) throw err;
+				return { skip: "Studio asks before a plugin may take pictures: pass --allow-capture and accept its prompt" };
+			}),
 	};
 }
 
@@ -416,10 +414,10 @@ function boardCameras(height, count) {
 const screenshots = [
 	{
 		name: "player-view",
-		proves: "UICaptureMode.All gives exactly the player's view, HUD included",
+		proves: "a capture with nothing asked is exactly the player's view, HUD included",
 		async run(run) {
-			const { width, height } = await viewState(run);
 			const shot = await picture(run, "player-view", {});
+			const { width, height } = await viewState(run);
 			if (shot.hud === undefined) return { skip: `saved ${shot.path}; no PowerShell here to measure it` };
 			const expected = (240 * 120) / (width * height);
 			const sameShape = Math.abs(shot.width / shot.height - width / height) < 0.02;
@@ -431,7 +429,7 @@ const screenshots = [
 	},
 	{
 		name: "custom-camera",
-		proves: "a posed camera is what gets drawn, and UICaptureMode.None leaves the HUD out without touching it",
+		proves: "a posed camera is what gets drawn, with the HUD left out and untouched",
 		async run(run) {
 			const before = await viewState(run);
 			const shot = await picture(run, "custom-camera", atRedWall);
@@ -474,6 +472,20 @@ const screenshots = [
 	},
 ].map(needsView);
 
+const editView = needsView({
+	name: "edit-view",
+	proves: "six cameras of the edit place come back in one sheet, and Studio's camera stays where it was",
+	async run(run) {
+		const pose = () => run.studio.luau("return tostring(workspace.CurrentCamera.CFrame)");
+		const before = await pose();
+		const cameras = Array.from({ length: 6 }, (_, index) => ({ ...atRedWall.cameras[0], name: `red ${index + 1}` }));
+		const asked = Date.now();
+		const shot = await picture(run, "edit-view", { context: "plugin", player: undefined, cameras });
+		const took = Date.now() - asked;
+		return { ok: shot.red === undefined || (shot.red > 0.6 && before === (await pose())), value: `${percent(shot.red ?? 0)} red wall, ${shot.width}x${shot.height} in ${ms(took)}: ${shot.path}` };
+	},
+});
+
 const editMode = async (studio) => ((await studio.probe("edit_mode")) ? "active" : "not active");
 const howLinksArrived = (arrivals) => (!(arrivals.length >= 2) ? "couldn't ask: nobody saw the links arrive" : arrivals.at(-1) - arrivals[0] > 0.02 ? "one at a time" : "together");
 
@@ -493,8 +505,9 @@ const factsSolo = {
 			...(await ask(["clientRequest"], { ...PLAYER, ...IN_PLUGIN_VM })),
 			...(await ask(["gameWritesSource"], { context: "server", vm: "game" })),
 		};
-		// Another plugin's streams come out of the same four.
+		// Another plugin's streams come out of the same four, so then this says nothing about Studio.
 		if (facts.neighbour) delete answers.streamClients;
+		const needed = NEEDS_TEST.filter((name) => name !== "streamClients" || !facts.neighbour);
 		if (marks.every((mark) => mark.plugin)) {
 			answers.bootOrder = marks.some((mark) => mark.sawPlugin) ? "the plugin can start before the game's scripts" : "the game's scripts start before the plugin";
 		}
@@ -505,7 +518,7 @@ const factsSolo = {
 		]);
 		if (seconds >= 0) studio.mayBeRunning = false;
 		answers.linkLoss = seconds < 0 ? "never" : seconds < 0.2 ? "at once" : seconds <= 1.5 ? "0.2 to 1.5 s after EndTest" : "later than 1.5 s after EndTest";
-		const { ok, value, skip } = facts.compare(answers, [...NEEDS_TEST, "bootOrder"]);
+		const { ok, value, skip } = facts.compare(answers, [...needed, "bootOrder"]);
 		const gone = `; links gone ${seconds.toFixed(2)} s after EndTest`;
 		return skip ? { skip: skip + gone } : { ok, value: value + gone };
 	},
@@ -636,6 +649,18 @@ const twoClients = [
 			};
 		},
 	},
+	needsView({
+		name: "two-views",
+		proves: "pictures of both clients taken at once each show their own window",
+		async run(run) {
+			const [one, two] = await Promise.all([picture(run, "client-1", atRedWall), picture(run, "client-2", { player: 2 })]);
+			if (one.hud === undefined) return { skip: `saved ${one.path} and ${two.path}; no PowerShell here to measure them` };
+			return {
+				ok: one.red > 0.6 && one.hud < 0.001 && two.hud > 0.001,
+				value: `client 1 posed: ${percent(one.red)} red wall, ${percent(one.hud)} HUD; client 2 as played: ${percent(two.hud)} HUD: ${one.path}, ${two.path}`,
+			};
+		},
+	}),
 	{
 		name: "two-stop",
 		proves: "ending a multiplayer test closes the server's and both clients' windows",
@@ -698,7 +723,7 @@ async function startWith(run, players, start = () => run.studio.start(players > 
 }
 
 export const phases = [
-	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherTart, ...edit, ...styles, ...editConnections] },
+	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherTart, ...edit, editView, ...styles, ...editConnections] },
 	{
 		name: "solo",
 		opens: "Play Solo in the fixture window, started and stopped once per --starts",

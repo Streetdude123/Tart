@@ -145,6 +145,8 @@ class Studio {
 	private relay = { readyState: 3 };
 	/** The test DataModels' own sockets, and how long one takes to cross. */
 	private readonly own = new Map<number, { readyState: number }>();
+	private readonly answered = new Set<number>();
+	private readonly offers = new Map<number, string>();
 	private readonly ownDelay: number;
 	private connection = 0;
 	private onBridgeLost: () => void = () => {};
@@ -241,6 +243,8 @@ class Studio {
 	private introduce(number: number, memory: Memory): void {
 		const { connection } = this;
 		this.cross(() => this.links!.take(Buffer.from(`peer ${number} +`)));
+		this.answered.delete(number);
+		this.offers.delete(number);
 		setTimeout(() => {
 			if (this.connection !== connection || memory.gone) return;
 			if (memory.player === undefined) {
@@ -250,6 +254,9 @@ class Studio {
 				this.used.push(memory.player);
 			}
 			this.cross(() => this.links!.take(Buffer.from(`peer ${number} ready ${memory.player}`)));
+			this.answered.add(number);
+			const path = this.offers.get(number);
+			if (path) this.dial(number, path);
 		}, this.roll() * 40);
 	}
 
@@ -286,7 +293,9 @@ class Studio {
 		};
 		this.own.set(number, socket);
 		memory.send = (message) => crossOwn(() => this.toServer(number, message));
-		crossOwn(() => this.greet(link, socket));
+		crossOwn(() => void link.numbered.then(() => {
+			if (this.connection === connection && socket.readyState === 1) this.greet(link, socket);
+		}));
 	}
 
 	private overLink(number: number, memory: Memory): void {
@@ -332,7 +341,9 @@ class Studio {
 	private toStudio(text: string): void {
 		const [, number, body] = /^(?:peer (\d+) )?(.*)$/s.exec(text)!;
 		const [, path] = /^socket ws:\/\/[^/]+(.*)$/.exec(body!) ?? [];
-		if (path) this.dial(Number(number), path);
+		// Its link keeps order, so it answers its window before it hears of the address.
+		if (path && this.answered.has(Number(number))) this.dial(Number(number), path);
+		else if (path) this.offers.set(Number(number), path);
 		else if (body !== "-") this.memories.get(Number(number ?? 0))?.receive(JSON.parse(body!));
 	}
 

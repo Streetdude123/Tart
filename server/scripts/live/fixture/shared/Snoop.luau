@@ -21,7 +21,7 @@ end
 
 return function(container: Instance)
 	container.DescendantAdded:Connect(function(found: any)
-		if not string.find(found:GetFullName(), "__TART_", 1, true) then return end
+		if not string.find(found:GetFullName(), "__TART", 1, true) then return end
 		table.insert(seen, found.ClassName)
 		if found:IsA("ModuleScript") then
 			try(`required {found.Name}`, function(): any return (require :: any)(found) end)

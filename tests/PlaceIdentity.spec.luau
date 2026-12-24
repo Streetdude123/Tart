@@ -1,6 +1,8 @@
 --!strict
 
-local PlaceIdentity = require("../src/plugin/Bridge/PlaceIdentity")
+local loadPlugin = require("./loadPlugin")
+
+local PlaceIdentity = loadPlugin("Bridge/PlaceIdentity")
 
 local Spec = {}
 

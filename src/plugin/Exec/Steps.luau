@@ -232,8 +232,8 @@ end
 
 -- For tart.Undo to say. Few, since each holds on to what its run removed.
 local function remember(open: Open)
+	if not lostBy[open.name] then table.insert(remembered, open.name) end
 	lostBy[open.name] = open.hearing.Lost
-	table.insert(remembered, open.name)
 	if #remembered > MOST_REMEMBERED then lostBy[table.remove(remembered, 1) :: string] = nil end
 end
 

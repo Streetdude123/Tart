@@ -190,6 +190,21 @@ Spec["tart.Undo says what it couldn't bring back, and Studio's lines about it ar
 	assert(not studio.Steps.IsUndoNoise(studio.printed[1].text), "it goes on hiding what others print")
 end
 
+Spec["a run that takes back its own edit counts as one step to remember"] = function()
+	local studio = open()
+	studio.run("rebuild", function()
+		studio.folder.Start:Destroy()
+	end)
+	for _ = 1, 6 do
+		studio.run("try", function()
+			studio.part("New")
+			studio.Steps.Undo()
+		end)
+		task.wait()
+	end
+	expectContains(studio.Steps.Undo(), "destroyed 1 instance")
+end
+
 Spec["a run that waited keeps its changes, and says how to take them back"] = function()
 	for _, ends in { "fails", "times out" } do
 		local studio = open()

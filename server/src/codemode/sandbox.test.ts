@@ -331,6 +331,22 @@ describe("playtest run timeout", () => {
 		assert.deepEqual(custom.calls.filter((c) => c.name === "run_luau").map((c) => c.args.timeoutSeconds), [45, 45]);
 	});
 
+	it("gives what each side returned as data when asked, and as text otherwise", async () => {
+		const service = {
+			call: async (name: string, { context, format }: Record<string, unknown>): Promise<CallToolResult> => {
+				if (name !== "run_luau") return { content: [{ type: "text", text: "ok" }] };
+				const value = { from: context };
+				return { content: [{ type: "text", text: JSON.stringify(value) }], ...(format === "json" ? { structuredContent: { ok: true, value, logs: context === "client" ? ["hi"] : [] } } : {}) };
+			},
+		};
+		const args = { server: "return 1", client: "return 1" };
+		assert.deepEqual((await runPlaytestOnce(service, "playtest", { ...args, format: "json" })).structuredContent, {
+			server: { value: { from: "server" } },
+			client: { value: { from: "client" }, logs: ["hi"] },
+		});
+		assert.equal((await runPlaytestOnce(service, "playtest", args)).structuredContent, undefined);
+	});
+
 	it("rejects a bad limit before starting a playtest", async () => {
 		for (const timeoutSeconds of [0, 61, Number.NaN, "20"]) {
 			const { calls, result } = await callsFor({ timeoutSeconds });

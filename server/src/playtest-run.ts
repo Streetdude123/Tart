@@ -64,6 +64,14 @@ function snippetText(result: CallToolResult): string {
 	return textOf({ content: result.content.filter((block) => block.type !== "text" || !isErrorLine(block.text)) });
 }
 
+/** What a snippet gave, without what every one that worked has. */
+function snippetData({ structuredContent, content }: CallToolResult): unknown {
+	if (!structuredContent) return snippetText({ content });
+	const { ok: _ok, logs, ...rest } = structuredContent;
+	return Array.isArray(logs) && logs.length > 0 ? { ...rest, logs } : rest;
+}
+
+/** With `format: "json"` the reply also has what each side gave as data, under its name. */
 export async function runPlaytestOnce(
 	service: ToolCaller,
 	playtestName: string,
@@ -71,7 +79,7 @@ export async function runPlaytestOnce(
 	onProgress?: (update: ProgressUpdate) => void,
 	limits: CallLimits = new RequestLimits(),
 ): Promise<CallToolResult> {
-	const { server, client, waitUntil, logs, players, variables, timeoutSeconds = DEFAULT_RUN_TIMEOUT_SECONDS } = args;
+	const { server, client, waitUntil, logs, players, variables, format, timeoutSeconds = DEFAULT_RUN_TIMEOUT_SECONDS } = args;
 	if (server !== undefined && (typeof server !== "string" || !server)) {
 		return errorResult("server must be a non-empty string");
 	}
@@ -106,6 +114,9 @@ export async function runPlaytestOnce(
 
 	const [noVariables] = /No variables: .*/.exec(startText) ?? [];
 	const sections: string[] = noVariables ? [noVariables] : [];
+	const notes: string[] = [...sections];
+	const data: Record<string, unknown> = {};
+	const asked = format === undefined ? { timeoutSeconds } : { timeoutSeconds, format };
 	let finishedSteps = 0;
 	// Progress restarts the sandbox deadline, so a slow run still reaches the stop below.
 	const reportStep = (message: string) => onProgress?.({ progress: ++finishedSteps, message });
@@ -115,20 +126,21 @@ export async function runPlaytestOnce(
 		if (result.isError) hadError = true;
 		hint ??= hintIn(result.content);
 		sections.push(`${label}:\n${snippetText(result)}`);
+		data[label] = snippetData(result);
 	};
 	let stopResult: CallToolResult;
 
 	try {
 		reportStep("playtest started");
 		if (typeof server === "string") {
-			const callArgs: Record<string, unknown> = { code: server, context: "server", timeoutSeconds };
+			const callArgs: Record<string, unknown> = { code: server, context: "server", ...asked };
 			if (typeof waitUntil === "string") callArgs.waitUntil = waitUntil;
 			const res = await service.call(prefix + "run_luau", callArgs, onProgress, limits);
 			add("server", res);
 			reportStep("server done");
 		}
 		if (typeof client === "string") {
-			const callArgs: Record<string, unknown> = { code: client, context: "client", timeoutSeconds };
+			const callArgs: Record<string, unknown> = { code: client, context: "client", ...asked };
 			if (typeof waitUntil === "string" && typeof server !== "string") callArgs.waitUntil = waitUntil;
 			const res = await service.call(prefix + "run_luau", callArgs, onProgress, limits);
 			add("client", res);
@@ -147,11 +159,15 @@ export async function runPlaytestOnce(
 	}
 
 	if (stopResult.isError) hadError = true;
-	if (stopResult.isError || sections.length === 0) sections.push(textOf(stopResult));
-	else sections.push(...stopResult.content.flatMap((block) => (block.type === "text" && isErrorLine(block.text) ? [block.text] : [])));
-	if (hint && !hintIn(stopResult.content)) sections.push(hint);
+	const ending =
+		stopResult.isError || sections.length === 0
+			? [textOf(stopResult)]
+			: stopResult.content.flatMap((block) => (block.type === "text" && isErrorLine(block.text) ? [block.text] : []));
+	if (hint && !hintIn(stopResult.content)) ending.push(hint);
+	notes.push(...ending);
 	return {
-		content: [{ type: "text", text: sections.join("\n\n") }],
+		content: [{ type: "text", text: [...sections, ...ending].join("\n\n") }],
+		...(format === "json" && !hadError ? { structuredContent: notes.length > 0 ? { ...data, notes } : data } : {}),
 		...(hadError ? { isError: true } : {}),
 	};
 }

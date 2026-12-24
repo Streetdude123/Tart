@@ -32,12 +32,14 @@ const HYBRID_USAGE = "For two or more steps; direct tools suit one. ";
 const HYBRID_DIRECT_TOOLS = new Set(["run_luau", "query", "playtest"]);
 /** Served by the Tart server itself, so they are listed even while no Studio is connected. */
 export const SERVER_TOOLS = new Set(["tart_status", "define", "libs"]);
-const ANSWERS_AS_DATA = new Set(["run_luau", "query"]);
+const answersAsData = (base: string, args: Record<string, unknown>) => base === "run_luau" || base === "query" || (base === "playtest" && args.action === "run");
 
 /** Replies shown when a script forgets to return, each cut to an equal share. */
 const MAX_UNRETURNED = 10;
 const MIN_UNRETURNED_CHARS = 256;
 const MAX_CONSOLE_CHARS = 4_000;
+/** Enough to go on from, for a script that fails after some of its calls. */
+const MAX_BEFORE_ERROR_CHARS = 3_000;
 
 interface CollectedImage {
 	type: "image";
@@ -272,7 +274,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			const signature = () => signatureOf({ ...tool, name: base });
 			if (problem) throw new Error(`tart.${base} ${problem}. Use ${signature()}`);
 			// JSON by default, so the script can filter and count before it returns.
-			const asData = ANSWERS_AS_DATA.has(base) && args.format === undefined;
+			const asData = answersAsData(base, args) && args.format === undefined;
 			return callTool(nameIn(target, base), base, asData ? { ...args, format: "json" } : args, limits, signature);
 		};
 
@@ -314,9 +316,9 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		};
 
 		/** Every answer under its own name, so a script that forgot to return costs no second turn and no clean-up step passes for the result. */
-		const renderUnreturned = (): string => {
+		const renderUnreturned = (heading: string, room = maxReturnChars): string => {
 			if (given.length === 0) return "(finished without a `return`)";
-			const share = Math.max(MIN_UNRETURNED_CHARS, Math.floor(maxReturnChars / given.length));
+			const share = Math.max(MIN_UNRETURNED_CHARS, Math.floor(room / given.length));
 			const answers = given.map(({ tool, reply }) => {
 				const images = (reply.value as { images?: unknown[] } | null)?.images?.length ?? 0;
 				const unseen = images > 0 ? `\n(${images} image${images > 1 ? "s" : ""} not shown: return the reply to see ${images > 1 ? "them" : "it"})` : "";
@@ -324,7 +326,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 				return `${tool}: ${show({ printed: printReturn(value, share), whole: () => renderReturn(value) }, share, () => JSON.stringify(reply.value).length)}${unseen}`;
 			});
 			const skipped = answered > given.length ? `, last ${given.length} of ${answered} calls` : "";
-			return [`(no \`return\`; what each call gave${skipped})`, ...answers].join("\n");
+			return [`(${heading}${skipped})`, ...answers].join("\n");
 		};
 
 		const execResult = await executor.execute(code, {
@@ -344,13 +346,15 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 
 		if (execResult.error) {
 			sections.push(withErrorHint(execResult.error, { code, tools: pluginTools.map((tool) => tool.name) }));
+			// Those calls did what they do, and without their answers the agent would make them all again to know.
+			if (given.length > 0) sections.push(renderUnreturned("these calls had already answered", MAX_BEFORE_ERROR_CHARS));
 			// Images from a failed run are never attached: they'd cost vision tokens for nothing.
 			return errorResult(spill.cap(sections.join("\n\n"), maxReturnChars));
 		}
 
 		const { returned } = execResult;
 		if (returned) sections.push(show(returned, maxReturnChars, () => returned.chars));
-		else if (sections.length === 0) sections.push(renderUnreturned());
+		else if (sections.length === 0) sections.push(renderUnreturned("no `return`; what each call gave"));
 		const images = execResult.images.map((index) => collectedImages[index]!);
 		return { content: [{ type: "text", text: hintOnce(sections.join("\n\n")) }, ...images] };
 	};

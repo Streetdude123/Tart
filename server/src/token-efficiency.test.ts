@@ -410,6 +410,18 @@ describe("codeModeService token efficiency", () => {
 		assert.match(spillStore.read(id, { grep: "not kept" }).text, /…\[201 more console calls with 2000005 characters were not kept\]/);
 	});
 
+	it("keeps what earlier calls gave when a later one fails, so none is made twice to know", async () => {
+		const { run } = serve(pluginTools, (name) =>
+			name === "capture_view"
+				? { content: [{ type: "text", text: "no playtest is running" }], isError: true }
+				: { content: [{ type: "text", text: "" }], structuredContent: { ok: true, value: "z".repeat(9_000), logs: [] } },
+		);
+		const text = await run("await tart.run_luau({ code: 'x' }); await tart.capture_view({}); return 1;");
+		assert.match(text, /no playtest is running[^]*\(these calls had already answered\)\nrun_luau: z{100}/);
+		assert.ok(text.length < 4_000, String(text.length));
+		assert.doesNotMatch(await run("await tart.capture_view({});"), /already answered/);
+	});
+
 	it("clips an oversized direct result without losing count, as text or as data", () => {
 		const data = { rows: Array.from({ length: 2_000 }, (_, i) => `row ${i}`) };
 		const log = Array.from({ length: 2_000 }, (_, i) => `line ${i}`).join("\n");

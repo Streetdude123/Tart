@@ -242,4 +242,22 @@ Spec["get_logs keeps the lines that match, and says what is wrong with a pattern
 	assert(reply.isError and string.find(textOf(reply), "isn't a valid pattern", 1, true), textOf(reply))
 end
 
+Spec["a scan of a big place stops when its call is cancelled"] = function()
+	local Deadline, Scope = loadPlugin("Exec/Deadline"), loadPlugin("Exec/Scope")
+	local place = makePlace()
+	local deadline = Deadline.In(nil)
+	Deadline.Cancel(deadline)
+	local bridge = { Request = function(): (boolean, any)
+		return true, {}
+	end }
+	for name, arguments in { SearchScripts = { pattern = "x" }, CountLines = {}, LintHotpaths = {}, ["SearchScripts "] = { drift = true } } :: any do
+		local scope = Scope.Root(deadline, 0)
+		-- As if it had been working since the start.
+		scope.breathedAt = 0
+		Scope.Adopt(scope)
+		local ok, problem = pcall(loadTool((string.gsub(name, " ", "")), place, { Lint = Lint, Bridge = bridge }).Run, arguments)
+		assert(not ok and string.find(problem, "stopped when the call was cancelled", 1, true), `{name}: {problem}`)
+	end
+end
+
 return Spec

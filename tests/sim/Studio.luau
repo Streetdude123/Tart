@@ -12,11 +12,27 @@ local task = require("@lune/task")
 local luau = require("@lune/luau")
 
 local DataModel = require("./DataModel")
+local PluginLinks = require("./PluginLinks")
 local Snippets = require("./Snippets")
 
-type Config = { root: string, port: string, token: string, windows: { { name: string, placeId: number } } }
+type Config = {
+	root: string,
+	port: string,
+	token: string,
+	-- False for a Studio from before PluginConnectionService.
+	links: boolean,
+	windows: { { name: string, placeId: number } },
+}
 
 local config: Config = serde.decode("json", process.args[1])
+-- When Studio links a test's DataModels after it starts, as measured, but this much sooner.
+local HURRY = 0.05
+local LINKED_AT = {
+	solo = { server = 0.35, clients = 2.4, each = 0 },
+	multiplayer = { server = 6.4, clients = 16.1, each = 1 },
+}
+-- How long after that the plugin in it runs. Not measured, except that it isn't there yet.
+local LOADS_AFTER = 0.05
 local TOOLS = { "Peer", "Playtest", "RunTimeline", "TimelinePart" }
 
 local requestCount = 0
@@ -110,7 +126,20 @@ local compiler = {
 	end,
 }
 
-local function boot(window: any, role: string, pid: number, test: any?, extraTools: { any }?): any
+-- Sim only: answers from any DataModel, as slowly and as much as asked.
+local function replyTool(number: number): any
+	return {
+		Definition = { name = "reply", description = "Sim only.", inputSchema = { type = "object" } },
+		Run = function(arguments: any): any
+			if arguments.wait then
+				task.wait(arguments.wait)
+			end
+			return if arguments.bytes then string.rep("é", arguments.bytes // 2) else `player {number}`
+		end,
+	}
+end
+
+local function boot(window: any, role: string, pid: number, test: any?, extraTools: { any }, links: any?, number: number?): any
 	local life: Life = { dead = false, edit = role == "edit", close = nil, pid = pid }
 	local request, openSocket = transport(life)
 	local studio = {
@@ -134,11 +163,18 @@ local function boot(window: any, role: string, pid: number, test: any?, extraToo
 		services = {
 			StudioTestService = if role == "edit" then window.testService else studio,
 			ReplicatedStorage = if test then test.storage(role) else {},
+			Players = { LocalPlayer = if number then { UserId = -number } else nil },
+			PluginConnectionService = links,
 		},
 		overrides = {
 			["Exec/Inject"] = compiler,
 			["Env"] = {},
-			["Exec/Libs"] = { Sync = function() end, Preload = function() end },
+			["Exec/Libs"] = {
+				Preload = function() end,
+				Answer = function(_: any, run: () -> any): any
+					return run()
+				end,
+			},
 			["Log/Buffer"] = { written = 0, Since = function() return {} end },
 			["Exec/Host"] = { Explain = function(problem: string): string return problem end },
 			-- The game's VM is this one, so a timeline's context needs no second copy.
@@ -164,7 +200,7 @@ local function boot(window: any, role: string, pid: number, test: any?, extraToo
 			Registry.byName[tool.Definition.name] = tool
 			table.insert(Registry.definitions, tool.Definition)
 		end
-		for _, extra in { extraTools or {}, snippets } :: { { any } } do
+		for _, extra in { extraTools, snippets } do
 			for _, tool in extra do
 				Registry.byName[tool.Definition.name] = tool
 				table.insert(Registry.definitions, tool.Definition)
@@ -180,9 +216,10 @@ local function runTest(window: any, players: number, args: any, ownProcesses: bo
 	local attributes: { [string]: any } = {}
 	local changed = DataModel.Event()
 	local members: { any } = {}
-	window.members, window.clients, window.endedAt = members, 0, nil
+	window.members, window.clients = members, 0
 	local done = false
 	local thread = coroutine.running()
+	local joined = 0
 	local test = {
 		args = args,
 		storage = function(role: string): any
@@ -206,7 +243,6 @@ local function runTest(window: any, players: number, args: any, ownProcesses: bo
 			return
 		end
 		done = true
-		window.endedAt = os.clock()
 		for _, member in members do
 			member.life.dead = true
 			if ownProcesses then
@@ -216,17 +252,54 @@ local function runTest(window: any, players: number, args: any, ownProcesses: bo
 				member.life.close()
 			end
 		end
+		-- The links outlast the test, one longer than the other.
+		for index, link in window.linked do
+			link.toEdit.frozen, link.toEdit.mute = true, true
+			local late = if #window.linked > 1 then (index - 1) / (#window.linked - 1) else 1
+			local span = PluginLinks.LOST_AFTER
+			task.delay(span.first + (span.last - span.first) * late, link.lose)
+		end
+		window.linked = {}
 		task.spawn(thread)
 	end
-	-- Links to a test go 0.4 to 0.9 s after EndTest, measured on Studio 0.751.
 	function test.endTest()
-		task.delay(0.4, test.finish)
+		task.defer(test.finish)
 	end
 	window.finish, window.endTest = test.finish, test.endTest
 
+	if window.links then
+		local kind = if ownProcesses then "multiplayer" else "solo"
+		local at = LINKED_AT[kind]
+		local function spawnAt(delay: number, role: string, number: number?)
+			task.delay(delay * HURRY, function()
+				if done then
+					return
+				end
+				local service, link = PluginLinks.Spawn(window.links)
+				link.number = number
+				table.insert(window.linked, link)
+				task.wait(LOADS_AFTER)
+				if done then
+					return
+				end
+				local member = boot(window, role, window.pid, test, { replyTool(number or 0) }, service, if ownProcesses then number else nil)
+				table.insert(members, member)
+				member.load("Playtest/Attach").Start(config.port, nil)
+			end)
+		end
+		spawnAt(at.server, "server")
+		for index = 1, players do
+			-- Last player first, so the order they are linked in isn't their number.
+			spawnAt(at.clients + at.each * (index - 1), "client", players - index + 1)
+		end
+		coroutine.yield()
+		return
+	end
+
 	local function join(role: string)
 		-- A multiplayer test's DataModels are processes the window launched; a solo test's share its own.
-		local member = boot(window, role, window.pid + (if ownProcesses then #members + 1 else 0), test)
+		local member = boot(window, role, window.pid + (if ownProcesses then #members + 1 else 0), test, { replyTool(joined) })
+		joined += 1
 		table.insert(members, member)
 		member.load("Playtest/Attach").Start(config.port, config.token)
 	end
@@ -243,6 +316,10 @@ end
 
 for index, spec in config.windows do
 	local window: any = { name = spec.name, placeId = spec.placeId, pid = index * 1000 }
+	if config.links then
+		window.links = PluginLinks.Edit()
+	end
+	window.linked = {}
 	local editModeChanged = DataModel.Event()
 	window.testService = {
 		EditModeActive = true,
@@ -277,11 +354,25 @@ for index, spec in config.windows do
 				window.finish()
 			elseif arguments.press == "refuse" then
 				window.refuses = true
+			elseif arguments.press == "freeze" or arguments.press == "leave" then
+				for index, link in window.linked do
+					if link.number == arguments.player then
+						link.toEdit.frozen = true
+						if arguments.press == "leave" then
+							table.remove(window.linked, index)
+							link.lose()
+						end
+						break
+					end
+				end
+			end
+			if arguments.press == "count links" then
+				return tostring(#window.links:GetPluginConnectionsOfType("Test"))
 			end
 			return tostring(requestCount)
 		end,
 	}
-	local edit = boot(window, "edit", window.pid, nil, { hands })
+	local edit = boot(window, "edit", window.pid, nil, { hands, replyTool(0) }, window.links)
 	edit.load("Playtest/Session").Watch()
 	edit.Bridge.Connect(config.port, config.token)
 end

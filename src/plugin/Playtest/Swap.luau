@@ -10,6 +10,7 @@
 local CollectionService = game:GetService("CollectionService")
 
 local Original = require(script.Parent.Original)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 local Session = require(script.Parent.Session)
 
 local TAG = "GizmoReplaced"
@@ -73,7 +74,7 @@ local function untilCopied(): string?
 			if link.Type == (Enum :: any).PluginConnectionTargetType.Test then linked = true end
 		end)
 	end)
-	task.spawn(function()
+	Scope.Task.spawn(function()
 		problem = Session.Await(0)
 		settled = true
 	end)
@@ -118,9 +119,11 @@ function Swap.Start(replacements: { Replacement }, players: number): (string?, b
 	local failure = Session.Start(math.clamp(players, 1, 8))
 	if not failure and #replacements > 0 then failure = untilCopied() end
 	left = putBack()
+	Session.EndIfCancelled()
 	if left or failure then return left or failure, restarted end
 
 	local problem = Session.Await(0)
+	Session.EndIfCancelled()
 	return if problem then `the server never came up ({problem})` else nil, restarted
 end
 

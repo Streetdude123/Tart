@@ -11,6 +11,7 @@
 -- back the first run's result forever no matter what the source says now.
 
 local Host = require(script.Parent.Host)
+local Scope = require(script.Parent.Scope)
 
 local Inject = {}
 
@@ -25,13 +26,14 @@ local INJECTION_DENIED = "Studio won't let Gizmo create scripts, so run_luau can
 --
 -- Wrapping in a function is what lets a snippet with no `return` work at all -- a ModuleScript
 -- body that returns nothing is a hard require error. The wrapper stays on line 1 so a syntax
--- error still reports the snippet's own line numbers.
+-- error still reports the snippet's own line numbers. Its `task` and `coroutine` are the ones that know
+-- which run a thread belongs to.
 function Inject.Compile(source: string, parameters: string?): (((...any) -> ...any)?, string?)
 	counter += 1
 	local made: boolean, created: any = pcall(
 		Host.NewScript,
 		"ModuleScript",
-		`return function({parameters or "gizmo"}) {source}\nend`
+		`return function(task, coroutine, {parameters or "gizmo"}) {source}\nend`
 	)
 	if not made then
 		return nil, `{INJECTION_DENIED} ({created})`
@@ -47,7 +49,9 @@ function Inject.Compile(source: string, parameters: string?): (((...any) -> ...a
 	if not ok then
 		return nil, tostring(chunk)
 	end
-	return chunk :: any, nil
+	return function(...: any): ...any
+		return (chunk :: any)(Scope.Task, Scope.Coroutine, ...)
+	end, nil
 end
 
 return Inject

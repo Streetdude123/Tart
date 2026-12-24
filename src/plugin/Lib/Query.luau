@@ -131,9 +131,11 @@ local function propertyReader(propertyName: string): FieldReader
 	end
 end
 
+local DEFAULT_FIELDS: { [any]: any } = { "Name", "ClassName" }
+
 local function buildFields(fields: { [any]: any }?): { Field }
 	local built: { Field } = {}
-	for key: any, field: any in (fields or { "Name", "ClassName" }) do
+	for key: any, field: any in fields or DEFAULT_FIELDS do
 		if type(key) == "number" then
 			if type(field) ~= "string" then error(`Rows field {key} must be a property name, got {typeof(field)}`) end
 			local read: FieldReader = COMPUTED_FIELDS[field] or propertyReader(field)

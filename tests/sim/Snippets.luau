@@ -2,7 +2,7 @@
 
 -- run_luau and get_logs for the simulated Studio, playing the fixture in server/scripts/live: enough engine for that
 -- runner's own checks, and no more. What it copies: MessageOut fires, and the history grows, a frame after the print; it hands on a structured
--- log's context (LogService docs), and links to a test outlive it for a while (`linkLinger`, 0.4-0.9 s measured on 0.751).
+-- log's context (LogService docs).
 
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
@@ -12,7 +12,6 @@ local net = require("@lune/net")
 local task = require("@lune/task")
 
 local DataModel = require("./DataModel")
-
 
 local config: any = serde.decode("json", process.args[1])
 
@@ -41,14 +40,6 @@ local enums = setmetatable({}, {
 		return setmetatable({}, { __index = function(_: any, key: string): string return key end })
 	end,
 })
-
-local function links(window: any): { any }
-	local ended: number? = window.endedAt
-	if not window.members or ended and os.clock() - ended >= (config.linkLinger or 0) then
-		return {}
-	end
-	return window.members
-end
 
 function Snippets.Tools(window: any, role: string, life: any): { any }
 	local logs: { { severity: string, text: string } } = {}
@@ -95,7 +86,7 @@ function Snippets.Tools(window: any, role: string, life: any): { any }
 	local services: { [string]: any } = {
 		PluginConnectionService = {
 			GetPluginConnectionsOfType = function(_: any, kind: string): { any }
-				return if role == "edit" and kind == "Test" then links(window) else {}
+				return if role == "edit" and window.links then window.links:GetPluginConnectionsOfType(kind) else {}
 			end,
 		},
 		RunService = {
@@ -155,7 +146,9 @@ function Snippets.Tools(window: any, role: string, life: any): { any }
 		end,
 	}
 
-	local function run(arguments: any): any
+	local kept: { [string]: any } = {}
+	local run: (arguments: any) -> any
+	function run(arguments: any): any
 		local cursor = #logs
 		local caller = coroutine.running()
 		local ok, value = false, nil :: any
@@ -168,13 +161,18 @@ function Snippets.Tools(window: any, role: string, life: any): { any }
 			end
 		end
 		local gizmo: any = {
+			state = kept,
+			Make = function(className: string, properties: any): any
+				assert(className == "ModuleScript", `the sim can't make a {className}`)
+				return { source = properties.Source }
+			end,
 			Remotes = {
 				WatchAll = function() return 2, "not watched, since RemoteFunction callbacks can't be read: Named, Anonymous" end,
 				Calls = function() return {} end,
 			},
 			Tool = function(_: string, inner: any): (boolean, string, any)
 				local reply = run(inner)
-				return not reply.isError, "", reply.structuredContent
+				return not reply.isError, if reply.isError then reply.content[1].text else "", reply.structuredContent
 			end,
 		}
 		local environment = {
@@ -193,7 +191,11 @@ function Snippets.Tools(window: any, role: string, life: any): { any }
 			},
 			typeof = typeof,
 			print = function(...: any) log("print", tostring((...))) end,
+			warn = function(...: any) log("warn", tostring((...))) end,
 			require = function(target: any): any
+				if target.source then
+					return luau.load(target.source, { environment = { print = function(...: any) log("print", tostring((...))) end } })()
+				end
 				assert(target.__path == "ServerScriptService.Fixture.State", "the sim only has the fixture's State module")
 				-- The plugin's VM has its own require cache, so there the game's module is a fresh copy.
 				return if arguments.vm == "game" then window.state else { token = "never started", ticks = 0 }

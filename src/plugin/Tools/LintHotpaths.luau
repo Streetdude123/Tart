@@ -3,6 +3,7 @@
 local Lint = require(script.Parent.Parent.Lib.Lint)
 local Path = require(script.Parent.Parent.Path)
 local Query = require(script.Parent.Parent.Lib.Query)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 
 local DEFAULT_MAX_RESULTS = 60
 local HARD_MAX_RESULTS = 400
@@ -69,6 +70,7 @@ function Tool.Run(arguments: { root: string?, minSeverity: string?, maxResults: 
 	local perScript: { [string]: number } = {}
 	local broken: { string } = {}
 	for _, instance in scripts do
+		Scope.Breathe()
 		local readable, source = pcall(function()
 			return (instance :: any).Source
 		end)

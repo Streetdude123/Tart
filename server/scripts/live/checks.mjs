@@ -30,10 +30,12 @@ const edit = [
 		proves: "LogService.MessageOut has fired for every print, even ones inside nested task.defer, by the time run_luau answers",
 		async run({ studio }) {
 			const source = readFileSync(new URL("../check-settle.luau", import.meta.url), "utf8");
-			const quick = source.replace("local ROUNDS = 40", `local ROUNDS = ${SETTLE_ROUNDS}`);
-			if (quick === source) throw new Error("check-settle.luau no longer sets ROUNDS = 40");
-			const { lost, lines, settleMs } = await studio.luau(quick, { timeoutSeconds: 60 });
-			return { ok: lost === 0 && lines > 0, value: `${lost} of ${lines} lines lost, waiting for them costs ${settleMs.median} ms` };
+			const quick = source
+				.replace(/^local CONTEXTS = .*$/m, 'local CONTEXTS = { "plugin" }')
+				.replace(/^local (WAITING_|QUIET_|)ROUNDS = \d+$/gm, `local $1ROUNDS = ${SETTLE_ROUNDS}`);
+			const { failure, lost, lines, settleMs } = (await studio.luau(quick, { timeoutSeconds: 60 })).plugin;
+			if (failure) throw new Error(failure);
+			return { ok: lost === 0 && lines > 0, value: `${lost} of ${lines} lines lost, waiting for them costs ${settleMs} ms` };
 		},
 	},
 	{

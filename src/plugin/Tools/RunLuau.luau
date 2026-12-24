@@ -12,6 +12,7 @@ local Buffer = require(script.Parent.Parent.Log.Buffer)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local GameVm = require(script.Parent.Parent.Exec.GameVm)
 local Libs = require(script.Parent.Parent.Exec.Libs)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 local Settle = require(script.Parent.Parent.Log.Settle)
 local Snippet = require(script.Parent.Parent.Exec.Snippet)
 -- Loaded for what snippets see as `gizmo`, which it hands to Libs.
@@ -94,7 +95,7 @@ Tool.Definition = {
 	timeoutMs = 70000,
 }
 
-local function capLoggedLines(logged: { { severity: string, text: string } }): ({ string }, boolean)
+local function capLoggedLines(logged: { Buffer.Entry }): ({ string }, boolean)
 	if #logged == 0 then
 		return {}, false
 	end
@@ -135,7 +136,7 @@ local function capLoggedLines(logged: { { severity: string, text: string } }): (
 	return kept, truncated
 end
 
-function Tool.Run(arguments: {
+type Arguments = {
 	code: string?,
 	vm: string?,
 	timeoutSeconds: number?,
@@ -146,8 +147,10 @@ function Tool.Run(arguments: {
 	_defineLib: { name: string, hash: string, source: string }?,
 	-- The server sets this for code it knows can't log, which skips the wait for trailing output.
 	_quiet: boolean?,
-}): Result
-	local deadline = Deadline.In(math.clamp(arguments.timeoutSeconds or 10, 1, MAX_TIMEOUT))
+}
+
+local function run(arguments: Arguments): Result
+	local deadline = Deadline.Within(Scope.Deadline(), math.clamp(arguments.timeoutSeconds or 10, 1, MAX_TIMEOUT))
 
 	-- Server-initiated library definition/compile check
 	local defineLib = arguments._defineLib
@@ -163,8 +166,6 @@ function Tool.Run(arguments: {
 		}
 	end
 
-	Libs.Sync(arguments._libs, arguments._libsDeleted)
-
 	local code = arguments.code
 	if type(code) ~= "string" or code == "" then
 		return { content = { { type = "text", text = "code must be a non-empty string" } }, isError = true }
@@ -175,8 +176,6 @@ function Tool.Run(arguments: {
 		return { content = { { type = "text", text = "waitUntil needs a Luau body" } }, isError = true }
 	end
 
-	local cursor = Buffer.written
-
 	local wantsJson: boolean = arguments.format == "json"
 	-- Code about the running game belongs in its VM, where require returns the modules it's using.
 	local vm: string = arguments.vm or (if RunService:IsEdit() then "plugin" else "game")
@@ -186,16 +185,20 @@ function Tool.Run(arguments: {
 		deadline = deadline,
 		format = if wantsJson then "json" else "text",
 	}
-	local outcome: Snippet.Outcome = if vm == "game" then GameVm.Snippet(request) else Snippet.Run(request)
+	local function runCode(): Snippet.Outcome
+		return if vm == "game" then GameVm.Snippet(request) else Snippet.Run(request)
+	end
+	local outcome: Snippet.Outcome, logged: { Buffer.Entry }
+	if arguments._quiet then
+		outcome, logged = runCode(), {}
+	else
+		outcome, logged = Settle.Run(runCode)
+	end
 	local ok: boolean = outcome.ok
 	local rendered: string = outcome.text or ""
 	-- It rides back untouched: work for the Gizmo server, like writing a Canvas out as a PNG.
 	local directive = outcome.directive
 
-	if not arguments._quiet then
-		Settle.Wait()
-	end
-	local logged = Buffer.Since(cursor)
 	local cappedLines, logsTruncated = capLoggedLines(logged)
 
 	-- The server writes the text for a structured result, so a success doesn't send its value twice.
@@ -233,6 +236,12 @@ function Tool.Run(arguments: {
 		isError = not ok,
 		postProcess = directive,
 	}
+end
+
+function Tool.Run(arguments: Arguments): Result
+	return Libs.Answer(arguments, function()
+		return run(arguments)
+	end)
 end
 
 return Tool

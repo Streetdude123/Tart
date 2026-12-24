@@ -119,12 +119,28 @@ function DataModel.new(options: Options): (path: string) -> any
 		})
 	end
 
+	-- Frames in the order measured in Studio: PreAnimation, which edit never fires, then Heartbeat.
+	local function signal(offset: number, fires: boolean): any
+		return { Connect = function(_: any, handler: () -> ()): any
+			local connected = fires
+			task.spawn(function()
+				while connected do
+					task.wait(offset)
+					if connected then handler() end
+				end
+			end)
+			return { Disconnect = function() connected = false end }
+		end }
+	end
+
 	local services: { [string]: any } = {
 		HttpService = DataModel.HttpService(options),
 		RunService = {
 			IsServer = function() return options.isServer end,
 			IsClient = function() return options.isClient end,
 			IsEdit = function() return options.isServer and options.isClient end,
+			PreAnimation = signal(1 / 120, not (options.isServer and options.isClient)),
+			Heartbeat = signal(1 / 60, true),
 		},
 		UserInputService = {},
 	}

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { LinkedSocket } from "./links.js";
 import type { Session } from "./session.js";
 
 export interface PeerWait {
@@ -9,22 +10,30 @@ export interface PeerWait {
 
 /** A solo test attaches in a second or two; a cold launch of 8 clients runs close to a minute. */
 const BOOT_MS = { solo: 20_000, multiplayer: 90_000 };
-/** How long a DataModel that dropped out may take to reconnect. */
+/** How long a DataModel that dropped out, or that Studio has just linked, may take to say hello. */
 const REJOIN_MS = 10_000;
+/** Studio unlinks a finished test's last DataModel within a second. */
+const CLOSING_MS = 5_000;
 const STOP_TIMEOUT_MS = 30_000;
 
 /**
  * One playtest, from start to end. A Studio window runs at most one, and everything that asks about it
  * (status, waiting, stopping, routing, a timeline deciding whether to reuse it) asks this.
  *
- * It ends when the window says so, which it can for any test it started. A test a person started has
- * nobody to report on it, so that one ends when the last of its DataModels is gone.
+ * It is over when Studio has unlinked the last of its DataModels, however it was ended. One that Gizmo
+ * started also waits for Studio's own call to return, because until then Studio won't start another.
+ * DataModels that connect by themselves can die without a word, so there the window's word is enough.
  */
 export class Playtest {
 	server?: Session;
 	readonly clients: Session[] = [];
 	/** Set once it's over, to what ended it. */
 	ended?: string;
+	private readonly links = new Set<LinkedSocket>();
+	/** Its server is gone or Studio says it's done, so nothing new joins it and the rest will follow. */
+	private closingSince?: number;
+	/** What the window said ended it. */
+	private reported?: string;
 	private startedAt = Date.now();
 	/** When whoever is still missing isn't coming. The one deadline for everyone who waits on this test. */
 	private upBy = Date.now() + BOOT_MS.solo;
@@ -40,6 +49,39 @@ export class Playtest {
 		return this.ended === undefined;
 	}
 
+	get closing(): boolean {
+		return this.live && this.closingSince !== undefined;
+	}
+
+	/** Studio has linked one of its DataModels, whose plugin may not be running yet. */
+	link(socket: LinkedSocket): void {
+		socket.test = this;
+		this.links.add(socket);
+		this.upBy = Math.max(this.upBy, Date.now() + REJOIN_MS);
+		this.changed();
+	}
+
+	unlink(socket: LinkedSocket): void {
+		if (!this.links.delete(socket)) return;
+		if (socket.lost && socket.peer?.role === "server") this.closingSince ??= Date.now();
+		this.settle();
+	}
+
+	/** The window says Studio is done with it. */
+	finish(reason: string): void {
+		this.reported ??= reason;
+		this.closingSince ??= Date.now();
+		this.settle();
+	}
+
+	private settle(): void {
+		if (this.live && this.links.size === 0) {
+			if (this.reported !== undefined) return this.end(this.reported);
+			if (!this.byGizmo && !this.server && this.clients.length === 0) return this.end("every DataModel in it closed");
+		}
+		this.changed();
+	}
+
 	/** Says how many clients are being launched, which for a test a person started isn't known. */
 	expect(players: number): void {
 		this.players = players;
@@ -51,15 +93,13 @@ export class Playtest {
 		this.startedAt = Math.min(this.startedAt, Date.now() - uptimeSeconds * 1000);
 		if (peer.role === "server") this.server = peer;
 
-		let index = 0;
 		if (peer.role === "client" || peer.alsoClient) {
-			const seat = this.clients.findIndex((client) => client.sessionId === peer.sessionId);
-			index = seat >= 0 ? seat : this.clients.length;
-			this.clients[index] = peer;
-			index += 1;
+			const known = this.clients.findIndex((client) => client.sessionId === peer.sessionId);
+			this.clients[known >= 0 ? known : this.clients.length] = peer;
+			this.clients.sort((a, b) => (a.seat ?? 0) - (b.seat ?? 0));
 		}
 		this.changed();
-		return peer.role === "server" ? 0 : index;
+		return peer.role === "server" ? 0 : this.clients.indexOf(peer) + 1;
 	}
 
 	leave(peer: Session): void {
@@ -68,9 +108,9 @@ export class Playtest {
 		// a payload aimed at "the only client" still lands.
 		const index = this.clients.indexOf(peer);
 		if (index >= 0) this.clients.splice(index, 1);
-		this.upBy = Math.max(this.upBy, Date.now() + REJOIN_MS);
-		if (!this.byGizmo && !this.server && this.clients.length === 0) this.end("every DataModel in it closed");
-		else this.changed();
+		// One that is linked says hello again only after a new link, which moves the deadline itself.
+		if (this.links.size === 0) this.upBy = Math.max(this.upBy, Date.now() + REJOIN_MS);
+		this.settle();
 	}
 
 	end(reason: string): void {
@@ -83,13 +123,26 @@ export class Playtest {
 			peer.dispose("the playtest ended");
 			peer.closeSocket();
 		}
+		for (const socket of [...this.links]) socket.close();
 		this.changed();
 	}
 
 	describe(): string {
 		const clients = `${this.clients.length} client${this.clients.length === 1 ? "" : "s"}`;
-		const age = `${Math.floor((Date.now() - this.startedAt) / 1000)}s old, ${clients}`;
-		return this.byGizmo ? age : `${age}, started outside Gizmo`;
+		const silent = [...this.links].filter((socket) => !socket.peer).length;
+		return [
+			`${Math.floor((Date.now() - this.startedAt) / 1000)}s old`,
+			clients,
+			silent > 0 ? `${silent} DataModel(s) not answering yet` : "",
+			this.closing ? "closing" : "",
+			this.byGizmo ? "" : "started outside Gizmo",
+		].filter(Boolean).join(", ");
+	}
+
+	/** Waits out the moment between a test ending and the last of it being gone. */
+	async settled(): Promise<void> {
+		if (this.closingSince === undefined) return;
+		await this.until(() => !this.live, this.closingSince + CLOSING_MS - Date.now());
 	}
 
 	/** Resolves once the server and `clients` clients are attached, or it ends, or nobody else is coming. */
@@ -109,6 +162,7 @@ export class Playtest {
 
 	/** Ends it from inside, which is the only place Studio allows that, and returns why if it's still going. */
 	async stop(): Promise<string | undefined> {
+		if (this.closing) return `it is already closing, but ${this.remains()}`;
 		const booted = await this.ready(0);
 		const { server } = this;
 		if (!this.live) return undefined;
@@ -124,9 +178,14 @@ export class Playtest {
 			);
 		});
 		const finished = this.until(() => !this.live, STOP_TIMEOUT_MS).then(() =>
-			this.live ? `stop requested, but the playtest is still running after ${STOP_TIMEOUT_MS / 1000}s` : undefined,
+			this.live ? `stop requested, but after ${STOP_TIMEOUT_MS / 1000}s ${this.remains()}` : undefined,
 		);
 		return Promise.race([refused, finished]);
+	}
+
+	private remains(): string {
+		if (this.links.size > 0) return `${this.links.size} of its DataModels are still open`;
+		return this.closing ? "Studio hasn't returned to Edit mode" : "the playtest is still running";
 	}
 
 	private changed(): void {

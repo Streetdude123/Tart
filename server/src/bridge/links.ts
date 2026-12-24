@@ -1,0 +1,98 @@
+import { EventEmitter } from "node:events";
+import type { WebSocket } from "ws";
+import type { HelloParams } from "../protocol.js";
+import type { Playtest } from "./playtest.js";
+import type { Session } from "./session.js";
+
+const PREFIX = "peer ";
+const OPENED = "+";
+const GONE = "-";
+
+/** All a DataModel says of itself, because its window has already said the rest. */
+export type LinkedHello = Pick<HelloParams, "sessionId" | "role" | "alsoClient" | "uptime"> & {
+	/** Which of a multiplayer test's players a client is, when Studio numbered them. */
+	player?: number;
+	/** What became of the calls it remembers, by id. See calls.ts. */
+	calls?: unknown;
+};
+
+/**
+ * One playtest DataModel, reached through the Studio window that spawned it, looking like the socket it
+ * would otherwise have opened. It exists from when Studio links the DataModel until that link is lost,
+ * which is longer than its session: the plugin in there takes a moment to say hello.
+ */
+export class LinkedSocket extends EventEmitter {
+	readonly OPEN = 1;
+	readonly CLOSED = 3;
+	readyState = 1;
+	/** Set once it has said hello. */
+	peer?: Session;
+	/** The DataModel itself is gone, not just the way to it. */
+	lost = false;
+
+	constructor(
+		/** The order Studio linked it in. The window keeps it across reconnects. */
+		readonly number: number,
+		readonly window: Session,
+		private readonly relay: WebSocket,
+		public test: Playtest,
+	) {
+		super();
+	}
+
+	send(data: string): void {
+		if (this.readyState === this.OPEN) this.relay.send(`${PREFIX}${this.number} ${data}`);
+	}
+
+	close(): void {
+		this.send(GONE);
+		this.drop();
+	}
+
+	drop(lost = false): void {
+		if (this.readyState === this.CLOSED) return;
+		this.readyState = this.CLOSED;
+		this.lost = lost;
+		this.emit("close");
+		this.test.unlink(this);
+	}
+}
+
+/** The playtest DataModels one window relays for. Each frame of theirs arrives as `peer <number> <frame>`. */
+export class LinkedPeers {
+	private readonly sockets = new Map<number, LinkedSocket>();
+
+	constructor(
+		private readonly window: Session,
+		private readonly relay: WebSocket,
+		/** The window's playtest that a new DataModel is part of. */
+		private readonly testFor: () => Playtest,
+		private readonly attach: (socket: LinkedSocket) => void,
+	) {}
+
+	/** Hands on a frame that belongs to a DataModel, and says whether it did. */
+	take(frame: Buffer): boolean {
+		if (frame.toString("latin1", 0, PREFIX.length) !== PREFIX) return false;
+		const space = frame.indexOf(" ", PREFIX.length);
+		if (space < 0) return true;
+		const number = Number(frame.toString("latin1", PREFIX.length, space));
+		const body = frame.subarray(space + 1);
+		const word = body.length === 1 ? body.toString("latin1") : "";
+
+		if (word === OPENED) {
+			this.sockets.get(number)?.drop();
+			const socket = new LinkedSocket(number, this.window, this.relay, this.testFor());
+			socket.once("close", () => this.sockets.delete(number));
+			this.sockets.set(number, socket);
+			this.attach(socket);
+			socket.test.link(socket);
+		} else if (word === GONE) this.sockets.get(number)?.drop(true);
+		else this.sockets.get(number)?.emit("message", body);
+		return true;
+	}
+
+	/** The window's own connection ended, so nothing reaches them until it's back. */
+	closeAll(): void {
+		for (const socket of [...this.sockets.values()]) socket.drop();
+	}
+}

@@ -7,6 +7,8 @@ local RunService = game:GetService("RunService")
 local Selection = game:GetService("Selection")
 
 local CameraHold = require(script.Parent.CameraHold)
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 
 export type Aim = (position: Vector3, lookAt: Vector3, fov: number?) -> ()
 
@@ -19,7 +21,9 @@ local busy = false
 
 -- Errors from `job` come back as the second value once everything is restored.
 function View.With(camera: Camera, job: (aim: Aim) -> ()): (boolean, any)
+	local deadline = Scope.Deadline()
 	while busy do
+		if Deadline.Passed(deadline) then return false, `another capture held the view {Deadline.Spent(deadline)}` end
 		RunService.Heartbeat:Wait()
 	end
 	busy = true

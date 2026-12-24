@@ -57,6 +57,7 @@ Runs in Studio **after** every context finishes, with `ctx` and `gizmo`. Return 
 
 - `gizmo.Tool(name, arguments)` calls any Gizmo tool from any context, returns `ok, text`. E.g. a client event asking the server: `gizmo.Tool("run_luau", { context = "server", code = "..." })`.
 - `gizmo.Render(canvas, name)` writes a Canvas to PNG (only the server has a filesystem).
+- `gizmo.OnEnd(x)` undoes something when the timeline (or a `run_luau` snippet) ends, times out or is cancelled: a function is called, a connection disconnected, an instance destroyed. Threads started with `task` stop too, unless it ended by itself.
 - `gizmo.Game.Require(path)` reads the module the *running* server holds (gizmo-debugging). `gizmo.Remotes`, `gizmo.Exploit`, `gizmo.Bench` live there too; `gizmo.Profile` is in gizmo-optimization. Also `gizmo.Canvas`, `gizmo.Style`, `gizmo.Serialize`.
 
 ## input (client only)

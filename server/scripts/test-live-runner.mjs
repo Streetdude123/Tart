@@ -29,7 +29,7 @@ async function listening(port) {
 }
 
 /** Runs the runner with `args` against one simulated window. `onLine` sees each line it prints. */
-async function live(t, args, { name = "GizmoLiveFixture.rbxl", linkLinger = 0, onLine } = {}) {
+async function live(t, args, { name = "GizmoLiveFixture.rbxl", onLine } = {}) {
 	const box = await sandbox();
 	const token = randomBytes(32).toString("hex");
 	writeFileSync(join(box.home, "token"), token);
@@ -50,7 +50,7 @@ async function live(t, args, { name = "GizmoLiveFixture.rbxl", linkLinger = 0, o
 	const exited = new Promise((resolve) => runner.once("close", resolve));
 
 	await listening(box.port);
-	const setup = { root, port: String(box.port), token, linkLinger, windows: [{ name, placeId: 0 }] };
+	const setup = { root, port: String(box.port), token, links: true, windows: [{ name, placeId: 0 }] };
 	studio = spawn("lune", ["run", "tests/sim/Studio", JSON.stringify(setup)], { cwd: root });
 	// The plugin's own warnings say why a connection dropped, such as this machine being out of ports.
 	let warnings = "";
@@ -80,13 +80,6 @@ test("the live runner checks edit and a solo test, starts it as often as asked, 
 	assert.match(results["player-view"].value, /CanCaptureScreenshot\(\) is false/);
 	assert.match(results["clean after the run"].value, /^0 playtest links/);
 	assert.equal(code, 0);
-});
-
-test("a stop that answers while the test is still linked is reported as failing, and waited out", { skip }, async (t) => {
-	const { code, output, results } = await live(t, ["--starts", "2", "--only", "both-answer,stop-is-true"], { linkLinger: 0.8 });
-	assert.deepEqual(statuses(results), { "both-answer": "pass", "stop-is-true": "FAIL", "clean after the run": "pass" }, output);
-	assert.match(results["stop-is-true"].value, /^2 stops, 2 with links left/);
-	assert.equal(code, 1);
 });
 
 test("a check that throws fails on its own, and the playtest still ends", { skip }, async (t) => {

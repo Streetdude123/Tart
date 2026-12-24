@@ -18,7 +18,8 @@ export type Definition = {
 
 export type Tool = {
 	Definition: Definition,
-	Run: (arguments: any) -> any,
+	-- `call` is a Dispatch.Call. Most tools have no use for it.
+	Run: (arguments: any, call: any) -> any,
 }
 
 local Registry = {

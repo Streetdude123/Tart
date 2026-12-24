@@ -215,7 +215,8 @@ function Tool.Run(arguments: {
 		elseif not ok then
 			rendered = tostring(produced)
 		elseif wantsJson then
-			jsonValue = Serialize.ToJsonValue(produced)
+			ok, jsonValue = pcall(Serialize.ToJsonValue, produced)
+			if not ok then rendered = `the code ran, but {jsonValue}` end
 		else
 			rendered = Serialize.Render(produced)
 		end

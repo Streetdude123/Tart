@@ -5,7 +5,7 @@ local Scene = require("../src/plugin/Lib/Scene")
 
 local Spec: { [string]: () -> () } = {}
 
-function Spec.ToJsonValueHandlesCyclesDepthAndSpecialNumbers()
+function Spec.ToJsonValueHandlesCyclesAndSpecialNumbers()
 	local cyclic: { [string]: any } = { name = "root" }
 	cyclic.self = cyclic
 
@@ -30,15 +30,38 @@ function Spec.ToJsonValueHandlesCyclesDepthAndSpecialNumbers()
 	assert(out.arr[2] == 20, "expected array element 20")
 
 	local cur = out.deep
-	local hitDepth = false
-	for _ = 1, 10 do
-		if cur == "<depth>" then
-			hitDepth = true
-			break
-		end
+	for _ = 1, 8 do
 		cur = cur.next
 	end
-	assert(hitDepth, "expected depth cap to produce <depth>")
+	assert(cur.v == 1, "nested data was cut")
+end
+
+function Spec.AScriptGetsEveryItemOrAnError()
+	local list: { number } = table.create(5000, 1)
+	local named: { [string]: number } = {}
+	for index = 1, 5000 do
+		named[`k{index}`] = index
+	end
+	local out = Serialize.ToJsonValue({ list = list, named = named })
+	assert(#out.list == 5000 and out.list[5000] == 1, `{#out.list} of 5000 items`)
+	assert(out.named.k1 == 1 and out.named.k5000 == 5000 and out.named.__truncated == nil, "keys were cut")
+
+	-- One table shared 2^30 ways holds no cycle, and is small until it's written out.
+	local shared: any = { 1 }
+	for _ = 1, 30 do
+		shared = { shared, shared }
+	end
+	local started: number = os.clock()
+	local ok: boolean, problem: any = pcall(Serialize.ToJsonValue, shared)
+	assert(not ok and string.find(problem, "more than 1000000 entries", 1, true), tostring(problem))
+	assert(os.clock() - started < 5, "took too long to refuse")
+
+	local deep: any = {}
+	for _ = 1, 200 do
+		deep = { deep }
+	end
+	ok, problem = pcall(Serialize.ToJsonValue, deep)
+	assert(not ok and string.find(problem, "tables deep", 1, true), tostring(problem))
 end
 
 function Spec.SceneLintDetectsFloatingUnanchoredOverlapAndOutOfBounds()

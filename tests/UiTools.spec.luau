@@ -3,6 +3,7 @@
 local fs = require("@lune/fs")
 local roblox: any = require("@lune/roblox")
 local loadPlugin = require("./loadPlugin")
+local Reply = require("../src/plugin/Exec/Reply")
 local Serialize = require("../src/plugin/Exec/Serialize")
 
 local Color3, Vector2, UDim = roblox.Color3, roblox.Vector2, roblox.UDim
@@ -94,11 +95,7 @@ local function answered(tool: any, arguments: any): (any, any)
 end
 
 local function textOf(reply: any): string
-	local texts: { string } = {}
-	for _, item in reply.content do
-		table.insert(texts, item.text)
-	end
-	return table.concat(texts, "\n")
+	return table.concat(Reply.Texts(reply), "\n")
 end
 
 local function run(tool: string, root: any, arguments: any, drawn: any?): string

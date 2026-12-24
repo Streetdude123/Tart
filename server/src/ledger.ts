@@ -30,14 +30,19 @@ export function readLedger(placeId: string): Ledger {
 	}
 }
 
-/** Merges `entry` into the record for `key`; a null entry deletes it. Returns the whole ledger. */
-export function writeLedger(placeId: string, key: string, entry: Record<string, unknown> | null): Ledger {
+/** Merges `entry` into the record for `key`; a null entry deletes it. Returns the whole ledger, and whether `key` was in it. */
+export function writeLedger(
+	placeId: string,
+	key: string,
+	entry: Record<string, unknown> | null,
+): { entries: Ledger; existed: boolean } {
 	const ledger = readLedger(placeId);
+	const existed = Object.hasOwn(ledger, key);
 	if (entry === null) {
 		delete ledger[key];
 	} else {
 		ledger[key] = { ...(ledger[key] ?? {}), ...entry, updatedAt: new Date().toISOString() };
 	}
 	writeFileSync(ledgerPath(placeId), JSON.stringify(ledger, null, 2));
-	return ledger;
+	return { entries: ledger, existed };
 }

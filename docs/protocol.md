@@ -446,7 +446,8 @@ caller can put it back.
 `ledger/read` and `ledger/write` keep a per-place JSON record under
 `~/.gizmo/optimization/<placeId>.json` for the optimization pass — one object per script path.
 `ledger/write` takes `{ "key": "<script path>", "entry": { ... } }` and merges the fields in
-(stamping `updatedAt`); an absent `entry` deletes the key. Both reply with `{ placeId, entries }`.
+(stamping `updatedAt`); an absent `entry` deletes the key. Both reply with `{ placeId, entries }`,
+and a write adds `existed`: whether the key was there before.
 
 ## 9c. `updates/*` — updates, by consent
 

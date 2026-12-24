@@ -271,7 +271,7 @@ function attach(socket: WebSocket, request: HttpRequest, registry: SessionRegist
 					replyError(socket, msg, GizmoErrorCode.InvalidParams, "ledger/write entry must be an object, or absent to clear");
 					return;
 				}
-				replyOk(socket, msg, { placeId, entries: writeLedger(placeId, params.key, record) });
+				replyOk(socket, msg, { placeId, ...writeLedger(placeId, params.key, record) });
 			} catch (err) {
 				replyError(socket, msg, GizmoErrorCode.InternalError, (err as Error).message);
 			}

@@ -7,8 +7,8 @@ const COST_CALLS = 200;
 const COST_BATCH = 50;
 const MANY = 10_000;
 const MANY_ROUNDS = 9;
-// Hearing what is added is about 3.5 of it, and Studio's own commit most of the rest.
-const MOST_SLOWER_PERCENT = 8;
+// Of 5 runs of this build the slowest added 21, and a share of the whole swung from -10% to 22% between them.
+const MOST_ADDED_MANY_MS = 35;
 const MOST_ADDED_MS = 0.5;
 const MOST_EMPTY_MS = 1;
 const make = (name, count = 1) => `for _ = 1, ${count} do tart.Make("Part", { Name = "${name}" }, game:GetService("ServerStorage").LiveUndoSteps) end`;
@@ -232,7 +232,7 @@ export const undo = [
 	}),
 	{
 		name: "undo-cost",
-		proves: `a step adds under ${MOST_ADDED_MS} ms to a call that reads and to one that edits`,
+		proves: `a step adds under ${MOST_ADDED_MS} ms to a call that reads and to one that edits, and under ${MOST_ADDED_MANY_MS} ms to one that makes, moves or removes ${MANY} parts`,
 		async run({ studio, tell }) {
 			const times = {};
 			await studio.probe("undo_state", { args: { clear: true } });
@@ -255,7 +255,7 @@ export const undo = [
 				for (const [job, { on, off }] of Object.entries(await studio.probe("undo_recording", { args: { on: true, many: MANY, rounds: MANY_ROUNDS }, timeoutSeconds: 60 }))) {
 					const slower = (on / off - 1) * 100;
 					tell(`${job} ${MANY} parts: ${on.toFixed(1)} ms with steps, ${off.toFixed(1)} without (${slower.toFixed(1)}%)`);
-					if (slower > MOST_SLOWER_PERCENT && !job.includes("Source")) wrong.push(`${job} ${MANY} parts is ${slower.toFixed(1)}% slower`);
+					if (on - off > MOST_ADDED_MANY_MS && !job.includes("Source")) wrong.push(`${job} ${MANY} parts takes ${(on - off).toFixed(1)} ms longer`);
 				}
 				for (const kind of ["read", "edit"]) {
 					const [on, off] = [times[`${kind} true`], times[`${kind} false`]].map(median);

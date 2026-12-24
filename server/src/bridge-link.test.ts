@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { BridgeLink, NotSentError, type Attempt } from "./bridge-link.js";
+import { BridgeLink, NotSentError, RefusedError, type Attempt } from "./bridge-link.js";
 import type { ToolService } from "./mcp.js";
 
 function backendNamed(name: string, call?: ToolService["call"]): ToolService {
@@ -34,6 +34,19 @@ describe("BridgeLink", () => {
 		assert.deepEqual(attempts.map((attempt) => attempt.again), [false, true]);
 		comeBack(backendNamed("second"));
 		assert.equal(answeredBy(await waiting), "second");
+	});
+
+	it("gives a call up soon when the refusal comes while it already waits", async () => {
+		const link = new BridgeLink(
+			async ({ again }) => {
+				await new Promise((resolve) => (again ? undefined : setTimeout(resolve, 20)));
+				throw new RefusedError("invalid token");
+			},
+			{ retryMs: 50, readyTimeoutMs: 5_000 },
+		);
+		const asked = Date.now();
+		await assert.rejects(link.call("x", {}), /invalid token/);
+		assert.ok(Date.now() - asked < 2_500, "it waited as if the bridge were on its way");
 	});
 
 	it("sends a call again only when it never left", async () => {

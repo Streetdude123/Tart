@@ -15,13 +15,21 @@ const ANSWER_BYTES = 5_000;
 /** One connection of Studio's: the edit window's, or a playtest DataModel's own. */
 class Tapped {
 	isOpen = true;
-	role;
-	player;
+	/** Which one it is. Shared with the window that relays for it, which can hear that later than the socket opens. */
+	is = {};
 	/** Calls the server sent over it, those it only passes on to a DataModel's link included. */
 	calls = 0;
 
 	constructor(own, down, up) {
 		Object.assign(this, { own, down, up });
+	}
+
+	get role() {
+		return this.is.role;
+	}
+
+	get player() {
+		return this.is.player;
 	}
 
 	/** Ends it without a goodbye, on both sides. */
@@ -98,11 +106,11 @@ export class Wiretap {
 		if (tapped.own) {
 			const peer = this.#offered.get(url);
 			if (peer && !peer.role && data.length < HELLO_BYTES && data.toString().startsWith("{")) peer.role = JSON.parse(data.toString()).params?.role;
-			Object.assign(tapped, peer);
+			if (peer) tapped.is = peer;
 			return;
 		}
 		const { params = {} } = JSON.parse(data.toString());
-		tapped.role = params.role ?? "window";
+		tapped.is.role = params.role ?? "window";
 	}
 
 	#open(isWanted) {

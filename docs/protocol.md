@@ -476,9 +476,9 @@ nothing is pending, or the request didn't come from the edit session. See
 ## 9d. `bridge/ping` — an empty round trip
 
 `bridge/ping {}` is answered with `{ "ok": true }` and does nothing else. `LogService.MessageOut` fires
-only after the printing thread yields, and one round trip is usually shorter than the frame `task.wait()`
-takes, so the plugin uses it to wait for a snippet's last output. An older server answers with `-32601`,
-and a playtest server's HTTP connection doesn't ask; both wait one frame instead.
+only after the printing thread yields, up to two `task.wait()`s later, and two round trips are usually
+shorter, so the plugin uses it to wait for a snippet's last output. An older server answers with `-32601`,
+and a playtest server's HTTP connection doesn't ask; both wait two frames instead.
 
 ## 10. `postProcess` — asking the server to finish a result
 

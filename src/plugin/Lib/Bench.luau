@@ -10,6 +10,9 @@
 
 local RunService = game:GetService("RunService")
 
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
+local Scope = require(script.Parent.Parent.Exec.Scope)
+
 local Bench = {}
 
 export type Options = {
@@ -68,7 +71,12 @@ function Bench.Run(fn: (...any) -> ...any, options: Options?): Report
 	local started = os.clock()
 	local thisFrame = 0
 
+	-- Calls back to back let nothing else run, so only this loop can notice that its time is over.
+	local allowed = Scope.Deadline()
 	while calls < limit and os.clock() < deadline do
+		if Deadline.Passed(allowed) then
+			error(`stopped {Deadline.Spent(allowed)}, at {calls}{if limit < math.huge then ` of {limit}` else ""} calls`, 0)
+		end
 		local before = os.clock()
 		local ok, failure = pcall(fn, table.unpack(args))
 		local took = (os.clock() - before) * 1000

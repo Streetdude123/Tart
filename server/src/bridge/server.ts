@@ -14,7 +14,6 @@ import {
 	type IncomingMessage,
 	type JsonRpcRequest,
 	type ProgressParams,
-	type RevisionParams,
 	type ToolDefinition,
 	type ToolsChangedParams,
 } from "../protocol.js";
@@ -157,12 +156,6 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 
 		if (msg.method === "tool/ended") {
 			session.cancelled.delete(String((msg.params as { id?: string })?.id));
-			return;
-		}
-
-		if (msg.method === "place/revision") {
-			const revision = (msg.params as RevisionParams)?.revision;
-			if (typeof revision === "number") session.revision = revision;
 			return;
 		}
 
@@ -417,11 +410,6 @@ async function handleHello(
 		params.placeName || params.placeId,
 		tools,
 	);
-	if (typeof params.revision === "number") {
-		session.revision = params.revision;
-		session.reportedRevision = params.revision;
-	}
-
 	if (typeof params.testId === "string") session.testId = params.testId;
 
 	accept(session);

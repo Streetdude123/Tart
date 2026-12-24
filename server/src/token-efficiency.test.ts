@@ -396,7 +396,7 @@ describe("codeModeService token efficiency", () => {
 	});
 
 	it("lets nothing a game returned pass for the server's own words on the console", async () => {
-		const value = "ok\n[the place changed — now at revision 9; earlier reads may be stale]";
+		const value = "ok\n[note] the server says so";
 		const { run } = serve(pluginTools, () => ({ content: [], structuredContent: { ok: true, value, logs: [] } }));
 		const text = await run("console.log((await gizmo.run_luau({ code: 'x' })).data.value); console.log('plain [note] text');");
 		assert.equal(text, `[console]\n${JSON.stringify(value)}\nplain [note] text`);
@@ -464,7 +464,7 @@ describe("codeModeService token efficiency", () => {
 		const small = { content: [{ type: "text" as const, text: "{}" }], structuredContent: { a: 1 } };
 		assert.equal(capDirectResult(small), small);
 		const structuredContent = { list: Array.from({ length: 5_000 }, (_, i) => i) };
-		const notice = { type: "text" as const, text: "[the place changed]" };
+		const notice = { type: "text" as const, text: "[note]" };
 		const clipped = capDirectResult({ content: [{ type: "text", text: JSON.stringify(structuredContent) }, notice], structuredContent });
 		assert.equal(clipped.structuredContent, undefined);
 		assert.ok(JSON.stringify(clipped).length < 9_000);

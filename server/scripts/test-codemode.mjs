@@ -104,7 +104,6 @@ async function runTests() {
 			return {
 				content: [
 					{ type: "text", text: JSON.stringify({ ran: args.code, context: args.context ?? "plugin" }) },
-					{ type: "text", text: "[the place changed — now at revision 7; earlier reads may be stale]" },
 				],
 			};
 		}
@@ -172,7 +171,7 @@ async function runTests() {
 		assert.ok(direct.content[0].text.includes('"ran":"hello"'));
 	});
 
-	await test("execute chains async calls, Promise.all, TS syntax, console.log, and deduplicates revision notices", async () => {
+	await test("execute chains async calls, Promise.all, TS syntax and console.log", async () => {
 		callLog = [];
 		const res = await svc.call("execute", {
 			code: `
@@ -193,9 +192,6 @@ async function runTests() {
 		assert.ok(text.includes('"a":"step1"'));
 		assert.ok(text.includes('"b":"server"'));
 		assert.ok(text.includes('"status":"connected: Place1"'));
-		// Revision notice appeared twice internally, must appear only once in final output
-		const noticeMatches = text.match(/now at revision 7/g) ?? [];
-		assert.equal(noticeMatches.length, 1);
 	});
 
 	await test("ImageContent side-channel bubbles PNG natively without exposing base64 to JS", async () => {

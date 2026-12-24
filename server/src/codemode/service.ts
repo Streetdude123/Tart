@@ -21,7 +21,6 @@ import {
 	defaultSpillStore,
 } from "../spill.js";
 
-const REVISION_NOTICE_RE = /^\[the place changed — now at revision \d+; earlier reads may be stale\]$/;
 
 const USAGE = `Drives Roblox Studio from async JS. Do a whole job in ONE call (check, change, playtest, verify, clean up in \`finally\`) and \`return\` only the answer. Luau goes in \`luau\`, never in JS strings; one-off Luau needs no types, comments or indentation. Before building a scene or model, read gizmo.help("build").
 
@@ -216,8 +215,6 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 	const resolveTool = ({ toolNamed }: Target, base: string, current: Live): Tool => {
 		const tool = toolNamed(base);
 		if (tool) return tool;
-		if (isPluginTool(base)) throw new Error(`The Gizmo plugin in this Studio is too old to have ${base}. Ask the user to update it from the Gizmo panel, then repeat this call.`);
-
 		throw unknownTool(base, current.baseTools.map((candidate) => candidate.name));
 	};
 
@@ -242,7 +239,6 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		const given: { tool: string; reply: InvokeResult }[] = [];
 		let answered = 0;
 		const deadline = new Deadline(timeoutMs, limits);
-		let latestRevisionNotice: string | undefined;
 
 		const route = async (base: string, args: Record<string, unknown>, limits: CallLimits, place?: string): Promise<InvokeResult> => {
 			if (base === "gizmo_help") {
@@ -300,7 +296,6 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			const images: { type: "image"; data: string; mimeType: string }[] = [];
 			for (const block of result.content ?? []) {
 				if (block.type === "image") images.push(block);
-				else if (block.type === "text" && REVISION_NOTICE_RE.test(block.text)) latestRevisionNotice = block.text;
 				else if (block.type === "text") textParts.push(block.text);
 			}
 			const text = textParts.join("\n");
@@ -350,7 +345,6 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 
 		if (execResult.error) {
 			sections.push(withErrorHint(execResult.error, { code, tools: pluginTools.map((tool) => tool.name) }));
-			if (latestRevisionNotice) sections.push(latestRevisionNotice);
 			// Images from a failed run are never attached: they'd cost vision tokens for nothing.
 			return errorResult(spill.cap(sections.join("\n\n"), maxReturnChars));
 		}
@@ -358,7 +352,6 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		const { returned } = execResult;
 		if (returned) sections.push(show(returned, maxReturnChars, () => returned.chars));
 		else if (sections.length === 0) sections.push(renderUnreturned());
-		if (latestRevisionNotice) sections.push(latestRevisionNotice);
 		const images = execResult.images.map((index) => collectedImages[index]!);
 		return { content: [{ type: "text", text: sections.join("\n\n") }, ...images] };
 	};

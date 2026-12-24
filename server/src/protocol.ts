@@ -59,8 +59,6 @@ export interface HelloParams {
 	placeName: string;
 	tools: ToolDefinition[];
 	protocolVersion?: number;
-	/** Optional starting revision, so the first call doesn't report a change that isn't one. */
-	revision?: number;
 	/** Left out by an edit session. */
 	role?: "proxy";
 	/** The playtest an edit session is in the middle of running. */
@@ -71,11 +69,6 @@ export interface HelloParams {
 
 export interface ToolsChangedParams {
 	tools: ToolDefinition[];
-}
-
-/** Sent by the plugin whenever it changes the place, so stale reads are visible. */
-export interface RevisionParams {
-	revision: number;
 }
 
 /** Sent by the plugin while a call is still running. `id` is the tool/call id. */

@@ -57,14 +57,6 @@ export function windowsIn(tools: readonly Tool[]): Windows | undefined {
 	return carrier?._meta?.[WINDOWS_KEY] as Windows | undefined;
 }
 
-/** The name the listing gives `<handle>__<tool>`. Any other name is already one of the listing's. */
-export function listedName(windows: Windows | undefined, name: string): string {
-	const [handle, tool] = name.split("__");
-	const window = windows?.open.find((open) => open.handle === handle);
-	if (!window || !tool) return name;
-	return window.prefix ? `${window.prefix}__${tool}` : tool;
-}
-
 /** For a client that lists tools itself: its copy of the list has to keep the same bytes. */
 export function withoutWindows(tools: readonly Tool[]): Tool[] {
 	return tools.map((tool) => {

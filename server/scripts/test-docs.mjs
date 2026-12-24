@@ -7,7 +7,6 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { pluginTools as codeModeTools } from "../dist/codemode/plugin-tools.js";
 import { findArgumentProblem } from "../dist/codemode/schema-to-ts.js";
-import { extendPlaytestTool } from "../dist/playtest-run.js";
 import { SERVER_PARAMS } from "../dist/query.js";
 import { connectPlugin, sandbox, startClient } from "./harness.mjs";
 
@@ -16,7 +15,7 @@ const PLUGIN = join(ROOT, "src", "plugin");
 const CODE_MODE_ONLY = ["status", "help", "search", "out", "place", "places"];
 const TAKES_ANY_KEY = ["Style.Apply", "Style.Check"];
 const served = (...options) => ({ inputSchema: { properties: Object.fromEntries(options.map((option) => [option, {}])) } });
-const tools = new Map(codeModeTools.map((tool) => [tool.name, tool.name === "playtest" ? extendPlaytestTool(tool) : tool]));
+const tools = new Map(codeModeTools.map((tool) => [tool.name, tool]));
 tools.set("define", served("name", "source", "libs"));
 tools.set("libs", served());
 

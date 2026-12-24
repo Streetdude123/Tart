@@ -36,8 +36,6 @@ export function extendPlaytestTool(tool: Tool): Tool {
 	const schema = tool.inputSchema;
 	const props = (schema.properties ?? {}) as Record<string, unknown>;
 	const action = (props.action ?? {}) as Record<string, unknown>;
-	const existingEnum = Array.isArray(action.enum) ? action.enum : ["start", "stop", "status"];
-	const nextEnum = existingEnum.includes("run") ? existingEnum : [...existingEnum, "run"];
 	return {
 		...tool,
 		description: (tool.description ?? "") + RUN_DESCRIPTION_SUFFIX,
@@ -45,7 +43,7 @@ export function extendPlaytestTool(tool: Tool): Tool {
 			...schema,
 			properties: {
 				...props,
-				action: { ...action, enum: nextEnum },
+				action: { ...action, enum: [...((action.enum as string[] | undefined) ?? []), "run"] },
 				...RUN_EXTRA_PROPERTIES,
 			} as Tool["inputSchema"]["properties"],
 		},

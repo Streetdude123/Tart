@@ -43,7 +43,7 @@ const tools = [
 	},
 	{
 		name: "build",
-		description: "Reports progress, then bumps the place revision. Takes ~2s.",
+		description: "Reports progress. Takes ~2s.",
 		inputSchema: { type: "object" },
 		tags: { destructive: true },
 		timeoutMs: 1500, // shorter than the work: proves progress resets the timeout
@@ -51,7 +51,6 @@ const tools = [
 ];
 
 let runs = 0;
-let revision = 1;
 
 const socket = new WebSocket(`ws://127.0.0.1:${port}`);
 
@@ -81,8 +80,7 @@ socket.on("message", (raw) => {
 			if (step < 4) return;
 
 			clearInterval(tick);
-			revision += 1;
-			send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "built" }], revision } });
+			send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "built" }] } });
 		}, 500);
 		return;
 	}

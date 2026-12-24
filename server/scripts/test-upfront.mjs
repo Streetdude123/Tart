@@ -73,12 +73,6 @@ test("the tool list doesn't wait for the bridge", { timeout: 10_000 }, async (t)
 	assert.equal((await client.request("tools/list")).tools[0].name, "execute");
 });
 
-test("a tool the connected plugin is too old to have says so", async (t) => {
-	const { box, client } = await withServer(t);
-	await connectPlugin(box, { tools: pluginTools.filter((tool) => tool.name !== "capture_view") });
-	assert.match(textOf(await client.execute({ code: "return gizmo.capture_view();" })), /too old to have capture_view/);
-});
-
 test("a query comes back as data, reads a running playtest, and skips the wait for output", async (t) => {
 	const { box, client } = await withServer(t);
 	const edit = await connectPlugin(box);

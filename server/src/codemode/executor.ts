@@ -10,11 +10,15 @@ export interface InvokeResult {
 	value: unknown;
 	/** `snippet` is a reply whose `data` is run_luau's own {ok, value, logs}. */
 	kind?: "reply" | "snippet";
+	/** Its words, if they say something the data doesn't. */
+	text?: string;
 }
 
 export interface ExecutionOptions extends Pick<Script, "luau"> {
 	/** How many characters the returned value may print as. */
 	limit?: number;
+	/** The names of what a place can do, for scripts that list them. */
+	tools?: readonly string[];
 	/** The caller owns it, and moves it while tools run. */
 	deadline: Deadline;
 	/** Invokes an underlying Tart tool and returns JSON-serializable data or throws. `place` is what `tart.place()` was given. */
@@ -87,7 +91,7 @@ class SandboxThread {
 		this.onDeath(why);
 	}
 
-	async run(code: string, { deadline, invoke, luau, limit = Number.POSITIVE_INFINITY }: ExecutionOptions): Promise<ExecutionResult> {
+	async run(code: string, { deadline, invoke, luau, limit = Number.POSITIVE_INFINITY, tools = [] }: ExecutionOptions): Promise<ExecutionResult> {
 		const { limits, cleanup } = deadline;
 		const state = new RunState();
 		const logs: string[] = [];
@@ -104,8 +108,8 @@ class SandboxThread {
 				const args = JSON.parse(argsJson) as Record<string, unknown>;
 				const label = typeof args.action === "string" ? `${name} ${args.action}` : name;
 				if (!name.startsWith("tart_")) made.set(label, (made.get(label) ?? 0) + 1);
-				const { kind = "", value } = await invoke(name, args, own, place || undefined);
-				reply = { kind, json: JSON.stringify(value ?? null), names: kind && Object.keys(value as object).join() };
+				const { kind = "", value, text } = await invoke(name, args, own, place || undefined);
+				reply = { kind, json: JSON.stringify(value ?? null), names: kind && Object.keys(value as object).join(), text };
 			} catch (err) {
 				reply = { kind: "error", json: err instanceof Error ? err.message : String(err) };
 			}
@@ -146,7 +150,7 @@ class SandboxThread {
 			if (limits.signal.aborted) return { value: undefined, images: [], logs, error: deadline.reason };
 			limits.signal.addEventListener("abort", end, { once: true });
 			cleanup.signal.addEventListener("abort", giveUp, { once: true });
-			this.post({ run: { code, luau, limit, state: state.buffer } });
+			this.post({ run: { code, luau, limit, tools: tools.join(), state: state.buffer } });
 			const { error, cut, returned, images } = await finished;
 			const reason = deadline.reason;
 			if (running.size > 0) {

@@ -30,7 +30,7 @@ import { DEFAULT_MAX_RETURN_CHARS, defaultSpillStore } from "./spill.js";
 import type { ExposedTool, SessionRegistry } from "./bridge/registry.js";
 import { contextOf, routeFor } from "./bridge/routing.js";
 import { errorsDuring } from "./bridge/game-errors.js";
-import { findWindows, withWindows, withoutWindows } from "./bridge/windows.js";
+import { NO_PLACE, findWindows, withWindows, withoutWindows } from "./bridge/windows.js";
 import type { ProgressUpdate, Session } from "./bridge/session.js";
 import { OpenedWindows } from "./studio/opened.js";
 import { findPlace } from "./studio/place-files.js";
@@ -139,7 +139,7 @@ const OPEN_TOOL: Tool = {
 	description:
 		"Opens a place in a Studio window of its own and answers once Tart's plugin in it is connected. `file` is a .rbxl or .rbxlx, or a Rojo project " +
 		"(.project.json or its folder), which is built as its files are now. A file that is open already gives that window, unless Tart " +
-		"opened it and the file or project has changed since: that window is closed for a new one, or this fails and says why it can't be. In `execute`: `const game = await tart.open(\"build/test.rbxl\")`, then game.<tool>() and game.close(). Windows only.",
+		"opened it and the file or project has changed since: that window is closed for a new one, or this fails and says why it can't be. In `execute`: `const game = await tart.open(\"build/test.rbxl\")`, then game.<tool>(), and game.close() when done, unless the user is to look at it. Windows only.",
 	inputSchema: {
 		type: "object",
 		properties: {
@@ -167,10 +167,10 @@ const CLOSE_TOOL: Tool = {
 	annotations: { title: "Close a Studio window", destructiveHint: true },
 };
 
-async function handleOpen(opened: OpenedWindows, { file, built, project, discard }: Record<string, unknown>, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits): Promise<CallToolResult> {
+async function handleOpen(opened: OpenedWindows, { file, built, project, discard }: Record<string, unknown>, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits, asked?: AskedCall): Promise<CallToolResult> {
 	const place = { file: file as string, built: built as string | undefined, project: project as string | undefined };
 	try {
-		return dataResult({ ...await whileTelling(onProgress, WAITING_FOR_ITS_TURN, (say) => opened.open(place, discard === true, say, limits)) });
+		return dataResult({ ...await whileTelling(onProgress, WAITING_FOR_ITS_TURN, (say) => opened.open(place, { discard: discard === true, by: asked?.process }, say, limits)) });
 	} catch (err) {
 		return errorResult((err as Error).message);
 	}
@@ -189,7 +189,7 @@ async function handleClose(registry: SessionRegistry, opened: OpenedWindows, { p
 function resolveEditSession(registry: SessionRegistry, place?: string): { session?: Session; error?: string } {
 	const { open } = registry.windows();
 	if (open.length === 0) {
-		return { error: "No Roblox Studio place is connected. Open a place with the Tart plugin enabled." };
+		return { error: NO_PLACE };
 	}
 	const found = place ? findWindows(open, place) : open;
 	if (found.length === 1) return { session: registry.windowNamed(found[0]!.handle) };
@@ -281,9 +281,10 @@ async function statusReport(registry: SessionRegistry, opened: OpenedWindows): P
 	const [refused] = registry.refused.values();
 	if (!registry.hasSessions() && refused) lines.push(`a Studio window was refused: ${refused.why}`);
 	else if (!registry.hasSessions()) {
+		lines.unshift(NO_PLACE);
 		lines.push(
 			`token: ${config.tokenPath} (the Tart panel's Token field must hold this file's contents)`,
-			"Open the Tart panel in Studio (Plugins tab) and read its status word: 'refused' is a wrong token or an old plugin, " +
+			"If a window that is open doesn't connect, its Tart panel has a status word: 'refused' is a wrong token or an old plugin, " +
 				"'not connected' means Connect wasn't pressed, 'connecting' that never ends means nothing listens on that port.",
 		);
 	}
@@ -298,7 +299,7 @@ export function localService(registry: SessionRegistry, opened = new OpenedWindo
 			if (name === STATUS_TOOL.name) return statusReport(registry, opened);
 			if (name === DEFINE_TOOL.name) return handleDefine(registry, args, limits);
 			if (name === LIBS_TOOL.name) return Promise.resolve(handleLibs(registry, args));
-			if (name === OPEN_TOOL.name) return handleOpen(opened, args, onProgress, limits);
+			if (name === OPEN_TOOL.name) return handleOpen(opened, args, onProgress, limits, asked);
 			if (name === CLOSE_TOOL.name) return handleClose(registry, opened, args, onProgress, asked);
 			return registry.whileServing(callLocal(registry, retries, name, args, onProgress, limits, asked));
 		},

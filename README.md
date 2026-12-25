@@ -147,9 +147,9 @@ In a script, every tool is `await tart.<name>(args)`.
 Some more that the names don't tell you:
 
 - **Several windows:** pick one with `tart.place("My_Game_3f2a")`. `await tart.places()` lists them.
-- **A window to test in:** `const game = await tart.open("default.project.json")` builds the project, opens it and gives you the place, so `game.playtest(...)` and `game.close()` go on from there. Asked again after the project or the `.rbxl` changed, it swaps the window for a new one. If somebody edited in the window by hand, Tart leaves it open and says so. `tart.status()` lists the windows Tart opened.
+- **A window to test in:** `const game = await tart.open("default.project.json")` builds the project, opens it and gives you the place, so `game.playtest(...)` and `game.close()` go on from there. Asked again after the project or the `.rbxl` changed, it swaps the window for a new one. If somebody edited in the window by hand, Tart leaves it open and says so. `tart.status()` lists the windows Tart opened, and which of them no chat is using any more.
 - **Building:** `tart.Scene.Lint(root)` in Luau finds floating and buried parts, overlapping surfaces that flicker, and collision mistakes. Tart builds with parts, and asks before it makes and uploads meshes.
-- **Ready to play:** whatever starts a playtest answers once the game has loaded and stopped building. If yours needs more, such as a round that has begun, write `.tart/ready.server.luau` or `.tart/ready.client.luau` in the project folder: Luau that returns true when that side can be played.
+- **Ready to play:** whatever starts a playtest answers once the game has loaded and stopped building. If yours needs more, such as a round that has begun, write `.tart/ready.server.luau` or `.tart/ready.client.luau` in the project folder: Luau that returns true when that side can be played. `tart.help("ready")` has an example.
 - **Errors:** a one-player `playtest` started with `variables: true` also shows the local variables where an error happened. This works on Windows, with Studio set to never break on errors.
 - **Icons:** `node server/scripts/icons.mjs spec.json` draws SVG icons as large PNGs, ready for `upload_image`. Run `npm --prefix openpencil-headless install` once before the first one.
 

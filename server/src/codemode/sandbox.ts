@@ -44,7 +44,7 @@ export const TART_BUILTINS = ["status", "help", "search", "out", "places", "plac
 
 /** Gives back what starts a script and what hands it an answer. Everything a script must not reach or imitate stays inside the closure. */
 const BOOTSTRAP_JS = `
-((callHost, readHost, logHost, sleepHost, cleanupHost, doneHost) => {
+((callHost, readHost, toolsHost, logHost, sleepHost, cleanupHost, doneHost) => {
 "use strict";
 const { parse, stringify } = JSON;
 ${PACK_JS}
@@ -109,7 +109,7 @@ function encodeOptions(name, options) {
 }
 
 /** A reply reads as the object it is, but its text stays outside until the script looks into it: many only pass it on. */
-function openLater(id, names, isSnippet, text) {
+function openLater(id, names, isSnippet, text, words) {
 	const reply = {};
 	const fields = names.split(",");
 	const open = (json) => {
@@ -122,6 +122,11 @@ function openLater(id, names, isSnippet, text) {
 	const read = () => (opened ??= open(readHost(id)));
 	for (const field of fields) {
 		Object.defineProperty(reply, field, { enumerable: true, configurable: true, get: () => read()[field], set: (value) => void (read()[field] = value) });
+	}
+	if (!fields.includes("text")) {
+		// Left out of its fields, so that a returned reply doesn't say everything twice.
+		const own = (value) => void Object.defineProperty(reply, "text", { value, enumerable: true, configurable: true, writable: true });
+		Object.defineProperty(reply, "text", { configurable: true, get: () => words ?? stringify(read().data), set: own });
 	}
 	envelopes.set(reply, "reply");
 	unopened.set(reply, () => (opened === undefined && Object.keys(reply).join() === names ? id : undefined));
@@ -138,9 +143,9 @@ function invoke(name, options = {}, place = "") {
 }
 
 async function answerOf(id) {
-	const [kind, names, text] = await answerTo(id);
+	const [kind, names, text, words] = await answerTo(id);
 	if (kind === "error") throw new Error(text);
-	return kind === "" ? parse(text) : openLater(id, names, kind === "snippet", text);
+	return kind === "" ? parse(text) : openLater(id, names, kind === "snippet", text, words);
 }
 
 const optionsOf = (options) => (options && typeof options === "object" ? options : {});
@@ -161,7 +166,11 @@ builtins.search = builtins.help;
 
 function bind(place) {
 	const named = () => place || "tart";
+	const names = () => [...(place ? ["close"] : Object.keys(builtins)), ...toolsHost().split(",")];
 	const handle = new Proxy({}, {
+		ownKeys: names,
+		has: (_target, prop) => names().includes(prop),
+		getOwnPropertyDescriptor: (_target, prop) => (names().includes(prop) ? { value: handle[prop], enumerable: true, configurable: true } : undefined),
 		get(_target, prop) {
 			if (prop === Symbol.toPrimitive || prop === "toString" || prop === "toJSON") return named;
 			if (typeof prop !== "string" || prop === "then") return undefined;
@@ -211,6 +220,7 @@ export class Sandbox {
 	/** What broke the instance itself. Nothing in it may run after that. */
 	private broken: string | undefined;
 	private interrupted = false;
+	private tools = "";
 	private lastId = 0;
 	private refusals = 0;
 	/** How many `finally` blocks the script is in. */
@@ -230,6 +240,7 @@ export class Sandbox {
 		const hosts = [
 			this.vm.newFunction("call", (name, args, place) => this.callTool(this.vm.getString(name), this.vm.getString(args), this.vm.getString(place))),
 			this.vm.newFunction("read", (id) => this.vm.newString(this.open(this.vm.getNumber(id)))),
+			this.vm.newFunction("tools", () => this.vm.newString(this.tools)),
 			this.vm.newFunction("log", (level, args) => this.log(this.vm.getString(level), unpack(this.vm.getString(args), this.unopened).value as unknown[])),
 			this.vm.newFunction("sleep", (delay) => this.sleep(this.vm.getNumber(delay))),
 			this.vm.newFunction("cleanup", (change) => void (this.cleaning += this.vm.getNumber(change))),
@@ -243,9 +254,10 @@ export class Sandbox {
 		this.resume = this.vm.getProp(entries, 1);
 	}
 
-	async run({ code, luau, limit, state }: Script): Promise<Outcome> {
+	async run({ code, luau, limit, tools, state }: Script): Promise<Outcome> {
 		const { vm } = this;
 		this.state = new RunState(state);
+		this.tools = tools;
 		const fail = (error: string): Outcome => ({ error, cut: this.interrupted || this.broken !== undefined || this.result === undefined, images: [] });
 		try {
 			this.state.enter();
@@ -272,14 +284,14 @@ export class Sandbox {
 		}
 	}
 
-	answer(id: number, { kind, json, names }: Reply): void {
+	answer(id: number, { kind, json, names, text }: Reply): void {
 		this.calls.delete(id);
 		const passesOn = (kind === "reply" || kind === "snippet") && this.unopenedChars + json.length <= MAX_UNOPENED_CHARS;
 		if (passesOn) {
 			this.unopened.set(id, { kind, json, names });
 			this.unopenedChars += json.length;
 		}
-		this.wakeScript(id, kind, names, passesOn ? undefined : json);
+		this.wakeScript(id, kind, names, passesOn ? undefined : json, text);
 	}
 
 	/** Its time is over: whatever it does next tells it so. */

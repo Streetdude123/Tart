@@ -7,6 +7,8 @@ export interface Script {
 	luau?: string | Record<string, string>;
 	/** How many characters its value may print as. */
 	limit: number;
+	/** What a place can do, joined with commas. */
+	tools: string;
 	state: SharedArrayBuffer;
 }
 
@@ -27,6 +29,8 @@ export interface Reply {
 	json: string;
 	/** The reply's fields, joined with commas. */
 	names?: string;
+	/** What was said along with the data, unless that only repeats it. */
+	text?: string;
 }
 
 export interface Outcome {

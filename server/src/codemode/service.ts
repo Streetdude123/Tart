@@ -1,6 +1,6 @@
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { config } from "../config.js";
-import { findWindows, windowsIn, type OpenWindow, type Windows } from "../bridge/windows.js";
+import { NO_PLACE, findWindows, windowsIn, type OpenWindow, type Windows } from "../bridge/windows.js";
 import type { ToolService } from "../mcp.js";
 import { hintOnce } from "../bridge/game-errors.js";
 import type { ProgressUpdate } from "../bridge/session.js";
@@ -149,6 +149,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 	}
 
 	const listed = metaTools(hybrid, disabled);
+	const placeTools = [...pluginTools.map(({ name }) => name), "define", "libs"].filter((name) => !disabled.has(name));
 	let live: Promise<Live> | undefined;
 	const wakers = new Set<() => void>();
 
@@ -208,9 +209,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			}
 			if (window) throw new Error(`Several places are open: ${handlesOf(matches)}. Use ${hint(window.handle)}.`);
 			if (open.length > 0) throw new Error(`No open place "${asked}". Open: ${handlesOf(open)}.`);
-			throw new Error(
-				"No Roblox Studio place is connected. Ask the user to open the place in Studio and press Connect in the Tart panel (Plugins tab), then repeat this call. tart.status() shows what the server sees.",
-			);
+			throw new Error(NO_PLACE);
 		}
 	};
 
@@ -323,7 +322,9 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 					bytes: Math.floor((image.data.length * 3) / 4),
 				}));
 			}
-			return { kind: base === "run_luau" && result.structuredContent ? "snippet" : "reply", value: reply };
+			// Parsing it again to be sure would cost as much as the reply did.
+			const repeatsData = data === undefined || (text.startsWith("{") && text.endsWith("}"));
+			return { kind: base === "run_luau" && result.structuredContent ? "snippet" : "reply", value: reply, text: repeatsData ? undefined : text };
 		};
 
 		/** Every answer under its own name, so a script that forgot to return costs no second turn and no clean-up step passes for the result. */
@@ -344,6 +345,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			deadline,
 			luau,
 			limit: maxReturnChars,
+			tools: placeTools,
 			invoke: async (base, args, limits, place) => {
 				const reply = await route(base, args, limits, place);
 				answered += 1;

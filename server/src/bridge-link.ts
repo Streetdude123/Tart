@@ -92,7 +92,7 @@ export class BridgeLink implements ToolService {
 	}
 
 	async call(name: string, args: Record<string, unknown>, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits): Promise<CallToolResult> {
-		const asked: AskedCall = { id: nextCallId(), again: false, project: this.project, ready: luauFiles.readyChecks() };
+		const asked: AskedCall = { id: nextCallId(), again: false, process: process.pid, project: this.project, ready: luauFiles.readyChecks() };
 		let lost: LostError | undefined;
 		for (;;) {
 			try {

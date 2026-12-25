@@ -63,6 +63,7 @@ async function runTests() {
 				required: ["code"],
 			},
 		},
+		{ name: "playtest", description: "Playtests.", inputSchema: { type: "object", properties: { action: { type: "string" } } } },
 		{
 			name: "screenshot_ui",
 			description: "Capture a screenshot of a ScreenGui.",
@@ -88,6 +89,9 @@ async function runTests() {
 		callLog.push({ name, args });
 		if (name === "tart_status") {
 			return { content: [{ type: "text", text: "connected: Place1" }] };
+		}
+		if (name === "playtest") {
+			return { content: [{ type: "text", text: "Playtest running." }], structuredContent: { open: true } };
 		}
 		if (name === "get_tree") {
 			return {
@@ -146,7 +150,7 @@ async function runTests() {
 		});
 		assert.equal(res.isError, undefined, res.content?.[0]?.text);
 		assert.ok(res.content[0].text.includes("tart.run_luau({code"));
-		assert.ok(res.content[0].text.includes('context?:\\"plugin\\"|\\"server\\"'));
+		assert.ok(res.content[0].text.includes("context?:'plugin'|'server'"));
 		assert.ok(res.content[0].text.includes('No tool matches \\"apply_fix\\"'));
 	});
 
@@ -160,6 +164,11 @@ async function runTests() {
 		assert.equal(res.isError, undefined);
 		assert.ok(res.content[0].text.includes('"keys":["data"]'));
 		assert.ok(res.content[0].text.includes('"count":42'));
+	});
+
+	await test("a reply of data has its words too, which returning it leaves out", async () => {
+		const res = await svc.call("execute", { code: `const started = await tart.playtest({ action: "start" }); return [started, started.text, (await tart.get_tree({ path: "A" })).text];` });
+		assert.equal(res.content[0].text, '[{"open":true},"Playtest running.","{\\"root\\":\\"A\\",\\"count\\":42}"]');
 	});
 
 	await test("hybrid mode exposes execute alongside direct core tools", async () => {

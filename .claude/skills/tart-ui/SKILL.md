@@ -27,7 +27,8 @@ src/client/<Name>.client.luau  controller: Stage + Design.Link, mounts the scree
 2. Edit, let Rojo sync, mount again. Every module the story reaches is loaded fresh from source, so the edit is what runs.
 3. Alignment is numbers: `run_luau` printing `AbsolutePosition.Y + AbsoluteSize.Y / 2` per item in a row. The bitmap font can't show baselines.
 4. Audit limits come from `refs/spec.md`. A FAIL is fixed before anything else.
-5. Before done: playtest and `screenshot_ui context=client`. A rule whose value equals the class default arrives empty on the client (tart-styling).
+5. Check the whole screen on every device in one call and one image: in a playtest, `capture_view devices=["desktop","phone","phone portrait","tablet"]` is what the player sees on each, HUD and touch controls included. It takes up to 6, also `console` or a Studio device id, and puts the device back.
+6. Before done: playtest and `screenshot_ui context=client`. A rule whose value equals the class default arrives empty on the client (tart-styling).
 
 The human sees the same stories in UI Labs (asset 14293316215). Never rely on something only one of the two mounts provides.
 

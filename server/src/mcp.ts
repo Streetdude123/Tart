@@ -27,7 +27,7 @@ import { dataResult, errorResult } from "./results.js";
 import { RetryCache } from "./retry-cache.js";
 import { DEFAULT_MAX_RETURN_CHARS, defaultSpillStore } from "./spill.js";
 import type { ExposedTool, SessionRegistry } from "./bridge/registry.js";
-import { routeFor } from "./bridge/routing.js";
+import { contextOf, routeFor } from "./bridge/routing.js";
 import { errorsDuring } from "./bridge/game-errors.js";
 import { findWindows, withWindows, withoutWindows } from "./bridge/windows.js";
 import type { ProgressUpdate, Session } from "./bridge/session.js";
@@ -362,7 +362,7 @@ const RECOVER_POLL_MS = 50;
 /** Where a call goes. One whose window is on its way back waits for it, so a lost connection never looks like a tool that isn't there. */
 async function findTarget(registry: SessionRegistry, name: string, given: Record<string, unknown>, limits?: CallLimits, asked?: AskedCall) {
 	// The lowest open client may not be who it was sent to, unless that is client 1.
-	const args = asked?.again && given.context === "client" ? { player: 1, ...given } : given;
+	const args = asked?.again && contextOf(given) === "client" ? { player: 1, ...given } : given;
 	const recoverBy = Date.now() + RECOVER_MS;
 	for (;;) {
 		const exposed = registry.resolve(name);

@@ -41,6 +41,10 @@ type World = {
 	scales: { string },
 	selection: { any },
 	bindings: () -> number,
+	-- Every device chosen, and what the edit session was told, in order.
+	chosen: { string },
+	loan: any,
+	studioTest: any,
 }
 
 type Options = {
@@ -53,6 +57,8 @@ type Options = {
 	permission: string?,
 	-- Seconds the server takes to read a picture Studio wrote.
 	filing: number?,
+	-- Frames the UI keeps moving for after the device changed.
+	slides: number?,
 }
 
 -- A Studio small enough to step by hand: a camera, a render step, a game that moves the camera.
@@ -67,6 +73,10 @@ local function studio(options: Options): World
 	local renderStepped, heartbeat = signal(), signal()
 	local bound: { [string]: { priority: number, run: () -> () } } = {}
 	local width = options.width or 320
+	local chosen: { string } = {}
+	local device, orientation = "default", "LandscapeRight"
+	local slides = 0
+	local studioTest = { EditModeActive = false }
 
 	local stored: any = {
 		CFrame = CFrame.new(1, 2, 3), Focus = CFrame.new(0, 0, 0), FieldOfView = 70, CameraType = "Custom",
@@ -79,6 +89,10 @@ local function studio(options: Options): World
 					changed[property] = changed[property] or signal()
 					return changed[property]
 				end
+			end
+			if key == "ViewportSize" then
+				local size = if device == "iphone_16" then { X = 735, Y = 413 } else { X = width, Y = width * 9 // 16 }
+				return if device ~= "default" and orientation == "Portrait" then { X = size.Y, Y = size.X } else size
 			end
 			return stored[key]
 		end,
@@ -97,6 +111,7 @@ local function studio(options: Options): World
 
 	local function frame(): ()
 		if options.still then heartbeat.Fire() return end
+		slides = math.max(0, slides - 1)
 		local order: { any } = {}
 		for _, binding in bound do table.insert(order, binding) end
 		if options.running then
@@ -128,6 +143,27 @@ local function studio(options: Options): World
 	end
 
 	local services: any = {
+		Players = { LocalPlayer = { FindFirstChildOfClass = function(): any
+			return { QueryDescendants = function(): { any }
+				return { { AbsolutePosition = { X = slides, Y = 0 }, AbsoluteSize = { X = 9, Y = 9 } } }
+			end }
+		end } },
+		StudioDeviceSimulatorService = {
+			GetDeviceListAsync = function(): { string } return { "iphone_16", "xbox" } end,
+			GetDeviceAsync = function(): string return device end,
+			GetOrientationAsync = function(): string return orientation end,
+			SetDeviceAsync = function(_: any, id: string): ()
+				task.wait()
+				device = id
+				slides = options.slides or 0
+				table.insert(chosen, id)
+			end,
+			SetOrientationAsync = function(_: any, turned: string): ()
+				orientation = turned
+				table.insert(chosen, turned)
+			end,
+		},
+		StudioTestService = studioTest,
 		CaptureService = {
 			TakeScreenshotCaptureAsync = function(_: any, done: any, how: any): ()
 				table.insert(seen, { ui = how.UICaptureMode, CFrame = camera.CFrame, FieldOfView = camera.FieldOfView, selected = #selection })
@@ -159,8 +195,8 @@ local function studio(options: Options): World
 				return options.permission == "granted"
 			end,
 			CaptureScreenshot = function(_: any, how: any): any
-				table.insert(seen, { ui = how.UICaptureMode, CFrame = camera.CFrame, FieldOfView = camera.FieldOfView, selected = #selection })
-				return picture({ X = width, Y = width * 9 // 16 }, if options.failShot == #seen then "lens cap" else nil)
+				table.insert(seen, { ui = how.UICaptureMode, CFrame = camera.CFrame, FieldOfView = camera.FieldOfView, selected = #selection, slides = slides })
+				return picture(camera.ViewportSize, if options.failShot == #seen then "lens cap" else nil)
 			end,
 		},
 	}
@@ -168,6 +204,11 @@ local function studio(options: Options): World
 	local modules: any = {
 		Bridge = {
 			Connection = function(): any return { player = 1 } end,
+			Invoke = function(_: string, asked: any): (boolean, any)
+				task.wait()
+				table.insert(chosen, asked.action)
+				return true, {}
+			end,
 			Post = function(directive: any): (boolean, string)
 				table.insert(posts, directive)
 				task.wait()
@@ -201,6 +242,7 @@ local function studio(options: Options): World
 		ScreenshotCaptureResult = { Success = "Success" },
 		UICaptureMode = { None = "none", All = "all" },
 		CompressionAlgorithm = {},
+		ScreenOrientation = { Portrait = "Portrait", LandscapeLeft = "LandscapeLeft" },
 	}
 
 	local environment: any = {
@@ -221,10 +263,12 @@ local function studio(options: Options): World
 	end
 	modules.Drawn = run("Exec/Drawn")
 	modules.View = run("Capture/View")
+	modules.Device = run("Capture/Device")
+	modules.DeviceLoan = run("Capture/DeviceLoan")
 	local Tool = run("Tools/CaptureView")
 	return {
 		Tool = Tool, posts = posts, seen = seen, camera = camera, scales = scales,
-		selection = selection,
+		selection = selection, chosen = chosen, loan = modules.DeviceLoan, studioTest = studioTest,
 		bindings = function(): number
 			local count = 0
 			for _ in bound do count += 1 end
@@ -299,6 +343,89 @@ function Spec.ACancelledCaptureStopsBetweenShotsAndGivesTheViewBack()
 	assert(#world.seen < 6, "it took every shot")
 	expect("camera back", world.camera.CFrame.Y, 2)
 	expect("nothing left bound", world.bindings(), 0)
+end
+
+function Spec.EachDeviceShowsThePlayersViewOnceItsUiIsStill()
+	local world = studio({ running = true, width = 1576, slides = 3 })
+	local result, job = world.Tool.Run({ devices = { "desktop", "phone", "phone portrait" } })
+	assert(not result.isError, result.content[1].text)
+	local names = "desktop 1576x886, phone 735x413, phone portrait 413x735"
+	expect("what it says", result.content[1].text, `What client 1 sees on {names}.`)
+	expect("labels", table.concat(job.angles, ", "), names)
+	expect("packed", job.devices, true)
+	expect("at the usual width", job.maxSide, 1568)
+	for index, shot in world.seen do
+		expect(`HUD in {index}`, shot.ui, "all")
+		expect(`UI still in {index}`, shot.slides, 0)
+	end
+	expect("only the large one is scaled", table.concat(world.scales, " "), "1568x880 784x440")
+	task.wait()
+	expect("switches", table.concat(world.chosen, " "), "watch device iphone_16 LandscapeLeft iphone_16 Portrait default device is back")
+
+	local edit = studio({})
+	local posed, posedJob = edit.Tool.Run({ context = "plugin", devices = { "phone", "xbox" }, cameras = { CAMERAS[1] } })
+	assert(not posed.isError, posed.content[1].text)
+	expect("one camera in edit", table.concat(posedJob.angles, ", "), "phone 735x413, xbox 320x180")
+	expect("HUD out", edit.seen[1].ui, "none")
+	expect("nobody told", table.concat(edit.chosen, " "), "iphone_16 LandscapeLeft xbox LandscapeLeft default")
+end
+
+function Spec.AUiThatNeverHoldsStillIsTakenAnyway()
+	local world = studio({ running = true, slides = 1e6 })
+	expect("taken", #select(2, world.Tool.Run({ devices = { "phone" } })).angles, 1)
+end
+
+function Spec.DevicesRefusedChangeNothing()
+	for words, asked in {
+		["there is no device \"fridge\""] = { devices = { "phone", "fridge" } },
+		["1 to 6"] = { devices = {} },
+		["one view"] = { devices = { "phone" }, cameras = CAMERAS },
+	} :: { [string]: any } do
+		local world = studio({ running = true })
+		local result = world.Tool.Run(asked)
+		assert(result.isError and string.find(result.content[1].text, words, 1, true), result.content[1].text)
+		expect("nothing chosen", #world.chosen, 0)
+	end
+end
+
+function Spec.TheDeviceComesBackHoweverTheCaptureEnds()
+	local failed = studio({ running = true, failShot = 1 })
+	assert(failed.Tool.Run({ devices = { "phone" } }).isError, "the only shot failed")
+	expect("after an error", failed.chosen[4], "default")
+
+	local cancelled = studio({ running = true, slides = 1e6 })
+	local deadline = Deadline.In(nil)
+	task.spawn(function()
+		while #cancelled.chosen < 3 do task.wait() end
+		Deadline.Cancel(deadline)
+	end)
+	Scope.Adopt(Scope.Root(deadline, 0))
+	cancelled.Tool.Run({ devices = { "phone", "xbox" } })
+	expect("after a cancel", cancelled.chosen[4], "default")
+
+	local unloaded = studio({ running = true, slides = 1e6 })
+	local caller = task.spawn(function()
+		Scope.Adopt(Scope.Root(Deadline.In(nil), 0))
+		unloaded.Tool.Run({ devices = { "phone" } })
+	end)
+	while #unloaded.chosen < 3 do task.wait() end
+	task.cancel(caller)
+	Scope.CleanAll()
+	task.wait(0.1)
+	expect("after an unload", unloaded.chosen[4], "default")
+end
+
+function Spec.TheEditSessionPutsBackWhatADeadClientCouldNot()
+	for wasReturned, wanted in { [false] = 1, [true] = 0 } do
+		local world = studio({})
+		world.loan.Watch()
+		task.wait(0.05)
+		expect("not while the test runs", #world.chosen, 0)
+		if wasReturned then world.loan.Returned() end
+		world.studioTest.EditModeActive = true
+		task.wait(0.1)
+		expect(`returned: {wasReturned}`, #world.chosen, wanted)
+	end
 end
 
 function Spec.APluginUnloadedMidCaptureGivesTheViewBack()

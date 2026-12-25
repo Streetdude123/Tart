@@ -21,7 +21,7 @@ return { active = Effects.Active, count = #Effects.Queue }
 
 ## What the player sees
 
-`capture_view { context = "client" }` with nothing else is the player's exact view, HUD included. With `target`, `angles` or `cameras` it hides the HUD and puts up to 6 views in one image. For UI alone, use `screenshot_ui`.
+`capture_view { context = "client" }` with nothing else is the player's exact view, HUD included. With `target`, `angles` or `cameras` it hides the HUD and puts up to 6 views in one image. `devices = { "phone", "tablet" }` shows it on each of those. For UI alone, use `screenshot_ui`.
 
 ## Remote traffic
 

@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { receiveFile } from "./capture-files.js";
-import { type Frame, receiveFrame, stitchTiles, takeFrames } from "./capture-pixels.js";
+import { type Frame, packTiles, receiveFrame, stitchTiles, takeFrames } from "./capture-pixels.js";
 import { config, log } from "./config.js";
 import type { Surface } from "./image.js";
 import { encodeJpeg } from "./jpeg.js";
@@ -40,7 +40,7 @@ export function stitchContactSheet(directive: Record<string, unknown>): { text: 
 	if (tiles.length === 0) return { text: "[capture_view produced no frames — check that the display is on and Roblox Studio isn't minimized]" };
 
 	try {
-		const sheet = stitchTiles(tiles, maxSide, directive.plain === true);
+		const sheet = directive.devices === true ? packTiles(tiles, maxSide) : stitchTiles(tiles, maxSide, directive.plain === true);
 		const jpeg = encodeJpeg(sheet);
 		const path = join(viewsDir(), `${name}.jpg`);
 		writeFileSync(path, jpeg);

@@ -97,7 +97,7 @@ In a script, every tool is `await tart.<name>(args)`.
 
 | Look | |
 |---|---|
-| `capture_view` | Puts one to six camera views on one labeled picture. In a playtest it can show exactly what the player sees. |
+| `capture_view` | Puts one to six camera views on one labeled picture. In a playtest it can show exactly what the player sees, also on several devices at once. |
 | `mount_story` | Shows a UI Labs story in Studio. |
 | `screenshot_ui` | Draws a `ScreenGui` or one of its parts to a PNG. |
 | `audit_ui` | Checks spacing, strokes, corners, type and alignment. |

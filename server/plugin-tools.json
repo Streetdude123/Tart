@@ -138,6 +138,13 @@
           ],
           "type": "string"
         },
+        "devices": {
+          "description": "One view, the player's or one camera, on each of 1-6 devices: desktop, phone, tablet, console, \"phone portrait\" or a Studio device id. context defaults to client.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "maxSide": {
           "description": "Max sheet width in pixels (default 1568, or 2048 past four views; never upscales the viewport).",
           "maximum": 8000,
@@ -524,7 +531,9 @@
             "stop",
             "watch",
             "break",
-            "put back"
+            "put back",
+            "watch device",
+            "device is back"
           ],
           "type": "string"
         },

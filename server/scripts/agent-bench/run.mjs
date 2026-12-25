@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// What a real agent pays and gets right on the same jobs with each product, in a Studio window of its own that is gone afterwards.
+// What a real agent pays and gets right on the same jobs with each product, each run in a Studio that was opened for it and is gone afterwards.
 
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -132,7 +132,13 @@ class Others {
 	}
 }
 
-/** A window with the benchmark's place and every product's plugin. `job` gets a promise that fails when it closes. */
+let isPrepared = false;
+function prepareOnce() {
+	if (!isPrepared) prepare(ORIGINAL);
+	isPrepared = true;
+}
+
+/** A window with the benchmark's place and these products' plugins. `job` gets a promise that fails when it closes. */
 async function inOwnWindow(labels, job) {
 	const windows = new FixtureWindows();
 	await windows.claim();
@@ -140,7 +146,7 @@ async function inOwnWindow(labels, job) {
 	const letSleep = keepAwake();
 	const others = new Others();
 	try {
-		prepare(ORIGINAL);
+		prepareOnce();
 		if (labels.includes("chrrxs")) Chrrxs.preparePlugin();
 		await windows.ready([...new Set([JUDGE, ...labels.filter((label) => label !== "roblox")])], 1, [BENCH]);
 		const [window] = windows.all;
@@ -215,15 +221,40 @@ async function main() {
 	if (unknown.length > 0) throw new Refused(`no product called ${unknown.join(", ")}`);
 	const out = options.out ?? join(REPO, ".local", "agent-bench", new Date().toISOString().slice(0, 16).replace(/[-:]/g, ""));
 	mkdirSync(join(out, "transcripts"), { recursive: true });
-	if (options.sim) return runAll(chosen, labels, out);
-	return inOwnWindow(labels, (others, closed) => Promise.race([runAll(chosen, labels, out, others), closed]));
+	const inWindow = (runs, needed) => inOwnWindow(needed, (others, closed) => Promise.race([runAll(runs, needed, out, others), closed]));
+	if (options.scripted) {
+		const runs = chosen.flatMap((task) => ["good", "bad"].map((repeat) => ({ task, label: JUDGE, repeat })));
+		await (options.sim ? runAll(runs, labels, out) : inWindow(runs, labels));
+		const surprises = readResults(out).filter(({ repeat, verdict }) => verdict !== (repeat === "good" ? "pass" : "fail")).length;
+		say(surprises === 0 ? "\nevery right answer passed and every wrong one failed" : `\n${surprises} came out the other way round`);
+		process.exitCode = surprises === 0 ? 0 : 1;
+		return;
+	}
+
+	say(`${chosen.length} tasks x ${options.repeats} x ${labels.length} products, ${MODEL} at ${EFFORT} effort, at most ${MAX_TURNS} turns and $${options.limit}; results in ${out}`);
+	const runs = agentRuns(chosen, labels, out);
+	if (options.sim) await runAll(runs, labels, out);
+	// Studio keeps its output for as long as it is open, and an agent that reads it would pay for what earlier runs wrote there.
+	else for (const run of runs) await inWindow([run], [run.label]);
+	printReport(readResults(out), say);
 }
 
-async function runAll(chosen, labels, out, others) {
+/** What is still to be run. Each product goes first as often as any other, so a warm cache or a tired computer favours none. */
+function agentRuns(chosen, labels, out) {
+	const done = new Set(readResults(out).filter((record) => record.verdict !== "infra").map(({ task, product, repeat }) => `${task} ${product} ${repeat}`));
+	const runs = [];
+	for (let repeat = 1; repeat <= Number(options.repeats); repeat++) {
+		for (const [index, task] of chosen.entries()) {
+			const first = (repeat + index) % labels.length;
+			for (const label of [...labels.slice(first), ...labels.slice(0, first)]) if (!done.has(`${task.id} ${label} ${repeat}`)) runs.push({ task, label, repeat });
+		}
+	}
+	return runs;
+}
+
+async function runAll(runs, labels, out, others) {
 	const builds = new Map();
 	for (const label of new Set([JUDGE, ...labels])) if (label === "this" || label === "original") builds.set(label, await buildFor(label));
-	const done = new Set(readResults(out).filter((record) => record.verdict !== "infra").map(({ task, product, repeat }) => `${task} ${product} ${repeat}`));
-
 	const sink = await Sink.open();
 	const window = options.sim ? await openWindow([...builds.values()]) : undefined;
 	const bridges = new Bridges();
@@ -236,10 +267,10 @@ async function runAll(chosen, labels, out, others) {
 		sink.close();
 		if (options.sim) for (const build of builds.values()) rmSync(build.home, { recursive: true, force: true, maxRetries: 5 });
 	};
-	process.once("SIGINT", () => void cleanUp().then(() => process.exit(130)));
+	const interrupted = () => void cleanUp().then(() => process.exit(130));
+	process.once("SIGINT", interrupted);
 
-	const attemptOne = async (task, label, repeat, attempt) => {
-		if (done.has(`${task.id} ${label} ${repeat}`)) return;
+	const attemptOne = async ({ task, label, repeat }, attempt) => {
 		const judge = await bridges.fresh(builds.get(JUDGE));
 		const own = label === JUDGE ? judge : builds.has(label) ? await bridges.fresh(builds.get(label)) : undefined;
 		const product = own ? codeMode(builds.get(label)) : await others.ready(label);
@@ -251,43 +282,27 @@ async function runAll(chosen, labels, out, others) {
 		const record = { task: task.id, group: task.group, area: task.area, game: task.game, product: label, builtFrom: product.builtFrom, repeat, at: new Date().toISOString(), ...rest, said: text };
 		appendFileSync(join(out, RESULTS), `${JSON.stringify(record)}\n`);
 		say(line(record));
-		return record;
 	};
 
 	try {
-		if (options.scripted) {
-			let surprises = 0;
-			for (const task of chosen) {
-				for (const [which, wanted] of [["good", "pass"], ["bad", "fail"]]) {
-					const record = await attemptOne(task, JUDGE, which, async (studio) => {
-						try {
-							return { text: await task[which](studio) };
-						} catch (err) {
-							return { infra: err.message.split("\n").slice(0, 2).join(" ") };
-						}
-					});
-					if (record && record.verdict !== wanted) surprises += 1;
-				}
+		for (const run of runs) {
+			const { task, label, repeat } = run;
+			if (options.scripted) {
+				await attemptOne(run, async (studio) => {
+					try {
+						return { text: await task[repeat](studio) };
+					} catch (err) {
+						return { infra: err.message.split("\n").slice(0, 2).join(" ") };
+					}
+				});
+				continue;
 			}
-			say(surprises === 0 ? "\nevery right answer passed and every wrong one failed" : `\n${surprises} came out the other way round`);
-			process.exitCode = surprises === 0 ? 0 : 1;
-			return;
+			const spent = readResults(out).reduce((sum, record) => sum + (record.costUsd ?? 0), 0);
+			if (spent >= Number(options.limit)) throw new Refused(`the runs so far cost $${spent.toFixed(2)}, and the limit is $${options.limit}; raise it and use the same --out to go on`);
+			await attemptOne(run, (_, product) => runAgent(product, task.prompt, join(out, "transcripts", `${task.id}.${label}.${repeat}.jsonl`)));
 		}
-		say(`${chosen.length} tasks x ${options.repeats} x ${labels.length} products, ${MODEL} at ${EFFORT} effort, at most ${MAX_TURNS} turns and $${options.limit}; results in ${out}`);
-		for (let repeat = 1; repeat <= Number(options.repeats); repeat++) {
-			for (const [index, task] of chosen.entries()) {
-				// Each goes first as often as any other, so a warm cache or a tired Studio favours none.
-				const first = (repeat + index) % labels.length;
-				for (const label of [...labels.slice(first), ...labels.slice(0, first)]) {
-					const spent = readResults(out).reduce((sum, record) => sum + (record.costUsd ?? 0), 0);
-					if (spent >= Number(options.limit)) throw new Refused(`the runs so far cost $${spent.toFixed(2)}, and the limit is $${options.limit}; raise it and use the same --out to go on`);
-					const transcript = join(out, "transcripts", `${task.id}.${label}.${repeat}.jsonl`);
-					await attemptOne(task, label, repeat, (_, product) => runAgent(product, task.prompt, transcript));
-				}
-			}
-		}
-		printReport(readResults(out), say);
 	} finally {
+		process.off("SIGINT", interrupted);
 		await cleanUp();
 	}
 }

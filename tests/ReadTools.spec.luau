@@ -83,6 +83,25 @@ Spec["get_logs shows a time once per second and a level only when it isn't a pri
 	assert(string.match(text, "^%d%d:%d%d:%d%d loading\n%[warn%] slow\n%d%d:%d%d:%d%d ready$"), text)
 end
 
+Spec["get_logs says how many older lines Studio logged that are gone"] = function()
+	local history: { any } = {}
+	for index = 1, 512 do
+		history[index] = { message = `line {index}`, messageType = 1, timestamp = NOON }
+	end
+	local Buffer = loadPlugin("Log/Buffer", { globals = {
+		Enum = { MessageType = { MessageOutput = 1, MessageInfo = 2, MessageWarning = 3, MessageError = 4 } },
+		game = { GetService = function(): any
+			return { GetLogHistory = function(): any return history end, MessageOut = { Connect = function() end } }
+		end },
+	} })
+	Buffer.Start()
+	local tool = loadPlugin("Tools/GetLogs", { modules = { Buffer = Buffer } })
+	local text: string = textOf(tool.Run({ count = 1, raw = true }))
+	assert(string.find(text, "^%-%- the last 1 of 500 lines, 12 older no longer held\n.*line 512$"), text)
+	text = textOf(tool.Run({ match = "^line 12$" }))
+	assert(text == "no log lines matched; 12 older lines are no longer held", text)
+end
+
 Spec["get_logs folds an error's stack into one line, and raw keeps it whole"] = function()
 	local entries = {
 		entry(NOON, "error", "ServerScriptService.Shop:12: boom"),

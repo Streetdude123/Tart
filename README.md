@@ -205,7 +205,7 @@ Run `tart.status()` first. It shows which places are connected, which process ho
 
 `mise run check` builds and tests what a change affects. The rest is in [docs/development.md](docs/development.md).
 
-To add a tool, put a `ModuleScript` that returns `Definition` and `Run` in `src/plugin/Tools/`. The plugin finds it by itself, and [Print.luau](src/plugin/Tools/Print.luau) is a small one to copy.
+To add a tool, put a `ModuleScript` that returns `Definition` and `Run` in `src/plugin/Tools/`. The plugin finds it by itself, and [the protocol](docs/protocol.md#2-tool-definitions) has an example.
 
 ## Credits
 

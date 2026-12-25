@@ -69,4 +69,23 @@ Spec["a capture without frames still lists the functions the script profiler nam
 	assert(Profile.LastBuffer == nil, "it offers a capture that holds nothing")
 end
 
+Spec["a profiler that refuses says why in the profile, and the load still ran"] = function()
+	local modules: any = {
+		Samples = loadPlugin("Lib/Samples"),
+		Scope = { Owe = function(run: () -> ()): () -> () return run end },
+	}
+	modules.Sampler = loadPlugin("Lib/Sampler", { modules = { Host = {}, Samples = modules.Samples }, globals = { game = { GetService = function(): any
+		return {
+			IsServer = function(): boolean return true end,
+			ServerStart = function() error("the script profiler is already running", 0) end,
+		}
+	end } } })
+	local Profile = load(modules)
+	function Profile.LibMP(): (any, string) return nil, "no LibMP" end
+	local ran = false
+	Profile.Capture(8, function() ran = true end)
+	local text = modules.Samples.Render(Profile.LastSamples)
+	assert(ran and string.find(text, "the script profiler is already running", 1, true), text)
+end
+
 return Spec

@@ -245,37 +245,50 @@ describe("one bridge", { concurrency: true }, () => {
 	}
 
 	test("what a playtest DataModel asked for is cancelled when its own socket drops", async (t) => {
-		const { window, address, hello, open } = await linkedWindow(t);
+		const { window, relay, address, hello, open } = await linkedWindow(t);
 		const own = await open(address);
-		own.socket.send(hello);
-		await own.next("welcome", /"ok":true/);
+		relay(hello);
+		relay(say.moved);
+		own.socket.send(CARRY);
+		await window.next("move", (frame) => frame?.kind === "moved");
 		own.socket.send(JSON.stringify({ id: 2, method: "tool/invoke", params: { name: "reply", arguments: { context: "plugin" } } }));
 		const [, id] = await window.next("call", /"id":"([^"]+)","method":"tool\/call"/);
 		own.socket.terminate();
 		await window.next("cancel", new RegExp(`"method":"tool/cancel","params":{"id":"${id}"}`));
 	});
 
-	test("a client's hello waits until its window has said which client it is", async (t) => {
-		const { relay, address, open } = await linkedWindow(t, "");
+	test("a playtest DataModel's own socket takes nothing but `carry` first, and costs it only that socket", async (t) => {
+		const { window, relay, address, hello, open } = await linkedWindow(t);
 		const own = await open(address);
-		own.socket.send(helloOf({ sessionId: "p", role: "client" }));
-		await wait(100);
+		own.socket.send(hello);
+		assert.equal((await once(own.socket, "close"))[0], 1008);
 		assert.deepEqual(own.heard, []);
-		relay(say.ready(PLAYTEST, 3));
-		await own.next("welcome", /"ok":true.*"player":3/);
+		relay(hello);
+		await window.next("welcome", (frame) => /"ok":true/.test(frame?.body));
 	});
 
-	test("a client whose link goes before its number came is cut off, not refused", async (t) => {
-		const { relay, address, open } = await linkedWindow(t, "");
-		const own = await open(address);
-		own.socket.send(helloOf({ sessionId: "p", role: "client" }));
-		const closed = once(own.socket, "close");
-		relay(say.gone);
+	test("a hello before its window has said which DataModel it is from is refused", async (t) => {
+		for (const [word, role] of [["", "server"], ["", "client"], [say.ready(PLAYTEST), "client"]]) {
+			const { window, relay } = await linkedWindow(t, word);
+			relay(helloOf({ sessionId: "p", role }));
+			await window.next("refusal", (frame) => /hasn't said which/.test(frame?.body));
+			await window.next("end", (frame) => frame?.kind === "gone");
+		}
+	});
+
+	test("a connection that was refused can't try again before it has closed", async () => {
+		const socket = new WebSocket(`ws://127.0.0.1:${box.port}`);
+		await once(socket, "open");
+		const closed = once(socket, "close");
+		socket.send(helloOf({ token: "wrong" }));
+		socket.send(helloOf({ token, protocolVersion: PROTOCOL_VERSION, sessionId: "second", placeId: "9", placeName: "Second Try", tools: [] }));
 		await closed;
-		assert.deepEqual(own.heard, []);
+		await connectPlugin(box, { placeName: "Good Try" });
+		await until(() => printed.includes("Good Try connected"));
+		assert.doesNotMatch(printed, /Second Try/);
 	});
 
-	test("a DataModel whose own socket died before its hello was read stays in its playtest", async (t) => {
+	test("a DataModel whose own socket died before its hello was read stays in its playtest, and each hello is answered before what came after it", async (t) => {
 		const { window, address, hello, open } = await linkedWindow(t, "");
 		const own = await open(address);
 		own.socket.send(CARRY);
@@ -285,12 +298,18 @@ describe("one bridge", { concurrency: true }, () => {
 		// All in one read, as from a window that stalled.
 		const { _socket: raw } = window.socket;
 		raw.cork();
-		for (const body of [say.ready(PLAYTEST), hello, say.moved]) window.socket.send(peerFrame(1, body));
+		for (const body of [say.ready(PLAYTEST), hello, say.moved, hello.replace('"id":1', '"id":2')]) window.socket.send(peerFrame(1, body));
 		raw.uncork();
-		await wait(50);
-		window.socket.send(peerFrame(1, hello));
-		await window.next("welcome", (frame) => frame && /"ok":true/.test(frame.body));
-		assert.ok(!window.heard.some((text) => readPeerFrame(text)?.kind === "gone"));
+		await window.next("second welcome", (frame) => /"id":2/.test(frame?.body));
+		const said = window.heard.flatMap((text) => readPeerFrame(text) ?? []).map(({ kind, body }) => (kind === "payload" ? JSON.parse(body).id : kind));
+		assert.deepEqual(said, ["socket", 1, "moved", 2]);
+	});
+
+	test("an edit window may update Tart, and a DataModel of its playtest may not", async () => {
+		const studio = await connectPlugin(box, { placeName: "Updating" });
+		const peer = await studio.playtest({ role: "server" });
+		assert.equal((await studio.request("updates/check", {})).result.ok, true);
+		for (const method of ["updates/check", "server/update-apply", "plugin/update-apply"]) assert.match((await peer.request(method, {})).error.message, /only the edit session/);
 	});
 
 	test("an address Studio didn't use is worth nothing once its DataModel says it stays on the link", async (t) => {

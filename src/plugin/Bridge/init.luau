@@ -47,8 +47,6 @@ local Wire = require(script.Wire)
 -- The same as in the server's protocol.ts.
 local PROTOCOL_VERSION = 5
 local WRONG_VERSION = -32004
--- What the server still takes from a plugin of another version.
-local UPDATES = { ["updates/check"] = true, ["server/update-apply"] = true, ["plugin/update-apply"] = true }
 local BACKOFF_START = 1
 -- A server that isn't there costs a try next to nothing, and an agent is waiting for the window to come back.
 local BACKOFF_MAX = 3
@@ -70,10 +68,8 @@ local state = {
 	sessionId = HttpService:GenerateGUID(false),
 	url = "",
 	token = nil :: string?,
-	-- The server accepted the session.
-	handshakeOk = false,
-	-- It is of another version, so all it takes is updates.
-	outdated = false,
+	-- What the server made of the hello. One of another version only takes updates, and refuses the rest itself.
+	taken = nil :: "session" | "updates" | nil,
 	helloId = 0,
 	nextId = 1,
 	wantConnected = false,
@@ -124,8 +120,7 @@ end
 
 -- Everything that ends with the connection, whoever ended it.
 local function lose()
-	state.handshakeOk = false
-	state.outdated = false
+	state.taken = nil
 	Relay.Down()
 	for _, waiting in table.clone(pending) do
 		waiting(false, "the connection to the Tart server dropped")
@@ -173,20 +168,20 @@ function handleRawMessage(raw: string)
 		return
 	end
 
-	if message.id == state.helloId and not state.handshakeOk then
+	if message.id == state.helloId and not state.taken then
 		if message.error then
 			-- An update of either side ends this one, and the server restarts itself after its own.
-			state.outdated = message.error.code == WRONG_VERSION and not state.as
+			local isOutdated = message.error.code == WRONG_VERSION
 			-- Otherwise it's a wrong token or tool list. Retrying can't fix either.
-			state.wantConnected = state.outdated
+			state.wantConnected = isOutdated
 			report("Fault", "refused", message.error.message)
 			if state.as then
 				warn(`[Tart] this playtest isn't attached: {message.error.message}.`)
 			end
-			if not state.outdated then closeConnection() end
+			if isOutdated then state.taken = "updates" else closeConnection() end
 			return
 		end
-		state.handshakeOk = true
+		state.taken = "session"
 		local result = message.result or {}
 		state.server = result
 		if state.as and state.as.numbered then state.as.numbered(result.player) end
@@ -266,7 +261,7 @@ local function buildHello(): { [string]: any }?
 end
 
 local function onClosed()
-	local wasLive = state.handshakeOk
+	local wasLive = state.taken == "session"
 	lose()
 	if state.transport.returns then
 		return
@@ -324,7 +319,7 @@ end
 --
 -- Calls `answered` once, with the reply or with why there won't be one.
 local function ask(method: string, params: { [string]: any }, deadline: Deadline.Deadline, answered: (ok: boolean, payload: any) -> ())
-	if not state.handshakeOk and not (state.outdated and UPDATES[method]) then
+	if not state.taken then
 		answered(false, "not connected to the Tart server")
 		return
 	end
@@ -519,7 +514,7 @@ end
 -- The timeline's shared context lives on the server because the edit DataModel, the test server and each test client
 -- are separate processes.
 function Bridge.CtxSet(key: string, value: any, from: string): ()
-	if not state.handshakeOk then error("timeline disconnected") end
+	if state.taken ~= "session" then error("timeline disconnected") end
 	if type(key) ~= "string" then error("timeline keys must be strings") end
 
 	-- Plain JSON turns a Vector3 into null without a word.
@@ -577,7 +572,7 @@ end
 
 -- A notification too, so a call that ends the playtest right after can't overtake it.
 function Bridge.ReportErrors(report: any): boolean
-	return state.handshakeOk and (send({ jsonrpc = "2.0", method = "test/errors", params = report }))
+	return state.taken == "session" and (send({ jsonrpc = "2.0", method = "test/errors", params = report }))
 end
 
 -- The server tells every DataModel, this one included, before it answers.

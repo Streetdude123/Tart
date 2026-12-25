@@ -433,7 +433,6 @@ local function waits(times: number, refused: boolean?, outdated: boolean?): { nu
 		handlers.opened(connection)
 		if outdated then
 			assert(bridge.CheckUpdates(), "it can't ask for updates")
-			assert(not bridge.Request("tool/invoke", {}), "it was let in")
 		end
 		retry = nil
 		handlers.closed()

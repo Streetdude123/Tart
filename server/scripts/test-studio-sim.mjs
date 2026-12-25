@@ -433,6 +433,8 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 			const close = simulate({ port: String(box.port), token: readFileSync(join(box.home, "token"), "utf8").trim(), patience: 20, windows: [{ name: "a.rbxl", placeId: 0 }] }, ({ event }) => (askedAgain ||= event === "asked again"));
 			t.after(close);
 			const luau = async (code) => textOf(await session.execute({ luau: `${MARKS} ${code}`, code: 'return (await tart.run_luau({ code: luau, context: "server", timeoutSeconds: 20 })).data.value;' }));
+			// Under load it starts later than a call waits for it.
+			await until(async () => textOf(await session.execute({ code: "return tart.places()" })) !== "[]", "the window to connect");
 			assert.match(textOf(await session.execute({ code: 'return tart.playtest({ action: "start" });' })), /^Playtest started/);
 			const said = 'return marks:GetAttribute("Said")';
 			const running = luau('say("ran") repeat task.wait() until marks:GetAttribute("Go") return "done"');

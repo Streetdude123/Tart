@@ -3,64 +3,35 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { once } from "node:events";
-import WebSocket from "ws";
 
 process.env.TART_HOME = mkdtempSync(join(tmpdir(), "tart-libs-"));
-process.env.TART_NO_DAEMON = "1";
+process.env.TART_GIT = "off";
 
-const { config } = await import("../dist/config.js");
-const { loadOrCreateToken } = await import("../dist/auth.js");
-const { fakeSocket, openRegistry, openSession } = await import("../dist/bridge/stand-ins.testing.js");
-const { startBridge } = await import("../dist/bridge/server.js");
+const { openAnswering, openRegistry } = await import("../dist/bridge/stand-ins.testing.js");
 const { LibStore, defaultLibStore } = await import("../dist/libs.js");
 const { localService } = await import("../dist/mcp.js");
-const { openAsPeer } = await import("./harness.mjs");
+const { connectPlugin, serveHere } = await import("./harness.mjs");
 
-// An environment port of 0 reads as unset, which would reach for a real Tart's port.
-config.port = 0;
-
-const tools = ["run_luau", "run_timeline", "timeline_part"].map(name => ({ name, description: name, inputSchema: { type: "object" } }));
 const ok = { content: [{ type: "text", text: "ok" }] };
 
-// Answers every tool call with `reply(params)` and records what it was sent.
-function editSession(id, calls, reply) {
-	const session = openSession(id, fakeSocket(raw => {
-		const msg = JSON.parse(raw);
-		if (msg.method !== "tool/call") return;
-		calls.push(msg.params);
-		queueMicrotask(() => session.handleReply({ jsonrpc: "2.0", id: msg.id, result: reply(msg.params) }));
-	}), tools);
-	return session;
-}
+const editSession = (id, calls, reply) => openAnswering(id, ["run_luau", "run_timeline"], call => {
+	calls.push(call);
+	return reply(call);
+});
 
 test("a timeline part gets the libraries, which count as sent only once the plugin says so", { timeout: 5000 }, async t => {
 	defaultLibStore.set("place", "Kit", "return {}");
-	const calls = [];
 	let synced = false;
-	const registry = openRegistry(editSession("place", calls, () => (synced ? { ...ok, libsSynced: true } : ok)));
-	const service = localService(registry);
+	const { box } = await serveHere(t);
+	const edit = await connectPlugin(box, { placeName: "Place", placeId: "place", onCall: () => (synced ? { ...ok, libsSynced: true } : ok) });
+	const peer = await edit.playtest({ role: "server" });
+	const part = () => peer.request("tool/invoke", { name: "timeline_part", arguments: { context: "plugin", events: [] } });
 
-	const server = await startBridge(registry, service);
-	const socket = await openAsPeer(registry, "place", server.address().port);
-	t.after(() => {
-		socket.terminate();
-		server.close();
-	});
-	const ask = async (id, method, params) => {
-		socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
-		return JSON.parse((await once(socket, "message"))[0]).result;
-	};
-	await ask(1, "session/hello", {
-		sessionId: "peer", role: "server",
-	});
-	const part = id => ask(id, "tool/invoke", { name: "timeline_part", arguments: { context: "plugin", events: [] } });
-
-	await part(2);
+	await part();
 	synced = true;
-	await part(3);
-	await part(4);
-	assert.deepEqual(calls.map(call => Object.keys(call.arguments._libs ?? {})), [["Kit"], ["Kit"], []]);
+	await part();
+	await part();
+	assert.deepEqual(edit.calls.map(call => Object.keys(call.arguments._libs ?? {})), [["Kit"], ["Kit"], []]);
 });
 
 // RunLuau.luau stores the libraries before it runs anything, so a snippet that errors has still taken them.

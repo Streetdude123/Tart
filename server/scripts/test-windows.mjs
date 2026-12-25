@@ -1,15 +1,18 @@
 // Which Studio window a call reaches while windows open, close, drop and come back.
 
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
+import WebSocket from "ws";
 
 process.env.TART_HOME = mkdtempSync(join(tmpdir(), "tart-windows-"));
 process.env.TART_GIT = "off";
 
 const { connectPlugin, pluginTools, sandbox, serveHere, startClient, textOf, until, wait } = await import("./harness.mjs");
+const { loadOrCreateToken } = await import("../dist/auth.js");
 const { config } = await import("../dist/config.js");
 
 // Long after the harness comes back from a drop.
@@ -62,6 +65,24 @@ describe("windows", { concurrency: true }, () => {
 		assert.deepEqual([first.libs.size, second.libs.size], [0, 1]);
 		assert.match(await run('return tart.define({ name: "Kit", source: "return {}" });'), /Several places are open/);
 		assert.match(await run('return tart.place("Unsaved Place").get_tree({});'), /Several places are open/);
+	});
+
+	test("status says why the only window there is was refused, and nothing of it once another is open", async (t) => {
+		const { box, execute } = await serveHere(t);
+		const status = async () => textOf(await execute({ code: "return tart.status()" }));
+		assert.match(await status(), /Open the Tart panel/);
+		const old = new WebSocket(`ws://127.0.0.1:${box.port}`);
+		await once(old, "open");
+		old.send(JSON.stringify({ id: 1, method: "session/hello", params: { token: loadOrCreateToken(), protocolVersion: 3 } }));
+		await once(old, "message");
+		const refused = await status();
+		assert.match(refused, /a Studio window was refused: the plugin is version 3 and the server \d+: update both from the same clone/);
+		assert.doesNotMatch(refused, /Open the Tart panel/);
+		const window = await connectPlugin(box);
+		assert.doesNotMatch(await status(), /refused/);
+		await window.close();
+		old.terminate();
+		await until(async () => /Open the Tart panel/.test(await status()), "it to forget the window that closed");
 	});
 
 	test("hybrid mode's direct tools can name a place", async (t) => {

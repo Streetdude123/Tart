@@ -6,7 +6,7 @@ import type { LinkedSocket } from "./links.js";
 import { localService } from "../mcp.js";
 import { Playtest } from "./playtest.js";
 import type { Session } from "./session.js";
-import { fakeSocket, openRegistry, openSession, relayFor } from "./stand-ins.testing.js";
+import { fakeSocket, openAnswering, openRegistry, openSession, relayFor } from "./stand-ins.testing.js";
 
 it("a DataModel's session moves from its link to its own socket, and back when that drops, with every message in order", () => {
 	for (const socketFirst of [true, false]) {
@@ -178,11 +178,7 @@ it("a stop asked for twice says what is still open, and what is left when the te
 });
 
 it("a call made while its window reconnects waits for it", async () => {
-	const tools = [{ name: "get_tree", description: "", inputSchema: {} }];
-	const answering = () => {
-		const session = openSession("studio", fakeSocket((raw) => queueMicrotask(() => session.handleReply({ jsonrpc: "2.0", id: JSON.parse(raw).id, result: { content: [{ type: "text", text: "the tree" }] } } as never))), tools);
-		return session;
-	};
+	const answering = () => openAnswering("studio", ["get_tree"], () => ({ content: [{ type: "text", text: "the tree" }] }));
 	const before = answering();
 	const registry = openRegistry(before);
 	registry.remove(before);

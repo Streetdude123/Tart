@@ -3,18 +3,20 @@ import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cpSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bench } from "./live/bench.mjs";
 import { COMPARING, renameShared, rewireEntry } from "./live/build.mjs";
-import { phases } from "./live/checks.mjs";
+import { phases, pluginsFor } from "./live/checks.mjs";
 import { editConnections, soloConnections } from "./live/connections.mjs";
 import { toolsEngine } from "./live/engine.mjs";
 import { styles } from "./live/styles.mjs";
 import { encodePng, Surface } from "../dist/image.js";
 import { Facts, NOT_RECORDED, readFacts } from "./live/facts.mjs";
+import { canReuse, ofFixture, removeOurs } from "./live/fixture-window.mjs";
+import { Trace } from "./live/trace.mjs";
 import { sandbox } from "./harness.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url)).replace(/\\/g, "/").replace(/\/$/, "");
@@ -112,6 +114,73 @@ for (const [broken, only] of [
 		assert.equal(code, 1);
 	});
 }
+
+test("only the fixture's own Studio processes may be ended", () => {
+	const file = "C:\\repo\\.local\\live\\TartLiveFixture.rbxl";
+	const studio = '"C:\\Roblox\\RobloxStudioBeta.exe"';
+	const opened = { id: 7, at: 50_000 };
+	const isOurs = (process) => ofFixture([{ id: 1, started: 1_000, title: "", command: studio, ...process }], file, opened).length === 1;
+	const inTest = (path) => ({ title: "Server - Roblox Studio", command: `${studio} -task StartServer -localProjectFile ${path} -placeId 0 -editpid 7` });
+	for (const ours of [
+		{ title: `${file} - Roblox Studio` },
+		{ id: 7, started: 49_000, title: "Roblox Studio" },
+		{ command: `${studio} "${file}"` },
+		inTest("C:/repo/.local/live/TartLiveFixture.rbxl"),
+		inTest('"C:/repo/.local/live/TartLiveFixture.rbxl"'),
+	]) assert.ok(isOurs(ours), JSON.stringify(ours));
+	for (const theirs of [
+		{},
+		{ title: "C:\\games\\Burritos.rbxl - Roblox Studio" },
+		{ title: `${file}x - Roblox Studio` },
+		{ title: "D:\\other\\TartLiveFixture.rbxl - Roblox Studio" },
+		// The number of a process that is gone goes to another one, and a window can go on to another place.
+		{ id: 7, started: 90_000 },
+		{ id: 7, started: 49_000, title: "Burritos - Roblox Studio" },
+		{ title: "Burritos - Roblox Studio", command: `${studio} "${file}"` },
+		inTest("C:/games/Burritos.rbxl"),
+	]) assert.ok(!isOurs(theirs), JSON.stringify(theirs));
+});
+
+test("a kept window is used again only by the build it has loaded, and only alone", () => {
+	const left = { id: 7, kept: true, files: { place: "a", this: "b" } };
+	assert.equal(canReuse(left, { place: "a", this: "b" }, [{ id: 7 }]), true);
+	assert.equal(canReuse(left, { place: "a" }, [{ id: 7 }]), true);
+	assert.equal(canReuse(left, { place: "a", this: "c" }, [{ id: 7 }]), false);
+	assert.equal(canReuse(left, { place: "a", person: "d" }, [{ id: 7 }]), false);
+	assert.equal(canReuse(left, { place: "a" }, [{ id: 7 }, { id: 8 }]), false);
+	assert.equal(canReuse(left, { place: "a" }, []), false);
+	assert.equal(canReuse({ ...left, kept: false }, { place: "a" }, [{ id: 7 }]), false);
+	assert.equal(canReuse(undefined, {}, []), false);
+});
+
+test("clearing up takes the run's own files and leaves the person's", () => {
+	const folder = mkdtempSync(join(tmpdir(), "tart-plugins-"));
+	const theirs = ["Tart.rbxmx", "RojoManagedPlugin.rbxm", "MyTartLive.rbxmx"];
+	for (const name of [...theirs, "TartLive-this.rbxmx", "TartLiveFixture_AutoRecovery_0.rbxl"]) writeFileSync(join(folder, name), "");
+	mkdirSync(join(folder, "TartLiveFolder"));
+	removeOurs(folder);
+	assert.deepEqual(readdirSync(folder).sort(), [...theirs, "TartLiveFolder"].sort());
+	removeOurs(join(folder, "missing"));
+});
+
+test("a run installs only the plugins its checks need", () => {
+	const byName = (name) => pluginsFor(phases.filter((phase) => phase.name === name));
+	assert.deepEqual(byName("edit"), ["this"]);
+	assert.deepEqual(byName("undo-engine"), ["this", "person"]);
+	assert.deepEqual(byName("killed"), ["this", "original"]);
+});
+
+test("--trace writes who sent what, cut short and without a secret", () => {
+	const path = join(mkdtempSync(join(tmpdir(), "tart-trace-")), "trace.log");
+	const trace = new Trace(path);
+	trace.add("#1 window", "->", Buffer.from('{"params":{"token":"abc123","tools":["' + "x".repeat(9_000)));
+	trace.add("#1 window", "<-", Buffer.from("peer 2 socket ws://127.0.0.1:8801/playtest/def456"));
+	const [, hello, offer] = readFileSync(path, "utf8").split("\n");
+	assert.match(hello, /#1 window +-> +9038 +\{"params":\{"token":"\.\.\."/);
+	assert.ok(hello.length < 400);
+	assert.match(offer, /<- +\d+ +peer 2 socket ws:\/\/127\.0\.0\.1:8801\/playtest\/\.\.\.$/);
+	assert.doesNotMatch(readFileSync(path, "utf8"), /abc123|def456/);
+});
 
 test("any other place is refused before anything runs in it", { skip }, async (t) => {
 	const { code, output, results } = await live(t, ["--only", "edit"], { name: "Burritos.rbxl" });

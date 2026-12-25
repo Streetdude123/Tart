@@ -11,6 +11,7 @@ local RunService = game:GetService("RunService")
 local Bridge = require(script.Parent.Parent.Bridge)
 local Env = require(script.Parent.Parent.Env)
 local Marker = require(script.Parent.Parent.Lib.Marker)
+local Memory = require(script.Parent.Parent.Lib.Memory)
 local Profile = require(script.Parent.Parent.Lib.Profile)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 local Session = require(script.Parent.Parent.Playtest.Session)
@@ -40,6 +41,7 @@ Tool.Definition = {
 		.. "there's none. Batch: put every function you want numbers for in one call's targets, and for "
 		.. "old-vs-new comparisons or anything that also needs setup, output checks or state reads, call "
 		.. "tart.Profile.Hammer from a run_timeline server event instead so the whole pass is one call. "
+		.. "`memory` says which script leaks, with or without the rest. "
 		.. "Load the tart-optimization skill before using this.",
 	inputSchema = {
 		type = "object",
@@ -55,6 +57,13 @@ Tool.Definition = {
 						minimum = 0.5,
 					},
 				},
+			},
+			memory = {
+				type = "number",
+				description = "Which scripts' memory, and removed instances they still hold, grow over this many "
+					.. "seconds. 0 ranks them by size now. Runs before the rest.",
+				minimum = 0,
+				maximum = MAX_TOTAL_SECONDS,
 			},
 			autoSections = {
 				type = "array",
@@ -177,17 +186,23 @@ Tool.Definition = {
 	timeoutMs = 240000,
 }
 
-local function checkTargets(targets: any, observing: boolean): (string?, number)
-	if targets == nil and observing then
-		return nil, 0
+-- The seconds are those of the targets and `memory` together.
+local function checkLoad(arguments: any): (string?, number)
+	local targets, memory = arguments.targets, arguments.memory
+	if memory ~= nil and (type(memory) ~= "number" or not (memory >= 0 and memory <= MAX_TOTAL_SECONDS)) then
+		return `memory is a number of seconds, 0 to {MAX_TOTAL_SECONDS}`, 0
+	end
+	local total: number = memory or 0
+	local hasSections = arguments.sections ~= nil or arguments.autoSections ~= nil
+	if targets == nil and (arguments.observe or (memory and not hasSections)) then
+		return nil, total
 	end
 	if type(targets) ~= "table" or #targets == 0 then
-		return "targets must be a non-empty array (or pass observe)", 0
+		return "targets must be a non-empty array (or pass observe, or memory without sections)", 0
 	end
 	if #targets > MAX_TARGETS then
 		return `at most {MAX_TARGETS} targets per call`, 0
 	end
-	local total = 0
 	for index, target in targets do
 		if type(target.label) ~= "string" or target.label == "" then
 			return `target {index} needs a label`, 0
@@ -198,7 +213,7 @@ local function checkTargets(targets: any, observing: boolean): (string?, number)
 		total += target.seconds or DEFAULT_SECONDS
 	end
 	if total > MAX_TOTAL_SECONDS then
-		return `the targets add up to {total}s of load; keep it under {MAX_TOTAL_SECONDS}s per call`, 0
+		return `the targets and memory add up to {total}s; keep them under {MAX_TOTAL_SECONDS}s per call`, 0
 	end
 	return nil, total
 end
@@ -207,6 +222,11 @@ local function measure(arguments: any, marker: Profile.Marker?): ({ string }, bo
 	local observe = arguments.observe
 	local parts: { string } = {}
 	local failed = false
+	if arguments.memory then
+		local grew, unread = Memory.Watch(arguments.memory)
+		table.insert(parts, grew)
+		failed = unread
+	end
 	if observe then
 		local watched = Profile.Observe(observe.seconds, {
 			frameLimit = arguments.frameLimit,
@@ -228,9 +248,9 @@ local function measure(arguments: any, marker: Profile.Marker?): ({ string }, bo
 			marker = marker,
 		})
 		table.insert(parts, body)
-		failed = hammerFailed
+		failed = failed or hammerFailed
 	end
-	if Profile.LastBuffer then
+	if Profile.LastBuffer and (observe or arguments.targets) then
 		table.insert(
 			parts,
 			'The last capture is still held here: run_luau with vm = "plugin" in this context can reopen it with '
@@ -243,7 +263,7 @@ end
 -- The playtest half. Everything real is Profile.Hammer, so a timeline event can do the same thing
 -- without a tool call per target.
 local function capture(arguments: any): Result
-	local problem = checkTargets(arguments.targets, arguments.observe ~= nil)
+	local problem = checkLoad(arguments)
 	if problem then
 		return Reply.Fail(problem)
 	end
@@ -264,7 +284,7 @@ local function capture(arguments: any): Result
 end
 
 local function orchestrate(arguments: any): Result
-	local problem, totalSeconds = checkTargets(arguments.targets, arguments.observe ~= nil)
+	local problem, totalSeconds = checkLoad(arguments)
 	if problem then
 		return Reply.Fail(problem)
 	end
@@ -308,6 +328,7 @@ local function orchestrate(arguments: any): Result
 		sections = arguments.sections,
 		autoSections = arguments.autoSections,
 		observe = arguments.observe,
+		memory = arguments.memory,
 		vm = arguments.vm,
 		frameLimit = arguments.frameLimit,
 		top = arguments.top,

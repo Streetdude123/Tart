@@ -8,13 +8,17 @@ local loadPlugin = require("./loadPlugin")
 local Spec = {}
 
 local Deadline = loadPlugin("Exec/Deadline")
+local Runner = loadPlugin("Exec/Runner")
 local Scope = loadPlugin("Exec/Scope")
 -- The ScreenGui the last story was mounted in.
 local shown: any = nil
+-- How long the last call had.
+local allowed: any = nil
 
 -- Mounts a story as Dispatch would run the tool. `shoot` is what screenshot_ui does. Returns the tool's outcome and
--- what is in StarterGui afterwards. `renders` holds the Heartbeats on which the story adds something.
-local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?, controls: any?, place: any?, renders: { number }?, drawn: any?): (boolean, any, { any })
+-- what is in StarterGui afterwards. `renders` holds the Heartbeats on which the story adds something, and `render` is
+-- the story's own code.
+local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?, controls: any?, place: any?, renders: { number }?, drawn: any?, render: (() -> ())?): (boolean, any, { any })
 	local mounted: { any } = {}
 	local beat: number = 0
 	local added: () -> ()
@@ -45,9 +49,10 @@ local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?
 					return { story }
 				end }
 			end },
-			Runner = { Run = function(run: any, _: any, ...: any): (boolean, any)
-				if ... == story then return true, if controls then { controls = controls, render = function() end } else function() end end
-				return pcall(run, ...)
+			Runner = { Run = function(run: any, options: any, ...: any): (boolean, any)
+				local draw = render or function() end
+				if ... == story then return true, if controls then { controls = controls, render = draw } else draw end
+				return Runner.Run(run, options, ...)
 			end },
 			ScreenshotUi = { Run = shoot },
 		},
@@ -83,7 +88,8 @@ local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?
 			end },
 		},
 	})
-	local scope = Scope.Root(Deadline.In(nil), 0)
+	allowed = Deadline.In(nil)
+	local scope = Scope.Root(allowed, 0)
 	Scope.Adopt(scope)
 	local arguments: { [string]: any } = asked or {}
 	arguments.story = arguments.story or "Card"
@@ -118,6 +124,23 @@ Spec["a picture that fails leaves no story in the place, even one to keep"] = fu
 		error("GetStyled isn't a valid member")
 	end, true)
 	assert(not ok and #left == 0, "the story is still in StarterGui")
+end
+
+Spec["a story cancelled while it waits is stopped and leaves nothing in the place"] = function()
+	local ticks: number = 0
+	local ok, reply, left = mount(picture, nil, nil, nil, nil, nil, nil, function()
+		task.delay(0.1, Deadline.Cancel, allowed)
+		while true do
+			ticks += 1
+			task.wait()
+		end
+	end)
+	assert(ok and reply.isError, reply)
+	assert(string.find(reply.content[1].text, "the story was still running when the call was cancelled and was stopped", 1, true), reply.content[1].text)
+	assert(#left == 0, "the story is still in StarterGui")
+	local before: number = ticks
+	task.wait(0.1)
+	assert(before > 1 and ticks == before, "the story went on")
 end
 
 Spec["a story can be named itself"] = function()

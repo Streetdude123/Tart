@@ -62,13 +62,14 @@ export async function sandbox() {
 	};
 }
 
-/** Spawns one server process and speaks MCP to it over stdio. */
+/** One of Tart's own servers. */
 export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {}, cwd } = {}) {
-	const child = spawn(process.execPath, [join(dist, "index.js")], {
-		cwd,
-		env: { ...box.env, ...env },
-		stdio: ["pipe", "pipe", "pipe"],
-	});
+	return stdioClient(process.execPath, [join(dist, "index.js")], { cwd, env: { ...box.env, ...env } });
+}
+
+/** Spawns any server and speaks MCP to it over stdio. `endsWithInput` is for one behind a shell, which killing the shell would leave running. */
+export function stdioClient(file, args, { endsWithInput = false, ...options } = {}) {
+	const child = spawn(file, args, { ...options, stdio: ["pipe", "pipe", "pipe"] });
 	const waiting = new Map();
 	const notifications = [];
 	let buffered = "";
@@ -76,11 +77,13 @@ export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {}, c
 	let lastWords = "";
 	child.stderr.on("data", (chunk) => (lastWords = (lastWords + chunk).slice(-2_000)));
 	const gone = () => new Error(`the server exited (${child.signalCode ?? child.exitCode}): ${lastWords.trim() || "it said nothing"}`);
-	child.stdout.on("data", (chunk) => {
+	child.stdout.setEncoding("utf8").on("data", (chunk) => {
 		buffered += chunk;
 		for (let end = buffered.indexOf("\n"); end >= 0; end = buffered.indexOf("\n")) {
-			const message = JSON.parse(buffered.slice(0, end));
+			const line = buffered.slice(0, end).trim();
 			buffered = buffered.slice(end + 1);
+			if (!line) continue;
+			const message = JSON.parse(line);
 			if (message.id === undefined) {
 				notifications.push(message);
 				continue;
@@ -93,10 +96,13 @@ export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {}, c
 		}
 	});
 
-	child.once("exit", () => {
-		for (const { reject } of waiting.values()) reject(gone());
+	const fail = (err) => {
+		for (const { reject } of waiting.values()) reject(err);
 		waiting.clear();
-	});
+	};
+	child.once("exit", () => fail(gone()));
+	child.once("error", fail);
+	child.stdin.on("error", () => {}); // its exit says more
 
 	const write = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 	/** The reply, which never comes once `cancel` was called on it. */
@@ -129,26 +135,49 @@ export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {}, c
 		execute: (args) => request("tools/call", { name: "execute", arguments: args }),
 		stop: () =>
 			new Promise((resolve) => {
-				if (child.exitCode !== null || child.signalCode !== null) return resolve();
+				if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return resolve();
 				child.once("exit", resolve);
-				child.kill();
+				if (!endsWithInput) return child.kill();
+				child.stdin.end();
+				setTimeout(() => child.kill(), 3_000).unref();
 			}),
 	};
+}
+
+/** Two server processes: `owner` has the bridge, and `session` goes through it. */
+export async function ownerAndSession(t, env) {
+	const box = await sandbox();
+	const clients = [];
+	t.after(async () => {
+		await Promise.all(clients.map((client) => client.stop()));
+		box.remove();
+	});
+	const start = async (options) => {
+		const client = startClient(box, options);
+		clients.push(client);
+		await client.initialize();
+		return client;
+	};
+	const owner = await start();
+	// Its tool list doesn't wait for the bridge, and the port goes to whichever process is first.
+	await owner.execute({ code: "return tart.status();" });
+	return { box, owner, session: await start({ env }) };
 }
 
 /** An agent on `service` in this process, without a client's stdio. */
 export async function agentOf(service, options = {}) {
 	const [{ codeModeService }, { enhancedService }, { RequestLimits }] = await Promise.all(["codemode/service", "mcp", "limits"].map((name) => import(`../dist/${name}.js`)));
 	const tools = codeModeService(enhancedService(service), options);
-	const call = async (name, args) => {
-		const limits = new RequestLimits();
+	const call = async (name, args, signal) => {
+		const limits = new RequestLimits(signal);
 		try {
 			return await tools.call(name, args, undefined, limits);
 		} finally {
 			limits.close();
 		}
 	};
-	return { call, execute: (args) => call("execute", args) };
+	/** `signal` aborts when the agent gives up. */
+	return { call, execute: (args, signal) => call("execute", args, signal) };
 }
 
 /**

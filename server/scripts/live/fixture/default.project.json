@@ -28,7 +28,6 @@
     "ReplicatedFirst": { "$path": "first" },
     "ReplicatedStorage": {
       "OddValues": { "$path": "shared/OddValues.luau" },
-      "Stories": { "$path": "shared/Stories" },
       "Snoop": { "$path": "shared/Snoop.luau" },
       "Remotes": {
         "$className": "Folder",

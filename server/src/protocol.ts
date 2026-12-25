@@ -5,7 +5,7 @@
  */
 
 /** The plugin and the server ship together, so they only talk when this is the same in both. Bump it with any change to what crosses. */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /**
  * Hints about what a tool does. Mapped onto MCP's annotations at advertise time —

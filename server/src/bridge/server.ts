@@ -335,10 +335,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		// A DataModel that is gone answers nothing, but one that only lost its connection may be back in a moment.
 		if (link?.lost) session.dispose("the playtest DataModel it ran in closed");
 		else dropped.hold(session, reason);
-		if (session.role !== "plugin") {
-			link?.test.leave(session, link.lost);
-			return;
-		}
+		if (session.role !== "plugin") return;
 		// An edit session going away takes its playtest with it -- those DataModels die with the
 		// Studio window they belong to.
 		session.tests.end("the Studio window closed");
@@ -382,15 +379,10 @@ async function handleHello(
 
 	const params = (msg.params ?? {}) as HelloParams;
 	if (origin instanceof LinkedSocket) {
-		const problem = await origin.introduced;
+		await origin.introduced;
 		// Its window went first. It comes back with another address, and an error would make the plugin give up.
 		if (origin.readyState !== origin.OPEN) {
 			socket.close();
-			return;
-		}
-		if (problem) {
-			replyError(socket, msg, TartErrorCode.InvalidRequest, problem);
-			reject(socket, problem);
 			return;
 		}
 		handleLinkedHello(socket, origin, msg, params as unknown as LinkedHello, registry, dropped, accept);

@@ -3,16 +3,18 @@
 Once per clone: `rokit install`, `npm ci` and `mise trust`. After that:
 
 ```bash
-mise run check       # builds and tests what your change affects, and skips the rest
-mise run -f check    # everything; add -c to go on after a failure
+mise run quick           # while you edit: what your change can break, against the last commit, or main when all is committed
+mise run quick Links     # tests by name or file: plugin, server and simulator
+mise run check           # before you commit: builds and tests what changed since it last passed
+mise run -f check        # everything; add -c to go on after a failure
 ```
 
-Quicker still while you work on one thing:
+`quick` leaves out tests that start a whole server or Studio when quicker ones load what you changed, and names them;
+`--all` adds them. It finds what a test uses from the paths written in the code (`server/scripts/uses.mjs`), so write
+them as literals. When nothing names a changed file, it runs everything.
 
-```bash
-lune run tests/run Links                                  # plugin cases whose name contains "Links"
-cd server && node --test scripts/test-windows.mjs         # one server test file, after `mise run build`
-```
+The full check is bound by the processor: 120 seconds of its time, a third of it Node servers starting. Another order,
+one shared runner or limit, and Node's compile cache made no difference that could be measured.
 
 ## Rules
 
@@ -29,12 +31,19 @@ cd server && node --test scripts/test-windows.mjs         # one server test file
 Most changes need no Studio. For what only Studio can answer:
 
 ```bash
-node server/scripts/live/run.mjs --prepare        # once: builds a test place and plugins, and says what to install
-node server/scripts/live/run.mjs --only undo      # one phase or check; --list names them
-node server/scripts/live/run.mjs                  # the default run, before a release
+mise run live -- --only undo    # one phase or check; --list names them
+mise run live                   # what your change can break: the checks whose last pass no longer holds
+mise run live -- --full         # all of them, before a release
+mise run live -- --compare      # the same jobs on Tart, the original and Roblox's own server
 ```
 
-Use only the test window it asks for. The plugin connects to every open window, someone's real game included.
+A pass holds until Studio's version or something the check used changes. That is found by watching it, so there is no list to
+keep. A module of the plugin counts whole, so a change to the bridge or to what every call runs through brings back nearly
+every check. `--list` says which would run and why.
+
+It builds, opens a test place in a Studio window of its own, and leaves nothing behind, also after Ctrl+C. Your own windows and
+plugins stay as they are. `--keep` leaves the window open, which saves the next run some 6 s. `--trace` writes down every
+message between Studio and the server. On a Mac it says what to install and open.
 
 A built server is picked up by itself: the background process restarts once no call is running. Open chats keep the old
 one until a new session. Copy `Tart.rbxmx` to Studio's plugins folder, and Studio reloads it.

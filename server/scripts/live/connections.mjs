@@ -1,33 +1,9 @@
-// Whether playtests stay reachable while their connections fail in the ways a run can cause: cut sockets, full slots, a killed bridge.
+// Whether playtests stay reachable while their connections fail in the ways a run can cause: cut sockets, full slots, a server that goes away.
 
 import { httpAlive, withSink } from "./facts.mjs";
 import { IN_PLUGIN_VM, SERVER, client, ms, problem, sleep } from "./studio.mjs";
 
 const MB = 1024 * 1024;
-const KILLED_CALL_SECONDS = 4;
-const NESTED_SECONDS = 1;
-
-/** Runs code that counts its own runs, does `harm` once it's under way, and says how often it ran and what came back. */
-async function runThrough(studio, mark, seconds, harm) {
-	const read = () => studio.luau(`return game:GetService("RunService"):GetAttribute("${mark}")`, { ...SERVER, ...IN_PLUGIN_VM });
-	const answers = [];
-	const answer = studio
-		.luau(
-			`local marks = game:GetService("RunService") marks:SetAttribute("${mark}", (marks:GetAttribute("${mark}") or 0) + 1) task.wait(${seconds}) return "done"`,
-			{ ...SERVER, timeoutSeconds: seconds + 10 },
-		)
-		.then((value) => answers.push(value), (err) => answers.push(`failed: ${problem(err)}`));
-	for (const deadline = Date.now() + 5_000; !(await read()); await sleep(50)) {
-		if (Date.now() > deadline || answers.length > 0) return { runs: 0, said: answers[0] ?? "it never started" };
-	}
-	await harm();
-	const startedAt = performance.now();
-	await answer;
-	return { runs: await read(), said: answers[0], after: performance.now() - startedAt };
-}
-
-const ranOnce = ({ runs, said }) => runs === 1 && said === "done";
-const tellRuns = ({ runs, said, after }) => `ran ${runs} time${runs === 1 ? "" : "s"}, answered "${said}"${after === undefined ? "" : ` ${ms(after)} later`}`;
 
 /** Which of the test's DataModels have a socket of their own, once those in `wanted` do or it's too late. */
 async function ownSockets(tap, wanted) {
@@ -109,36 +85,6 @@ export const soloConnections = [
 		run: ({ tap }) => ownSockets(tap, [["server"], ["client"]]),
 	},
 	{
-		name: "cancel-nested",
-		seconds: 2.5,
-		proves: "cancelling a snippet that waits in tart.Tool stops the tool it called, in another DataModel",
-		async run({ studio, tap }) {
-			const mark = (wanted) => untilMark(studio, tap, wanted);
-			const nested = `local marks = game:GetService("RunService") tart.OnEnd(function() marks:SetAttribute("LiveNested", "cleaned up") end)
-				marks:SetAttribute("LiveNested", "waiting") task.wait(${NESTED_SECONDS}) marks:SetAttribute("LiveNested", "went on") task.wait(1)`;
-			const luau = `tart.Tool("run_luau", { context = "client", player = 1, timeoutSeconds = 20, code = ${JSON.stringify(nested).replaceAll("\\n", " ").replaceAll("\\t", " ")} })`;
-			await studio.cancelled('await studio.run_luau({ code: luau, context: "server", timeoutSeconds: 20 });', luau, () => mark("waiting"));
-			const took = await mark("cleaned up");
-			if (took === undefined) return { ok: false, value: "the nested tool had not cleaned up 10 s after the cancel" };
-			// Code that ran to its end cleans up too, only later.
-			if (took >= NESTED_SECONDS * 1000) return { ok: false, value: `the nested tool went on: it cleaned up ${ms(took)} after the cancel` };
-			await sleep(NESTED_SECONDS * 1000 + 500);
-			const wentOn = (await readNested(studio)) !== "cleaned up";
-			return { ok: !wentOn, value: `the nested tool cleaned up within ${ms(took)} of the cancel${wentOn ? ", but its code went on" : ""}` };
-		},
-	},
-	{
-		name: "socket-cut",
-		seconds: 3,
-		proves: "a call whose DataModel loses its own socket halfway runs once and is answered once",
-		async run({ studio, tap }) {
-			const [socket] = tap.own("server");
-			if (!socket) return { ok: false, value: "the test server has no socket of its own to cut" };
-			const ended = await runThrough(studio, "LiveSocketCut", 1.5, () => socket.cut());
-			return { ok: ranOnce(ended), value: tellRuns(ended) };
-		},
-	},
-	{
 		name: "slots-full",
 		seconds: 8,
 		proves: "a client whose stream slots are all taken still answers, over its link, and gets its own socket back later",
@@ -168,15 +114,6 @@ export const soloConnections = [
 			}),
 	},
 ];
-
-const readNested = (studio) => studio.luau('return game:GetService("RunService"):GetAttribute("LiveNested")', { ...client(1), ...IN_PLUGIN_VM });
-
-async function untilMark(studio, tap, wanted) {
-	const startedAt = performance.now();
-	return (await tap.until(async () => (await readNested(studio)) === wanted)) && performance.now() - startedAt;
-}
-
-const whoIs = (studio, player) => studio.probe("where", client(player)).then(({ player: name }) => name, problem);
 
 /** How many play in each test. Only a multiplayer test lets the next one start while its server still runs. */
 const AGAIN = [2, 1];
@@ -229,33 +166,6 @@ export const twoConnections = [
 		seconds: 1,
 		proves: "a multiplayer test's server and both clients each open a socket of their own",
 		run: ({ tap }) => ownSockets(tap, [["server"], ["client", 1], ["client", 2]]),
-	},
-	{
-		name: "window-cut",
-		seconds: 2,
-		proves: "a call for player 1 made while the edit window's connection is down reaches player 1, and player 2's reaches player 2",
-		async run({ studio, tap }) {
-			const both = () => Promise.all([whoIs(studio, 1), whoIs(studio, 2)]);
-			const before = await both();
-			const { back } = await tap.cutWindow();
-			const startedAt = performance.now();
-			const during = await both();
-			const took = performance.now() - startedAt;
-			const returned = await back;
-			const same = before[0] !== before[1] && before.join() === during.join();
-			return { ok: same && returned !== undefined, value: `players 1 and 2 were ${before.join(" and ")}, then ${during.join(" and ")}, answered in ${ms(took)}` };
-		},
-	},
-	{
-		name: "bridge-killed",
-		seconds: KILLED_CALL_SECONDS + 1,
-		proves: `killing the bridge during a ${KILLED_CALL_SECONDS} s run_luau gives one run and its answer, through the bridge the agent's server starts instead`,
-		async run({ studio, tap, killBridge }) {
-			const before = tap.window();
-			const ended = await runThrough(studio, "LiveBridgeKilled", KILLED_CALL_SECONDS, killBridge);
-			const moved = tap.window() !== undefined && tap.window() !== before;
-			return { ok: ranOnce(ended) && moved, value: `${tellRuns(ended)}; the window ${moved ? "came back to the next bridge" : "never came back"}` };
-		},
 	},
 ];
 

@@ -3,7 +3,7 @@
  * src/plugin/Bridge/PeerFrames.luau is the plugin's copy, and test-studio-sim.mjs holds the two together.
  */
 const PREFIX = "peer ";
-const READY = /^ready\b(?: ([\w-]{36})(?: (\d+))?$)?/;
+const READY = /^ready ([\w-]{36})(?: (\d+))?$/;
 const SOCKET = /^socket (\S+)$/;
 /** Longer than any body but a payload. */
 const LONGEST = 200;
@@ -30,8 +30,7 @@ export const CARRY = "carry";
 
 type Said =
 	| { kind: "opened" | "gone" | "moved" | "stay" | "payload" }
-	/** Without `test` when it couldn't be read. */
-	| { kind: "ready"; test?: string; player?: number }
+	| { kind: "ready"; test: string; player?: number }
 	| { kind: "socket"; url: string };
 
 export type PeerFrame = Said & { number: number; body: Buffer };
@@ -55,7 +54,7 @@ function meaningOf(body: Buffer): Said {
 	const text = body.toString("latin1");
 	for (const kind of ["opened", "gone", "moved", "stay"] as const) if (text === say[kind]) return { kind };
 	const ready = READY.exec(text);
-	if (ready) return { kind: "ready", test: ready[1], player: ready[2] === undefined ? undefined : Number(ready[2]) };
+	if (ready) return { kind: "ready", test: ready[1]!, player: ready[2] === undefined ? undefined : Number(ready[2]) };
 	const url = SOCKET.exec(text)?.[1];
 	return url === undefined ? { kind: "payload" } : { kind: "socket", url };
 }

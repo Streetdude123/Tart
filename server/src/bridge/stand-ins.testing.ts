@@ -39,8 +39,6 @@ export function relayFor(window: Session, socket: WebSocket = fakeSocket(), port
 	const peers = new LinkedPeers(window, socket, port, (link) => {
 		links.set(link.number, link);
 		attach(link);
-		// As attach() in server.ts.
-		link.on("close", () => link.peer && link.test.leave(link.peer, link.lost));
 	});
 	window.links = peers;
 	return { links, hear: (number: number, body: string) => peers.take(Buffer.from(peerFrame(number, body))) };

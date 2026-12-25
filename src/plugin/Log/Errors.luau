@@ -91,8 +91,7 @@ function Errors.Heard(entry: Buffer.Entry)
 		end
 		settle()
 	end
-	-- What Studio still held from before this DataModel ran is another run's.
-	if entry.severity ~= "error" or entry.time < os.time() - time() - 1 then return end
+	if entry.severity ~= "error" then return end
 	local path: string?, line: string? = string.match(entry.text, "^([^/\n]-):(%d+): ")
 	open = { entry = entry, path = path, line = line }
 	if isWaiting then return end

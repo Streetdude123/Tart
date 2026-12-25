@@ -5,29 +5,42 @@
 -- https://create.roblox.com/docs/reference/engine/classes/ScriptDebuggerService
 -- https://devforum.roblox.com/t/beta-studio-debugger-luau-api/4691312
 --
--- The break mode is everyone's and OnStopped is each DataModel's own. A stop without one holds the DataModel. One set
--- while it's held runs at once. Its answer is the only way on, and a step stops again. Variables can only be read
--- during a stop. Where the docs are silent this takes the harsher reading: a DataModel that isn't running yet is held too.
+-- The break mode is everyone's and OnStopped is each DataModel's own. A stop without one holds the
+-- DataModel. One set while it's held runs at once. Its answer is the only way on, and a step stops again. Variables can
+-- only be read during a stop. Where the docs are silent this takes the harsher reading: a DataModel that isn't running yet
+-- is held too.
+--
+-- Measured in 0.751: whoever sets the mode has it at once, and the others up to SPREAD_SECONDS later. A client's debugger
+-- comes up after its scripts do. Until then every request fails and an OnStopped goes unnoticed.
 
 local task = require("@lune/task")
 
 export type Variable = { Name: string, Value: string, Type: string, Scope: string?, Children: { Variable }? }
 export type Frame = { ScriptPath: string, Line: number, Variables: { Variable } }
 
+local SPREAD_SECONDS = 0.1
+local CLIENT_UP_SECONDS = 0.2
+
 local Debugger = {}
 
 -- What every DataModel of one Studio window shares. It starts with the mode `saved` holds, which every window writes.
 function Debugger.Shared(saved: any?): any
 	local own = saved or { mode = "Never" }
-	return { mode = own.mode, saved = own }
+	return { mode = own.mode, saved = own, before = own.mode, since = 0, knownTo = {} }
 end
 
 -- `held` hears whether the DataModel stands still.
-function Debugger.new(shared: any, held: ((isHeld: boolean) -> ())?): any
+function Debugger.new(shared: any, held: ((isHeld: boolean) -> ())?, isClient: boolean?): any
+	local upAt = os.clock() + (if isClient then CLIENT_UP_SECONDS else 0)
 	local callback: any = nil
 	local now: any = nil
 	local references: { any } = {}
 	local self: any = { isHeld = false, stops = 0 }
+	shared.knownTo[self] = true
+
+	local function mode(): string
+		return if shared.knownTo[self] or os.clock() - shared.since >= SPREAD_SECONDS then shared.mode else shared.before
+	end
 
 	local function listed(variables: { Variable }): { any }
 		local list = {}
@@ -77,7 +90,7 @@ function Debugger.new(shared: any, held: ((isHeld: boolean) -> ())?): any
 
 	-- A script raises. `after` is Studio logging it, which waits for the stop to end.
 	function self.throw(text: string, frames: { Frame }, isHandled: boolean, after: () -> ())
-		if shared.mode == "Always" or shared.mode == "Unhandled" and not isHandled then
+		if mode() == "Always" or mode() == "Unhandled" and not isHandled then
 			stop("Exception", text, frames, after)
 		elseif not isHandled then
 			after()
@@ -102,9 +115,22 @@ function Debugger.new(shared: any, held: ((isHeld: boolean) -> ())?): any
 		return if now then now.info.Reason else nil
 	end
 
+	local function request()
+		assert(os.clock() >= upAt, "ScriptDebuggerService was never initialized")
+	end
+
 	self.service = setmetatable({
-		SetExceptionBreakMode = function(_: any, mode: string)
-			shared.mode, shared.saved.mode = mode, mode
+		GetThreads = function(): { any }
+			request()
+			return {}
+		end,
+		SetExceptionBreakMode = function(_: any, wanted: string)
+			request()
+			if shared.mode ~= wanted then
+				shared.before, shared.since, shared.knownTo = shared.mode, os.clock(), {}
+			end
+			shared.knownTo[self] = true
+			shared.mode, shared.saved.mode = wanted, wanted
 		end,
 		GetStackTrace = function(_: any, thread: number): any
 			assert(now and thread == 7, "threadId is invalid")
@@ -131,6 +157,7 @@ function Debugger.new(shared: any, held: ((isHeld: boolean) -> ())?): any
 		end,
 		__newindex = function(_: any, key: string, value: any)
 			assert(key == "OnStopped", key)
+			if os.clock() < upAt then return end
 			local isFirst = callback == nil
 			callback = value
 			if now and self.isHeld and isFirst and value then answer() end

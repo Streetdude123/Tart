@@ -48,6 +48,9 @@ local function dataModel(shared: any, server: any?): any
 		end,
 	}
 	local bridge = {
+		Invoke = function(): (boolean, any)
+			return not (server and server.isTestOver), {}
+		end,
 		Test = function(_: string, params: any): any
 			if not server then return {} end
 			if server.fails then return nil end
@@ -204,6 +207,17 @@ end
 Spec["nothing breaks on errors when no note can be kept"] = function()
 	local shared = Debugger.Shared()
 	assert(not dataModel(shared, { fails = true, note = 0 }).Crashes.Watch() and shared.mode == "Never")
+end
+
+Spec["a test that ends while it's being watched leaves nothing on, and nothing to put back"] = function()
+	local shared = Debugger.Shared()
+	local server = { note = 0, isTestOver = true }
+	local model = dataModel(shared, server)
+	server.noted = function() error("another window's note may be there") end
+	assert(not model.Crashes.Watch() and shared.mode == "Never")
+	server.isTestOver, server.noted = false, function() server.isTestOver = server.note == 1 end
+	assert(not model.Crashes.Watch() and shared.mode == "Never" and server.note == 0)
+	assert(not model.Crashes.Break(), "it still listens")
 end
 
 Spec["a window that connects while another tests leaves that test its mode, and what is saved right or noted"] = function()

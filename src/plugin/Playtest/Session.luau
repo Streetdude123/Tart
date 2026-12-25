@@ -41,9 +41,9 @@ function Session.Await(clients: number, named: { number }?): (string?, number?)
 	return if peers.ready then nil else peers.reason, peers.player
 end
 
--- Has errors in the test that was just started read with their variables, or says why not. Both sides listen before the
--- break mode is turned on, or one would freeze. Afterwards it is set to never, which must be what the person had. Not with
--- more players: their processes don't take the mode over, and one that joins late would freeze.
+-- Has errors in the test that was just started read with their variables, or says why not. Afterwards the break mode is
+-- set to never, which must be what the person had. Not with more players: their processes don't take the mode over, and
+-- one that joins late would freeze.
 function Session.ReadVariables(players: number): string?
 	if players > 1 then return "only tests with one player can show them" end
 	local test = current
@@ -54,12 +54,9 @@ function Session.ReadVariables(players: number): string?
 	if chosen.mode ~= "never" then return "Studio's break on errors setting can't be read here" end
 	local peers = Bridge.Test("await", { clients = 1 })
 	if not peers or not peers.ready then return if peers then peers.reason else "the playtest can't be reached" end
-	for _, side in { "client", "server" } do
-		local reached, result = Bridge.Invoke("peer", { action = "watch", context = side })
-		if not reached or result.isError then return "the debugger can't be reached" end
-	end
 	if not test or current ~= test then return "the playtest ended" end
-	return if Crashes.Watch() then nil else "the debugger can't be used"
+	if Crashes.Watch() then return nil end
+	return if current == test then "the debugger can't be used" else "the playtest ended"
 end
 
 -- `over` runs when the test ends, or when Studio wouldn't start it.

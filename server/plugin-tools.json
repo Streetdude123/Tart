@@ -523,6 +523,7 @@
           "enum": [
             "stop",
             "watch",
+            "break",
             "put back"
           ],
           "type": "string"

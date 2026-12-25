@@ -128,6 +128,23 @@ Spec["stopping a run stops the runs inside it, and cleaning it cleans them"] = f
 	assert(ticks == before and cleaned)
 end
 
+Spec["a thread the code makes with coroutine.create stops with its run"] = function()
+	local scope = Scope.Root(Deadline.In(nil), 0)
+	local ticks = 0
+	Scope.Spawn(scope, function()
+		local made = Scope.Coroutine.create(function(step: number)
+			while true do
+				ticks += step
+				task.wait()
+			end
+		end)
+		coroutine.resume(made, 2)
+	end)
+	assert(ticks == 2 and Scope.Stop(scope) == 0)
+	task.wait(0.05)
+	assert(ticks == 2, "it runs on after its call")
+end
+
 Spec["a stopped run can't start more threads"] = function()
 	local scope = Scope.Root(Deadline.In(nil), 0)
 	local started = false

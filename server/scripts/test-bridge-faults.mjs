@@ -306,6 +306,25 @@ describe("one bridge", { concurrency: true }, () => {
 		assert.match(String(outcome?.message), /Unexpected server response: 401/);
 	});
 
+	test("a window that sends its tools again has the new ones at once, and one it got wrong changes nothing", async () => {
+		const studio = await connectPlugin(box, { placeName: "Reloading", tools: [{ name: "old", description: "Waves.", inputSchema: { type: "object" } }], onCall: ({ name }) => text(`ran ${name}`) });
+		const session = await sessionIn(box.home);
+		const run = async (tool) => textOf(await session.execute({ code: `return await tart.place("Reloading").${tool}()` }));
+		assert.equal(await run("old"), "ran old");
+		assert.ok((await studio.request("tools/changed", { tools: "none" })).error);
+		assert.equal(await run("old"), "ran old");
+		assert.equal((await studio.request("tools/changed", { tools: [{ name: "new", description: "Waves.", inputSchema: { type: "object" } }] })).error, undefined);
+		assert.equal(await run("new"), "ran new");
+	});
+
+	test("a window runs one playtest of Tart's at a time, and the next once Studio is done with it", async () => {
+		const studio = await connectPlugin(box, { placeName: "Testing" });
+		const { result } = await studio.request("test/start", { players: 1 });
+		assert.match((await studio.request("test/start", { players: 1 })).error.message, /already running/);
+		await studio.request("test/ended", { id: result.id });
+		assert.ok((await studio.request("test/start", { players: 1 })).result.id);
+	});
+
 	test("a copy of the server outside a clone runs on a machine without git", async (t) => {
 		const root = mkdtempSync(join(tmpdir(), "tart-no-git-"));
 		t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -333,6 +352,10 @@ describe("one bridge", { concurrency: true }, () => {
 			placeName: "Shared",
 			onCall: async ({ name, arguments: { script, source, code } }) => {
 				await meet;
+				if (source === "drift") {
+					const drift = await studio.request("source/drift", { scripts: [{ path, className: "ModuleScript", hash: 1 }, { path: "Shop", hash: 1 }] });
+					return text(drift.error?.message ?? drift.result.drift.map(({ path, problem }) => `${path} ${problem}`).join());
+				}
 				const { error, result } = code ? await studio.request("tool/invoke", { name: "apply_fix", arguments: { script: "nested", source: code } }) : await write(source);
 				return text(error?.message ?? (script === undefined ? "passed on" : result.file));
 			},
@@ -358,6 +381,7 @@ describe("one bridge", { concurrency: true }, () => {
 		assert.equal(await second.nest("three"), "passed on");
 		assert.deepEqual([first.saved(), second.saved()], ["one", "three"]);
 		assert.match(await none.fix("four"), /Rojo project/);
+		assert.equal(await first.fix("drift"), "ReplicatedStorage.Shop differs");
 
 		const before = studio.calls.length;
 		let go;

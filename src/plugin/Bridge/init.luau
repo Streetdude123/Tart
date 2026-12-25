@@ -9,7 +9,7 @@
 -- Bridge.Join(as)                     a playtest DataModel's, through the window that spawned it
 -- Bridge.Disconnect()                 deliberate; stops retrying
 -- Bridge.Unload()                     disconnects and lets go of everything a reloaded plugin will want
--- Bridge.OnStatus(fn)                 fn(signal, word, line) -- drives the Panel
+-- Bridge.OnStatus(fn)                 fn(signal, word, line, isTrying) -- drives the Panel
 -- Bridge.OnUpdates(fn)               fn(state) -- what the server can update, pushed on connect
 -- Bridge.CheckUpdates()              asks again; same state comes back
 -- Bridge.ApplyUpdate(kind, id)       the person clicked Update; applies only the commit / sha named
@@ -89,7 +89,7 @@ local state = {
 	onUpdates = nil :: ((state: any) -> ())?,
 	toolFolder = nil :: Instance?,
 	getPlaceGuid = nil :: (() -> string)?,
-	onStatus = nil :: ((signal: string, word: string, line: string) -> ())?,
+	onStatus = nil :: ((signal: string, word: string, line: string, isTrying: boolean) -> ())?,
 }
 
 -- Replies we're still waiting on, keyed by the id we sent. Only Bridge.Request puts anything in
@@ -99,7 +99,7 @@ local handleRawMessage: (raw: string) -> ()
 
 local function report(signal: string, word: string, line: string)
 	if state.onStatus then
-		state.onStatus(signal, word, line)
+		state.onStatus(signal, word, line, state.wantConnected)
 	end
 end
 
@@ -175,18 +175,15 @@ function handleRawMessage(raw: string)
 
 	if message.id == state.helloId and not state.handshakeOk then
 		if message.error then
+			-- An update of either side ends this one, and the server restarts itself after its own.
+			state.outdated = message.error.code == WRONG_VERSION and not state.as
+			-- Otherwise it's a wrong token or tool list. Retrying can't fix either.
+			state.wantConnected = state.outdated
 			report("Fault", "refused", message.error.message)
 			if state.as then
 				warn(`[Tart] this playtest isn't attached: {message.error.message}.`)
 			end
-			if message.error.code == WRONG_VERSION and not state.as then
-				-- An update of either side ends this, and the server restarts itself after its own.
-				state.outdated = true
-				return
-			end
-			-- A wrong token or tool list. Retrying can't fix either.
-			state.wantConnected = false
-			closeConnection()
+			if not state.outdated then closeConnection() end
 			return
 		end
 		state.handshakeOk = true
@@ -384,7 +381,8 @@ function Bridge.Init(toolFolder: Instance, settings: { GetPlaceGuid: () -> strin
 	state.getPlaceGuid = settings.GetPlaceGuid
 end
 
-function Bridge.OnStatus(fn: (signal: string, word: string, line: string) -> ())
+-- `isTrying` until somebody disconnects or trying can't help, whatever the signal says meanwhile.
+function Bridge.OnStatus(fn: (signal: string, word: string, line: string, isTrying: boolean) -> ())
 	state.onStatus = fn
 end
 

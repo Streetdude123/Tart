@@ -588,43 +588,6 @@
     "timeoutMs": 120000
   },
   {
-    "description": "Prints a message to the Studio output window.",
-    "inputSchema": {
-      "properties": {
-        "message": {
-          "description": "The text to print.",
-          "type": "string"
-        },
-        "times": {
-          "description": "How many times to print it. Defaults to 1.",
-          "maximum": 10,
-          "minimum": 1,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "message"
-      ],
-      "type": "object"
-    },
-    "name": "print",
-    "outputSchema": {
-      "properties": {
-        "printed": {
-          "description": "How many lines were printed.",
-          "type": "integer"
-        }
-      },
-      "type": "object"
-    },
-    "tags": {
-      "idempotent": true,
-      "internal": true,
-      "readOnly": true,
-      "title": "Print"
-    }
-  },
-  {
     "description": "Says where the running game's time goes. Two modes, usable together: `observe` watches the game run on its own for N seconds (the real-load baseline -- what actually costs frame time while someone plays), and `targets` hammer specific functions thousands of times with fake data, reporting per-call, allocation-per-call and worst-frame numbers. Both list the Luau functions that took the most time, named and with their line, whether or not you asked about them. With LibMP in the place (installLibMP inserts it) they add the top scopes by self time across every thread, the slowest frames and what filled them, the Luau heap delta, and a .gprx dump for LibMP under Lute. Each target is a `setup` Luau body that runs once in the game's own VM (so require() returns the live module with its real state) and returns the function to hammer. `autoSections` adds an exact call count for every function in a script; `sections` times line ranges inside a function. Both use breakpoints that never stop, so scripts aren't changed and a running playtest isn't restarted; one is started if there's none. Batch: put every function you want numbers for in one call's targets, and for old-vs-new comparisons or anything that also needs setup, output checks or state reads, call tart.Profile.Hammer from a run_timeline server event instead so the whole pass is one call. Load the tart-optimization skill before using this.",
     "inputSchema": {
       "properties": {

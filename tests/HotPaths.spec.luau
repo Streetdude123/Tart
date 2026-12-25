@@ -50,6 +50,12 @@ Spec["one string is one finding, and backticks build one too"] = function()
 	expect("R.Heartbeat:Connect(function() l.Text = `{a} of {b}` end)", "1 medium Heartbeat: builds a string")
 end
 
+Spec["what a function does again on each call is a mild finding, and the same at the top of a script is none"] = function()
+	local body = "local a = require(x) local b = p:GetDescendants() local c = game.Workspace.Map.Lobby"
+	expect(`local function f() {body} end`, "1 low function: require() in a function (hoist it)\n1 low function: GetDescendants()\n1 low function: 3-step path (cache it)")
+	expect(body, "")
+end
+
 local function reply(sources: { [string]: string }, arguments: any): string
 	local scripts: { any } = {}
 	for name, source in sources do

@@ -12,6 +12,7 @@
 -- PNG too. The recording stays as the portable description and the fallback for big images.
 
 local AssetService = game:GetService("AssetService")
+local EncodingService = game:GetService("EncodingService")
 
 -- The engine's hard cap. An EditableImage can't be resized either, so a bigger one means a new
 -- image and a DrawImageTransformed into it.
@@ -104,45 +105,6 @@ function Methods.Content(self: any): Content
 	return Content.fromObject(self.image)
 end
 
-local ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-local ENCODE = table.create(64)
-for i = 1, 64 do
-	ENCODE[i - 1] = string.byte(ALPHABET, i)
-end
-
--- JSON has no bytes, so the RGBA buffer goes over as base64. Three input bytes to four output
--- bytes, written straight into a second buffer; no string concatenation on the way.
-local function base64(bytes: buffer): string
-	local length = buffer.len(bytes)
-	local out = buffer.create(math.ceil(length / 3) * 4)
-	local o = 0
-	local full = length - length % 3
-	for i = 0, full - 1, 3 do
-		local a, b, c = buffer.readu8(bytes, i), buffer.readu8(bytes, i + 1), buffer.readu8(bytes, i + 2)
-		local n = a * 65536 + b * 256 + c
-		buffer.writeu8(out, o, ENCODE[n // 262144])
-		buffer.writeu8(out, o + 1, ENCODE[n // 4096 % 64])
-		buffer.writeu8(out, o + 2, ENCODE[n // 64 % 64])
-		buffer.writeu8(out, o + 3, ENCODE[n % 64])
-		o += 4
-	end
-	local rest = length - full
-	if rest == 1 then
-		local a = buffer.readu8(bytes, full)
-		buffer.writeu8(out, o, ENCODE[a // 4])
-		buffer.writeu8(out, o + 1, ENCODE[a % 4 * 16])
-		buffer.writeu8(out, o + 2, 61)
-		buffer.writeu8(out, o + 3, 61)
-	elseif rest == 2 then
-		local a, b = buffer.readu8(bytes, full), buffer.readu8(bytes, full + 1)
-		buffer.writeu8(out, o, ENCODE[a // 4])
-		buffer.writeu8(out, o + 1, ENCODE[a % 4 * 16 + b // 16])
-		buffer.writeu8(out, o + 2, ENCODE[b % 16 * 4])
-		buffer.writeu8(out, o + 3, 61)
-	end
-	return buffer.tostring(out)
-end
-
 -- Any EditableImage's real RGBA as base64, or why not: it's over the size the socket is happy
 -- carrying, or can't be read (Mesh & Image APIs off).
 function Canvas.Base64Pixels(image: EditableImage): (string?, string?)
@@ -156,7 +118,7 @@ function Canvas.Base64Pixels(image: EditableImage): (string?, string?)
 	if not ok then
 		return nil, `its pixels can't be read: {bytes}`
 	end
-	return base64(bytes), nil
+	return buffer.tostring(EncodingService:Base64Encode(bytes)), nil
 end
 
 function Methods.Pixels(self: any): string?

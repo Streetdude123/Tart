@@ -346,6 +346,28 @@ describe("one bridge", { concurrency: true }, () => {
 		assert.ok((await studio.request("test/start", { players: 1 })).result.id);
 	});
 
+	test("a call that waits for its game to get ready doesn't time out meanwhile, and only its reply says how long that took", async () => {
+		const tool = (name) => ({ name, description: "Waves.", inputSchema: { type: "object" }, timeoutMs: 3_000 });
+		const studio = await connectPlugin(box, {
+			placeName: "Building",
+			tools: [tool("begin"), tool("other")],
+			onCall: async ({ id, name }) => {
+				if (name === "other") return wait(1_000).then(() => text("other"));
+				const { result } = await studio.request("test/start", { players: 1 }, id);
+				await wait(2_000);
+				await studio.playtest({ role: "server", alsoClient: true, player: 1, test: result.id, onCall: () => wait(2_000).then(() => ({ content: [], structuredContent: { waited: false } })) });
+				assert.equal((await studio.request("test/await", { clients: 1 }, id)).result.connected, true);
+				assert.equal((await studio.request("test/ready", {}, id)).result.problem, undefined);
+				return text("began");
+			},
+		});
+		const session = await sessionIn(box.home);
+		const run = async (name) => textOf(await session.execute({ code: `return await tart.place("Building").${name}()` }));
+		const [began, other] = await Promise.all([run("begin"), run("other")]);
+		assert.match(began, /^began\nReady 2\.\ds after connecting\.$/);
+		assert.equal(other, "other");
+	});
+
 	test("a copy of the server outside a clone runs on a machine without git", async (t) => {
 		const root = mkdtempSync(join(tmpdir(), "tart-no-git-"));
 		t.after(() => rmSync(root, { recursive: true, force: true }));

@@ -1,9 +1,10 @@
 import { GameErrors } from "./game-errors.js";
 import type { LinkedSocket } from "./links.js";
+import type { Ready } from "./ready.js";
 import { Session } from "./session.js";
 
 export interface PeerWait {
-	ready: boolean;
+	connected: boolean;
 	/** Why not, when it isn't. */
 	reason?: string;
 	/** When clients were asked for: the one a call that names none reaches. */
@@ -42,8 +43,10 @@ export class Playtest {
 	readonly errors = new GameErrors();
 	/** Set once it's over, to what ended it. */
 	ended?: string;
-	/** Set once it could be played: how long that took. */
-	readyLine?: string;
+	/** The call that started it, whose reply says how long it took to be ready. */
+	by?: string;
+	/** Set once it could be played, if that was waited for. */
+	ready?: Ready;
 	private readonly links = new Set<LinkedSocket>();
 	/** Its server is gone or Studio says it's done, so nothing new joins it and the rest will follow. */
 	private closingSince?: number;
@@ -251,28 +254,28 @@ export class Playtest {
 	}
 
 	/** Resolves once the server, `count` clients and every client in `named` are attached, or it ends, or nobody else is coming. */
-	async ready(count: number, named: readonly number[] = []): Promise<PeerWait> {
+	async connected(count: number, named: readonly number[] = []): Promise<PeerWait> {
 		const missing = () => named.filter((player) => !this.clients.some((client) => client.player === player));
 		const up = () => this.server !== undefined && this.clients.length >= count && missing().length === 0;
 		const short = this.launching !== undefined && count > this.launching;
-		if (short && !up()) return { ready: false, reason: `it was started with ${this.launching} client(s)` };
+		if (short && !up()) return { connected: false, reason: `it was started with ${this.launching} client(s)` };
 		await this.waitFor(() => up() || !this.live || missing().some((player) => !this.mayCome(player)));
-		if (!this.live) return { ready: false, reason: this.ended };
+		if (!this.live) return { connected: false, reason: this.ended };
 		if (up()) {
 			const first = count > 0 ? await this.peer("client") : undefined;
-			return first instanceof Session ? { ready: true, player: first.player } : { ready: true };
+			return first instanceof Session ? { connected: true, player: first.player } : { connected: true };
 		}
 		const [lost] = missing();
-		if (this.server && lost !== undefined) return { ready: false, reason: this.absence(lost) };
+		if (this.server && lost !== undefined) return { connected: false, reason: this.absence(lost) };
 		const absent = count - this.clients.length;
 		const waitedFor = [this.server ? "" : "the server", absent > 0 ? `${absent} of ${count} client(s)` : ""];
-		return { ready: false, reason: `${waitedFor.filter(Boolean).join(" and ")} hasn't connected` };
+		return { connected: false, reason: `${waitedFor.filter(Boolean).join(" and ")} hasn't connected` };
 	}
 
 	/** Ends it from inside, which is the only place Studio allows that, and returns why if it's still going. */
 	async stop(): Promise<string | undefined> {
 		if (this.closing) return `it is already closing, but ${this.remains()}`;
-		const booted = await this.ready(0);
+		const booted = await this.connected(0);
 		const { server } = this;
 		if (!this.live) return undefined;
 		if (!server) return `Tart can't reach this playtest (${booted.reason}), so press Stop in Studio`;

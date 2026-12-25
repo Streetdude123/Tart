@@ -1,10 +1,10 @@
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { hintIn, isErrorLine } from "./bridge/game-errors.js";
-import { isReadyLine } from "./bridge/ready.js";
+import { launchNotes, type Ready } from "./bridge/ready.js";
 import type { ProgressUpdate } from "./bridge/session.js";
 import { RequestLimits, cleanupLimits, type CallLimits } from "./limits.js";
 import { compact } from "./query.js";
-import { errorResult } from "./results.js";
+import { errorResult, textOf } from "./results.js";
 
 export interface ToolCaller {
 	call(
@@ -54,17 +54,17 @@ export function extendPlaytestTool(tool: Tool): Tool {
 	};
 }
 
-function textOf(result: CallToolResult): string {
-	return result.content
-		.filter((block): block is { type: "text"; text: string } => block.type === "text")
-		.map((block) => block.text)
-		.join("\n")
-		.trim();
+/** What Tools/Playtest.luau says of a start, and bridge/ready.ts adds. */
+interface Launched {
+	/** Also after a failure, which can leave the playtest open. */
+	open?: boolean;
+	noVariables?: string;
+	ready?: Ready;
 }
 
 /** Without the lines on the game's errors, which the reply to the stop has for the whole test. */
 function snippetText(result: CallToolResult): string {
-	return textOf({ content: result.content.filter((block) => block.type !== "text" || !isErrorLine(block.text)) });
+	return textOf(result.content.filter((block) => block.type !== "text" || !isErrorLine(block.text))).trim();
 }
 
 /** What a snippet gave, without what every one that worked has, and without the game's errors, which the notes have. */
@@ -105,18 +105,15 @@ export async function runPlaytestOnce(
 
 	const cleanup = cleanupLimits(limits);
 	const startResult = await service.call(playtestName, startArgs, onProgress, limits);
-	const startText = textOf(startResult);
-	// Checked before isError: these starts can leave a test open, while any other failed start opened none.
-	if (startText.startsWith("Playtest started, but") || limits.signal.aborted) {
+	const { open, noVariables, ready }: Launched = startResult.structuredContent ?? {};
+	if ((startResult.isError && open) || limits.signal.aborted) {
 		const stopAfterFail = await service.call(playtestName, { action: "stop" }, onProgress, cleanup);
-		return errorResult(`${startText}\n\n${textOf(stopAfterFail)}`);
+		return errorResult(`${textOf(startResult.content)}\n\n${textOf(stopAfterFail.content)}`);
 	}
 	if (startResult.isError) return startResult;
 
-	const [noVariables] = /No variables: .*/.exec(startText) ?? [];
-	const ready = startResult.content.flatMap((block) => (block.type === "text" && isReadyLine(block.text) ? [block.text] : []));
-	const sections: string[] = noVariables ? [noVariables] : [];
-	const data: Record<string, unknown> = {};
+	const sections: string[] = [];
+	const data: Record<string, unknown> = { ...(noVariables && { noVariables }), ...(ready && { ready }) };
 	const asked = format === undefined ? { timeoutSeconds } : { timeoutSeconds, format };
 	let finishedSteps = 0;
 	// Progress restarts the sandbox deadline, so a slow run still reaches the stop below.
@@ -164,14 +161,12 @@ export async function runPlaytestOnce(
 	if (stopResult.isError) hadError = true;
 	const ending =
 		stopResult.isError || sections.length === 0
-			? [textOf(stopResult)]
+			? [textOf(stopResult.content)]
 			: stopResult.content.flatMap((block) => (block.type === "text" && isErrorLine(block.text) ? [block.text] : []));
-	ending.unshift(...ready);
 	if (hint && !hintIn(stopResult.content)) ending.push(hint);
-	const notes = noVariables ? [noVariables, ...ending] : ending;
 	return {
-		content: [{ type: "text", text: [...sections, ...ending].join("\n\n") }, ...pictures],
-		...(format === "json" && !hadError ? { structuredContent: notes.length > 0 ? { ...data, notes } : data } : {}),
+		content: [{ type: "text", text: [...sections, ...launchNotes({ noVariables, ready }), ...ending].join("\n\n") }, ...pictures],
+		...(format === "json" && !hadError ? { structuredContent: ending.length > 0 ? { ...data, notes: ending } : data } : {}),
 		...(hadError ? { isError: true } : {}),
 	};
 }

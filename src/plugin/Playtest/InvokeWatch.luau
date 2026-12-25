@@ -99,7 +99,7 @@ local function setAll(points: Breakpoints.Breakpoints): Set
 	return set
 end
 
-local function start(points: Breakpoints.Breakpoints, players: number, over: () -> ()): string
+local function start(points: Breakpoints.Breakpoints, players: number, ready: boolean?, over: () -> ()): string
 	local conditions = Session.Conditions()
 	local failure = Session.Stop()
 	if failure then error(failure, 0) end
@@ -111,17 +111,18 @@ local function start(points: Breakpoints.Breakpoints, players: number, over: () 
 	local missed = (if #set.notWatched > 0 then `\nNot watched:\n  {some(set.notWatched)}` else "") .. (if notice then `\n{notice}` else "")
 	if set.lines == 0 then error(`no RemoteFunction handler here can be watched, so no playtest was started{missed}`, 0) end
 
-	failure = Session.Start(players, over, nil, conditions)
-	if not failure then failure = Session.Await(players) end
-	Session.EndIfCancelled()
-	if failure then error(failure, 0) end
+	local launched = Session.Launch({ players = players, wanted = conditions, ready = ready, over = over })
+	if launched.problem then error(launched.problem, 0) end
 	return `Playtest running, with {set.onServer} OnServerInvoke and {set.onClient} OnClientInvoke handler(s) watched. `
 		.. "tart.Remotes.Report() on the server or a client lists the calls. Of an inline handler only the parameters "
 		.. "it declares are visible, and its result only where a return is plain names and constants. Copies made while "
 		.. `the game runs aren't watched.{missed}`
 end
 
-function InvokeWatch.Playtest(players: number?): string
+-- `ready` as in Session.Launch.
+export type Options = { ready: boolean? }
+
+function InvokeWatch.Playtest(players: number?, options: Options?): string
 	if not RunService:IsEdit() then error("this starts a playtest, so call it from edit", 0) end
 	local ok, answer, done = false, nil :: any, false
 	local scope = Scope.Current()
@@ -140,7 +141,7 @@ function InvokeWatch.Playtest(players: number?): string
 			inner = Scope.Inner(scope.deadline)
 			Scope.Adopt(inner :: Scope.Scope)
 		end
-		ok, answer = pcall(start, points, math.clamp(players or 1, 1, 8), function()
+		ok, answer = pcall(start, points, math.clamp(players or 1, 1, 8), if options then options.ready else nil, function()
 			Scope.Clean(own)
 		end)
 		if inner then Scope.Clean(inner) end

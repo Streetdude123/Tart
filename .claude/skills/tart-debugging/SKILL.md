@@ -44,7 +44,7 @@ ctx.traffic = tart.Remotes.Report()
 ```
 
 - **RemoteEvent** calls are heard by a second listener. Roblox holds a remote's messages until something connects, so start watching after the game has connected its own handlers, or the watch takes those first messages. `Report()` names the remotes where that may have happened.
-- **RemoteFunction** has one callback, so its calls are only seen in a playtest you start from edit with `tart.Remotes.Playtest(players?)`. It stops a playtest that is already running, and names the handlers it can't watch. `Report()` in that playtest lists the calls.
+- **RemoteFunction** has one callback, so its calls are only seen in a playtest you start from edit with `tart.Remotes.Playtest(players?, { ready = false }?)`, where `ready` is as in `playtest`. It stops a playtest that is already running, and names the handlers it can't watch. `Report()` in that playtest lists the calls.
 - `WatchAll` also catches remotes made later. `Watch(remote)` does one, `Calls()` gives the raw list, `Clear()` empties it.
 - Watch server-side to see what clients send, client-side to see what the server pushes.
 - To attack your own handlers with that traffic, set `ctx.shapes = tart.Remotes.Shapes()` in a server event, then `ctx.attack = tart.Exploit.FromTraffic(ctx:Await("shapes"))` in a client event: it replays each remote with broken arguments and lists what the server accepted. `served` means a RemoteFunction returned a value for them. `accepted` is only a lead, since a RemoteEvent answers nothing, so read the server's state to see what it did.

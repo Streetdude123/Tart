@@ -22,16 +22,14 @@ gui.Parent = game:GetService("Players").LocalPlayer.PlayerGui`,
 const COUNT = `local parts = #workspace:QueryDescendants("#${NAME}Part") local player = game:GetService("Players").LocalPlayer
 return { parts = parts, gui = player ~= nil and player.PlayerGui:FindFirstChild("${NAME}Gui") ~= nil, character = player ~= nil and player.Character ~= nil }`;
 
-const readyIn = (text) => Number(/^Ready ([\d.]+)s after connecting/m.exec(text)?.[1]);
+const said = ({ problem, ready }) => (problem ? firstLine(problem) : JSON.stringify(ready ?? "not waited for"));
 
-const said = (text) => /^(Ready|Still busy) .*$/m.exec(text)?.[0] ?? text;
-
-/** Starts one and gives the reply, or the message of the error it was. */
+/** Starts one and gives its data, or the message of the error it was. */
 async function start(studio, args = {}) {
 	studio.mayBeRunning = true;
 	const startedAt = performance.now();
-	const text = await studio.tool("playtest", { action: "start", ...args }).then(({ text }) => text, (err) => err.message);
-	return { text, took: performance.now() - startedAt };
+	const { ready, problem } = await studio.tool("playtest", { action: "start", ...args }).then(({ data }) => data, (err) => ({ problem: err.message }));
+	return { ready, problem, took: performance.now() - startedAt };
 }
 
 /** The project's own files, for as long as `job` takes. */
@@ -61,10 +59,10 @@ export const readyChecks = [
 				await studio.stop();
 				const skipped = await start(studio, { ready: false });
 				const early = await studio.luau(COUNT, SERVER);
-				const ok = readyIn(empty.text) < 2.5 && readyIn(built.text) > 1 && there.parts === PARTS && there.gui && there.character && !/Ready/.test(skipped.text) && early.parts < PARTS;
+				const ok = empty.ready?.seconds < 2.5 && built.ready?.seconds > 1 && there.parts === PARTS && there.gui && there.character && !skipped.problem && !skipped.ready && early.parts < PARTS;
 				return {
 					ok,
-					value: `an empty game: ${said(empty.text)} ${ms(empty.took)} in all; one that builds: ${said(built.text)} ${ms(built.took)}, with ${there.parts} of ${PARTS} parts${there.gui ? " and its interface" : ""}; without waiting: ${ms(skipped.took)}, with ${early.parts}`,
+					value: `an empty game: ${said(empty)} ${ms(empty.took)} in all; one that builds: ${said(built)} ${ms(built.took)}, with ${there.parts} of ${PARTS} parts${there.gui ? " and its interface" : ""}; without waiting: ${ms(skipped.took)}, with ${early.parts}`,
 				};
 			});
 		},
@@ -76,12 +74,12 @@ export const readyChecks = [
 		run: async ({ studio }) => {
 			const waits = `local at = workspace:GetAttribute("${NAME}At") or os.clock()\nworkspace:SetAttribute("${NAME}At", at)\nreturn os.clock() - at > 2, "the doors are shut"`;
 			const good = await withFiles(studio, { server: waits }, () => start(studio));
-			const { text, status } = await withFiles(studio, { client: "\nerror('no such door')" }, async () => ({
+			const { problem, status } = await withFiles(studio, { client: "\nerror('no such door')" }, async () => ({
 				...(await start(studio)),
 				status: (await studio.tool("playtest", { action: "status" })).text,
 			}));
-			const ok = readyIn(good.text) >= 2 && good.text.includes("by .tart/ready.server.luau") && /client 1 isn't ready .*\.tart\/ready\.client\.luau:2: no such door/.test(text) && /^Running/.test(status);
-			return { ok, value: `${said(good.text)} | ${firstLine(text)} | ${status}` };
+			const ok = good.ready?.seconds >= 2 && good.ready.by?.join() === ".tart/ready.server.luau" && /client 1 isn't ready .*\.tart\/ready\.client\.luau:2: no such door/.test(problem) && /^Running/.test(status);
+			return { ok, value: `${said(good)} | ${firstLine(problem)} | ${status}` };
 		},
 	},
 	{
@@ -97,10 +95,9 @@ export const readyChecks = [
 				await sleep(3_000);
 				starting.cancel();
 				const cancelledAt = performance.now();
-				while ((await studio.links()) > 0 && performance.now() - cancelledAt < 15_000) await sleep(100);
-				const left = await studio.links();
-				if (left === 0) studio.mayBeRunning = false;
-				return { ok: left === 0, value: `${left} playtest windows left ${ms(performance.now() - cancelledAt)} after the cancel` };
+				const gone = await studio.untilGone(cancelledAt);
+				studio.mayBeRunning = gone === undefined;
+				return { ok: gone !== undefined, value: gone === undefined ? "the playtest is still there" : `gone ${ms(gone)} after the cancel` };
 			}),
 	},
 	{

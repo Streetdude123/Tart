@@ -546,16 +546,15 @@ async function startTest(socket: WebSocket, window: Session, asked: unknown, { p
 	};
 	const begin = () => {
 		refuseBeside();
-		const test = tests.start();
+		const test = tests.start(undefined, String(call));
 		test.expect(count, variables === true);
 		return test;
 	};
 	if (count < 2) return begin();
 
 	refuseBeside();
-	const tell = (update: ProgressUpdate) => window.handleProgress({ id: String(call), ...update });
 	const answerWithin = typeof remainingMs === "number" ? Math.max(0, remainingMs - ANSWER_MS) : undefined;
-	return whileAsked(socket, asked, answerWithin, ({ signal }) => whileTelling(tell, WAITING_FOR_ITS_TURN, async () => {
+	return whileAsked(socket, asked, answerWithin, ({ signal }) => whileTelling(toCall(window, call), WAITING_FOR_ITS_TURN, async () => {
 		const begun = new Promise<Playtest>((resolve, reject) => {
 			oneStart(async () => {
 				if (signal.aborted) return;
@@ -606,22 +605,18 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 				return;
 			}
 			if (!test?.live) {
-				replyOk(socket, msg, { ready: false, reason: test?.ended ?? (params.test === undefined ? "no playtest is running" : "the playtest ended") });
+				replyOk(socket, msg, { connected: false, reason: test?.ended ?? (params.test === undefined ? "no playtest is running" : "the playtest ended") });
 				return;
 			}
-			replyOk(socket, msg, { ...await test.ready(params.clients, Array.isArray(params.named) ? params.named : []) });
+			replyOk(socket, msg, { ...await test.connected(params.clients, Array.isArray(params.named) ? params.named : []) });
 			return;
 		case "test/ready":
 			if (!test?.live) {
 				replyOk(socket, msg, { problem: test?.ended ?? "no playtest is running" });
 				return;
 			}
-			if (window.skipsReady(call)) {
-				replyOk(socket, msg);
-				return;
-			}
-			replyOk(socket, msg, { problem: await whileAsked(socket, asked, params?.remainingMs, (limits) =>
-				whenReady(test, window.originOf(call).ready ?? {}, window.placeName, (peer, tool, args) => callWithLibs(window, peer, tool, args, undefined, limits), limits.deadline - ANSWER_MS)) });
+			replyOk(socket, msg, { problem: await whileAsked(socket, asked, params?.remainingMs, (limits) => whileTelling(toCall(window, call), "waiting until the game can be played", () =>
+				whenReady(test, window.originOf(call).ready ?? {}, window.placeName, (peer, tool, args) => callWithLibs(window, peer, tool, args, undefined, limits), limits.deadline - ANSWER_MS))) });
 			return;
 		case "test/breakMode":
 			replyOk(socket, msg, { mode: await studioSettings.breakMode() });
@@ -763,8 +758,7 @@ async function invokeTool(
 		const reply = await whileAsked(socket, msg.id, params.remainingMs, async (limits) => {
 			const { target, problem } = await routeFor(owner, args, limits.signal, about);
 			if (!target) throw new Error(problem ?? "the Studio window's connection dropped, so it didn't run");
-			const tell = (update: ProgressUpdate) => caller.handleProgress({ id: String(msg.call), ...update });
-			return callWithLibs(owner, target, name, { ...args, __depth: depth + 1, __test: about }, tell, limits, from);
+			return callWithLibs(owner, target, name, { ...args, __depth: depth + 1, __test: about }, toCall(caller, msg.call), limits, from);
 		});
 		replyOk(socket, msg, { result: await settle(name, reply, from.id) });
 	} catch (err) {
@@ -783,6 +777,9 @@ function gameMayCall(tool: ToolDefinition, args: Record<string, unknown>): boole
 function withoutInternals(args: Record<string, unknown>): Record<string, unknown> {
 	return Object.fromEntries(Object.entries(args).filter(([key]) => !key.startsWith("_") || key === "_quiet"));
 }
+
+/** Tells the call that a request is part of how that goes, which keeps the call alive. */
+const toCall = (session: Session, call: unknown) => (update: ProgressUpdate): void => session.handleProgress({ id: String(call), ...update });
 
 /** The calls each connection asked for, by request id, to end them when their caller does. */
 const askedOver = new WeakMap<WebSocket, Map<unknown, RequestLimits>>();

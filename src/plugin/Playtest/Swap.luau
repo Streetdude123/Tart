@@ -20,6 +20,9 @@ local Swap = {}
 
 export type Replacement = { instance: Instance, source: string }
 
+-- `ready` as in Session.Launch.
+export type Options = { players: number?, ready: boolean? }
+
 -- Reads each script once so the caller gets the text to build a replacement from, and the exact
 -- text to restore.
 function Swap.ReadSource(instance: Instance): (string?, string?)
@@ -72,28 +75,6 @@ local function putBack(): string?
 	return problem
 end
 
--- Returns once the test's own copy of the place exists, or once it's clear there won't be one.
-local function untilCopied(): string?
-	local linked, settled = false, false
-	local problem: string? = nil
-	local connection: RBXScriptConnection? = nil
-	-- The first sign of a new test in this window, well before its server reaches Tart's.
-	pcall(function()
-		connection = (game:GetService("PluginConnectionService" :: any) :: any).Connected:Connect(function(link: any)
-			if link.Type == (Enum :: any).PluginConnectionTargetType.Test then linked = true end
-		end)
-	end)
-	Scope.Task.spawn(function()
-		problem = Session.AwaitServer()
-		settled = true
-	end)
-	while not linked and not settled do
-		task.wait()
-	end
-	if connection then connection:Disconnect() end
-	return problem
-end
-
 -- Writing Source could lose what the person has typed but Studio hasn't taken over into it.
 local function hasUnsavedEdits(instance: Instance, source: string): boolean
 	local readable, shown = pcall(function(): string
@@ -102,7 +83,7 @@ local function hasUnsavedEdits(instance: Instance, source: string): boolean
 	return readable and string.gsub(shown, "\r\n", "\n") ~= string.gsub(source, "\r\n", "\n")
 end
 
-local function start(replacements: { Replacement }, players: number): (string?, boolean)
+local function start(replacements: { Replacement }, options: Options): (string?, boolean)
 	-- The second one would keep the first as its original, and that is what would be put back.
 	local given: { [Instance]: boolean } = {}
 	for _, replacement in replacements do
@@ -159,28 +140,26 @@ local function start(replacements: { Replacement }, players: number): (string?, 
 
 	passing.Made()
 
-	local failure = Session.Start(math.clamp(players, 1, 8), nil, nil, conditions)
-	if not failure and #replacements > 0 then failure = untilCopied() end
-	left = restore()
-	Session.EndIfCancelled()
-	if left or failure then return left or failure, restarted end
-
-	local problem = Session.Await(0)
-	Session.EndIfCancelled()
-	return if problem then `the playtest started, but {problem}` else nil, restarted
+	local launched = Session.Launch({
+		players = math.clamp(options.players or 1, 1, 8),
+		wanted = conditions,
+		ready = options.ready,
+		copied = restore,
+	})
+	return launched.problem, restarted
 end
 
 local isStarting = false
 
 -- Returns what went wrong, and whether a playtest that was already running had to be stopped.
-function Swap.Start(replacements: { Replacement }, players: number): (string?, boolean)
+function Swap.Start(replacements: { Replacement }, options: Options): (string?, boolean)
 	-- A second start would put back the first one's replacements before its test has copied them.
 	if isStarting then return "another call is starting a playtest; try again once it is up", false end
 	isStarting = true
 	local finish = Scope.Owe(function()
 		isStarting = false
 	end)
-	local failure, restarted = start(replacements, players)
+	local failure, restarted = start(replacements, options)
 	finish()
 	return failure, restarted
 end

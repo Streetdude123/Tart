@@ -57,43 +57,82 @@ local function newWorld(links: boolean): any
 	}) :: any
 	state.instance, state.fields = instance, fields
 
-	local Session = {
-		Conditions = function(): any return state.conditions end,
-		IsRunning = function(): boolean
-			return false
+	local linking: any = { Connected = {
+		Connect = function(_: any, listen: any): any
+			table.insert(listeners, listen)
+			state.listening += 1
+			return { Disconnect = function()
+				state.listening -= 1
+			end }
 		end,
-		Start = function(_: number, _: any, _: any, conditions: any): string?
-			state.playedUnder = conditions
-			state.atStart = fields.Source
-			state.starts += 1
-			if state.onStart then state.onStart() end
-			if links then
-				task.delay(0.05, function()
-					for _, listen in listeners do
-						listen({ Type = "Test" })
-					end
-				end)
-			end
-			return nil
+	} }
+	local studio = { EditModeActive = false, ExecutePlayModeAsync = function()
+		state.atStart = fields.Source
+		state.starts += 1
+		if state.onStart then state.onStart() end
+		if not links then
+			task.wait(0.5)
+			error("no licence")
+		end
+		task.wait(0.05)
+		for _, listen in listeners do
+			listen({ Type = "Test" })
+		end
+	end }
+	local ended: string? = nil
+	local isRunning = false
+	local answers: { [string]: () -> (any, string?) } = {
+		start = function(): any
+			isRunning = true
+			return { id = "t" }
 		end,
-		AwaitServer = function(): string?
+		status = function(): any return { running = if isRunning then "a test" else nil } end,
+		stop = function(): any
+			state.stopped, isRunning = true, false
+			return {}
+		end,
+		await = function(): (any, string?)
 			task.wait(0.3)
-			if Deadline.Cancelled(Scope.Deadline()) then return "the call was cancelled" end
+			while not links and not ended and not Deadline.Cancelled(Scope.Deadline()) do
+				task.wait()
+			end
+			if Deadline.Cancelled(Scope.Deadline()) then return nil, "the call was cancelled" end
 			state.atServer = state.atServer or fields.Source
-			if state.serverProblem then return state.serverProblem end
-			return if links then nil else "Studio couldn't start the playtest"
+			local reason = state.serverProblem or ended
+			return { connected = reason == nil, reason = reason, player = 1 }
 		end,
 		-- Until the game can be played, which may take long.
-		Await = function(): string?
+		ready = function(): any
 			state.whileLoading = fields.Source
-			task.wait(state.loads or 0.3)
-			if Deadline.Cancelled(Scope.Deadline()) then return "the call was cancelled" end
-			return state.serverProblem
-		end,
-		EndIfCancelled = function()
-			state.ended = state.ended or Deadline.Cancelled(Scope.Deadline())
+			task.wait(state.loads or 0)
+			return {}
 		end,
 	}
+	local Session = loadPlugin("Playtest/Session", {
+		modules = {
+			Breakpoints = { ClearAll = function() end },
+			Crashes = { Stop = function() end },
+			Loans = { ReturnAll = function() end },
+			Conditions = { Before = function(_: number, wanted: any)
+				state.playedUnder = wanted
+			end, After = function() end },
+			Bridge = { SetTest = function() end, Test = function(action: string, params: any): (any, string?)
+				if action == "ended" then
+					ended, isRunning = params.reason, false
+					return {}
+				end
+				return answers[action]()
+			end },
+		},
+		globals = {
+			Enum = { PluginConnectionTargetType = { Test = "Test" } },
+			game = { GetService = function(_: any, name: string): any
+				return if name == "PluginConnectionService" then linking else studio
+			end },
+		},
+	})
+	-- What the test before this one was played under.
+	function Session.Conditions(): any return state.conditions end
 	-- Notes the Source as the undo history is told of the change, and as it is back.
 	state.told = {}
 	local function tell()
@@ -109,20 +148,8 @@ local function newWorld(links: boolean): any
 		end },
 		modules = { Original = Original, Session = Session },
 		globals = {
-			Enum = { PluginConnectionTargetType = { Test = "Test" } },
 			game = {
 				GetService = function(_: any, name: string): any
-					if name == "PluginConnectionService" then
-						return { Connected = {
-							Connect = function(_: any, listen: any): any
-								table.insert(listeners, listen)
-								state.listening += 1
-								return { Disconnect = function()
-									state.listening -= 1
-								end }
-							end,
-						} }
-					end
 					if name == "ScriptEditorService" and state.typed then
 						return { GetEditorSource = function(): string
 							return state.typed
@@ -158,7 +185,7 @@ local function cancelledAfter(seconds: number)
 end
 
 local function start(state: any): string?
-	return (state.Swap.Start({ { instance = state.instance, source = "return 'new'" } }, 1))
+	return (state.Swap.Start({ { instance = state.instance, source = "return 'new'" } }, {}))
 end
 
 Spec["the test starts on the replacement, and Studio has the original back before the server is up"] = function()
@@ -179,7 +206,8 @@ end
 
 Spec["a test that never starts leaves the original"] = function()
 	local state = newWorld(false)
-	assert(start(state) == "Studio couldn't start the playtest")
+	local problem = start(state)
+	assert(problem and string.find(problem, "^Studio couldn't start the playtest: .*no licence"), problem)
 	assert(state.fields.Source == "return 'old'" and next(state.tagged) == nil)
 end
 
@@ -188,25 +216,8 @@ Spec["a cancelled start puts the original back and ends the test it started"] = 
 		local state = newWorld(links)
 		cancelledAfter(0.1)
 		local problem = start(state)
-		assert(problem and string.find(problem, "the call was cancelled", 1, true) and state.ended, problem)
+		assert(problem and string.find(problem, "the call was cancelled", 1, true) and state.stopped, problem)
 		assert(state.fields.Source == "return 'old'" and next(state.tagged) == nil)
-	end
-end
-
-Spec["playtest and profile_scripts end a playtest whose caller has gone"] = function()
-	local state: any = nil
-	local Session = {
-		IsRunning = function(): boolean return false end,
-		Start = function() end,
-		Await = function(): string return "the call was cancelled" end,
-		EndIfCancelled = function() state.ended = true end,
-	}
-	local modules: any = { Session = Session, Bridge = {}, Conditions = {}, Env = {}, Marker = {}, Memory = {}, Profile = {}, Verdict = {} }
-	local globals = { game = { GetService = function(): any return { IsEdit = function(): boolean return true end } end } }
-	for name, arguments in { Playtest = { action = "start" }, ProfileScripts = { observe = {} } } :: any do
-		state = {}
-		local reply = loadPlugin(`Tools/{name}`, { modules = modules, globals = globals }).Run(arguments)
-		assert(reply.isError and state.ended, name)
 	end
 end
 
@@ -214,36 +225,6 @@ Spec["the original is back before the wait for the game, however long that is"] 
 	local state = newWorld(true)
 	state.loads = 8
 	assert(start(state) == nil and state.whileLoading == "return 'old'")
-end
-
-Spec["the call that started a test waits until it can be played, once, and no other call does"] = function()
-	local asked: { string } = {}
-	local problem: string? = nil
-	local Session = loadPlugin("Playtest/Session", {
-		modules = { Conditions = {}, Crashes = { Stop = function() end }, Loans = { ReturnAll = function() end }, Breakpoints = {}, Bridge = {
-			SetTest = function() end,
-			Test = function(action: string, params: any): any
-				table.insert(asked, if action == "await" then `await {params.clients}` else action)
-				return { id = "t", ready = true, player = 1, problem = if action == "ready" then problem else nil }
-			end,
-		} },
-		globals = { game = { GetService = function(): any
-			return { ExecuteMultiplayerTestAsync = function() task.wait(60) end }
-		end } },
-	})
-	local function call(id: string, run: () -> ...any): ...any
-		local scope = Scope.Root(Deadline.In(nil), 0)
-		scope.asked = id
-		Scope.Adopt(scope)
-		return run()
-	end
-	local function await(): (string?, number?) return Session.Await(0) end
-	call("one", function() return Session.Start(3) end)
-	assert(call("two", await) == nil)
-	problem = "the server isn't ready"
-	assert(call("one", await) == problem)
-	assert(call("one", await) == nil)
-	assert(table.concat(asked, ", ") == "start, await 0, await 3, ready, await 0", table.concat(asked, ", "))
 end
 
 Spec["only a cancelled call ends the playtest it started"] = function()
@@ -482,7 +463,7 @@ end
 Spec["one script given twice is refused before anything is written"] = function()
 	local state = newWorld(true)
 	local twice = { { instance = state.instance, source = "return 'a'" }, { instance = state.instance, source = "return 'b'" } }
-	local problem = state.Swap.Start(twice, 1)
+	local problem = state.Swap.Start(twice, {})
 	assert(problem == "ServerScriptService.Shop is given twice", problem)
 	assert(state.fields.Source == "return 'old'" and state.starts == 0 and next(state.tagged) == nil)
 end
@@ -524,7 +505,7 @@ Spec["when one script can't be replaced, none is and no test starts"] = function
 	}
 	for expected, replacements in cases do
 		local state = newWorld(true)
-		local problem = state.Swap.Start(replacements(state), 1)
+		local problem = state.Swap.Start(replacements(state), {})
 		assert(problem and string.find(problem, expected, 1, true), `{expected}: {problem}`)
 		assert(state.fields.Source == "return 'old'" and next(state.tagged) == nil and state.starts == 0, expected)
 		assert(state.writes == 0, "a script was written before all were known to fit")

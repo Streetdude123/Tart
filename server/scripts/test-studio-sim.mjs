@@ -303,7 +303,7 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 			const broken = { client: "error('no such door')", server: "return true" };
 			const failed = await call(0, "playtest", { action: "start" }, broken);
 			assert.equal(failed.isError, true);
-			assert.match(failed.text, /^Playtest started, but client 1 isn't ready [\d.]+s after connecting, by \.tart\/ready\.client\.luau: .*no such door.*If "a" isn't the game this file is for, pass ready: false\. It stays open/s);
+			assert.match(failed.text, /^the playtest started, but client 1 isn't ready [\d.]+s after connecting, by \.tart\/ready\.client\.luau: .*no such door.*If "a" isn't the game this file is for, pass ready: false\. It stays open/s);
 			assert.match((await call(0, "playtest", { action: "status" })).text, /^Running/);
 			assert.equal((await call(0, "run_timeline", { events: [server("return")] }, broken)).isError, false, "only the call that started it is told");
 			await call(0, "playtest", { action: "stop" });
@@ -490,7 +490,7 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 			const luau = async (code) => textOf(await session.execute({ luau: `${MARKS} ${code}`, code: 'return (await tart.run_luau({ code: luau, context: "server", timeoutSeconds: 20 })).data.value;' }));
 			// Under load it starts later than a call waits for it.
 			await until(async () => textOf(await session.execute({ code: "return tart.places()" })) !== "[]", "the window to connect");
-			assert.match(textOf(await session.execute({ code: 'return tart.playtest({ action: "start" });' })), /^Playtest started/);
+			assert.match(textOf(await session.execute({ code: 'return tart.playtest({ action: "start" });' })), /"open":true.*"ready":\{"seconds":/);
 			const said = 'return marks:GetAttribute("Said")';
 			const running = luau('say("ran") repeat task.wait() until marks:GetAttribute("Go") return "done"');
 			await until(async () => (await luau(said)) === "ran;", "it to run");
@@ -538,7 +538,7 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 			assert.equal(JSON.parse(await hands("throw", { player: 1 })).stops, 0);
 			await call(0, "playtest", { action: "stop" });
 
-			assert.match((await call(0, "playtest", { action: "start", players: 2, variables: true })).text, /are connected\. No variables: only tests with one player can show them\.$/m);
+			assert.match((await call(0, "playtest", { action: "start", players: 2, variables: true })).text, /are connected\.\nNo variables: only tests with one player can show them\.$/m);
 			assert.equal(await hands("break mode"), "Never");
 		});
 

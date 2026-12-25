@@ -7,6 +7,7 @@ import type { LinkedPeers, LinkedSocket } from "./links.js";
 import { sendInFrames } from "./parts.js";
 import type { Playtest } from "./playtest.js";
 import { Playtests } from "./playtests.js";
+import { withLaunch } from "./ready.js";
 import {
 	TartCloseCode,
 	TartErrorCode,
@@ -31,6 +32,9 @@ export interface Connection {
 	to: number;
 	process?: Promise<number | undefined>;
 }
+
+/** What replies call a playtest's DataModel. */
+export const sideOf = ({ role, player }: Pick<Session, "role" | "player">): string => (role === "server" ? "the server" : `client ${player}`);
 
 /** One connected Studio window. */
 export class Session {
@@ -102,11 +106,6 @@ export class Session {
 	/** The connection that is this DataModel's alone, if it has one. */
 	get own(): Connection | undefined {
 		return this.link ? this.link.from : this.from;
-	}
-
-	/** Whether that call was told not to wait until its playtest can be played. */
-	skipsReady(call: unknown): boolean {
-		return (this.pending.get(String(call))?.args as { ready?: unknown } | undefined)?.ready === false;
 	}
 
 	notify(message: string): void {
@@ -192,7 +191,7 @@ export class Session {
 
 		const result = coerceToolResult(response.result);
 		if (typeof response.job === "object" && response.job !== null) result.job = response.job as Record<string, unknown>;
-		call.succeed(result);
+		call.succeed(withLaunch(this.tests.started, call.id, result));
 	}
 
 	/** Rejects in-flight calls immediately rather than letting them ride out their timeouts. */

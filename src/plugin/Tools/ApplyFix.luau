@@ -83,7 +83,7 @@ local function writeFile(instance: Instance, source: string, base: string?): (bo
 	return Bridge.Request("source/write", { path = Path.Names(instance), className = instance.ClassName, source = source, base = base }, 15)
 end
 
-function Tool.Run(arguments: { script: string?, source: string?, edits: { any }?, check: string?, players: number? }): Result
+function Tool.Run(arguments: { script: string?, source: string?, edits: { any }?, check: string?, players: number?, ready: boolean? }): Result
 	local replacement, problem = Replacement.Read(arguments)
 	if not replacement then
 		return Reply.Fail(problem :: string)
@@ -127,7 +127,7 @@ function Tool.Run(arguments: { script: string?, source: string?, edits: { any }?
 	end
 
 	restartedAt = os.clock()
-	local failure = Swap.Start({}, arguments.players or 1)
+	local failure = Swap.Start({}, { players = arguments.players, ready = arguments.ready })
 	if failure then
 		return revert(failure)
 	end

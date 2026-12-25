@@ -412,9 +412,10 @@ function Remotes.Clear()
 end
 
 -- From edit: starts a playtest that also records RemoteFunction calls. Returns what it does and doesn't watch.
-function Remotes.Playtest(players: number?): string
+-- `ready = false` as in the playtest tool.
+function Remotes.Playtest(players: number?, options: { ready: boolean? }?): string
 	if not RunService:IsEdit() then error("Remotes.Playtest starts a playtest, so call it from edit", 0) end
-	return require(script.Parent.Parent.Playtest.InvokeWatch).Playtest(players)
+	return require(script.Parent.Parent.Playtest.InvokeWatch).Playtest(players, options)
 end
 
 Invokes.Connect(hearInvoke)

@@ -375,12 +375,18 @@ Stopping "the current one" at the end of a timeline could otherwise end a person
 | `test/start` | `players`, `variables?`: errors are to come with their variables, `remainingMs?`: what is left of the call's own time | `id`, or an error describing the one Studio would refuse it for. A person's that is still closing after a few seconds isn't one: Studio is asked. With two or more players the answer comes once no other Studio is starting on the machine, see below |
 | `test/ended` | `id`, `reason?` | `ok`. The call that started that test has returned, whether or not it is the current one |
 | `test/status` | — | `running`: its age and clients as text, and how many other playtests are open. Absent when there isn't one. `id`: which one that is |
-| `test/await` | `clients`: how many, `named?`: which numbers | `ready`, `reason` when it isn't, and `player`, the client that a call naming none reaches. The playtest knows how long its DataModels may take |
-| `test/ready` | `remainingMs`: what is left of the call's own time | nothing once the game can be played, which the call that started the test waits for: the agent's own `.tart/ready.*.luau` says so for its side, `Playtest/Ready.luau` for a side without one. `problem` when a file of theirs failed or never came true; a game that only stays busy is no problem. Answers at once for a call with `ready: false`. Takes `tool/cancel` as `tool/invoke` does |
+| `test/await` | `clients`: how many, `named?`: which numbers | `connected`, `reason` when they aren't, and `player`, the client that a call naming none reaches. The playtest knows how long its DataModels may take |
+| `test/ready` | `remainingMs`: what is left of the call's own time | nothing once the game can be played: the agent's own `.tart/ready.*.luau` says so for its side, `Playtest/Ready.luau` for a side without one. `problem` when a file of theirs failed or never came true; a game that only stays busy is no problem. The call it is part of is told every 5 s, as for `test/start`. Takes `tool/cancel` as `tool/invoke` does |
 | `test/breakMode` | nothing | `mode`: `never` or `other`, what the person has Studio do on errors, and nothing when that can't be told. An error's variables are only read for `never` |
 | `test/borrow` | `name`, `was` | nothing. A test is about to change that setting of the person's, which was `was`. While it is noted, the next window that connects is asked to put it back |
 | `test/return` | `name` | nothing. It is put back, which is noted until Studio has saved it, 3 s later |
 | `test/stop` | — | once the current one is over: `problem` when it couldn't be ended. Others stay open |
+
+Whatever starts a playtest goes through `Session.Launch` in the plugin, which asks these in order: `start`, `await` for
+all its clients, and `ready`, unless its caller passed `ready: false`. The server remembers which call `test/start` came
+from. The reply to that call, and to no other, says how long it took, in words and, if it has `structuredContent`, there
+as `ready`: `seconds`, `by` (the files that said so) and `unsettled` (what kept the game busy to the end). `playtest`'s
+`start` also gives `open`, after a failure too, `players` and `noVariables`, which is why errors come without theirs.
 
 A playtest's own DataModels send one of these, `test/errors`, as a notification: `total`, how many errors the game's
 scripts have thrown since the DataModel started, and `list`, up to 20 texts with `count`, `at` when the text doesn't say

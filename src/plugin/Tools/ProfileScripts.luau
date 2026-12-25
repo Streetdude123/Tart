@@ -352,21 +352,20 @@ local function orchestrate(arguments: any): Result
 	local onClient = isVerdict or context == "client"
 	local player: number? = if onClient then arguments.player else nil
 	local notes: { string } = {}
-	local started = false
-	if not Session.IsRunning() then
-		local failure = Session.Start(math.clamp(arguments.players or 1, player or 1, 8))
-		if failure then
-			return Reply.Fail(failure)
-		end
-		started = true
+	local started = not Session.IsRunning()
+	local reachable: number? = nil
+	if started then
+		local launched = Session.Launch({ players = math.clamp(arguments.players or 1, player or 1, 8), ready = arguments.ready })
+		if launched.problem then return Reply.Fail(launched.problem) end
+		reachable = launched.player
 		table.insert(notes, 'the playtest is still open: stop it with playtest { action = "stop" }')
-	elseif installed then
-		table.insert(notes, "LibMP is in the place now, but the playtest that was already running started without it")
-	end
-	local notUp, reachable = Session.Await(if onClient then 1 else 0, if player then { player } else nil)
-	if notUp then
-		if started then Session.EndIfCancelled() end
-		return Reply.Fail(if started then `the playtest started, but {notUp}` else `the {context} never came up ({notUp})`)
+	else
+		if installed then
+			table.insert(notes, "LibMP is in the place now, but the playtest that was already running started without it")
+		end
+		local notUp
+		notUp, reachable = Session.Await(if onClient then 1 else 0, if player then { player } else nil)
+		if notUp then return Reply.Fail(`the {context} never came up ({notUp})`) end
 	end
 
 	if isVerdict then

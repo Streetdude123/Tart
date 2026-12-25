@@ -63,6 +63,7 @@ type Options = {
 	-- Frames the UI keeps moving for after the device changed.
 	slides: number?,
 	held: string?,
+	turned: string?,
 }
 
 -- A Studio small enough to step by hand: a camera, a render step, a game that moves the camera.
@@ -79,7 +80,7 @@ local function studio(options: Options): World
 	local width = options.width or 320
 	local chosen: { string } = {}
 	local device = "default"
-	local turned: { [string]: string } = { default = "LandscapeRight", xbox = "LandscapeRight", iphone_16 = "Portrait" }
+	local turned: { [string]: string } = { default = "LandscapeRight", xbox = "LandscapeRight", iphone_16 = options.turned or "Portrait" }
 	-- Studio resizes the view some frames after it has answered.
 	local viewport, resizesIn = { X = width, Y = width * 9 // 16 }, 0
 	local slides = 0
@@ -115,17 +116,19 @@ local function studio(options: Options): World
 		IsA = function(): boolean return false end,
 	}
 
+	local function resize()
+		if device == "iphone_16" then
+			viewport = if turned[device] == "Portrait" then { X = 413, Y = 735 } else { X = 735, Y = 413 }
+		else
+			viewport = { X = if device == "xbox" then 1920 else width, Y = if device == "xbox" then 1080 else width * 9 // 16 }
+		end
+	end
+
 	local function frame(): ()
 		if options.still then heartbeat.Fire() return end
 		slides = math.max(0, slides - 1)
 		resizesIn -= 1
-		if resizesIn == 0 then
-			if device == "iphone_16" then
-				viewport = if turned[device] == "Portrait" then { X = 413, Y = 735 } else { X = 735, Y = 413 }
-			else
-				viewport = { X = if device == "xbox" then 1920 else width, Y = if device == "xbox" then 1080 else width * 9 // 16 }
-			end
-		end
+		if resizesIn == 0 then resize() end
 		local order: { any } = {}
 		for _, binding in bound do table.insert(order, binding) end
 		if options.running then
@@ -178,7 +181,8 @@ local function studio(options: Options): World
 				assert(device == "iphone_16", "orientation can only be set on mobile (phone or tablet) devices")
 				if turned[device] == way then return end
 				turned[device] = way
-				resizesIn = 3
+				-- Unlike another device, this has its size at once.
+				resize()
 				table.insert(chosen, way)
 			end,
 		},
@@ -381,7 +385,7 @@ function Spec.EachDeviceShowsThePlayersViewOnceItsUiIsStill()
 	end
 	expect("only the large one is scaled", table.concat(world.scales, " "), "1568x880 784x440")
 	task.wait()
-	expect("switches", table.concat(world.chosen, " "), "hold device iphone_16 hold device LandscapeLeft hold device Portrait iphone_16 default hold device")
+	expect("switches", table.concat(world.chosen, " "), "hold device iphone_16 hold device LandscapeLeft Portrait iphone_16 default hold device")
 	expect("all as it was for the next call", world.device(), "default Portrait 1576")
 
 	local edit = studio({})
@@ -389,7 +393,13 @@ function Spec.EachDeviceShowsThePlayersViewOnceItsUiIsStill()
 	assert(not posed.isError, posed.content[1].text)
 	expect("one camera in edit", table.concat(posedJob.angles, ", "), "phone 735x413, xbox 1920x1080")
 	expect("HUD out", edit.seen[1].ui, "none")
-	expect("nobody told", table.concat(edit.chosen, " "), "iphone_16 LandscapeLeft Portrait xbox default")
+	expect("nobody told", table.concat(edit.chosen, " "), "iphone_16 LandscapeLeft xbox iphone_16 Portrait default")
+end
+
+function Spec.ADeviceIsNotShownAtTheSizeOfTheOneBefore()
+	local world = studio({ running = true, turned = "LandscapeLeft" })
+	local _, job = world.Tool.Run({ devices = { "phone portrait", "console" } })
+	expect("sizes", table.concat(job.angles, ", "), "phone portrait 413x735, console 1920x1080")
 end
 
 function Spec.AUiThatNeverHoldsStillIsTakenAnyway()

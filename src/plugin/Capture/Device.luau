@@ -78,37 +78,36 @@ end
 -- `note` gets what `Restore` needs for that, before each change. The view can take a moment longer to get its size.
 function Device.Borrow(note: (way: { Chosen }) -> ()): ((chosen: Chosen) -> boolean, () -> boolean)
 	local home = Device.Now()
-	-- What is shown, as it was before it was turned.
-	local had, isTurned = home, false
-	local way: { Chosen }? = nil
-	local function change(back: { Chosen })
-		way = back
-		note(back)
-	end
+	local shown = home
+	-- Those that were turned, then `home`. Turned back at the end, as one that turns while it's left shows a size of neither.
+	local way: { Chosen } = { home }
+	local isKept = { [home.id] = true }
+	local isNoted = false
 
 	local function use(chosen: Chosen): boolean
-		local isOther = chosen.id ~= had.id
-		if isOther then
-			if isTurned then
-				turn(had.turned)
-				way = { home }
-			end
-			if not way then change({ home }) end
-			had, isTurned = chosen, false
-			simulator():SetDeviceAsync(chosen.id)
-			had = Device.Now()
+		if chosen.id == shown.id and Device.IsUpright(chosen) == Device.IsUpright(shown) then return false end
+		if not isNoted then
+			isNoted = true
+			note(way)
 		end
-		local mustTurn = Device.IsUpright(chosen) ~= Device.IsUpright(had)
-		if mustTurn == isTurned then return isOther end
-		change({ had, home })
-		local ok, why = turn(if mustTurn then chosen.turned else had.turned)
+		if chosen.id ~= shown.id then
+			simulator():SetDeviceAsync(chosen.id)
+			shown = Device.Now()
+		end
+		if Device.IsUpright(chosen) == Device.IsUpright(shown) then return true end
+		if not isKept[shown.id] then
+			isKept[shown.id] = true
+			table.insert(way, 1, shown)
+			note(way)
+		end
+		local ok, why = turn(chosen.turned)
 		if not ok then error(why, 0) end
-		isTurned = mustTurn
+		shown = chosen
 		return true
 	end
 	return use, function(): boolean
-		if way then Device.Restore(way) end
-		return way ~= nil
+		if isNoted then Device.Restore(way) end
+		return isNoted
 	end
 end
 

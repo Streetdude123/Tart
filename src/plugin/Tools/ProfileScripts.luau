@@ -161,13 +161,13 @@ Tool.Definition = {
 			},
 			frameLimit = {
 				type = "integer",
-				description = "Frames the profiler keeps, 8-256. Defaults to 128. More frames, bigger dump.",
+				description = "Frames the profiler keeps, 8-256. Defaults to 128, or 256 for observe. More frames, bigger dump.",
 				minimum = 8,
 				maximum = 256,
 			},
 			top = {
 				type = "integer",
-				description = "How many scopes to list by self time. Defaults to 15.",
+				description = "How many scopes to list by self time. Defaults to 15, or 25 for observe.",
 				minimum = 1,
 				maximum = 60,
 			},

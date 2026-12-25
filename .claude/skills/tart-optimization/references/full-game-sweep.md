@@ -20,7 +20,7 @@ are different passes. Ask it with AskUserQuestion, one call, all four at once:
    `try_scripts`.
 
 Don't wait on a long answer. "Don't know, find it" is the common one and it's a real answer:
-it means the pass starts with `profile_scripts {}`, then **exploration**, below. If they name a moment ("when a lot of
+it means the pass starts with `profile_scripts {}`, then **exploration** in Step 4. If they name a moment ("when a lot of
 enemies are alive"), that moment is your load and everything else is context.
 
 Then:
@@ -77,13 +77,13 @@ One timeline:
 }
 ```
 
-(`marker = false` when the game has no markers.) Read it like any report ("Reading the
-report" in the howto). What you want out of it: the base frame time and p95, every `Script_<Name>` / `::label`
+(`marker = false` when the game has no markers.) Read it like any report ([Reading the
+report](profiling-howto.md#reading-the-report)). What you want out of it: the base frame time and p95, every `Script_<Name>` / `::label`
 / `$Script` row in the top 30, `Lua/GC` and heap, and the time to ready. A slow ready (> 5 s, or
-the user mentioned join lag) gets a second capture of the load window itself: an `Observe` with
-`frameLimit = 256` started at `at = 0` without waiting. In that capture the `::TartClientReady` /
-`::TartServerReady` scope marks the frame setup finished (`FindTimerId("::TartClientReady", true)`,
-then the per-frame snippet in the howto's "Digging deeper"): everything before it is load cost,
+the user mentioned join lag) gets a second capture of the load window itself: an `Observe`
+started at `at = 0` without waiting. In that capture the `TartClientReady` /
+`TartServerReady` scope marks the frame setup finished (`FindTimerId("*TartClientReady", true)`,
+then the per-frame snippet in [Digging deeper](profiling-howto.md#digging-deeper)): everything before it is load cost,
 everything after is base frames.
 
 If base frames already blow the Step 0 target, that's the pass: the idle game is too expensive
@@ -100,8 +100,7 @@ asks.
    ```
    python <skill-dir>/scripts/hitmap.py "<repo>" <source folders> --out ~/.tart/optimization/<pass>/map.txt
    ```
-2. If the project uses a delegated scan, select an available agent under its local workflow.
-3. Send the scan prompt from `scan.md` with its slots filled. It runs in the
+2. Send the scan prompt from [scan.md](scan.md) with its slots filled. It runs in the
    background, so take the baseline (Step 4) while it does.
 
 It reads every file in the map in full, plus the scripts that only exist in Studio, and keeps a
@@ -142,22 +141,22 @@ the source and stays.
 2. It touches many of the user's files without changing behaviour, so it's a Step 8 warning in
    short form: list the files and functions, say the labels only name the code for the profiler
    and cost about a function call each, and get a yes once for the whole list.
-3. Send the labeller prompt from `scan.md` to the subagent with
+3. Send [the labeller prompt](scan.md#the-labeller--prompt-for-the-step-2-label-pass) to a subagent with
    the approved list. It edits the files on disk (Rojo syncs them) and returns one line per label.
 4. Verify in one timeline: start a playtest, `get_logs { severity = "error" }` for compile errors,
-   and an `Observe` with every new label in `labels`. Each label should come back with `n > 0`; a
+   and a `tart.Profile.Observe` with every new label in `labels`. Each label should come back with `n > 0`; a
    missing one is an unbalanced pair or code that didn't run in the window. A script that fails
    to compile gets its labels taken back out straight away (git has the previous version).
 
-From here every capture passes these labels in `labels`. If the Step 1 base frames were mostly
+From here every `Profile.Observe` and `Profile.Hammer` passes these in `labels`. `profile_scripts` has no such option. If the Step 1 base frames were mostly
 `$Script`, re-run that timeline once now: it's one call, and the rank in Step 5 gets names.
 
 ## Step 3 — the deep read
 
 Once the scan is back, one reviewer reads the worst scripts again: up to 5
-from the shortlist, skipping files whose findings are all micro or run once. The prompt is "The
-deep read" in `scan.md`. It reads each script and its callers in full against the
-checklist and `antipatterns.md`, confirms or dismisses each scan finding, then looks
+from the shortlist, skipping files whose findings are all micro or run once. The prompt is
+[The deep read](scan.md#the-deep-read--prompt-for-the-step-3-subagent). It reads each script and its callers in full against the
+checklist and [antipatterns.md](antipatterns.md), confirms or dismisses each scan finding, then looks
 past them for anything the scan missed.
 
 What comes back, per script: findings (function, lines, shape, runs, tier, whether the scan
@@ -170,15 +169,15 @@ measures it, and nothing is applied on the deep read's say-so.
 
 ## Step 4 — the baseline, under real load
 
-Take it while the scan runs.
+Take it while the scan runs. Under the load, `profile_scripts {}` names the physics, network, drawing,
+interface and memory causes. This capture adds the frames:
 
 ```json
 { "observe": { "seconds": 4 }, "top": 30, "name": "baseline" }
 ```
 
 That captures the game **as it runs** — no hammering — and lists the top scopes by self time, the
-slowest frames and what filled them. It answers the only question that matters at this point:
-what does the game actually spend frame time on while someone plays it?
+slowest frames and what filled them.
 
 Something has to be driving it during those seconds — and by default **that's you**, not the
 user. Idle observation is only a baseline of the idle game. In order of preference:
@@ -216,18 +215,18 @@ like the live module's state, and call rates matching what the game does
 (per-frame handler → `perFrame = 1`; a remote → how often a player fires it). Say in the report
 that the numbers are synthetic and why.
 
-Read the baseline the way "Reading the report" in the howto describes. What you're looking for: user
+Read the baseline [the same way](profiling-howto.md#reading-the-report). What you're looking for: user
 labels or `$Script` in the top rows (script work), a `Lua/GC` row with a heap climbing (allocation),
 and whether the worst frames are script-shaped or engine-shaped (`Physics/stepWorld`,
 `Render`, `MegaReplicator`). If the top of the list is engine work your scripts don't drive,
-say so now, and name the parts or remotes behind it with `profile_scripts {}` under the same load.
+say so now, with the parts or remotes `profile_scripts {}` named.
 
 ## Step 5 — rank: big wins first
 
 Put the base frames, the scan shortlist, the deep-read findings and the baseline in one list, ordered
 by what the game spends: self time and worst-frame share where the item shows up in a capture,
-otherwise `per-call cost x calls/s x live instances = ms/s` at the real call rate (howto, "Sizing
-the load"). Work it top down, by tier:
+otherwise `per-call cost x calls/s x live instances = ms/s` at the real call rate ([Sizing
+the load](profiling-howto.md#sizing-the-load)). Work it top down, by tier:
 
 1. **Structural** — the wrong algorithm or the wrong cadence: per-frame work that should be an
    event, a tree walk or linear scan in a hot path, O(n²) pair checks, nested grid loops, a remote

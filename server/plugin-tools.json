@@ -643,7 +643,7 @@
           "type": "boolean"
         },
         "frameLimit": {
-          "description": "Frames the profiler keeps, 8-256. Defaults to 128. More frames, bigger dump.",
+          "description": "Frames the profiler keeps, 8-256. Defaults to 128, or 256 for observe. More frames, bigger dump.",
           "maximum": 256,
           "minimum": 8,
           "type": "integer"
@@ -759,7 +759,7 @@
           "type": "array"
         },
         "top": {
-          "description": "How many scopes to list by self time. Defaults to 15.",
+          "description": "How many scopes to list by self time. Defaults to 15, or 25 for observe.",
           "maximum": 60,
           "minimum": 1,
           "type": "integer"

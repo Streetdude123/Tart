@@ -5,7 +5,7 @@ description: Write run_timeline payloads for Tart, which run Luau across Studio,
 
 # Timelines
 
-`run_timeline` plays one JSON payload across Studio, a live server and live clients. One call starts a playtest, runs code everywhere, collects into a shared table and judges the result. Prefer one timeline with ten events over ten `run_luau` calls.
+One `run_timeline` call starts a playtest, runs code everywhere, collects into a shared table and judges the result. Prefer one timeline with ten events over ten `run_luau` calls.
 
 ## Shape
 
@@ -22,7 +22,7 @@ description: Write run_timeline payloads for Tart, which run Luau across Studio,
 }
 ```
 
-- `at` is seconds from start. `duration` is extra time held **after** the last event, not a total.
+- `at` is seconds from start. `duration` is extra time held **after** the last event, not a total, 1 by default.
 - Each `code` is a function body with `ctx`, `input` and `tart` in scope. What it returns is dropped, so put results in `ctx`. For code already on disk, pass `"@path/to/file.luau"`.
 - A last line `game errors: ...` counts what the game's own scripts threw in that playtest outside the output shown, startup included. It doesn't fail the timeline.
 
@@ -61,7 +61,8 @@ Runs in Studio **after** every context finishes, with `ctx` and `tart`. Return `
 - `tart.Render(canvas, name)` writes a Canvas to PNG (only the server has a filesystem).
 - `tart.OnEnd(x)` undoes something when the timeline (or a `run_luau` snippet) ends, times out or is cancelled: a function is called, a connection disconnected, an instance destroyed. Threads started with `task` stop too, unless it ended by itself.
 - `tart.lib.<Name>` is any library saved with `define`.
-- `tart.Remotes`, `tart.Exploit` and `tart.Bench` are in tart-debugging, `tart.Profile` in tart-optimization.
+- `tart.Load.Ready()` waits until the character has fully loaded, on either side. `tart.Load.Wander(input, { seconds = 5 })` makes a client walk and jump about, for realistic load.
+- To watch or attack remotes, or time one function, read [tart-debugging](../tart-debugging/SKILL.md). For `tart.Profile`, read [tart-optimization](../tart-optimization/SKILL.md).
 
 ## input (client only)
 
@@ -110,5 +111,5 @@ Events normally fire and move on. `"blocking": true` makes the schedule wait. Us
 - 200 events, 8 players, and 60 seconds of `duration`. Make it cover the slowest event, because the report is taken when it ends.
 - All events compile before the clock starts, so a syntax error stops the run up front.
 - The report cuts a string in `ctx` at 400 characters, so store the few numbers you need.
-- Network delay: start the test with `playtest { action = "start", lag = 100 }` first (ms per round trip; 100 is mobile data, 330 a bad one), and the timeline runs in it. `device = "phone"` plays it on one. `try_scripts` keeps both when it restarts the test, and Studio's own settings come back afterwards.
+- Slow network or another device: `run_timeline` has no option for either. Start the test first with `playtest { action = "start", lag = 100, device = "phone" }` (`lag` is ms per round trip: 100 is mobile data, 330 a bad one) and the timeline runs in it. `try_scripts` keeps both when it restarts the test, and Studio's own settings come back afterwards.
 - Frame-exact repeats: use a [tart-headless](../tart-headless/SKILL.md) playtest if r-engine is installed.

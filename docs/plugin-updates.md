@@ -3,15 +3,7 @@
 Nothing updates on its own, not the server and not the plugin: otherwise one compromised commit
 would run on every machine using Tart, with nobody looking.
 
-## Install once, from a clone
-
-```
-git clone https://github.com/osabased/Tart
-cd Tart && npm ci                   # builds server/dist and Tart.rbxmx
-claude mcp add tart -- node "<path to repo>/server/dist/index.js"
-```
-
-Then build the plugin into Studio's folder once (see the README) and restart Studio.
+Updates need Tart to be [installed from a clone](../README.md#setup).
 
 ## The Updates section in the panel
 

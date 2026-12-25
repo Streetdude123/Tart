@@ -1,6 +1,6 @@
 # Juice catalog
 
-Starting numbers for feedback effects. They're defaults to tune by eye in a filmstrip and by the user in a playtest, not laws. When a number gets tuned in a real game and feels right, update it here.
+Starting numbers for feedback effects. They're defaults to tune by eye in a filmstrip and by the user in a playtest, not laws.
 
 Tiers from SKILL.md: **S** small (hover, tick, pickup), **M** medium (hit, open, state change), **L** big (death, round end, scare).
 
@@ -47,7 +47,7 @@ The camera belongs to the player's head. Never shake it, punch the FOV or rotate
 
 | flatscreen effect | VR version |
 |---|---|
-| camera shake | `HapticService:SetMotor` on the hand(s) involved, 0.3–1 strength, 0.05–0.2s; world-space dust or debris |
+| camera shake | a `HapticEffect` (it replaces `HapticService:SetMotor`), 0.3–1 strength, 0.05–0.2s; world-space dust or debris |
 | FOV narrow | vignette tightening (comfort-safe, and scary) |
 | hit flash | a short red vignette in the headset, plus a sound right at the head |
 | landing dip | haptic thump on both hands plus a sound |

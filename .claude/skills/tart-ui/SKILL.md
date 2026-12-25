@@ -5,9 +5,11 @@ description: Build Roblox UI components as UI Labs stories with Tart. Instances 
 
 # UI components and stories
 
-> **Visual work runs inside tart-visual-loop.** If this piece has no `refs/spec.md` yet, load tart-visual-loop first, pick the tier and do its grill and reference steps.
+> **Visual work runs inside [tart-visual-loop](../tart-visual-loop/SKILL.md).** If this piece has no `refs/spec.md` yet, read that guide first, pick the tier and do its grill and reference steps.
 
-A component is a folder. `init.luau` returns `function(props) -> Instance`, and `<Name>.story.luau` beside it is the contract both UI Labs (the human) and `mount_story` (you) run. Never judge layout from AbsolutePosition numbers alone.
+**If the game already has a UI framework, theme or folder layout, keep it** and take only the loop and the rules on looks from here. What follows is the layout for a game that has none. Tart ships none of these files: write the ones you need, and get Vide and UI Labs' utility package (`UILabs` below) from the project's package manager. Ask before adding them to a game that has neither.
+
+A component is a folder. `init.luau` returns `function(props) -> Instance`, and `<Name>.story.luau` beside it is the contract both UI Labs (the human) and `mount_story` (you) run. Judge layout by looking as well as by AbsolutePosition numbers.
 
 ```
 src/client/UI/
@@ -23,14 +25,16 @@ src/client/<Name>.client.luau  controller: Stage + Design.Link, mounts the scree
 
 ## The loop
 
-1. `mount_story story=<component path> controls={...} audit=true` mounts into `StarterGui.TartStory` (1280×720 unless `size`), links `ReplicatedStorage.Design`, and returns the screenshot plus the `audit_ui` report in one call. `screenshot=false` for audit only, `keep=true` to leave the mount for `inspect_style` / `run_luau`.
-2. Edit, let Rojo sync, mount again. Every module the story reaches is loaded fresh from source, so the edit is what runs.
-3. Alignment is numbers: `run_luau` printing `AbsolutePosition.Y + AbsoluteSize.Y / 2` per item in a row. The bitmap font can't show baselines.
-4. Audit limits come from `refs/spec.md`. A FAIL is fixed before anything else.
-5. Check the whole screen on every device in one call and one image: in a playtest, `capture_view devices=["desktop","phone","phone portrait","tablet"]` is what the player sees on each, HUD and touch controls included. It takes up to 6, also `console` or a Studio device id, and puts the device back.
-6. Before done: playtest and `screenshot_ui context=client`. A rule whose value equals the class default arrives empty on the client (tart-styling).
+1. `mount_story story=<component path> controls={...} audit=true` returns the picture and the `audit_ui` report in one call. Add `keep=true` to leave the mount in `StarterGui.TartStory` for `inspect_style`, `run_luau` or a second audit.
+2. A FAIL is fixed before anything else. `mount_story` audits with the default limits. For the limits in `refs/spec.md`, mount with `keep=true` and call `audit_ui limits={...}`.
+3. Edit, let Rojo sync, mount again. Every module the story reaches is loaded fresh from source, so the edit is what runs.
+4. Check rows by numbers ([Alignment](../tart-styling/SKILL.md#alignment)).
+5. Check the whole screen on every device in one picture. In a playtest, open the screen, then `capture_view devices=["desktop","phone","phone portrait","tablet"]`: what the player sees on each, HUD and touch controls included. It takes up to 6, also `console` or a Studio device id, and puts the device back.
+6. Before done, look at it in a fresh playtest: some rules reach the edit view but not the client ([Edit view vs playtest](../tart-styling/SKILL.md#edit-view-vs-playtest)).
 
-The human sees the same stories in UI Labs (asset 14293316215). Never rely on something only one of the two mounts provides.
+**What `devices` can't do:** show a mounted story (use `mount_story size=[w,h]`), show more than one view per call, show motion, or measure how fast a real phone runs it. In edit it takes one `cameras` entry with `context="plugin"` and leaves the UI out. An upright device is refused while `StarterGui.ScreenOrientation` is a landscape one. To play a whole test on a device, use `playtest action="start" device="phone"`. `run_timeline` has no `device` of its own and runs in the test that is open.
+
+The human sees the same stories in the UI Labs plugin (asset 14293316215). Use only what both mounts provide.
 
 ## Writing a component
 
@@ -53,7 +57,7 @@ end
 - Effects need a Vide root. `mount_story`, the UI Labs Vide runner and the controller's `Vide.root` provide one. An effect outside a root errors.
 - **Colours and fonts come from rules.** Tag the instance (`{ "Cyan", "Mono" }`). Setting `TextColor3` directly beats every rule forever. Only geometry and text go on the instance.
 - Icons are `Assets.<name>` (4096px white) tinted by an `ImageLabel.<Tag>` rule. New art goes through tart-icons, never `EditableImage`.
-- Strokes that react to runtime data (dividers, progress arcs, connectors) are `Path2D`. See `references/path2d.md`.
+- Strokes that react to runtime data (dividers, progress arcs, connectors) are `Path2D`. Read [path2d.md](references/path2d.md) before writing one.
 
 ## Not the generic look
 
@@ -73,7 +77,7 @@ The template look is a pale stroke round every rounded box, one radius, heavy fo
 { "Frame::UICorner", { CornerRadius = UDim.new(0, 12) } },
 { "Frame::UIStroke", { Color = Color3.fromRGB(255, 255, 255), Thickness = 2, Transparency = 0.5 } },
 -- right
-{ "ImageLabel.Panel", { Image = Assets.panelPlate, ScaleType = Enum.ScaleType.Slice, SliceCenter = Rect.new(320, 320, 3776, 3776) } },
+{ "ImageLabel.Panel", { Image = Assets.panelPlate, ScaleType = Enum.ScaleType.Slice, SliceCenter = Rect.new(545, 635, 3340, 3055), SliceScale = 0.05 } }, -- numbers: tart-icons "Plates"
 { "Frame.Tag::UIStroke", { Color = "$TagEdge", Thickness = 2 } }, -- tag fill darkened ~35%
 { "TextLabel.Title::UIStroke", { Color = "$TextOutline", Thickness = 3 } }, -- outlines glyphs on a TextLabel
 ```
@@ -111,7 +115,7 @@ Story rules:
 
 `ReplicatedStorage.Design.Build()` creates the Style Editor layout under itself: `StyleSheet`, `TokenSheet`, and `Themes/<Group>/<Name>`. Rojo can't author StyleRule properties, so it's built on first require. `Design.SetTheme("Ice")` restyles everything.
 
-Rules use tags (`TextLabel.Cyan`), pseudo-instances (`::UIStroke`, `::UICorner`) and tokens (`"$Cyan"`). Give `::UIStroke` only to the boxes the spec outlines, not a base class. Grammar: `tart-styling/references/roblox-styling.md`.
+Rules use tags (`TextLabel.Cyan`), pseudo-instances (`::UIStroke`, `::UICorner`) and tokens (`"$Cyan"`). Give `::UIStroke` only to the boxes the spec outlines, not a base class. Grammar: [roblox-styling.md](../tart-styling/references/roblox-styling.md).
 
 ## Shipping
 
@@ -126,4 +130,4 @@ The controller makes the ScreenGui, a full-viewport backdrop, the 1920×1080 sta
 - A default `UIAspectRatioConstraint` shrinks to fit. Set `AspectType`/`DominantAxis` on purpose.
 - `mount_story` runs in edit: requiring modules is fine, reading `Players.LocalPlayer` isn't.
 - A dotted path can't name a `.story` file (the dot splits it). Pass the component path.
-- Works in mount_story but not UI Labs, or Design sheets breaking under Team Create: read `references/ui-labs-internals.md`.
+- Works in `mount_story` but not in UI Labs, or Design sheets breaking under Team Create: read [ui-labs-internals.md](references/ui-labs-internals.md).

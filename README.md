@@ -77,7 +77,7 @@ You need **Node 20 or newer**, **git** and **Rojo 7.7** on your `PATH`. With Rok
 
    This adds a short block to the game's `AGENTS.md` that says how to use Tart and which guide to read for which job. Your own text stays as it is, and running it again updates the block. Claude Code reads a `CLAUDE.md` instead when there is one, and `init` then tells you the line to add to it.
 
-To check it, ask your agent to run `tart.status()`.
+To check the setup, ask your agent to run `tart.status()`.
 
 **Updating:** the panel has an **Updates** section that shows when this repo has something newer. Nothing installs until you press **Update** ([how it works](docs/plugin-updates.md)).
 
@@ -131,7 +131,7 @@ Some more that the names don't tell you:
 - **Building:** `tart.Scene.Lint(root)` in Luau finds floating and buried parts, overlapping surfaces that flicker, and collision mistakes. Tart builds with parts, and asks before it makes and uploads meshes.
 - **Errors:** a one-player `playtest` started with `variables: true` also shows the local variables where an error happened. This works on Windows, with Studio set to never break on errors.
 - **Icons:** `node server/scripts/icons.mjs spec.json` draws SVG icons as large PNGs, ready for `upload_image`. Run `npm --prefix openpencil-headless install` once before the first one.
-- **Without Studio:** the `tart-headless` skill runs a game through [r-engine](https://github.com/Anime-Vanguards/r-engine), which you install yourself (GPL-2.0).
+- **Without Studio:** the `tart-headless` guide runs a game through [r-engine](https://github.com/Anime-Vanguards/r-engine), which you install yourself (GPL-2.0).
 
 ## Measured
 

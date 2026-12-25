@@ -15,14 +15,13 @@ Include the decisions and APIs that an implementation brief depends on. Use the 
 - defaults table: <pasted, or the fields to add>
 
 ### Example code
-<a real, complete-enough piece written to every rule in My coding style: every param, return,
+<a real, complete-enough piece written to the project's coding style. Without one: every param, return,
 local and module table typed, exported types for data shapes, defaults table, named locals one
 step per line, stacked one-line guards (continue in loops), lookup/dispatch tables, startedAt +
 duration timers, children as data + hooks, Parent set last, tabs, semicolons in data tables,
-backtick strings, `function X.Method(self: any, ...)`, and comments only where the rules allow.
+backtick strings, `function X.Method(self: any, ...)`, and comments only for a why the code can't show.
 Write the hard part, not a trivial part. The subagent copies the shape, so it has to pass
-the project's own rules itself. If the project follows the style in scripts/check-style.sh, run
-that on it before pasting.>
+the project's own rules itself.>
 
 ### Roblox APIs
 For every API the code needs that isn't already used in the repo, or was added or changed since 2024:
@@ -31,7 +30,7 @@ For every API the code needs that isn't already used in the repo, or was added o
 |---|---|---|---|
 | `Instance:QueryDescendants(selector)` | `(string) -> {Instance}` | `model:QueryDescendants("BasePart")` | query a model or folder, never the world root |
 
-- copy each one from the matching skill (input-action-system, query-descendants, geometry-service, tart-styling, roblox-*), or check it in the Roblox docs. Never from memory alone
+- check each one in the Roblox docs (create.roblox.com/docs), or a Roblox skill if you have one. Never from memory alone
 - name the deprecated thing it replaces, so the subagent doesn't reach for it
 
 ### Lifecycle cases
@@ -51,3 +50,5 @@ For every timer, trigger, handler and piece of per-player state, what happens wh
 ### Don't
 - <the mistakes a model makes on this kind of task, as wrong-vs-right code>
 ```
+
+Optional: [check-style.sh](../scripts/check-style.sh) greps Luau files for that default style (`bash check-style.sh <files>`). Use it on the example and the worker's files only when the project follows that style, or after editing its two rule lists to match.

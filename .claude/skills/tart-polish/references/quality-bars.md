@@ -1,6 +1,6 @@
 # Quality bars
 
-What "good" means per kind. The orchestrator checks these every pass, and critics get the matching section pasted under their prompt as "things to check". Each line is something you can see in a render or filmstrip.
+What "good" means per kind. Each line is something you can see in a render or filmstrip.
 
 ## UI and HUD
 
@@ -9,7 +9,7 @@ What "good" means per kind. The orchestrator checks these every pass, and critic
 - **Size sweep:** the smallest and largest real sizes look like the same picture scaled. Lines stay crisp, text doesn't wrap or clip, nothing overlaps.
 - **Text:** at least ~11px tall at the smallest real size on phone. Heavy or display weight only on titles and numbers. Numbers use a font with steady digit widths, or they jitter as they count.
 - **Depth:** each element type has its own depth cue from the spec (lip, gradient, shadow, plate). Not one soft gradient over everything.
-- **Generic tells:** none from the table in `../../tart-visual-loop/references/ui-library.md` (pale outline on rounded boxes, one corner radius everywhere, accent colour sprayed around, everything centred, bare background).
+- **Generic tells:** none from the table in [ui-library.md](../../tart-visual-loop/references/ui-library.md) (pale outline on rounded boxes, one corner radius everywhere, accent colour sprayed around, everything centred, bare background).
 - **Texture:** surfaces have something at close range (grain, noise, scanlines, a painted plate) that disappears quietly at small sizes instead of turning to mush.
 - **States:** every state is rendered at least once: normal, hover/selected, pressed, disabled, urgent, empty, longest text, smallest and largest numbers.
 - **Motion:** things move when something changes, not all the time. Idle motion, if any, is under 2% scale and slower than 2s per cycle.

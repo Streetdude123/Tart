@@ -5,24 +5,23 @@ description: Make original image assets for Roblox UI with Tart. Icons and plate
 
 # Icons and image assets
 
-> **Visual work runs inside tart-visual-loop.** If this piece has no `refs/spec.md` yet, load tart-visual-loop first, pick the tier and do its grill and reference steps.
+> **Visual work runs inside [tart-visual-loop](../tart-visual-loop/SKILL.md).** If this piece has no `refs/spec.md` yet, read that guide first, pick the tier and do its grill and reference steps.
 
 Art is vector: SVG files or JSX. OpenPencil's core rasterizes it headless in Node, and the PNG goes up as a Roblox Image asset. Nothing is drawn by hand in Luau.
 
-- **`open-pencil` MCP tools** (`openpencil-headless/index.mjs`, in `.mcp.json`) for one-offs: `new_document`, `render` (JSX), `import_svg`, `set_fill`, `get_page_tree`, `export_image` (4K PNG into `~/.tart/images`), `save_file`.
-- **`icons.mjs`** for a whole set from one JSON spec.
+- **`icons.mjs`** makes a whole set from one JSON spec. It runs from any project.
+- **`open-pencil` MCP tools** are for one-offs, text and mockups. Only a session in the Tart folder has them, through its `.mcp.json`. Elsewhere use `icons.mjs`, or offer to add the server (`node <tart>/openpencil-headless/index.mjs`) to the project's MCP config.
 
-```
-spec.json --icons.mjs--> ~/.tart/design/<set>.fig + ~/.tart/images/<set>-<name>.png (4096px) + <set>-sheet.png
-new_document -> render/import_svg -> export_image path=../images/<name>.png scale=16
-upload_image file=<name> -> rbxassetid, assets.json, Assets.luau
-```
+`<tart>` is the Tart folder, three levels above this guide's own.
 
 ## Draw it yourself
 
-Every icon is original art. A generator script (`src/client/UI/design/make-icons.py`) emits one SVG per icon as polygons and bands. Never use Iconify `prefix:name` entries, `<Icon>` in JSX, `search_icons` or any stock set, even though the tools accept them. Spec entries are `./file.svg` only.
+Every icon is original art. Write a small generator script in the project that emits one SVG per icon, so a change of radius or angle is one edit. Never use `<Icon>` in JSX, `search_icons`, `insert_icon` or any stock set, even though the MCP tools offer them.
 
-No stroked curves in the SVGs, because the importer spikes stroked polylines at each vertex. Draw arcs and rings as filled bands (`band()`, `ring()`) and holes as reverse-wound subpaths.
+What the SVG importer needs:
+
+- **Filled shapes, no stroked curves.** The importer spikes stroked polylines at each vertex. Draw arcs and rings as filled bands, and holes as reverse-wound subpaths.
+- **Opacity on the shapes themselves**, as `opacity` or `fill-opacity` attributes. `icons.mjs` refuses it on a `<g>` or in a `style`.
 
 ## 4096, and let Roblox downsample
 
@@ -36,11 +35,11 @@ Cost: 4096² RGBA is ~64 MB of GPU memory before compression. If a HUD has dozen
 { "set": "cp", "icons": { "hex": "./hex.svg", "slot": "./slot.svg" } }
 ```
 
-Run `node server/scripts/icons.mjs src/client/UI/design/icons.json`. Look at `<set>-sheet.png` (dark contact sheet) before uploading anything.
+Run `node <tart>/server/scripts/icons.mjs <spec.json>`. It writes `~/.tart/images/<set>-<icon>.png` at 4096px, `<set>-sheet.png` (all of them on a dark ground) and `~/.tart/design/<set>.fig`. Look at the sheet before uploading anything.
 
-- A local SVG keeps its viewBox aspect (256×160 exports 4096×2560). `fill-opacity`/`stroke-opacity` on `<path>` are honoured.
+- An SVG keeps its viewBox aspect (256×160 exports 4096×2560), with 3% left clear on every side.
 - Draw **white on transparent** and tint at runtime with an `ImageColor3` rule per tag (`ImageLabel.Cyan { ImageColor3 = "$Cyan" }`).
-- The `.fig` in `~/.tart/design/` is the editable source. The desktop app opens it.
+- To change a set, edit the generator and rerun. The `.fig` is for opening in the OpenPencil app, and a rerun overwrites it.
 - Upload with `upload_image file=cp-hex` (name is `<set>-<icon>`) and put the id in `Assets.luau`, the only file that knows ids.
 - Upload only icons with no id yet. Every rerun makes a new asset.
 - When the picture changes, re-upload and update `Assets.luau`. `~/.tart/images/assets.json` maps ids to PNGs so `screenshot_ui` draws real pixels.
@@ -61,7 +60,8 @@ Panels, buttons, tabs and tiles are plates, not `UICorner` + `UIStroke` frames. 
 
 - The spec's depth model picks the layers. Skip what the refs don't have. A sleek look may have no plate at all.
 - Outline and lip are part of the art. A `UIStroke` on top doubles the edge.
-- **9-slice:** `SliceCenter` sits inside the corners and the lip, in 4096px coordinates (SVG units × 16 for a 256 viewBox). `SliceScale` = on-screen corner ÷ source corner (320px shown at 16px is `0.05`). Without it the corners draw enormous.
+- **9-slice:** `SliceCenter` sits inside the corners, the lip and the dot, in pixels of the 4096 export. With the clear edge, a unit `u` of a 256 viewBox lands at `123 + 15.04 × u`, so the plate above takes `Rect.new(545, 635, 3340, 3055)`. `SliceScale` = on-screen corner ÷ source corner (545px shown at 27px is `0.05`). Without it the corners draw enormous.
+- `screenshot_ui` and `mount_story` stretch a plate instead of slicing it. Judge it with `capture_view context=client` in a playtest.
 - Texture goes in as low-contrast bands inside the body, never across slice edges.
 
 ## One-offs with the MCP tools
@@ -77,16 +77,16 @@ upload_image file=cp-badge
 - `export_image` without `path` returns it inline (max 1280px). Look before committing to 4K.
 - `scale` may upscale, and `maxEdge` (default 4096) caps it.
 - Draw white for anything a rule tints. Use real colours for a plate that's one fixed picture.
-- `import_svg`: strip `width="1em"` first (it becomes a 1×1 frame). It drops `fill-opacity`, so set it after with `set_fill`/`set_opacity`.
-- A whole-panel mockup is a reference, not an asset. Render it at Roblox pixel size and compare it with the `mount_story` shot by eye plus the numeric alignment sweep (tart-styling).
-- A stroke that moves or resizes at runtime is `Path2D`, not an asset (`tart-ui/references/path2d.md`).
+- `import_svg` reads `<rect>` too and leaves no clear edge, so units map straight to pixels (× 16 for a 256 viewBox). Strip `width="1em"` first, or it becomes a 1×1 frame. It always drops `fill-opacity`, so use `set_opacity` after.
+- A whole-panel mockup is a reference, not an asset. Render it at Roblox pixel size and compare it with the `mount_story` shot by eye and with the [alignment numbers](../tart-styling/SKILL.md#alignment).
+- A stroke that moves or resizes at runtime is a [Path2D](../tart-ui/references/path2d.md), not an asset.
 
 ## Setup and quirks
 
-- Once per clone: `npm --prefix openpencil-headless install`. It also patches core's Windows canvaskit path.
-- Open Cloud key once: `upload_image apiKey=...` saves it to `~/.tart/roblox-api-key`. The owner is the Studio user unless a group id is passed. A key pasted in chat gets stored, tested, and the user told to rotate it.
-- Core export quirks and why we run our own server are in `references/openpencil-notes.md`. Read it when an export comes out cropped, the wrong size or blank.
+- Once per clone: `npm --prefix <tart>/openpencil-headless install`.
+- Uploading needs an Open Cloud key once. Best is for the user to save it in `~/.tart/roblox-api-key` or `ROBLOX_API_KEY` themselves, so it never enters the chat. If they paste one, store it with `upload_image apiKey=...` and tell them to rotate it.
+- When an export comes out cropped, the wrong size or blank, or before changing `openpencil-headless/`, read [openpencil-notes.md](references/openpencil-notes.md).
 
 ## Canvas, pixel data only
 
-`tart.Canvas` wraps `EditableImage` for genuine pixel data (heightmaps, noise, live charts). It's 1024 max, never saved with the place, and a plugin reload kills it. Nothing a player sees comes from it. `upload_image root=<ImageLabel>` uploads one with `allowSmall`.
+`tart.Canvas` wraps `EditableImage` for genuine pixel data (heightmaps, noise, live charts). It's 1024 max, never saved with the place, and a plugin reload kills it. Nothing a player sees comes from it. `upload_image root=<ImageLabel> allowSmall=true` uploads one up to 512×512. For a bigger one, `tart.Render` it and upload the file.

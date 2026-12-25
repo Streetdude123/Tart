@@ -1,6 +1,6 @@
 # Critic panel
 
-Four critics. The two static critics use tart-visual-loop's `references/critique-prompt.md` word for word. The motion and restraint prompts are below, also pasted word for word. Every critic gets only image files, never code, intent or earlier scores.
+The two static critics use tart-visual-loop's [critique-prompt.md](../../tart-visual-loop/references/critique-prompt.md) word for word. The motion and restraint prompts are below, also pasted word for word. Under each, paste the matching section of [quality-bars.md](quality-bars.md) as "things to check".
 
 ## Dispatch
 
@@ -8,7 +8,7 @@ Send every critic in the same turn so they run in parallel.
 
 - **First critic:** a strong vision model, through your harness's subagent tool. Wait for it when the next step needs the result. The prompt is the filled-in critique text.
 - **Second critic:** a vision model from another family, if your harness offers one. If it doesn't, run the first model twice and say in the log that the panel is single-family.
-- Each critic writes its JSON line to its own file (`critique-<who>-<kind>.json`). The orchestrator reads those files rather than parsing a chat reply.
+- The motion and restraint critics write their JSON line to `{OUT_FILE}` (`critique-<who>-<kind>.json`). The static prompt has no such step: its JSON is the last line of the reply.
 - If a critic can't read a file, it has to say so and stop, not score from guesses. Check that every path exists before you dispatch.
 
 ## Merging

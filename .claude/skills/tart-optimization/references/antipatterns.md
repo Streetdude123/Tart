@@ -1,12 +1,12 @@
 # The catalogue — how bad code is shaped, and what it costs
 
-Companion to SKILL.md Steps 2 and 9. This is **generic on purpose**: every place has its own
+This is **generic on purpose**: every place has its own
 names, its own framework, its own excuses, but the shapes repeat almost exactly. Read a hot script
 against this list *before* you profile it. If you can name the shape you already know roughly what
 it costs and what the fix is; the profiler is for the cases you cannot name.
 
-Anything here that a script has two or more of is a rework candidate (Ground rules: propose, then
-build). One of them, on a script that runs per entity per tick, is usually the whole pass.
+Anything here that a script has two or more of is a rework candidate ([propose, then
+build](candidate-workflow.md#step-8--warn-before-anything-large)). One of them, on a script that runs per entity per tick, is usually the whole pass.
 
 Throughout: *entity* means whatever the script is cloned into or loops over — a character, an NPC, a
 tool, a room, a UI row.
@@ -45,7 +45,7 @@ construction. Do it concern by concern, not as one big-bang rewrite.
 
 ## 2. One copy of a script per entity
 
-**Tell.** `lint_hotpaths`/`count_lines` show a script name with a high clone count, or a census of
+**Tell.** `count_lines` lists the same script name under many parents, or a census of
 the world shows N instances of the same Script. In a capture the `Script_<Name>` scope has an `n`
 far above the frame count.
 
@@ -174,9 +174,8 @@ function that runs per hit, per tick or per player action. Projectiles, VFX, hit
 numbers cloned per event.
 
 **Why it is terrible.** These allocate, and — worse — several of them **accumulate**. A
-deprecated per-call animation loader mints a new track every call and the engine caps a humanoid at
-64 tracks, after which it *silently refuses to play anything* (verify the cap empirically in your
-engine version; a measured 70 calls produced 70 distinct retained tracks). Instance churn means
+deprecated per-call animation loader mints a new track every call and the engine caps an Animator at
+256 tracks, after which it *refuses to play new ones* and only logs it (a measured 70 calls produced 70 distinct retained tracks). Instance churn means
 tree mutation, replication and GC. Tween churn means a new tween object and a new connection per
 call.
 
@@ -205,7 +204,8 @@ the scheduler resumes every frame for the life of the server, holding its closur
 alive. A per-use loop is a rate: every activation adds another permanent one. Servers die of this
 at 40 minutes of uptime, not at 4 seconds, which is exactly why a short profile misses it.
 
-**Price it.** `(loops created per use × uses) × per-resume cost × frame rate`, plus retained
+**Price it.** `profile_scripts { memory = 10 }` names a script whose memory grows. For the frame cost:
+`(loops created per use × uses) × per-resume cost × frame rate`, plus retained
 memory. Then state the consequence in uptime: "this eats a frame budget after N minutes".
 
 **The fix.** Give every loop a lifetime (`while self.Parent do`), hoist the one loop out of the
@@ -307,7 +307,8 @@ update then do work per write, per client. Writing the same value 240 times a se
 that changed once is pure overhead — and it is invisible in a Lua profile because the cost lands in
 the engine.
 
-**Price it.** `writes/s × instances × (write cost + replication cost)`. The measured Lua-side write
+**Price it.** `profile_scripts {}` names the server's changes that fill the network. By hand:
+`writes/s × instances × (write cost + replication cost)`. The measured Lua-side write
 is small (~0.1 µs); the replication and property-changed dispatch are the reason to care.
 
 **The fix.** `if v.Enabled ~= true then v.Enabled = true end`. One comparison against a property
@@ -328,7 +329,7 @@ discriminant.
 **Why it is terrible.** Each call is serialisation plus a packet, and each one crosses the network
 per client. A loop that fires 20 remotes per hit is 20 packets per hit per client.
 
-**Price it.** `calls × clients` packets; compare with one call carrying a table. The CPU is rarely
+**Price it.** `profile_scripts {}` names the remotes that fill the network. By hand: `calls × clients` packets; compare with one call carrying a table. The CPU is rarely
 the issue — the bandwidth and the client-side receive cost are.
 
 **The fix.** Batch the tick's changes into one event with a list. Merge remotes that share a

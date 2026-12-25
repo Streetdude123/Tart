@@ -80,7 +80,11 @@ local function newWorld(links: boolean): any
 			listen({ Type = "Test" })
 		end
 	end
-	studio.ExecuteMultiplayerTestAsync = studio.ExecutePlayModeAsync
+	-- As long as the shortest there is, or it counts as one that never began.
+	function studio.ExecuteMultiplayerTestAsync()
+		studio.ExecutePlayModeAsync()
+		task.wait(1)
+	end
 	local ended: string? = nil
 	local isRunning = false
 	local answers: { [string]: () -> (any, string?) } = {

@@ -54,7 +54,13 @@ type Test = {
 	wanted: Conditions.Wanted,
 	-- Why Studio wouldn't start it.
 	refused: string?,
+	-- Whether somebody asked for its end here.
+	isStopped: boolean?,
 }
+
+-- Studio takes seconds to open a test's processes, so one that is over sooner never had any.
+local NEVER_BEGAN_SECONDS = 0.5
+local MOST_TRIES = 3
 
 -- The test started here that is still going.
 local current: Test? = nil
@@ -118,6 +124,23 @@ function Session.Refresh(): string?
 	return problem
 end
 
+-- Plays a test until it's over. A late word of the last one can make Studio end a multiplayer test in the moment it starts
+-- ("Received context change with no child process remaining" in its log), and nothing has been opened then.
+local function play(test: Test): (boolean, any)
+	local studio = service()
+	-- The test's server finds it with GetTestArgs. See Attach.luau.
+	local args = { tart = test.id }
+	if test.players <= 1 then return pcall(studio.ExecutePlayModeAsync, studio, args) end
+	local ok: boolean, problem: any = true, nil
+	for _ = 1, MOST_TRIES do
+		local startedAt = os.clock()
+		ok, problem = pcall(studio.ExecuteMultiplayerTestAsync, studio, test.players, args)
+		if not ok or test.isStopped or os.clock() - startedAt > NEVER_BEGAN_SECONDS then break end
+		task.wait(NEVER_BEGAN_SECONDS)
+	end
+	return ok, problem
+end
+
 local function begin(launch: Launch, players: number): (Test?, string?)
 	local wanted = launch.wanted or {}
 	local stale: string? = if launch.refreshed then nil else Session.Refresh()
@@ -140,14 +163,7 @@ local function begin(launch: Launch, players: number): (Test?, string?)
 	Scope.SetTest(test.id)
 	task.spawn(function()
 		local studio = service()
-		-- The test's server finds it with GetTestArgs. See Attach.luau.
-		local args = { tart = test.id }
-		local ok, problem
-		if players <= 1 then
-			ok, problem = pcall(studio.ExecutePlayModeAsync, studio, args)
-		else
-			ok, problem = pcall(studio.ExecuteMultiplayerTestAsync, studio, players, args)
-		end
+		local ok, problem = play(test)
 		if ok then
 			while not studio.EditModeActive do
 				task.wait()
@@ -229,6 +245,7 @@ end
 function Session.Stop(): string?
 	-- The ones set here are in the running test too.
 	Breakpoints.ClearAll()
+	if current then current.isStopped = true end
 	local outcome, problem = Bridge.Test("stop")
 	return if outcome then outcome.problem else problem
 end

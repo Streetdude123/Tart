@@ -185,8 +185,8 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 				call(0, "playtest", { action: "start" }),
 				call(1, "playtest", { action: "start", players: 2 }),
 			]);
-			assert.match(first.text, /^Playtest started\. Server and 1 client\(s\) are connected\.\nReady [\d.]+s after connecting\.$/);
-			assert.match(second.text, /^Playtest started\. Server and 2 client\(s\) are connected\.\nReady/);
+			assert.match(first.text, /^Playtest started\. Server and 1 client\(s\) are connected\.$/);
+			assert.match(second.text, /^Playtest started\. Server and 2 client\(s\) are connected\.$/);
 			assert.deepEqual(sessions.map(attached), [2, 3]);
 			assert.notEqual(sessions[0].placeId, sessions[1].placeId);
 		});
@@ -296,11 +296,11 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 
 		it("whatever starts a playtest waits until its game has built its world, unless told not to", async (t) => {
 			const { call } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
-			await call(0, "hands", { press: "build", seconds: 1.5 });
+			await call(0, "hands", { press: "build", seconds: 2.5 });
 			for (const [tool, args] of [["playtest", { action: "start", players: 2 }], ["run_timeline", { events: [server("return")], keepOpen: true }]]) {
 				const { text, isError } = await call(0, tool, args);
 				assert.equal(isError, false, text);
-				assert.ok(Number(/^Ready ([\d.]+)s after connecting\.$/m.exec(text)?.[1]) >= 1.5, text);
+				assert.ok(Number(/^Ready ([\d.]+)s after connecting\.$/m.exec(text)?.[1]) >= 2.5, text);
 				assert.doesNotMatch((await call(0, "run_timeline", { events: [server("return")] })).text, /Ready/, "one that is running isn't waited for again");
 				await call(0, "playtest", { action: "stop" });
 			}

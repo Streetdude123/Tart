@@ -59,8 +59,9 @@ Spec["a playtest whose call was over before it could start is given back, and St
 end
 
 -- A window whose playtest comes up, and what its server was asked. `answers` replaces what it says to a question.
-local function window(answers: { [string]: any }): (any, { string })
+local function window(answers: { [string]: any }, plays: ((tries: number) -> ())?): (any, { string })
 	local asked: { string } = {}
+	local tries = 0
 	local Session = loadPlugin("Playtest/Session", {
 		modules = {
 			Breakpoints = { ClearAll = function() end },
@@ -75,8 +76,11 @@ local function window(answers: { [string]: any }): (any, { string })
 			end },
 		},
 		globals = { game = { GetService = function(): any
-			local function play() task.wait(60) end
-			return { ExecutePlayModeAsync = play, ExecuteMultiplayerTestAsync = play }
+			local function play()
+				tries += 1
+				if plays then plays(tries) else task.wait(60) end
+			end
+			return { ExecutePlayModeAsync = play, ExecuteMultiplayerTestAsync = play, EditModeActive = true }
 		end } },
 	})
 	return Session, asked
@@ -111,6 +115,23 @@ Spec["a launch whose call was cancelled ends the playtest"] = function()
 		return nil
 	end })
 	assert(not launched.open and launched.problem and table.find(asked, "stop"))
+end
+
+Spec["a multiplayer test that Studio ends as it starts is started again, but not one that was stopped or that played"] = function()
+	for _, case in { { players = 2, over = 0, tries = 2 }, { players = 2, over = 3, tries = 1 }, { players = 2, over = 0, stops = true, tries = 1 }, { players = 1, over = 0, tries = 1 } } do
+		local tried = 0
+		local Session: any, asked = nil, nil
+		Session, asked = window({}, function(tries: number)
+			tried = tries
+			if tries > 1 then task.wait(60) end
+			if case.stops then Session.Stop() end
+			task.wait(case.over)
+		end)
+		Session.Launch({ players = case.players })
+		task.wait(5)
+		assert(tried == case.tries, `{tried} tries, not {case.tries}`)
+		assert((table.find(asked, "ended") == nil) == (case.tries > 1), "the end of the first is not the end of the test")
+	end
 end
 
 return Spec

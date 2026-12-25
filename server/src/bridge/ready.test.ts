@@ -21,7 +21,8 @@ test("every side has to be quiet at the same time", async () => {
 	const { running, asked } = playtest([{ waited: true }, { waited: false }, { waited: false }], [{ waited: false }, { waited: true }, { waited: false }]);
 	assert.equal(await whenReady(running, {}, "Shop", asked), undefined);
 	assert.deepEqual(running.ready, { seconds: 0 });
-	assert.deepEqual(launchNotes(running), ["Ready 0.0s after connecting."]);
+	assert.deepEqual(launchNotes(running), []);
+	assert.deepEqual(launchNotes({ ready: { seconds: 4.2 } }), ["Ready 4.2s after connecting."]);
 });
 
 test("a game that never settles is played all the same, and the reply names what kept it", async () => {

@@ -89,6 +89,9 @@ export async function whenReady(test: Playtest, checks: ReadyChecks, place: stri
 	return undefined;
 }
 
+/** A shorter wait is what every start takes, and nothing to tell an agent. */
+const LONG_WAIT_SECONDS = 2;
+
 export interface Launch {
 	noVariables?: string;
 	ready?: Ready;
@@ -102,7 +105,7 @@ export function launchNotes({ noVariables, ready, files }: Launch): string[] {
 	if (!ready) return notes;
 	const after = `${ready.seconds.toFixed(1)}s after connecting`;
 	if (ready.unsettled) notes.push(`Not quiet ${after}: ${ready.unsettled}. ready: false skips this wait.`);
-	else notes.push(`Ready ${after}${ready.by ? `, by ${ready.by.join(" and ")}` : ""}.`);
+	else if (ready.by || ready.seconds >= LONG_WAIT_SECONDS) notes.push(`Ready ${after}${ready.by ? `, by ${ready.by.join(" and ")}` : ""}.`);
 	return notes;
 }
 

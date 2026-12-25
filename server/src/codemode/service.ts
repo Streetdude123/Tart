@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { config } from "../config.js";
 import { NO_PLACE, findWindows, windowsIn, type OpenWindow, type Windows } from "../bridge/windows.js";
@@ -9,11 +10,13 @@ import { withoutServerParams } from "../query.js";
 import { errorResult } from "../results.js";
 import { Deadline } from "./deadline.js";
 import { QuickJsExecutor, type CodeExecutor, type InvokeResult, type Returned } from "./executor.js";
-import { findClosestToolName, withErrorHint } from "./error-hints.js";
+import { withErrorHint } from "./error-hints.js";
 import { LuauHistory, type LuauEdit, type LuauPayload } from "./luau-history.js";
 import { luauFiles } from "../luau-files.js";
-import { isPluginTool, limitOf, pluginTools } from "./plugin-tools.js";
+import { limitOf, pluginTools } from "./plugin-tools.js";
 import { printReturn, renderReturn } from "./render.js";
+import { OwnWindows } from "./own-windows.js";
+import { Tips, listsWindows, type Step } from "./tips.js";
 import { asReply } from "./wire.js";
 import { baseNameOf, buildDeclaration, findArgumentProblem, omittedFrom, parseCatalog, searchCatalog, signatureOf, type Catalog } from "./schema-to-ts.js";
 import {
@@ -67,12 +70,6 @@ interface Target {
 	toolNamed(base: string): Tool | undefined;
 }
 
-function unknownTool(base: string, known: readonly string[]): Error {
-	const suggestion = findClosestToolName(base, known);
-	const didYouMean = suggestion ? ` Did you mean tart.${suggestion}(...)?` : "";
-	return new Error(`Unknown Tart tool "${base}".${didYouMean} Available: ${known.join(", ")}.`);
-}
-
 type Ask = (handle: string) => string;
 
 const NO_WINDOWS: Windows = { open: [], returning: [], settlesAt: 0 };
@@ -97,6 +94,15 @@ function tryParseJson(text: string): unknown {
 	} catch {
 		return undefined;
 	}
+}
+
+/** `luau` as a variable the script never makes itself: not a file's ending, a key or something's field. */
+const USES_LUAU = /^(?![^]*\b(?:const|let|var)\s+luau\b)[^]*(?<![.\w$/])luau\b(?!\s*:)/;
+
+/** Enough of it for an agent to see whether it is the one it meant. */
+function gistOf(luau: LuauPayload): string {
+	const starts = (text: string) => JSON.stringify(text.trim().slice(0, 60));
+	return typeof luau === "string" ? starts(luau) : Object.entries(luau).map(([name, text]) => `${name} ${starts(text)}`).join(", ");
 }
 
 const EXECUTE_SCHEMA: Tool["inputSchema"] = {
@@ -140,6 +146,11 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 	const timeoutMs = options.timeoutMs ?? config.codeTimeoutMs;
 	const hybrid = options.hybrid ?? config.mode === "hybrid";
 	const history = new LuauHistory();
+	const tips = new Tips(disabled);
+	const own = new OwnWindows();
+	let running = 0;
+	/** Agents of one client can share this process, and two scripts at once are the sign of it. */
+	let isShared = false;
 	const spill = options.spillStore ?? defaultSpillStore;
 	let executor = options.executor;
 	if (!executor) {
@@ -149,7 +160,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 	}
 
 	const listed = metaTools(hybrid, disabled);
-	const placeTools = [...pluginTools.map(({ name }) => name), "define", "libs"].filter((name) => !disabled.has(name));
+	let placeTools = [...pluginTools.map(({ name }) => name), "define", "libs"].filter((name) => !disabled.has(name));
 	let live: Promise<Live> | undefined;
 	const wakers = new Set<() => void>();
 
@@ -161,6 +172,8 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 	const fetchLive = async (): Promise<Live> => {
 		const tools = await inner.list();
 		const catalog = parseCatalog(tools.filter((tool) => !disabled.has(baseNameOf(tool.name))));
+		// A plugin newer than this server has some that only `help` tells of.
+		placeTools = [...new Set([...placeTools, ...catalog.baseTools.map(({ name }) => name).filter((name) => !SERVER_TOOLS.has(name))])];
 		return { ...catalog, windows: windowsIn(tools) ?? NO_WINDOWS };
 	};
 	const readLive = (): Promise<Live> => {
@@ -213,11 +226,29 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		}
 	};
 
+	/** The window of a call that names none: the one this script opened, else the one its chat did, else the only one there is. */
+	const findOwn = async (mine: ReadonlySet<string>, hint: Ask, limits: CallLimits): Promise<{ target: Target; note?: string }> => {
+		const handles = mine.size > 0 ? [...mine] : own.handles;
+		const [handle] = handles;
+		if (handle === undefined) return { target: await findTarget(undefined, hint, limits) };
+		if (handles.length > 1) throw new Error(`This chat opened several places: ${handles.join(", ")}. Use ${hint(handle)}.`);
+		try {
+			const target = await findTarget(handle, hint, limits);
+			const others = (await readLive()).windows.open.length > 1;
+			return { target, note: others && mine.size === 0 ? `ran in ${handle}, the window this chat opened` : undefined };
+		} catch (err) {
+			limits.signal.throwIfAborted();
+			const { open } = (await readLive()).windows;
+			if (open.some((window) => window.handle === handle)) throw err;
+			throw new Error(`${handle}, the window this chat opened, is gone. Open its file again${open.length > 0 ? `, or name another: ${hint(open[0]!.handle)}. Open: ${handlesOf(open)}` : ""}.`);
+		}
+	};
+
 	/** Knows the tool, or throws what the agent can do about it. */
 	const resolveTool = ({ toolNamed }: Target, base: string, current: Live): Tool => {
 		const tool = toolNamed(base);
 		if (tool) return tool;
-		throw unknownTool(base, current.baseTools.map((candidate) => candidate.name));
+		throw new Error(`The Tart plugin in that window has no ${base}. It has: ${current.baseTools.map((candidate) => candidate.name).join(", ")}.`);
 	};
 
 	/** A value as printed within `limit`, with the rest kept for `tart.out`. */
@@ -233,6 +264,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		code: string,
 		luau: LuauPayload | undefined,
 		maxReturnChars: number,
+		lent: string | undefined,
 		limits: CallLimits,
 		onProgress?: (update: ProgressUpdate) => void,
 	): Promise<CallToolResult> => {
@@ -242,6 +274,9 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		/** The last answers, for a script that forgets to return one. */
 		const given: { tool: string; reply: InvokeResult }[] = [];
 		let answered = 0;
+		const steps: Step[] = [];
+		const mine = new Set<string>();
+		const notes = new Set(lent === undefined ? [] : [lent]);
 		const deadline = new Deadline(timeoutMs, limits);
 
 		const route = async (base: string, args: Record<string, unknown>, limits: CallLimits, place?: string): Promise<InvokeResult> => {
@@ -262,18 +297,36 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			}
 			if (base === "tart_places") return { value: (await readLive()).windows.open.map((window) => window.handle) };
 			if (disabled.has(base)) throw new Error(`Tool "${base}" is disabled.`);
-			if (base === "tart_status") return callTool(base, base, args, limits);
+			if (base === "tart_status") {
+				const reply = await callTool(base, base, args, limits);
+				if (own.handles.length > 0) (reply.value as { text: string }).text += `\nopened by this chat: ${own.handles.join(", ")}`;
+				return reply;
+			}
 
-			if (base === "open") return { value: ((await callTool(base, base, args, limits)).value as { data: unknown }).data };
-			if (base === "close" && place === undefined) throw new Error('close() is a method of a place: tart.place("<handle>").close(), or of what tart.open() gave. tart.status() says which windows Tart opened');
-
-			// Said before looking for a window: no plugin, however new, names a tool almost like one of these.
-			const known = pluginTools.map((tool) => tool.name);
-			if (!isPluginTool(base) && !SERVER_TOOLS.has(base) && findClosestToolName(base, known)) throw unknownTool(base, known);
+			if (base === "open") {
+				const { data } = (await callTool(base, base, args, limits)).value as { data: { handle: string; note?: string } };
+				const { open, returning } = (await readLive()).windows;
+				own.opened(resolve(String(args.file)), data.handle, (handle) => [...open, ...returning].some((window) => window.handle === handle));
+				mine.add(data.handle);
+				const isOnly = own.handles.length === 1;
+				const reach = isOnly ? "tart.* goes to it now" : `this chat has other windows open, so call it by name: tart.place("${data.handle}")`;
+				return { value: { handle: data.handle, text: [`${data.handle} is open, and ${reach}`, data.note].filter(Boolean).join("; ") } };
+			}
 
 			const asked = place ?? (SERVER_TOOLS.has(base) && typeof args.place === "string" ? args.place : undefined);
-			const target = await findTarget(asked, (handle) => `tart.place("${handle}").${base}(...)`, limits);
-			if (SERVER_TOOLS.has(base)) return callTool(base, base, { ...args, place: target.window.handle }, limits);
+			if (base === "close" && asked === undefined && own.handles.length === 0) throw new Error('This chat opened no window. To close another that Tart opened: tart.close("<handle>"). tart.status() lists them');
+			const hint = (handle: string) => `tart.place("${handle}").${base}(...)`;
+			const { target, note } = asked === undefined ? await findOwn(mine, hint, limits) : { target: await findTarget(asked, hint, limits) };
+			if (note) notes.add(note);
+			if (SERVER_TOOLS.has(base)) {
+				const { handle } = target.window;
+				const reply = await callTool(base, base, { ...args, place: handle }, limits);
+				if (base === "close") {
+					own.closed(handle);
+					mine.delete(handle);
+				}
+				return reply;
+			}
 
 			const tool = resolveTool(target, base, await readLive());
 			const problem = findArgumentProblem(tool, withoutServerParams(args));
@@ -347,7 +400,11 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			limit: maxReturnChars,
 			tools: placeTools,
 			invoke: async (base, args, limits, place) => {
+				const step: Step = { tool: base, args, startedAt: Date.now() };
+				steps.push(step);
 				const reply = await route(base, args, limits, place);
+				step.endedAt = Date.now();
+				if (listsWindows(base)) step.answer = reply.value;
 				answered += 1;
 				if (given.push({ tool: base.replace(/^tart_/, ""), reply }) > MAX_UNRETURNED) given.shift();
 				return reply;
@@ -358,11 +415,11 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		if (execResult.logs.length > 0) sections.push(`[console]\n${spill.cap(execResult.logs.join("\n"), Math.min(MAX_CONSOLE_CHARS, maxReturnChars / 2))}`);
 
 		if (execResult.error) {
-			sections.push(withErrorHint(execResult.error, { code, tools: pluginTools.map((tool) => tool.name) }));
+			sections.push(withErrorHint(execResult.error, { code }));
 			// Those calls did what they do, and without their answers the agent would make them all again to know.
 			if (given.length > 0) sections.push(renderUnreturned("these calls had already answered", MAX_BEFORE_ERROR_CHARS));
 			// Images of the calls that worked are never attached: they'd cost vision tokens for nothing.
-			const failure = errorResult(spill.cap(sections.join("\n\n"), maxReturnChars));
+			const failure = errorResult([spill.cap(sections.join("\n\n"), maxReturnChars), ...notes].join("\n\n"));
 			// The script may have caught that one, and ended on something else.
 			return { ...failure, content: [...failure.content, ...(failed && execResult.error.includes(failed.why) ? failed.images : [])] };
 		}
@@ -371,7 +428,8 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		if (returned) sections.push(show(returned, maxReturnChars, () => returned.chars));
 		else if (sections.length === 0) sections.push(renderUnreturned("no `return`; what each call gave"));
 		const images = execResult.images.map((index) => collectedImages[index]!);
-		return { content: [{ type: "text", text: hintOnce(sections.join("\n\n")) }, ...images] };
+		const tip = tips.next(steps);
+		return { content: [{ type: "text", text: [hintOnce(sections.join("\n\n")), ...notes, ...(tip ? [tip] : [])].join("\n\n") }, ...images] };
 	};
 
 	return {
@@ -427,6 +485,11 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 					}
 				}
 
+				let lent: string | undefined;
+				if (luau === undefined && USES_LUAU.test(code) && !isShared) {
+					luau = history.last;
+					if (luau !== undefined) lent = `no \`luau\` was sent, so this used the last one: ${gistOf(luau)}`;
+				}
 				if (luau !== undefined) history.record({ luau, code });
 
 				const maxReturnChars =
@@ -434,14 +497,24 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 						? Math.max(256, Math.min(Math.floor(args.maxReturnChars), MAX_ALLOWED_RETURN_CHARS))
 						: DEFAULT_MAX_RETURN_CHARS;
 
-				return runExecute(code, luau, maxReturnChars, limits, onProgress);
+				isShared ||= running > 0;
+				running += 1;
+				try {
+					return await runExecute(code, luau, maxReturnChars, lent, limits, onProgress);
+				} finally {
+					running -= 1;
+				}
 			}
 			if (hybrid && HYBRID_DIRECT_TOOLS.has(name) && !disabled.has(name)) {
 				try {
 					const { place, ...own } = args;
-					const target = await findTarget(typeof place === "string" ? place : undefined, (handle) => `place: "${handle}"`, limits);
+					const hint = (handle: string) => `place: "${handle}"`;
+					const { target, note } = typeof place === "string" ? { target: await findTarget(place, hint, limits) } : await findOwn(new Set(), hint, limits);
 					resolveTool(target, name, await readLive());
-					return await inner.call(nameIn(target, name), own, onProgress, limits);
+					const startedAt = Date.now();
+					const result = await inner.call(nameIn(target, name), own, onProgress, limits);
+					const tip = result.isError ? undefined : tips.next([{ tool: name, args: own, startedAt, endedAt: Date.now() }]);
+					return { ...result, content: [...result.content, ...[note, tip].flatMap((text) => (text ? [{ type: "text" as const, text }] : []))] };
 				} catch (err) {
 					return errorResult((err as Error).message);
 				}

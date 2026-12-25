@@ -28,6 +28,8 @@ one shared runner or limit, and Node's compile cache made no difference that cou
   by hand, fix the step. Never get faster by dropping a check that can still catch something.
 - Tart's edge is speed and few tokens. No new tool, runtime dependency or up-front text without a measured gain;
   `test-upfront.mjs` holds the size down.
+- When real calls show agents working around a built-in, name it in `server/src/codemode/tips.ts`. Try the pattern on those
+  calls first: a wrong tip costs more than a missed one.
 - After changing a tool's `Definition`, run `lune run server/scripts/snapshot-tools write`: the server lists tools from
   that snapshot.
 - A test may not wait for real time to pass. Use the virtual clock in `tests/`, or make the wait a setting and shorten it.

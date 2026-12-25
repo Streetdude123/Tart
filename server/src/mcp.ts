@@ -95,9 +95,7 @@ export interface ToolService {
 const STATUS_TOOL: Tool = {
 	name: "tart_status",
 	description:
-		"Reports what this Tart server can see: the port it owns, every Studio session connected to it " +
-		"(place name and id), places it remembers from earlier, and where the auth token lives. Call it " +
-		"first when tools are listed but a call says the place isn't connected.",
+		"Lists the Studio windows connected to Tart, with their playtests and the file Tart opened each from, or what to do when there is none.",
 	inputSchema: { type: "object", properties: {} },
 	annotations: { title: "Tart status", readOnlyHint: true },
 };
@@ -139,7 +137,7 @@ const OPEN_TOOL: Tool = {
 	description:
 		"Opens a place in a Studio window of its own and answers once Tart's plugin in it is connected. `file` is a .rbxl or .rbxlx, or a Rojo project " +
 		"(.project.json or its folder), which is built as its files are now. A file that is open already gives that window, unless Tart " +
-		"opened it and the file or project has changed since: that window is closed for a new one, or this fails and says why it can't be. In `execute`: `const game = await tart.open(\"build/test.rbxl\")`, then game.<tool>(), and game.close() when done, unless the user is to look at it. Windows only.",
+		"opened it and the file or project has changed since: that window is closed for a new one, or this fails and says why it can't be. In `execute`: `const game = await tart.open(\"build/test.rbxl\")`, then game.<tool>() or plain tart.<tool>(), which goes there from now on, and game.close() when done, unless the user is to look at it. Windows only.",
 	inputSchema: {
 		type: "object",
 		properties: {
@@ -155,7 +153,7 @@ const CLOSE_TOOL: Tool = {
 	name: "close",
 	description:
 		"Closes a Studio window that `open` opened, with its playtests, and saves nothing. Refuses any other window, and one that somebody changed by hand. " +
-		"In `execute` it is a method of a place: `tart.place(handle).close()`. tart.status() says which windows Tart opened.",
+		"In `execute`, `tart.close()` closes the one this chat opened and `tart.place(handle).close()` another. tart.status() says which windows Tart opened.",
 	inputSchema: {
 		type: "object",
 		properties: {
@@ -277,18 +275,10 @@ function handleLibs(registry: SessionRegistry, args: Record<string, unknown>): C
 
 async function statusReport(registry: SessionRegistry, opened: OpenedWindows): Promise<CallToolResult> {
 	const { opened: openedFrom, others } = await opened.describe();
-	const lines = [`tart pid ${process.pid} on port ${config.port}`, ...registry.describe(openedFrom), ...others];
 	const [refused] = registry.refused.values();
-	if (!registry.hasSessions() && refused) lines.push(`a Studio window was refused: ${refused.why}`);
-	else if (!registry.hasSessions()) {
-		lines.unshift(NO_PLACE);
-		lines.push(
-			`token: ${config.tokenPath} (the Tart panel's Token field must hold this file's contents)`,
-			"If a window that is open doesn't connect, its Tart panel has a status word: 'refused' is a wrong token or an old plugin, " +
-				"'not connected' means Connect wasn't pressed, 'connecting' that never ends means nothing listens on that port.",
-		);
-	}
-	return { content: [{ type: "text", text: lines.join("\n") }] };
+	const nothing = refused ? `a Studio window was refused: ${refused.why}` : NO_PLACE;
+	const lines = registry.hasSessions() ? registry.describe(openedFrom) : [nothing];
+	return { content: [{ type: "text", text: [...lines, ...others].join("\n") }] };
 }
 
 export function localService(registry: SessionRegistry, opened = new OpenedWindows(registry)): ToolService {

@@ -6,7 +6,6 @@ import { validateToolDefinitions, type ToolDefinition } from "./protocol.js";
 export interface ManifestEntry {
 	placeName: string;
 	tools: ToolDefinition[];
-	updatedAt: string;
 }
 
 /**
@@ -30,7 +29,6 @@ export class Manifest {
 				this.entries.set(placeId, {
 					placeName: String(value.placeName ?? placeId),
 					tools: validateToolDefinitions(value.tools),
-					updatedAt: String(value.updatedAt ?? ""),
 				});
 			} catch (err) {
 				log(`dropping cached tools for place ${placeId}:`, (err as Error).message);
@@ -39,7 +37,7 @@ export class Manifest {
 	}
 
 	record(placeId: string, placeName: string, tools: ToolDefinition[]): void {
-		this.entries.set(placeId, { placeName, tools, updatedAt: new Date().toISOString() });
+		this.entries.set(placeId, { placeName, tools });
 		this.save();
 	}
 

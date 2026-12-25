@@ -11,13 +11,45 @@ import { TART_BUILTINS } from "./sandbox.js";
 
 const shared = new QuickJsExecutor();
 function run(code: string, timeoutMs = 5_000) {
-	return shared.execute(code, { deadline: new Deadline(timeoutMs), invoke: async () => ({ value: {} }) });
+	return shared.execute(code, { deadline: new Deadline(timeoutMs), tools: ["run_luau", "get_tree"], invoke: async () => ({ value: {} }) });
 }
 
 it("the list of what tart has besides its tools names only what is there", async () => {
 	// A tool is a new function each time it's asked for.
 	const { value } = await run(`return ${JSON.stringify([...TART_BUILTINS, "run_luau"])}.filter((name) => tart[name] === tart[name]);`);
 	assert.deepEqual(value, TART_BUILTINS);
+});
+
+describe("a tool's name", () => {
+	const calls = async (code: string) => {
+		const made: unknown[] = [];
+		const { error } = await shared.execute(code, {
+			deadline: new Deadline(5_000),
+			tools: ["run_luau", "get_tree"],
+			invoke: async (name, args, _limits, place) => (made.push([name, args, place]), { value: name === "open" ? { handle: "Game_ab12", text: "Game_ab12 is open" } : {} }),
+		});
+		return error ?? made;
+	};
+
+	it("is found bare, in camel case and on a place, and a lone string is what it plainly means", async () => {
+		const run = ["run_luau", { code: "x" }, undefined];
+		assert.deepEqual(await calls('await run_luau({ code: "x" }); await runLuau({ code: "x" }); await tart.runLuau("x"); await place("A").runLuau("x")'), [run, run, run, ["run_luau", { code: "x" }, "A"]]);
+		assert.deepEqual(await calls('await tart.close("A"); await tart.close(); await tart.place("A").close(); await place("A").help("query")'), [["close", { place: "A" }, undefined], ["close", {}, undefined], ["close", {}, "A"], ["tart_help", { tool: "query" }, undefined]]);
+	});
+
+	it("that nothing has is undefined, and calling it says what there is", async () => {
+		assert.deepEqual(await calls('if (tart.screenshot || tart.place("A").data || "data" in tart) throw new Error("there"); await tart.screenshot?.()'), []);
+		assert.match(String(await calls("return await tart.screenshot({})")), /^TypeError: tart has no screenshot\(\)\. It has: .*run_luau, get_tree/);
+		assert.equal(await calls("tart.screenshot; const x = {}; x.y()"), "TypeError: not a function");
+	});
+
+	it("leaves the script's own variables of that name alone", async () => {
+		assert.deepEqual(await calls("const place = 1, status = 2; let out = place + status; if (out !== 3) throw new Error('taken')"), []);
+	});
+
+	it("open gives a place that says its name and what it is", async () => {
+		assert.deepEqual(await calls('const o = await tart.open("a.rbxl"); if (o.name !== "Game_ab12" || !o.text.match(/is open/) || o.data !== undefined) throw new Error("no"); await o.get_tree()'), [["open", { file: "a.rbxl" }, undefined], ["get_tree", {}, "Game_ab12"]]);
+	});
 });
 
 describe("sandbox timers", () => {
@@ -82,7 +114,7 @@ describe("the deadline", () => {
 	it("counts the script's own time, not the time its tools are allowed", async () => {
 		await run("return 1;");
 		const deadline = new Deadline(150);
-		const result = await shared.execute("await tart.slow(); return 'done';", {
+		const result = await shared.execute("await tart.playtest({}); return 'done';", {
 			deadline,
 			invoke: async () => {
 				const running = deadline.startTool(1_000);
@@ -162,7 +194,7 @@ describe("a script stuck in a built-in that never yields", () => {
 			const caller = new AbortController();
 			const limits = new RequestLimits(caller.signal);
 			let cancelledAt = 0;
-			const result = await executor.execute(`await tart.playtest({ action: "start" }); console.log("before"); try { ${code} } finally { await tart.tidy(); }`, {
+			const result = await executor.execute(`await tart.playtest({ action: "start" }); console.log("before"); try { ${code} } finally { await tart.get_logs(); }`, {
 				deadline: new Deadline(60_000, limits),
 				invoke: async (name) => {
 					assert.equal(name, "playtest");
@@ -188,16 +220,16 @@ describe("a script stuck in a built-in that never yields", () => {
 	it("still cleans up when the built-in ends by itself", async () => {
 		const caller = new AbortController();
 		const called: string[] = [];
-		const result = await shared.execute('try { await tart.a(); "x".repeat(5e6).split("").reverse(); await tart.b(); } finally { await tart.tidy(); }', {
+		const result = await shared.execute('try { await tart.query(); "x".repeat(5e6).split("").reverse(); await tart.query(); } finally { await tart.get_logs(); }', {
 			deadline: new Deadline(60_000, new RequestLimits(caller.signal)),
 			invoke: async (name) => {
 				called.push(name);
-				if (name === "a") setTimeout(() => caller.abort(), 20);
+				if (name === "query") setTimeout(() => caller.abort(), 20);
 				return { value: null };
 			},
 		});
 		assert.equal(result.error, "The call was cancelled");
-		assert.deepEqual(called, ["a", "tidy"]);
+		assert.deepEqual(called, ["query", "get_logs"]);
 	});
 });
 
@@ -239,7 +271,7 @@ describe("a reply the script never looked into", () => {
 	it("is the same to it as any other", async () => {
 		const reply = { kind: "reply" as const, value: { data: { a: [1, { $: "odd" }] }, images: [{ index: 0, bytes: 3 }] } };
 		const results = async (body: string) => {
-			const { value, images, error, logs } = await shared.execute(`const r = await tart.x(); ${body}`, { deadline: new Deadline(5_000), invoke: async () => reply });
+			const { value, images, error, logs } = await shared.execute(`const r = await tart.query(); ${body}`, { deadline: new Deadline(5_000), invoke: async () => reply });
 			return { value, images, error, logs };
 		};
 		for (const body of ["return r;", "return { r, again: [r] };", "return { ...r };", "return Object.freeze(r);", "delete r.images; return r;", "r.note = 1; return r;", "r.data.a.push(3); return r;", "r.data = 5; return r;", "r.text = 'mine'; return r;", "return [r.text, 'text' in r, Object.keys(r), r];", "delete r.images; r.other = 2; return [r, Object.keys(r), JSON.stringify(r)];", "console.log(r); return r.data.a[1];"]) {
@@ -247,7 +279,7 @@ describe("a reply the script never looked into", () => {
 		}
 		assert.deepEqual((await results("return r;")).images, [0]);
 		assert.deepEqual((await results("return [r.text, Object.keys(r)];")).value, ['{"a":[1,{"$":"odd"}]}', ["data", "images"]]);
-		assert.deepEqual((await results("tart.x().then(() => r.data); return r;")).value, (await results("return r;")).value);
+		assert.deepEqual((await results("tart.query().then(() => r.data); return r;")).value, (await results("return r;")).value);
 	});
 });
 
@@ -291,20 +323,8 @@ describe("withErrorHint", () => {
 		const syntaxRes = await run(luauSyntax);
 		assert.match(withErrorHint(syntaxRes.error ?? "", { code: luauSyntax }), /^hint: That looks like Luau/);
 
-		const unprefixed = await run("return await run_luau({ code: 'return 1' });");
-		assert.match(
-			withErrorHint(unprefixed.error ?? "", { tools: ["run_luau", "query"] }),
-			/^hint: Tools live on `tart`: call `await tart\.run_luau\(\.\.\.\)`/,
-		);
-
-		const camelUnprefixed = await run("return await runLuau({ code: 'return 1' });");
-		assert.match(
-			withErrorHint(camelUnprefixed.error ?? "", { tools: ["run_luau"] }),
-			/^hint: Tools live on `tart`: call `await tart\.run_luau\(\.\.\.\)`/,
-		);
-
 		const missingLuau = await run("return await tart.run_luau({ code: luau });");
-		assert.match(withErrorHint(missingLuau.error ?? ""), /^hint: `luau` is only defined/);
+		assert.match(withErrorHint(missingLuau.error ?? ""), /^hint: `luau` is what/);
 
 		const esmCode = "import fs from 'fs';\nreturn 1;";
 		const esmRes = await run(esmCode);
@@ -318,7 +338,7 @@ describe("withErrorHint", () => {
 		const jsonParseRes = await run(jsonParseCode);
 		assert.match(withErrorHint(jsonParseRes.error ?? "", { code: jsonParseCode }), /^hint: Every `tart\.\*` call already parses JSON/);
 
-		const nonObjArg = await run("return await tart.run_luau('return 1');");
+		const nonObjArg = await run("return await tart.get_tree('Workspace');");
 		assert.match(nonObjArg.error ?? "", /takes a single options object, not a string/);
 
 		assert.match(

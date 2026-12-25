@@ -68,3 +68,31 @@ describe("execute edits", () => {
 		assert.equal(ran[1], "aa c");
 	});
 });
+
+describe("execute without `luau`", () => {
+	const RUN = "return await tart.run_luau({ code: luau });";
+
+	it("uses the last one sent, says so, and lets edits go on from it", async () => {
+		const { ran, execute } = makeService();
+		await execute({ luau: "return 1", code: RUN });
+		assert.match((await execute({ code: RUN })).text, /ok[^]*no `luau` was sent, so this used the last one: "return 1"$/);
+		await execute({ luau: { kit: "K", build: "B" }, code: "await tart.run_luau(luau.kit)" });
+		await execute({ code: "await tart.run_luau(luau.build)" });
+		assert.deepEqual(ran, ["return 1", "return 1", "K", "B"]);
+		assert.doesNotMatch((await execute({ luau: "return 2", code: RUN })).text, /was sent/);
+	});
+
+	it("is left alone when the script means something else, or nothing was sent", async () => {
+		const { ran, execute } = makeService();
+		assert.match((await execute({ code: RUN })).text, /^hint: `luau` is/);
+		await execute({ luau: "return 1", code: RUN });
+		for (const code of ["const luau = 'x'; return 1", "return 'src/a.luau'", "return { luau: 1 }"]) assert.doesNotMatch((await execute({ code })).text, /was sent/);
+		assert.deepEqual(ran, ["return 1"]);
+	});
+
+	it("isn't given another agent's: two scripts at once are the sign of several in one process", async () => {
+		const { execute } = makeService();
+		await Promise.all([execute({ luau: "return 1", code: RUN }), execute({ luau: "return 2", code: RUN })]);
+		assert.match((await execute({ code: RUN })).text, /'luau' is not defined/);
+	});
+});

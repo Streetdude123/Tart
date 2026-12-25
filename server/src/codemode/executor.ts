@@ -1,6 +1,7 @@
 import { Worker } from "node:worker_threads";
 import { untilAborted, type CallLimits } from "../limits.js";
 import type { Deadline } from "./deadline.js";
+import { pluginTools } from "./plugin-tools.js";
 import { renderReturn, type Printed } from "./render.js";
 import { RunState, type FromSandbox, type Outcome, type Reply, type Script, type ToolCall, type ToSandbox } from "./thread.js";
 import { unpack } from "./wire.js";
@@ -17,7 +18,7 @@ export interface InvokeResult {
 export interface ExecutionOptions extends Pick<Script, "luau"> {
 	/** How many characters the returned value may print as. */
 	limit?: number;
-	/** The names of what a place can do, for scripts that list them. */
+	/** The names of what a place can do. A script has no others. */
 	tools?: readonly string[];
 	/** The caller owns it, and moves it while tools run. */
 	deadline: Deadline;
@@ -48,6 +49,7 @@ export interface CodeExecutor {
 	execute(code: string, options: ExecutionOptions): Promise<ExecutionResult>;
 }
 
+const PLUGIN_TOOLS = pluginTools.map(({ name }) => name);
 const PATIENCE = {
 	/** How long a script may compute in one go. Nothing it asked for can reach it in that time, so by then it's a loop that waits in vain. */
 	stretchMs: 10_000,
@@ -91,7 +93,7 @@ class SandboxThread {
 		this.onDeath(why);
 	}
 
-	async run(code: string, { deadline, invoke, luau, limit = Number.POSITIVE_INFINITY, tools = [] }: ExecutionOptions): Promise<ExecutionResult> {
+	async run(code: string, { deadline, invoke, luau, limit = Number.POSITIVE_INFINITY, tools = PLUGIN_TOOLS }: ExecutionOptions): Promise<ExecutionResult> {
 		const { limits, cleanup } = deadline;
 		const state = new RunState();
 		const logs: string[] = [];

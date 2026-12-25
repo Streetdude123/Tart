@@ -5,12 +5,9 @@ interface ErrorHint {
 
 export interface ErrorHintContext {
 	code?: string;
-	tools?: readonly string[];
 	toolName?: string;
 	signature?: string;
 }
-
-import { TART_BUILTINS } from "./sandbox.js";
 
 // Luau patterns are anchored to the "error:" line because unrelated Studio output shares the same text.
 const ERROR_HINTS: readonly ErrorHint[] = [
@@ -40,7 +37,7 @@ const ERROR_HINTS: readonly ErrorHint[] = [
 	},
 	{
 		pattern: /^ReferenceError: '?luau'? is not defined/,
-		hint: "`luau` is only defined when you pass the `luau` parameter to `execute`. Pass your Luau source in `luau` (string or { name: source }).",
+		hint: "`luau` is what `execute` got in its `luau` parameter: send it with this call, as a string or { name: source }.",
 	},
 	{
 		pattern: /^ReferenceError: '?setInterval'? is not defined/,
@@ -81,24 +78,7 @@ const MODULE_SYNTAX_RE = /(?:^|\n)\s*(?:import|export)\s+/;
 const UNAWAITED_TART_RE = /(?<!await\s)(?<!return\s)\btart\.(?!place\b)\w+\s*\(/;
 const PARAM_ERROR_RE = /missing required|invalid param|must be a|unknown action|expected .* got/i;
 
-/** Normalizes a tool name by stripping underscores and lowercasing so `runLuau` matches `run_luau`. */
-export function findClosestToolName(name: string, available: readonly string[]): string | undefined {
-	const needle = name.replace(/_/g, "").toLowerCase();
-	if (!needle) return undefined;
-	return available.find((candidate) => candidate.replace(/_/g, "").toLowerCase() === needle);
-}
-
 function dynamicHint(message: string, ctx?: ErrorHintContext): string | undefined {
-	const refMatch = message.match(/^ReferenceError: '?(\w+)'? is not defined/);
-	if (refMatch) {
-		const ident = refMatch[1]!;
-		const candidates = [...TART_BUILTINS, ...(ctx?.tools ?? [])];
-		const matched = findClosestToolName(ident, candidates);
-		if (matched) {
-			return `Tools live on \`tart\`: call \`await tart.${matched}(...)\` instead of \`${ident}(...)\`.`;
-		}
-	}
-
 	if (message.startsWith("SyntaxError:")) {
 		const code = ctx?.code ?? "";
 		if (MODULE_SYNTAX_RE.test(code) || /'(import|export)'/.test(message)) {

@@ -55,6 +55,11 @@ export class LuauHistory {
 		if (this.entries.length > MAX_ENTRIES) this.entries.shift();
 	}
 
+	/** The newest there is, for a script that uses `luau` as if it were still there. */
+	get last(): LuauPayload | undefined {
+		return this.entries.at(-1)?.luau;
+	}
+
 	/** Patches the newest source the edits fit, since short check scripts are often sent after the long one. */
 	edit(edits: LuauEdit[]): EditOutcome {
 		if (this.entries.length === 0) return { ok: false, error: "edits: no `luau` has been sent in this session yet. Send the full source first." };

@@ -27,7 +27,6 @@ interface Contributor {
 	session?: Session;
 }
 
-const REMEMBERED_SHOWN = 3;
 
 /**
  * Live sessions keyed by sessionId — one per Studio window, so the same place open
@@ -127,29 +126,13 @@ export class SessionRegistry extends EventEmitter {
 		return this.serving > 0 || this.isTesting() || [...this.sessions.values()].some(({ hasPendingCalls }) => hasPendingCalls);
 	}
 
-	/** One line per live Studio session, then the few most recently seen remembered places, for tart_status. */
+	/** One line per window, by what a call names it. */
 	describe(openedByTart: ReadonlyMap<Session, string> = new Map()): string[] {
-		const lines: string[] = [];
-		if (this.sessions.size === 0) lines.push("connected Studio sessions: none");
-		for (const session of this.sessions.values()) {
+		return [...this.sessions.values()].map((session) => {
 			const peers = [session.peers.server ? "server" : "", ...session.peers.clients.map(({ player }) => `client${player}`)].filter(Boolean);
 			const file = openedByTart.get(session);
-			lines.push(
-				`connected: "${session.placeName}" placeId=${session.placeId} session=${windowTag(session)} ` +
-					`tools=${session.tools.length}` + (peers.length ? ` playtest=[${peers.join(", ")}]` : "") +
-					(file ? ` opened by Tart from ${file}` : ""),
-			);
-		}
-		const connectedPlaces = new Set([...this.sessions.values()].map((session) => session.placeId));
-		const remembered = [...this.manifest.all()]
-			.filter(([placeId]) => !connectedPlaces.has(placeId))
-			.sort(([, a], [, b]) => b.updatedAt.localeCompare(a.updatedAt));
-		for (const [placeId, entry] of remembered.slice(0, REMEMBERED_SHOWN)) {
-			lines.push(`remembered (not connected): "${entry.placeName}" placeId=${placeId} last seen ${entry.updatedAt}`);
-		}
-		const hidden = remembered.length - REMEMBERED_SHOWN;
-		if (hidden > 0) lines.push(`...and ${hidden} older remembered place(s) in ${config.manifestPath}`);
-		return lines;
+			return `connected: ${this.handleOf(session)}` + (peers.length ? `, playtest [${peers.join(", ")}]` : "") + (file ? `, opened by Tart from ${file}` : "");
+		});
 	}
 
 	/** Takes a name from the listing, or `<handle>__<tool>`, which means the same window however many are open. */
@@ -275,11 +258,6 @@ export class SessionRegistry extends EventEmitter {
 			return (counts.get(base) ?? 0) > 1 ? `${base}_${contributor.discriminator.slice(-4)}` : base;
 		});
 	}
-}
-
-/** The same four characters that tell two like-named windows apart in tool names and in the panel. */
-function windowTag(session: Session): string {
-	return session.sessionId.slice(-4);
 }
 
 function byPlace(a: Contributor, b: Contributor): number {

@@ -146,8 +146,9 @@ In a script, every tool is `await tart.<name>(args)`.
 
 Some more that the names don't tell you:
 
+- **Tips:** when a script works but goes around something Tart has, such as reading `LogService` where `get_logs` would do, its reply ends with one `tip:` line. Each tip comes once per connection.
 - **Several windows:** pick one with `tart.place("My_Game_3f2a")`. `await tart.places()` lists them.
-- **A window to test in:** `const game = await tart.open("default.project.json")` builds the project, opens it and gives you the place, so `game.playtest(...)` and `game.close()` go on from there. Asked again after the project or the `.rbxl` changed, it swaps the window for a new one. If somebody edited in the window by hand, Tart leaves it open and says so. `tart.status()` lists the windows Tart opened, and which of them no chat is using any more.
+- **A window to test in:** `const game = await tart.open("default.project.json")` builds the project, opens it and gives you the place. From then on, also in later calls, plain `tart.playtest` and the rest go to that window, whatever else is open. If your chat opened several, name one, as in `game.playtest`. When the window is gone, Tart says so instead of using another. Agents that share a client share this too, so while other windows are open the reply names the one it used. Asked again after the project or the `.rbxl` changed, it swaps the window for a new one. If somebody edited in the window by hand, Tart leaves it open and says so. `tart.status()` lists the windows Tart opened, and which of them no chat is using any more.
 - **Building:** `tart.Scene.Lint(root)` in Luau finds floating and buried parts, overlapping surfaces that flicker, and collision mistakes. Tart builds with parts, and asks before it makes and uploads meshes.
 - **Ready to play:** whatever starts a playtest answers once the game has loaded and stopped building. If yours needs more, such as a round that has begun, write `.tart/ready.server.luau` or `.tart/ready.client.luau` in the project folder: Luau that returns true when that side can be played. `tart.help("ready")` has an example.
 - **Errors:** a one-player `playtest` started with `variables: true` also shows the local variables where an error happened. This works on Windows, with Studio set to never break on errors.
@@ -222,9 +223,9 @@ claude mcp add tart -e TART_PROJECT="D:/MyGame/default.project.json" -- node "<p
 
 ## When something is wrong
 
-Run `tart.status()` first. It shows which places are connected, which process holds the port and where the token is.
+Run `tart.status()` first. It lists the connected windows, or says what to do when there is none.
 
-- **The panel says `refused`:** the token is wrong, or the plugin and the server are different versions. Update both in the panel.
+- **The panel says `refused`:** the panel's Token field must hold what is in `~/.tart/token`, or the plugin and the server are different versions. Update both in the panel.
 - **It keeps saying `reconnecting`:** nothing is listening on that port. Start an agent session.
 - **It says `not connected`:** press **Connect**.
 - **The background process is stuck:** run `node server/dist/index.js --stop-bridge`. The next call starts a new one.

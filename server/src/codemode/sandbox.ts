@@ -40,7 +40,7 @@ function renderLogArg(arg: unknown): string {
 }
 
 /** What `tart` has besides its tools. The names are the keys of `builtins` below. */
-export const TART_BUILTINS = ["status", "help", "search", "out", "places", "place", "open"] as const;
+export const TART_BUILTINS = ["status", "help", "search", "out", "places", "place", "open", "close"] as const;
 
 /** Gives back what starts a script and what hands it an answer. Everything a script must not reach or imitate stays inside the closure. */
 const BOOTSTRAP_JS = `
@@ -86,7 +86,11 @@ Promise.prototype.finally = function (callback) {
 	});
 };
 
+/** What a lone string is plainly meant as. */
+const MAIN_OPTION = { __proto__: null, run_luau: "code", close: "place" };
+
 function encodeOptions(name, options) {
+	if (typeof options === "string" && name in MAIN_OPTION) options = { [MAIN_OPTION[name]]: options };
 	const given = Array.isArray(options) ? "an array" : options === null ? "null" : typeof options === "object" ? "" : "a " + typeof options;
 	if (given) {
 		throw new TypeError("tart." + name + "() takes a single options object, not " + given + ". Example: await tart.run_luau({ code: luau }) — or call await tart.help('" + name + "') for its arguments.");
@@ -156,32 +160,49 @@ const builtins = {
 	places: () => invoke("tart_places"),
 	place: (name) => bind(String(name)),
 	open: async (file, options) => {
-		const { handle, note } = await invoke("open", typeof file === "object" && file ? file : { file, ...optionsOf(options) });
-		// Whatever else the script returns, what became of an older window is said.
-		if (note) console.info("tart.open: " + note);
-		return bind(handle);
+		const { handle, text } = await invoke("open", typeof file === "object" && file ? file : { file, ...optionsOf(options) });
+		// Whatever else the script returns, where its calls go from now on is said.
+		console.info("tart.open: " + text);
+		return bind(handle, text);
 	},
+	close: (options) => invoke("close", options),
 };
 builtins.search = builtins.help;
 
-function bind(place) {
+const camel = (name) => name.replace(/_(\\w)/g, (_, letter) => letter.toUpperCase());
+/** Every spelling of a tool, to its name. */
+const tools = { __proto__: null };
+/** What the script looked for in vain. */
+const missed = [];
+
+function bind(place, text) {
 	const named = () => place || "tart";
-	const names = () => [...(place ? ["close"] : Object.keys(builtins)), ...toolsHost().split(",")];
+	const own = place ? { ...builtins, name: place, text, close: (options) => invoke("close", options, place) } : builtins;
+	const names = () => [...(place ? ["close"] : Object.keys(builtins)), ...new Set(Object.values(tools))];
 	const handle = new Proxy({}, {
 		ownKeys: names,
 		has: (_target, prop) => names().includes(prop),
 		getOwnPropertyDescriptor: (_target, prop) => (names().includes(prop) ? { value: handle[prop], enumerable: true, configurable: true } : undefined),
-		get(_target, prop) {
+		get(target, prop) {
 			if (prop === Symbol.toPrimitive || prop === "toString" || prop === "toJSON") return named;
-			if (typeof prop !== "string" || prop === "then") return undefined;
-			if (Object.hasOwn(builtins, prop)) return builtins[prop];
-			return (options) => invoke(prop, options, place);
+			if (Object.hasOwn(own, prop)) return own[prop];
+			if (prop in tools) return (options) => invoke(tools[prop], options, place);
+			if (typeof prop === "string" && prop !== "then" && !(prop in target)) missed.push(prop);
+			return target[prop];
 		},
 	});
 	handles.set(handle, place ? "tart.place(" + stringify(place) + ")" : "tart");
 	return handle;
 }
-globalThis.tart = bind("");
+const tart = (globalThis.tart = bind(""));
+
+/** The engine says only "not a function", and not of what. */
+function explained(error, main) {
+	if (!(error instanceof TypeError) || error.message !== "not a function") return error;
+	const source = String(main);
+	const name = missed.find((one) => source.includes("." + one + "("));
+	return name === undefined ? error : new TypeError("tart has no " + name + "(). It has: " + Object.keys(tart).join(", "));
+}
 
 const NOTHING = Symbol("nothing");
 async function produce(main) {
@@ -195,7 +216,12 @@ async function produce(main) {
 		await Promise.all(unawaited.map(async (promise) => settled.set(promise, await promise)));
 	}
 }
-return [(main) => void produce(main).then((packed) => doneHost(true, packed), (error) => doneHost(false, error)), resume];
+function start(main) {
+	for (const name of toolsHost().split(",")) tools[name] = tools[camel(name)] = name;
+	for (const name of [...Object.keys(builtins), ...Object.keys(tools)]) globalThis[name] ??= tart[name];
+	void produce(main).then((packed) => doneHost(true, packed), (error) => doneHost(false, explained(error, main)));
+}
+return [start, resume];
 })`;
 
 /**

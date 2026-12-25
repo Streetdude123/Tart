@@ -7,6 +7,14 @@ const MAX_REMEMBERED = 20;
 /** The arguments that hold Luau, in whichever tool has them. */
 const LUAU_ARGUMENTS = new Set(["code", "server", "client", "waitUntil", "assertion", "source"]);
 
+/** The Luau a tool's arguments run. A `source` is only kept, and a file isn't opened for this. */
+export function snippetsIn(args: Record<string, unknown>): string[] {
+	const events = Array.isArray(args.events) ? args.events.filter((event) => event && typeof event === "object") : [];
+	return [args, ...events].flatMap((given: Record<string, unknown>) =>
+		Object.entries(given).flatMap(([key, value]) => (key !== "source" && LUAU_ARGUMENTS.has(key) && typeof value === "string" && !namesFile(value) ? value : [])),
+	);
+}
+
 /**
  * Whether `text` names a file rather than being Luau. Luau only starts with @ for an attribute, which is `@[...]`, or
  * a word with a space and a function after it.

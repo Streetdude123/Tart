@@ -70,19 +70,19 @@ describe("windows", { concurrency: true }, () => {
 	test("status says why the only window there is was refused, and nothing of it once another is open", async (t) => {
 		const { box, execute } = await serveHere(t);
 		const status = async () => textOf(await execute({ code: "return tart.status()" }));
-		assert.match(await status(), /^No Roblox Studio place is connected[^]*its Tart panel has a status word/);
+		assert.match(await status(), /^No Roblox Studio place is connected[^\n]*$/);
 		const old = new WebSocket(`ws://127.0.0.1:${box.port}`);
 		await once(old, "open");
 		old.send(JSON.stringify({ id: 1, method: "session/hello", params: { token: loadOrCreateToken(), protocolVersion: 3 } }));
 		await once(old, "message");
 		const refused = await status();
 		assert.match(refused, /a Studio window was refused: the plugin is version 3 and the server \d+: update both from the same clone/);
-		assert.doesNotMatch(refused, /No Roblox Studio place|status word/);
+		assert.doesNotMatch(refused, /No Roblox Studio place/);
 		const window = await connectPlugin(box);
 		assert.doesNotMatch(await status(), /refused/);
 		await window.close();
 		old.terminate();
-		await until(async () => /status word/.test(await status()), "it to forget the window that closed");
+		await until(async () => /^No Roblox/.test(await status()), "it to forget the window that closed");
 	});
 
 	test("hybrid mode's direct tools can name a place", async (t) => {

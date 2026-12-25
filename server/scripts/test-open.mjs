@@ -103,14 +103,39 @@ describe("tart.open", { skip: !isWindows }, () => {
 	test("gives the place itself, which has every tool and close(), and prints as what reaches it later", async (t) => {
 		const { fake, place, run, execute } = await withStudio(t);
 		const file = place("Shop.rbxl");
-		assert.match(await run(`const game = await tart.open(${js(file)}); const said = await game.get_tree({}); return [game, String(game), JSON.stringify({ game }), said];`), /^\[console\]\ntart\.open: close\(\) it when you are done.*\n\n\[<tart\.place\("(Shop_rbxl_\w{4})"\)>,\s*"\1",\s*"\{\\"game\\":\\"\1\\"\}",\s*"from \d+"/);
+		assert.match(await run(`const game = await tart.open(${js(file)}); const said = await game.get_tree({}); return [game, String(game), JSON.stringify({ game }), said];`), /^\[console\]\ntart\.open: Shop_rbxl_\w{4} is open, and tart\.\* goes to it now; close\(\) it when you are done.*\n\n\[<tart\.place\("(Shop_rbxl_\w{4})"\)>,\s*"\1",\s*"\{\\"game\\":\\"\1\\"\}",\s*"from \d+"/);
 		assert.deepEqual(fake.opens, [file]);
 		const [handle] = JSON.parse(await run("return tart.places()"));
 		assert.deepEqual(JSON.parse(await run(`const keys = Object.keys(tart.place(${js(handle)})); return ["close", "run_luau", "define"].map((name) => keys.includes(name));`)), [true, true, true]);
-		assert.match(await run("return tart.status()"), new RegExp(`connected: "Shop\\.rbxl".* opened by Tart from ${file.replaceAll(/[\\.]/g, "\\$&")}`));
+		assert.match(await run("return tart.status()"), new RegExp(`^connected: ${handle}, opened by Tart from ${file.replaceAll(/[\\.]/g, "\\$&")}\nopened by this chat: ${handle}$`));
 		assert.match(textOf(await execute({ code: `return tart.place(${js(handle)}).close()` })), /closed Shop\.rbxl/);
 		assert.deepEqual([fake.processes, records(), existsSync(`${file}.lock`), existsSync(file)], [[], [], false, true]);
-		assert.match(await run("return tart.close()"), /close\(\) is a method of a place/);
+		assert.match(await run("return tart.close()"), /This chat opened no window/);
+	});
+
+	test("tart.* goes to the window its chat opened, whatever else is open, and to no other when that is gone", async (t) => {
+		const { fake, place, run } = await withStudio(t);
+		const [theirs, mine, second] = ["Theirs.rbxl", "Mine.rbxl", "Second.rbxl"].map((name) => place(name));
+		await fake.plug(fake.run(theirs));
+		const opened = await run(`const game = await tart.open(${js(mine)}); return (await tart.get_tree({})).text`);
+		const [, name] = /tart\.open: (Mine_rbxl_\w{4}) is open/.exec(opened) ?? assert.fail(opened);
+		assert.match(opened, new RegExp(`from ${fake.processes[1].id}$`));
+		assert.equal(await run("return (await tart.get_tree({})).text"), `from ${fake.processes[1].id}\n\nran in ${name}, the window this chat opened`);
+
+		writeFileSync(mine, "newer");
+		const again = await run(`await tart.open(${js(mine)})`);
+		assert.doesNotMatch(again, new RegExp(name));
+		assert.match(await run("return (await tart.get_tree({})).text"), new RegExp(`^from ${fake.processes.at(-1).id}\n`));
+
+		assert.match(await run(`await tart.open(${js(second)}); return (await tart.get_tree({})).text`), new RegExp(`this chat has other windows open, so call it by name[^]*from ${fake.processes.at(-1).id}$`));
+		assert.match(await run("await tart.get_tree({})"), /This chat opened several places: Mine_rbxl_\w+, Second_rbxl_\w+\. Use tart\.place\("Mine_/);
+		await run('await tart.close((await tart.places()).find((one) => one.startsWith("Second")))');
+		assert.match(await run("return (await tart.get_tree({})).text"), /the window this chat opened/);
+
+		await fake.processes.at(-1).window.close();
+		assert.match(await run("await tart.get_tree({})"), /^Error: Mine_rbxl_\w+, the window this chat opened, is gone\. Open its file again, or name another: tart\.place\("Theirs_/);
+		await run(`await tart.open(${js(second)}); await tart.close()`);
+		assert.equal(await run("return (await tart.get_tree({})).text"), `from ${fake.processes[0].id}`);
 	});
 
 	test("a file that is open stays whose it was, and two that ask for one file share a window", async (t) => {

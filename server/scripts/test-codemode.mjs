@@ -234,7 +234,7 @@ async function runTests() {
 	await test("disabled tools cannot be invoked inside execute", async () => {
 		const res = await svc.call("execute", { code: `return await tart.apply_fix({ path: "foo" });` });
 		assert.equal(res.isError, true);
-		assert.ok(res.content[0].text.includes('Tool "apply_fix" is disabled'));
+		assert.ok(res.content[0].text.includes('tart has no apply_fix()'));
 	});
 
 	await test("inner tool isError throws inside QuickJS and is catchable", async () => {

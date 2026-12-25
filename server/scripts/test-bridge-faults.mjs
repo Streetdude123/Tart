@@ -328,14 +328,14 @@ describe("one bridge", { concurrency: true }, () => {
 	});
 
 	test("a window that sends its tools again has the new ones at once, and one it got wrong changes nothing", async () => {
-		const studio = await connectPlugin(box, { placeName: "Reloading", tools: [{ name: "old", description: "Waves.", inputSchema: { type: "object" } }], onCall: ({ name }) => text(`ran ${name}`) });
+		const studio = await connectPlugin(box, { placeName: "Reloading", tools: [{ name: "get_tree", description: "Waves.", inputSchema: { type: "object" } }], onCall: ({ name }) => text(`ran ${name}`) });
 		const session = await sessionIn(box.home);
 		const run = async (tool) => textOf(await session.execute({ code: `return await tart.place("Reloading").${tool}()` }));
-		assert.equal(await run("old"), "ran old");
+		assert.equal(await run("get_tree"), "ran get_tree");
 		assert.ok((await studio.request("tools/changed", { tools: "none" })).error);
-		assert.equal(await run("old"), "ran old");
-		assert.equal((await studio.request("tools/changed", { tools: [{ name: "new", description: "Waves.", inputSchema: { type: "object" } }] })).error, undefined);
-		assert.equal(await run("new"), "ran new");
+		assert.equal(await run("get_tree"), "ran get_tree");
+		assert.equal((await studio.request("tools/changed", { tools: [{ name: "get_logs", description: "Waves.", inputSchema: { type: "object" } }] })).error, undefined);
+		assert.equal(await run("get_logs"), "ran get_logs");
 	});
 
 	test("a window runs one playtest of Tart's at a time, and the next once Studio is done with it", async () => {
@@ -350,9 +350,9 @@ describe("one bridge", { concurrency: true }, () => {
 		const tool = (name) => ({ name, description: "Waves.", inputSchema: { type: "object" }, timeoutMs: 3_000 });
 		const studio = await connectPlugin(box, {
 			placeName: "Building",
-			tools: [tool("begin"), tool("other")],
+			tools: [tool("get_tree"), tool("get_logs")],
 			onCall: async ({ id, name }) => {
-				if (name === "other") return wait(1_000).then(() => text("other"));
+				if (name === "get_logs") return wait(1_000).then(() => text("other"));
 				const { result } = await studio.request("test/start", { players: 1 }, id);
 				await wait(2_000);
 				await studio.playtest({ role: "server", alsoClient: true, player: 1, test: result.id, onCall: () => wait(2_000).then(() => ({ content: [], structuredContent: { waited: false } })) });
@@ -363,7 +363,7 @@ describe("one bridge", { concurrency: true }, () => {
 		});
 		const session = await sessionIn(box.home);
 		const run = async (name) => textOf(await session.execute({ code: `return await tart.place("Building").${name}()` }));
-		const [began, other] = await Promise.all([run("begin"), run("other")]);
+		const [began, other] = await Promise.all([run("get_tree"), run("get_logs")]);
 		assert.match(began, /^began\nReady 2\.\ds after connecting\.$/);
 		assert.equal(other, "other");
 	});

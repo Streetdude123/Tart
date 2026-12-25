@@ -7,7 +7,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { createServer as createHttpServer, request } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import WebSocket, { WebSocketServer } from "ws";
@@ -50,12 +50,14 @@ after(() => {
 
 /** An agent's session on that bridge, without a process of its own. The folder is where its agent works. */
 function sessionIn(folder) {
-	const here = process.cwd();
-	process.chdir(folder);
+	const { cwd } = process;
+	const there = resolve(folder);
+	// Not chdir: a sandbox that another test starts meanwhile would look for the files of `node --import` there.
+	process.cwd = () => there;
 	try {
 		return agentOf(new BridgeLink(attach));
 	} finally {
-		process.chdir(here);
+		process.cwd = cwd;
 	}
 }
 

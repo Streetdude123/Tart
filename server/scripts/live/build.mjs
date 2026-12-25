@@ -24,6 +24,8 @@ export const fixtureFile = (window = 1) => join(OUT, `${FIXTURE}${window > 1 ? w
 /** The same with LibMP in it, for the agent benchmark: both products profile better with it, and neither may have to fetch it. */
 export const BENCH_FILE = join(OUT, `${FIXTURE}Bench.rbxl`);
 const LIBMP = join(REPO, ".claude", "skills", "tart-optimization", "LibMP.luau");
+/** A wally Packages folder with the real React, for the check that mounts its stories. Not in git. */
+const REACT = join(REPO, ".local", "React");
 export const ORIGINAL = join(homedir(), "Gizmo");
 /** On the place while the build to compare with has a server to reach. Its plugin stays out of playtests otherwise. */
 export const COMPARING = "TartLiveComparing";
@@ -176,7 +178,7 @@ function buildPlugin(label, original) {
 /** The place and the plugins for these labels, or everything, the benchmark's place too, without the original where there's none. */
 export function prepare(original, labels) {
 	mkdirSync(join(OUT, "plugins"), { recursive: true });
-	for (const window of WINDOWS) buildPlace(fixtureFile(window), window);
+	for (const window of WINDOWS) buildPlace(fixtureFile(window), window, (tree) => existsSync(REACT) && (tree.ServerStorage = { React: { $path: REACT } }));
 	if (!labels) buildPlace(BENCH_FILE, 1, (tree) => (tree.ReplicatedStorage.LibMP = { $path: LIBMP }));
 	else if (labels.includes("original") && !hasPlugin(original)) throw new Error(`there's no repo to compare with in ${original}; name one with --original`);
 	const wanted = labels ?? PLUGINS.filter((label) => label !== "original" || hasPlugin(original));

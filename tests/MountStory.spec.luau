@@ -17,8 +17,8 @@ local allowed: any = nil
 
 -- Mounts a story as Dispatch would run the tool. `shoot` is what screenshot_ui does. Returns the tool's outcome and
 -- what is in StarterGui afterwards. `renders` holds the Heartbeats on which the story adds something, and `render` is
--- the story's own code.
-local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?, controls: any?, place: any?, renders: { number }?, drawn: any?, render: (() -> ())?): (boolean, any, { any })
+-- the story's own code, or the table its module returns.
+local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?, controls: any?, place: any?, renders: { number }?, drawn: any?, render: any?): (boolean, any, { any })
 	local mounted: { any } = {}
 	local beat: number = 0
 	local added: () -> ()
@@ -51,6 +51,7 @@ local function mount(shoot: () -> any, keep: boolean?, asked: { [string]: any }?
 			end },
 			Runner = { Run = function(run: any, options: any, ...: any): (boolean, any)
 				local draw = render or function() end
+				if ... == story and type(render) == "table" then return true, render end
 				if ... == story then return true, if controls then { controls = controls, render = draw } else draw end
 				return Runner.Run(run, options, ...)
 			end },
@@ -149,13 +150,17 @@ Spec["a story can be named itself"] = function()
 end
 
 Spec["a control or colour the story can't take is refused, not ignored"] = function()
+	local group = { EntryType = "ControlGroup", Controls = { Edge = roblox.Color3.new(1, 0, 0) } }
 	local cases: { [string]: any } = {
-		['no control "Titel"; it has Fill, Title'] = { controls = { Titel = "Hi" } },
+		['no control "Look.Edg"; it has Look.Edge'] = { controls = { Look = { Edg = 1 } } },
+		['control Look.Edge is a colour'] = { controls = { Look = { Edge = "red" } } },
+		["control Look is a group"] = { controls = { Look = 5 } },
+		['no control "Titel"; it has Fill, Look, Title'] = { controls = { Titel = "Hi" } },
 		['control Fill is a colour'] = { controls = { Fill = "red" } },
 		['background must be "r,g,b"'] = { background = "#fff" },
 	}
 	for expected, asked in cases do
-		local ok, reply = mount(picture, nil, asked, { Title = "a", Fill = roblox.Color3.new(1, 0, 0) })
+		local ok, reply = mount(picture, nil, asked, { Title = "a", Fill = roblox.Color3.new(1, 0, 0), Look = group })
 		assert(ok and reply.isError and string.find(reply.content[1].text, expected, 1, true), reply.content and reply.content[1].text or reply)
 	end
 end
@@ -204,6 +209,147 @@ Spec["a story that shows nothing is still read, soon"] = function()
 	local ok, reply = mount(picture, nil, nil, nil, nil, {})
 	assert(ok, reply)
 	assert(os.clock() - startedAt < 2)
+	assert(string.find(reply.content[1].text, "drew nothing", 1, true), reply.content[1].text)
+end
+
+Spec["a group of controls reaches a story as a table of their values, and one of them can be asked for"] = function()
+	local controls = {
+		Title = "Hi",
+		Size = { EntryType = "ControlGroup", Controls = {
+			Width = { EntryType = "Control", Type = "Slider", ControlValue = 10 },
+			Pad = { EntryType = "ControlGroup", Controls = { Left = 1, Right = 2 } },
+		} },
+	}
+	local got: any = nil
+	local function draw(props: any) got = props.controls end
+	local Vide = {
+		source = function(value: any): any return function(): any return value end end,
+		root = function(run: () -> ()): any
+			run()
+			return function() end
+		end,
+	}
+	for kind, story in { generic = { render = draw, controls = controls }, vide = { vide = Vide, story = draw, controls = controls } } :: { [string]: any } do
+		local ok, reply = mount(picture, nil, { controls = { Size = { Pad = { Left = 7 } } } }, nil, nil, nil, nil, story)
+		assert(ok and not reply.isError, if ok then reply.content[1].text else reply)
+		local function read(value: any): any return if kind == "vide" then value() else value end
+		local size = got.Size
+		assert(read(got.Title) == "Hi" and read(size.Width) == 10 and read(size.Pad.Left) == 7 and read(size.Pad.Right) == 2, `{kind} got other values`)
+		assert(string.find(reply.content[1].text, "controls: Size.Pad.Left=7, Size.Pad.Right=2, Size.Width=10, Title=Hi", 1, true), reply.content[1].text)
+	end
+end
+
+-- React and Roact as far as a mount uses them: a hook works only while the renderer draws, and what is mounted holds an
+-- element until it is unmounted. A root does its work when the scheduler gets to it, and before 17.2 nothing hurries it.
+local function renderer(isOld: boolean?): any
+	local drawing: boolean = false
+	local said: any = {}
+	local function draw(element: any)
+		drawing = true
+		local ok, problem = pcall(element.component, element.props)
+		drawing = false
+		if not ok then error(problem, 0) end
+		shown.elements += 1
+	end
+	local function unmount()
+		shown.elements -= 1
+	end
+	local function createElement(component: any, props: any): any
+		return { component = component, props = props }
+	end
+	local pending: { () -> () } = {}
+	local function work()
+		for _, job in pending do job() end
+		table.clear(pending)
+	end
+	local function schedule(job: () -> ())
+		table.insert(pending, job)
+		Scope.Task.delay(0, work)
+	end
+	local function root(kind: string): any
+		return function(): any
+			said.root = kind
+			return {
+				render = function(_: any, element: any)
+					schedule(function() draw(element) end)
+				end,
+				unmount = function()
+					schedule(unmount)
+					if not isOld then work() end
+				end,
+			}
+		end
+	end
+	said.useState = function(value: any): any
+		assert(drawing, "invalid hook call")
+		return value
+	end
+	said.react = { createElement = createElement }
+	said.reactRoblox = {
+		createRoot = root("deferred"),
+		createLegacyRoot = root("legacy"),
+		flushSync = if isOld then nil else function(run: () -> ())
+			run()
+			work()
+		end,
+	}
+	said.roact = { createElement = createElement, unmount = unmount, mount = function(element: any): any
+		draw(element)
+		return element
+	end }
+	return said
+end
+
+Spec["a React story is drawn by its own renderer with the controls as props, and unmounted after"] = function()
+	for _, case in { {}, { renderer = "legacy" }, { isOld = true } } :: { any } do
+		local fake = renderer(case.isOld)
+		local title: string? = nil
+		local ok, reply, left = mount(function(): any
+			assert(shown.elements == 1, "the picture was taken with nothing mounted")
+			return { content = {} }
+		end, nil, { controls = { Title = "Asked" } }, nil, nil, {}, nil, {
+			react = fake.react,
+			reactRoblox = fake.reactRoblox,
+			renderer = case.renderer,
+			controls = { Title = "Default" },
+			story = function(props: any)
+				title = fake.useState(props.controls.Title)
+			end,
+		})
+		assert(ok and not reply.isError, if ok then reply.content[1].text else reply)
+		assert(title == "Asked" and fake.root == (case.renderer or "deferred"), `{title} on a {fake.root} root`)
+		assert(shown.elements == 0 and #left == 0, "the story is still mounted")
+	end
+end
+
+Spec["a Roact story is mounted from the element it returns, and unmounted after"] = function()
+	local fake = renderer()
+	local title: string? = nil
+	local ok, reply, left = mount(picture, nil, nil, nil, nil, {}, nil, {
+		roact = fake.roact,
+		controls = { Title = "Default" },
+		story = function(props: any): any
+			return fake.roact.createElement(function(given: any)
+				title = given.Title
+			end, props.controls)
+		end,
+	})
+	assert(ok and not reply.isError, if ok then reply.content[1].text else reply)
+	assert(title == "Default" and shown.elements == 0 and #left == 0, `{title}, {shown.elements} still mounted`)
+end
+
+Spec["a React story that can't be drawn says why"] = function()
+	local fake = renderer()
+	local function story() error("no theme", 0) end
+	for expected, given in {
+		["no theme"] = { react = fake.react, reactRoblox = fake.reactRoblox, story = story },
+		["`reactRoblox`"] = { react = fake.react, story = story },
+		["a function"] = { react = fake.react, reactRoblox = fake.reactRoblox, story = fake.react.createElement(story, {}) },
+	} :: { [string]: any } do
+		local ok, reply, left = mount(picture, nil, nil, nil, nil, {}, nil, given)
+		assert(ok and reply.isError and #left == 0, `"{expected}" isn't refused`)
+		assert(string.find(reply.content[1].text, expected, 1, true), reply.content[1].text)
+	end
 end
 
 Spec["a story mounted with the display off says its styles may be missing"] = function()

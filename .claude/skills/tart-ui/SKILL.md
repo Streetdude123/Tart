@@ -103,12 +103,14 @@ end,
 
 **Generic story.** `render(props)` gets plain values and never re-renders by itself. Rebuild from `props.subscribe` and return a cleanup that unsubscribes and destroys.
 
+**React and Roact stories** (`{ react, reactRoblox, story, controls }`, `{ roact, story, controls }`) work in both mounts too, for a game that already uses one. `story(props)` gets plain values in `props.controls` and returns an element; `story` itself can't be an element. Fusion stories only work in UI Labs.
+
 Story rules:
 - `require(script.Parent)` for the component, and `Design.Link(props.target)` first. Without the link, UI Labs shows grey default labels.
 - Use `props.target` only: no `StarterGui`, `Players` or `tart.*`.
 - Page stories go on `Stage.new(props.target, Vector2.new(1920, 990))`.
 - Never yield. UI Labs abandons yielding stories (`CreateHumanoidModelFromDescription` yields, `Stage.Dummy()` doesn't).
-- Every prop worth flipping is a control: `UILabs.Number(def, min, max, step)`, `String`, `Boolean`, `Choose(list, i)`, `EnumList`, `Datatype.Color3`. `mount_story` overrides take raw values; Color3 takes `"r,g,b"`.
+- Every prop worth flipping is a control: `UILabs.Number(def, min, max, step)`, `String`, `Boolean`, `Choose(list, i)`, `EnumList`, `Datatype.Color3`. `mount_story` overrides take raw values; Color3 takes `"r,g,b"`, and a `ControlGroup` a table of its own controls.
 - `mount_story` mounts with fixed values, so it can't catch a control that never updates. Only UI Labs shows that bug.
 
 ## Without Studio

@@ -437,7 +437,7 @@
     "timeoutMs": 60000
   },
   {
-    "description": "Mounts a UI Labs story (a *.story ModuleScript) into a ScreenGui under StarterGui with the given control values and returns a screenshot_ui picture of it. Handles Vide stories ({ vide, story, controls }), generic stories ({ render, controls }) and function stories. Every module the story requires is loaded from source (like UI Labs' hot reloader), so a just-synced edit is what runs. ReplicatedStorage.Design is linked when it exists. Unless keep is set, the mount is torn down after the screenshot; with keep the ScreenGui stays as StarterGui.TartStory for inspect_style and run_luau probes. audit = true folds audit_ui into the same call; screenshot = false skips the picture.",
+    "description": "Mounts a UI Labs story (a *.story ModuleScript) into a ScreenGui under StarterGui with the given control values and returns a screenshot_ui picture of it. Handles Vide, React, Roact, generic and function stories. Every module the story requires is loaded from source (like UI Labs' hot reloader), so a just-synced edit is what runs. ReplicatedStorage.Design is linked when it exists. Unless keep is set, the mount is torn down after the screenshot; with keep the ScreenGui stays as StarterGui.TartStory for inspect_style and run_luau probes. audit = true folds audit_ui into the same call; screenshot = false skips the picture.",
     "inputSchema": {
       "properties": {
         "audit": {
@@ -449,7 +449,7 @@
           "type": "string"
         },
         "controls": {
-          "description": "Control values to override the story's defaults, keyed by control name.",
+          "description": "Control values to override the story's defaults, keyed by control name, a group as a table.",
           "type": "object"
         },
         "keep": {

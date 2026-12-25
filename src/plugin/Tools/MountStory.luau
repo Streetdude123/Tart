@@ -38,8 +38,8 @@ Tool.Definition = {
 	name = "mount_story",
 	description = "Mounts a UI Labs story (a *.story ModuleScript) into a ScreenGui under "
 		.. "StarterGui with the given control values and returns a screenshot_ui picture of it. "
-		.. "Handles Vide stories ({ vide, story, controls }), generic stories ({ render, "
-		.. "controls }) and function stories. Every module the story requires is loaded from source "
+		.. "Handles Vide, React, Roact, generic and function stories. "
+		.. "Every module the story requires is loaded from source "
 		.. "(like UI Labs' hot reloader), so a just-synced edit is what runs. ReplicatedStorage.Design "
 		.. "is linked when it exists. Unless keep is set, the mount is torn down after the screenshot; with keep "
 		.. "the ScreenGui stays as StarterGui.TartStory for inspect_style and run_luau probes. "
@@ -53,7 +53,7 @@ Tool.Definition = {
 			},
 			controls = {
 				type = "object",
-				description = "Control values to override the story's defaults, keyed by control name.",
+				description = "Control values to override the story's defaults, keyed by control name, a group as a table.",
 			},
 			size = {
 				type = "array",
@@ -140,14 +140,6 @@ local function newLoader(): (ModuleScript) -> any
 	return load
 end
 
--- UI Labs control entries are either a raw default or { EntryType = "Control", ControlValue = default }.
-local function controlDefault(entry: any): any
-	if type(entry) == "table" and entry.EntryType == "Control" then
-		return entry.ControlValue
-	end
-	return entry
-end
-
 local function parseColor(text: string?): Color3?
 	if not text then
 		return nil
@@ -159,16 +151,66 @@ local function parseColor(text: string?): Color3?
 	return Color3.fromRGB(tonumber(r) :: number, tonumber(g) :: number, tonumber(b) :: number)
 end
 
+type Values = { [string]: any }
+
+-- UI Labs control entries are a raw default, { EntryType = "Control", ControlValue = default } or, for a group,
+-- { EntryType = "ControlGroup", Controls = entries }.
+local function groupOf(entry: any): Values?
+	return if type(entry) == "table" and entry.EntryType == "ControlGroup" then entry.Controls else nil
+end
+
+-- What the story gets for its controls: what was asked for, else their defaults. Adds each to `said`, by its path.
+-- Returns nothing but the problem when the story can't take what was asked.
+local function resolveControls(controls: Values, asked: Values, said: { string }, path: string): (Values?, string?)
+	for name in asked do
+		if controls[name] ~= nil then continue end
+		local names: { string } = {}
+		for known in controls do
+			table.insert(names, path .. known)
+		end
+		table.sort(names)
+		return nil, `the story has no control "{path}{name}"; it has {table.concat(names, ", ")}`
+	end
+	local values: Values = {}
+	for name, entry in controls do
+		local given: any = asked[name]
+		local group = groupOf(entry)
+		if group then
+			if given ~= nil and type(given) ~= "table" then return nil, `control {path}{name} is a group: give its controls by name` end
+			local inner, problem = resolveControls(group, given or {}, said, `{path}{name}.`)
+			if not inner then return nil, problem end
+			values[name] = inner
+			continue
+		end
+		local value: any = if type(entry) == "table" and entry.EntryType == "Control" then entry.ControlValue else entry
+		if typeof(value) == "Color3" and type(given) == "string" then
+			value = parseColor(given)
+			if not value then return nil, `control {path}{name} is a colour: give "r,g,b" 0-255, not "{given}"` end
+		elseif given ~= nil then
+			value = given
+		end
+		values[name] = value
+		if value ~= nil then table.insert(said, `{path}{name}={tostring(value)}`) end
+	end
+	return values
+end
+
+local function toSources(source: (any) -> any, controls: Values, values: Values): Values
+	local sources: Values = {}
+	for name, value in values do
+		local group = groupOf(controls[name])
+		sources[name] = if group then toSources(source, group, value) else source(value)
+	end
+	return sources
+end
+
 local mounted: { gui: ScreenGui?, cleanup: (() -> ())? } = {}
 
 local function teardown()
-	if mounted.cleanup then
-		pcall(mounted.cleanup)
-	end
-	if mounted.gui then
-		mounted.gui:Destroy()
-	end
+	local gui, cleanup = mounted.gui, mounted.cleanup
 	mounted.gui, mounted.cleanup = nil, nil
+	if cleanup then pcall(cleanup) end
+	if gui then gui:Destroy() end
 	local stale = StarterGui:FindFirstChild(GUI_NAME)
 	if stale then
 		stale:Destroy()
@@ -176,7 +218,7 @@ local function teardown()
 end
 
 -- Runs the story and returns its cleanup. `values` are the resolved control values.
-local function mountStory(story: any, target: Frame, values: { [string]: any }): (() -> ())?
+local function mountStory(story: any, target: Frame, values: Values): (() -> ())?
 	if type(story) == "function" then
 		return story(target)
 	end
@@ -184,15 +226,19 @@ local function mountStory(story: any, target: Frame, values: { [string]: any }):
 		error(`a story module returns a function or a table, not {typeof(story)}`)
 	end
 
+	if story.fusion then
+		error("Fusion stories aren't supported here; use a Vide, React, generic or function story")
+	end
+	local render = story.render or story.story
+	if type(render) ~= "function" then
+		error("story table needs a function: `story` (Vide, React, Roact) or `render` (generic)")
+	end
+
 	if story.vide then
 		local Vide = story.vide
-		local sources = {}
-		for name, value in values do
-			sources[name] = Vide.source(value)
-		end
-		local props = { target = target, controls = sources }
+		local props = { target = target, controls = toSources(Vide.source, story.controls or {}, values) }
 		local unroot = Vide.root(function()
-			local result = story.story(props)
+			local result = render(props)
 			if typeof(result) == "Instance" then
 				result.Parent = target
 			end
@@ -200,22 +246,38 @@ local function mountStory(story: any, target: Frame, values: { [string]: any }):
 		return unroot
 	end
 
-	if story.fusion then
-		error("Fusion stories aren't supported here; use a Vide, generic or function story")
+	local props: Values = { target = target, controls = values }
+	if story.roact then
+		local handle = story.roact.mount(render(props), target)
+		return function()
+			story.roact.unmount(handle)
+		end
 	end
 
-	local render = story.render or story.story
-	if type(render) ~= "function" then
-		error("story table needs `story` (Vide) or `render` (generic)")
+	if story.react then
+		local ReactRoblox = story.reactRoblox or error("a React story needs `reactRoblox` beside `react`")
+		local root = (if story.renderer == "legacy" then ReactRoblox.createLegacyRoot else ReactRoblox.createRoot)(target)
+		local flushSync = ReactRoblox.flushSync
+		local function draw()
+			root:render(story.react.createElement(render, props))
+		end
+		-- Rendered later, as a root does by itself, an error only reaches the output.
+		if flushSync then flushSync(draw) else draw() end
+		return function()
+			root:unmount()
+			-- React before 17.2 has no flushSync and unmounts on later Heartbeats, in threads that end with this one.
+			if not flushSync then
+				for _ = 1, QUIET_HEARTBEATS do
+					RunService.Heartbeat:Wait()
+				end
+			end
+		end
 	end
-	local props = {
-		target = target,
-		controls = values,
-		-- Controls never change during a mount, so a subscription has nothing to deliver.
-		subscribe = function(): () -> ()
-			return function() end
-		end,
-	}
+
+	-- Controls never change during a mount, so a subscription has nothing to deliver.
+	props.subscribe = function(): () -> ()
+		return function() end
+	end
 	local result = render(props)
 	if typeof(result) == "Instance" then
 		result.Parent = target
@@ -280,27 +342,12 @@ function Tool.Run(arguments: {
 		return Reply.Fail(`story failed to load: {story}`)
 	end
 
-	local values: { [string]: any } = {}
-	local controls: { [string]: any }? = if type(story) == "table" and type(story.controls) == "table" then story.controls else nil
-	local controlNames: { string } = {}
-	for name, entry in controls or {} :: { [string]: any } do
-		values[name] = controlDefault(entry)
-		table.insert(controlNames, name)
-	end
-	table.sort(controlNames)
-	local overrides: { [string]: any } = arguments.controls or {}
-	for name, value in overrides do
-		if controls and controls[name] == nil then
-			return Reply.Fail(`the story has no control "{name}"; it has {table.concat(controlNames, ", ")}`)
-		end
-		if typeof(values[name]) == "Color3" and type(value) == "string" then
-			local color = parseColor(value)
-			if not color then return Reply.Fail(`control {name} is a colour: give "r,g,b" 0-255, not "{value}"`) end
-			values[name] = color
-		else
-			values[name] = value
-		end
-	end
+	local asked: Values = arguments.controls or {}
+	-- A story that lists no controls is given whatever was asked for.
+	local controls: Values = if type(story) == "table" and type(story.controls) == "table" then story.controls else asked
+	local said: { string } = {}
+	local values, refused = resolveControls(controls, asked, said, "")
+	if not values then return Reply.Fail(refused :: string) end
 
 	local size = arguments.size or { 1280, 720 }
 	local callOff = Scope.Cleanup(teardown)
@@ -345,6 +392,7 @@ function Tool.Run(arguments: {
 	mounted.cleanup = if type(cleanupOrError) == "function" then cleanupOrError else nil
 
 	awaitRender(target)
+	local drew: boolean = #target:GetChildren() > 0
 	local stale = Styled.Await()
 
 	local mountPath = `StarterGui.{GUI_NAME}`
@@ -364,6 +412,7 @@ function Tool.Run(arguments: {
 	end
 
 	local summary = { `mounted {found:GetFullName()} at {size[1]}x{size[2]}` }
+	if not drew then table.insert(summary, "the story drew nothing; get_logs shows what it printed or raised") end
 	if unstyled then
 		table.insert(summary, `drawn without ReplicatedStorage.Design, which failed: {unstyled}`)
 	end
@@ -375,13 +424,9 @@ function Tool.Run(arguments: {
 		end
 		table.insert(summary, `other stories there, by their own path: {table.concat(others, ", ")}`)
 	end
-	local names = {}
-	for name, value in values do
-		table.insert(names, `{name}={tostring(value)}`)
-	end
-	table.sort(names)
-	if #names > 0 then
-		table.insert(summary, `controls: {table.concat(names, ", ")}`)
+	table.sort(said)
+	if #said > 0 then
+		table.insert(summary, `controls: {table.concat(said, ", ")}`)
 	end
 	if arguments.keep then
 		callOff()

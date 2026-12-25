@@ -1,4 +1,4 @@
-// The Studio window a run has to itself: found, opened, ended, and nothing of it left. The person's own windows and plugins
+// The Studio windows a run has to itself: found, opened, ended, and nothing of them left. The person's own windows and plugins
 // are never touched, so every process is matched to the fixture first, and every file by its name.
 
 import { execFile, execFileSync } from "node:child_process";
@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { BREAK_MODE_NOTE } from "../../dist/studio-settings.js";
-import { FIXTURE_FILE, REPO, pluginFile } from "./build.mjs";
+import { REPO, fixtureFile, homeOf, pluginFile } from "./build.mjs";
 import { Refused, sleep } from "./studio.mjs";
 
 const run = promisify(execFile);
@@ -77,9 +77,10 @@ export function isOfFixture({ id, started, title, command }, file, opened) {
 	return isOpened && !title.endsWith(" - Roblox Studio");
 }
 
-/** Whether a window that was kept has loaded what this run needs. */
-export function canReuse(left, files, running) {
-	return Boolean(left?.kept) && running.length === 1 && running[0].id === left.id && Object.entries(files).every(([path, hash]) => left.files[path] === hash);
+/** Whether the windows that were kept have loaded what this run needs, are all still there, and are no fewer than it wants. */
+export function canReuse(left, files, running, wanted) {
+	const isAsLeft = left?.kept && running.length === left.windows.length && left.windows.every(({ id }) => running.some((each) => each.id === id));
+	return Boolean(isAsLeft) && wanted <= left.windows.length && Object.entries(files).every(([path, hash]) => left.files[path] === hash);
 }
 
 export function removeOurs(folder) {
@@ -113,6 +114,24 @@ export async function untilPutBack(home) {
 	for (const deadline = Date.now() + PUT_BACK_WITHIN_MS; isBreakModeLeft(home) && Date.now() < deadline; ) await sleep(50);
 }
 
+const studios = async (isWanted) => JSON.parse(await powershell(PROCESSES)).filter(isWanted);
+
+/** Ends every Studio that `isOurs`, and gives how many processes that was. `running` is what was just listed, which takes a second. */
+async function endAll(isOurs, running) {
+	const deadline = Date.now() + ENDED_WITHIN_MS;
+	let ended = 0;
+	// A server that is still starting its clients adds to them meanwhile.
+	for (running ??= await studios(isOurs); running.length > 0; running = await studios(isOurs)) {
+		ended += running.length;
+		for (const { id } of running) if (isAlive(id)) process.kill(id);
+		while (running.some(({ id }) => isAlive(id))) {
+			if (Date.now() > deadline) throw new Error(`the fixture's Studio won't end: process ${running.map(({ id }) => id).join(", ")}`);
+			await sleep(20);
+		}
+	}
+	return ended;
+}
+
 export class FixtureWindow {
 	#tellLost;
 	/** Resolves when Studio goes away without this run having ended it. */
@@ -122,7 +141,48 @@ export class FixtureWindow {
 	isBusy = false;
 	/** Whether this run opens and closes it, and not the person. */
 	isOwn = false;
+	/** The process that was started for it, and when: { id, at }. */
+	opened;
 	#watch;
+	#onOpened;
+
+	constructor(number = 1, onOpened = () => {}) {
+		this.number = number;
+		this.file = fixtureFile(number);
+		this.home = homeOf("this", number);
+		this.#onOpened = onOpened;
+	}
+
+	async open() {
+		this.watchOver(await openInStudio(this.file));
+		this.#onOpened();
+	}
+
+	watchOver(opened) {
+		this.isOwn = true;
+		this.opened = opened;
+		this.#watch = setInterval(() => {
+			if (isAlive(opened.id)) return;
+			this.unwatch();
+			this.isLost = true;
+			this.#tellLost();
+		}, LOOK_EVERY_MS).unref();
+	}
+
+	unwatch() {
+		clearInterval(this.#watch);
+	}
+
+	/** Ends its Studio and its tests', and gives how many processes that was. */
+	end() {
+		this.unwatch();
+		return endAll((each) => isOfFixture(each, this.file, this.opened));
+	}
+}
+
+/** All windows of one run, and what they share: the lock, the plugins and the record of what to put away. */
+export class FixtureWindows {
+	all = [];
 	#lock;
 	#run = randomUUID();
 	#guard;
@@ -137,7 +197,6 @@ export class FixtureWindow {
 			await sleep(100);
 		}
 		this.#recordFile = file;
-		this.isOwn = true;
 	}
 
 	#listen() {
@@ -151,104 +210,87 @@ export class FixtureWindow {
 		});
 	}
 
-	/** Has another process put the window away should this one end before it did, by Ctrl+C or any other way. */
+	/** Has another process put the windows away should this one end before it did, by Ctrl+C or any other way. */
 	guard() {
 		this.#guard = startGuard(this.#run, this.#recordFile);
 		// Whoever opens a window awaits it.
 		this.#guard.catch(() => {});
 	}
 
-	/** Takes over from `run`, unless that saw to its window itself or another run did. */
+	/** Takes over from `run`, unless that saw to its windows itself or another run did. */
 	adopt(run) {
 		this.#record = this.#read();
-		return this.#record?.run === run && !this.#record.kept;
+		if (this.#record?.run !== run || this.#record.kept) return false;
+		this.all = this.#record.windows.map((_, index) => this.#window(index + 1));
+		return true;
 	}
 
 	#read() {
 		return existsSync(this.#recordFile) ? JSON.parse(readFileSync(this.#recordFile, "utf8")) : undefined;
 	}
 
-	/** Has the fixture open with these plugins and no others of ours, and says how. */
-	async ready(labels, home) {
-		const files = Object.fromEntries([FIXTURE_FILE, ...labels.map(pluginFile)].map((path) => [path, hash(path)]));
+	#window(number) {
+		return new FixtureWindow(number, () => this.#save());
+	}
+
+	/** Has `count` windows open with these plugins and no others of ours, and says how. */
+	async ready(labels, count) {
+		this.all = Array.from({ length: count }, (_, index) => this.#window(index + 1));
+		const files = Object.fromEntries([...this.all.map(({ file }) => file), ...labels.map(pluginFile)].map((path) => [path, hash(path)]));
 		const left = (this.#record = this.#read());
 		await this.#guard;
-		const running = await this.#running();
-		if (canReuse(left, files, running)) {
-			// Until this run has ended well, too, it's only a window to clear away.
-			this.#save({ ...left, run: this.#run, kept: false });
-			this.#watchOver(left.id);
-			return "reusing the window that was kept";
+		const running = await studios(this.#isOurs);
+		const windows = count > 1 ? `${count} windows` : "a window";
+		if (canReuse(left, files, running, count)) {
+			this.all = left.windows.map((_, index) => this.#window(index + 1));
+			for (const [index, window] of this.all.entries()) window.watchOver(left.windows[index]);
+			// Until this run has ended well, too, they're only windows to clear away.
+			this.#save({ run: this.#run, kept: false });
+			return `reusing the ${left.windows.length > 1 ? "windows that were" : "window that was"} kept`;
 		}
-		const ended = await this.end(running);
+		const ended = await endAll(this.#isOurs, running);
 		const isLeft = Boolean(left) || ended > 0;
-		if (left && left.home !== home && isBreakModeLeft(left.home)) renameSync(noteIn(left.home), noteIn(home));
+		const notes = (left?.windows ?? []).map(({ home }) => home).filter((home) => home !== this.all[0].home && isBreakModeLeft(home));
+		for (const home of notes) renameSync(noteIn(home), noteIn(this.all[0].home));
 		this.#clear();
 		mkdirSync(pluginsFolder(), { recursive: true });
 		for (const label of labels) copyFileSync(pluginFile(label), join(pluginsFolder(), `${OURS}-${label}.rbxmx`));
-		this.#save({ run: this.#run, file: FIXTURE_FILE, files, home, kept: false });
-		await this.open();
-		return isLeft ? "cleared away what an earlier run left, and opened a window" : "opened a window";
+		this.#record = { files };
+		this.#save({ run: this.#run, kept: false });
+		// One that is still opening would outlive the end of a run that another has failed.
+		const failed = (await Promise.allSettled(this.all.map((window) => window.open()))).find(({ reason }) => reason);
+		if (failed) throw failed.reason;
+		return `${isLeft ? "cleared away what an earlier run left, and opened" : "opened"} ${windows}`;
 	}
 
-	async open() {
-		const opened = await openInStudio(FIXTURE_FILE);
-		if (this.#recordFile) this.#save({ ...this.#record, ...opened });
-		else this.#record = { file: FIXTURE_FILE, ...opened };
-		this.#watchOver(opened.id);
-	}
-
-	#save(record) {
-		this.#record = record;
+	#save(change) {
+		this.#record = { ...this.#record, ...change, windows: this.all.map(({ file, home, opened }) => ({ file, home, ...opened })) };
 		mkdirSync(join(this.#recordFile, ".."), { recursive: true });
-		writeFileSync(this.#recordFile, JSON.stringify(record));
+		writeFileSync(this.#recordFile, JSON.stringify(this.#record));
 	}
 
-	#watchOver(id) {
-		this.#watch = setInterval(() => {
-			if (isAlive(id)) return;
-			clearInterval(this.#watch);
-			this.isLost = true;
-			this.#tellLost();
-		}, LOOK_EVERY_MS).unref();
+	/** Also those an earlier run of another worktree left. */
+	#isOurs = (process) => [...this.all.map(({ file, opened }) => ({ file, ...opened })), ...(this.#record?.windows ?? [])].some((window) => isOfFixture(process, window.file, window));
+
+	/** Ends every window and its tests. */
+	end() {
+		for (const window of this.all) window.unwatch();
+		return endAll(this.#isOurs);
 	}
 
-	async #running() {
-		const processes = JSON.parse(await powershell(PROCESSES));
-		const files = new Set([FIXTURE_FILE, this.#record?.file ?? FIXTURE_FILE]);
-		return processes.filter((each) => [...files].some((file) => isOfFixture(each, file, this.#record)));
-	}
-
-	/** Ends the fixture's Studio and its tests', and gives how many processes that was. `running` is what was just listed, which takes a second. */
-	async end(running) {
-		clearInterval(this.#watch);
-		const deadline = Date.now() + ENDED_WITHIN_MS;
-		let ended = 0;
-		// A server that is still starting its clients adds to them meanwhile.
-		for (running ??= await this.#running(); running.length > 0; running = await this.#running()) {
-			ended += running.length;
-			for (const { id } of running) if (isAlive(id)) process.kill(id);
-			while (running.some(({ id }) => isAlive(id))) {
-				if (Date.now() > deadline) throw new Error(`the fixture's Studio won't end: process ${running.map(({ id }) => id).join(", ")}`);
-				await sleep(20);
-			}
-		}
-		return ended;
-	}
-
-	/** For a run that has nothing to do in a window: one that was kept stays as it is. */
+	/** For a run that has nothing to do in a window: those that were kept stay as they are. */
 	release() {
 		this.#lock.close();
 	}
 
-	/** Leaves it open for the next run. */
+	/** Leaves them open for the next run. */
 	keep() {
-		clearInterval(this.#watch);
-		this.#save({ ...this.#record, kept: true });
+		for (const window of this.all) window.unwatch();
+		this.#save({ kept: true });
 		this.#lock.close();
 	}
 
-	/** Leaves nothing of a window that has ended. */
+	/** Leaves nothing of windows that have ended. */
 	forget() {
 		this.#clear();
 		this.#lock.close();
@@ -258,7 +300,7 @@ export class FixtureWindow {
 		removeOurs(pluginsFolder());
 		removeOurs(autosavesFolder());
 		// It names a process that is gone, and Studio takes whoever has that number next for another editor.
-		rmSync(`${FIXTURE_FILE}.lock`, { force: true });
+		for (const { file } of [...this.all, ...(this.#record?.windows ?? [])]) rmSync(`${file}.lock`, { force: true });
 		rmSync(this.#recordFile, { force: true });
 	}
 }

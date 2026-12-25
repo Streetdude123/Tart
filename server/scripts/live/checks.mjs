@@ -1,8 +1,9 @@
 // What to find out from a real Studio. Each check returns { ok, value } or { skip: why }, and throws when a call failed.
 
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { clicks } from "./clicks.mjs";
 import { killedServer } from "./killed.mjs";
 import { editConnections, leavesNothing, playAgain, serverOff, soloConnections, twoConnections } from "./connections.mjs";
@@ -320,7 +321,7 @@ async function picture(run, name, args) {
 	if (images.length !== 1) throw new Error(`${images.length} pictures came back: ${text}`);
 	const path = join(run.out, `${name}.jpg`);
 	writeFileSync(path, images[0]);
-	return { path, ...measurePicture(path) };
+	return { path, ...(await measurePicture(path)) };
 }
 
 const NOT_DRAWING = "Studio isn't drawing (is the display off?)";
@@ -461,10 +462,10 @@ const stopTruth = {
 };
 
 /** The process ids of the open ones, or undefined when this machine can't say. */
-export function studioWindows() {
+export async function studioWindows() {
 	if (process.platform !== "win32") return undefined;
-	const { status, stdout } = spawnSync("tasklist", ["/FI", "IMAGENAME eq RobloxStudioBeta.exe", "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true });
-	return status === 0 ? [...stdout.matchAll(/^"RobloxStudioBeta\.exe","(\d+)"/gm)].map(([, id]) => id) : undefined;
+	const listed = await promisify(execFile)("tasklist", ["/FI", "IMAGENAME eq RobloxStudioBeta.exe", "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true }).catch(() => undefined);
+	return listed && [...listed.stdout.matchAll(/^"RobloxStudioBeta\.exe","(\d+)"/gm)].map(([, id]) => id);
 }
 
 const FIXTURE_MAIN = "ServerScriptService.Fixture.Main";
@@ -545,14 +546,15 @@ const twoStop = {
 	proves: "ending a multiplayer test closes the server's and both clients' windows",
 	async run({ studio, windowsBefore, studioWindows }) {
 		// By id, because the person may open or close a window of their own meanwhile.
-		const opened = studioWindows()?.filter((id) => !windowsBefore?.includes(id)) ?? [];
-		const left = () => (studioWindows() ?? []).filter((id) => opened.includes(id)).length;
+		const opened = (await studioWindows())?.filter((id) => !windowsBefore?.includes(id)) ?? [];
+		const left = async () => ((await studioWindows()) ?? []).filter((id) => opened.includes(id)).length;
 		const { answered, leftOver, gone } = await studio.stop();
 		const deadline = Date.now() + 10_000;
-		while (left() > 0 && Date.now() < deadline) await sleep(250);
+		while ((await left()) > 0 && Date.now() < deadline) await sleep(250);
 		const links = `answered in ${ms(answered)} with ${leftOver} links left${gone === undefined ? " that never went" : ""}`;
 		if (leftOver === 0 && opened.length === 0) return { skip: `${links}; no Studio process was seen starting, so nothing says the windows closed` };
-		return { ok: leftOver === 0 && left() === 0, value: `${links}; of the ${opened.length} Studio processes it opened, ${left()} still run` };
+		const still = await left();
+		return { ok: leftOver === 0 && still === 0, value: `${links}; of the ${opened.length} Studio processes it opened, ${still} still run` };
 	},
 };
 
@@ -560,8 +562,8 @@ const byHand = [
 	{
 		name: "hand-started",
 		proves: "a test a person starts attaches to its window, and stop ends it",
-		async run({ studio, tell }) {
-			tell(`Press Play (F5) in the fixture's window now. Waiting ${HAND_START_WAIT_MS / 1000} seconds.`);
+		async run({ studio, tell, window }) {
+			tell(`Press Play (F5) in the window of ${window.file} now. Waiting ${HAND_START_WAIT_MS / 1000} seconds.`);
 			const deadline = Date.now() + HAND_START_WAIT_MS;
 			let status = "";
 			studio.mayBeRunning = true;
@@ -610,6 +612,10 @@ export function pluginsFor(chosen) {
 	return [...wanted];
 }
 
+/**
+ * `alone`: never two of these at once, in whatever windows, for what they use is one for all of Studio: every multiplayer
+ * test starts from the same server.rbxl, and a test that reads variables sets the break mode that Studio saves for every process that starts.
+ */
 export const phases = [
 	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherTart, ...edit, editView, ...styles.map((check) => needsDrawing(check, {})), ...editConnections] },
 	{
@@ -622,12 +628,13 @@ export const phases = [
 			leavesNothing("solo-leaves-nothing"),
 		],
 	},
-	{ name: "tools", opens: "Play Solo four times, started by Remotes.Playtest, try_scripts and playtest", checks: [...toolsEngine, ...byTools, ...variableChecks, stopTruth] },
+	{ name: "tools", alone: true, opens: "Play Solo four times, started by Remotes.Playtest, try_scripts and playtest", checks: [...toolsEngine, ...byTools, ...variableChecks, stopTruth] },
 	{
 		name: "two",
+		alone: true,
 		opens: "one multiplayer test: three extra Studio windows, a server and two clients",
-		prepare(run) {
-			run.windowsBefore = run.studioWindows();
+		async prepare(run) {
+			run.windowsBefore = await run.studioWindows();
 			return startWith(run, 2, run.wants("swap-two") ? () => startBySwap(run) : undefined);
 		},
 		checks: [
@@ -636,12 +643,12 @@ export const phases = [
 		],
 	},
 	{ name: "errors", opens: "Play Solo twice, once with a script of the check's own that throws", checks: runErrors },
-	{ name: "again", opens: "a multiplayer test that is slow to end, and Play Solo meanwhile", onRequest: true, checks: [playAgain] },
+	{ name: "again", alone: true, opens: "a multiplayer test that is slow to end, and Play Solo meanwhile", onRequest: true, checks: [playAgain] },
 	{ name: "server-off", opens: "Play Solo once (four times with --all), losing the server on the way", checks: [serverOff] },
 	{ name: "undo", opens: "nothing, but it makes and undoes steps in the fixture window", checks: undo },
 	{ name: "undo-engine", opens: "Play Solo once, and it times and asks what the undo steps stand on", onRequest: true, checks: undoEngine },
 	{ name: "starts", opens: "Play Solo, started and stopped --starts times", onRequest: true, checks: [bootOrder] },
 	{ name: "by-hand", opens: "whatever you start: it asks you to press Play", onRequest: true, checks: byHand },
-	{ name: "recovery", opens: "Play Solo once, and it ends the fixture's Studio in the middle and opens it again", onRequest: true, checks: [recovery] },
+	{ name: "recovery", alone: true, opens: "Play Solo once, and it ends the fixture's Studio in the middle and opens it again", onRequest: true, checks: [recovery] },
 	{ name: "killed", opens: "Play Solo eight times through the original's server", onRequest: true, byOriginal: true, checks: [killedServer] },
 ];

@@ -61,7 +61,8 @@ export class Summary {
 		return this.#with("FAIL").length;
 	}
 
-	print(say, pictures) {
+	/** `seconds` is how long all of it took, which is less than its phases together when they ran side by side. */
+	print(say, pictures, seconds) {
 		const [passed, failed, skipped] = ["pass", "FAIL", "skip"].map((status) => this.#with(status));
 		say("\n===== summary =====");
 		for (const [title, results] of [["failed", failed], ["skipped", skipped]]) {
@@ -72,7 +73,7 @@ export class Summary {
 		for (const line of BY_HAND) say(`      ${line}`);
 		say("time:");
 		for (const { name, seconds, expected } of this.#phases) say(`      ${name} ${spoken(seconds)} (${spoken(expected)} expected)`);
-		say(`      in all ${spoken(this.#phases.reduce((total, { seconds }) => total + seconds, 0))}`);
+		say(`      in all ${spoken(this.#phases.reduce((total, { seconds }) => total + seconds, 0))}, done in ${spoken(seconds)}`);
 		say(`slowest: ${this.#times.toSorted((a, b) => b.seconds - a.seconds).slice(0, 10).map(({ name, seconds }) => `${name} ${seconds.toFixed(1)} s`).join(", ")}`);
 		say(`pictures, if any were taken: ${pictures}`);
 		say(`\n${passed.length} passed, ${failed.length} failed, ${skipped.length} skipped`);

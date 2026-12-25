@@ -30,7 +30,7 @@ export const editConnections = [
 	},
 	{
 		name: "big-code",
-		seconds: 3,
+		seconds: 1,
 		proves: "run_luau runs 9 MB of code, more than one script's Source or one frame takes, and Studio's connection survives it",
 		async run({ studio, tap }) {
 			const before = tap.window();
@@ -86,7 +86,7 @@ export const soloConnections = [
 	},
 	{
 		name: "slots-full",
-		seconds: 8,
+		seconds: 3,
 		proves: "a client whose stream slots are all taken still answers, over its link, and gets its own socket back later",
 		run: ({ studio, tap }) =>
 			withSink(async (http) => {

@@ -95,9 +95,13 @@ end
 		writeFileSync(pluginFile("chrrxs"), source.replace(entry, () => `<![CDATA[${gate}-- Compiled with roblox-ts`));
 	}
 
-	async open() {
+	/** Before Studio opens, or its plugin fills the output with errors that an agent then reads. */
+	async start() {
 		this.#own = stdioClient(this.server.command, this.server.args, { env: { ...process.env, ...this.server.env } });
 		await this.#own.initialize();
+	}
+
+	async open() {
 		for (const until = Date.now() + CONNECTED_WITHIN_MS; ; await sleep(500)) {
 			const reply = await this.#call("execute_luau", { code: "return game.Name" }).catch((err) => err.message);
 			if (reply.includes(FIXTURE)) return;

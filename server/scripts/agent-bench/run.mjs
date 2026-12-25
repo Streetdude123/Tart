@@ -99,6 +99,14 @@ class Bridges {
 /** Studio's own server and Chrrxs', each with one process that stays, as in a person's setup. */
 class Others {
 	#open = new Map();
+	#started = new Map();
+
+	async start(labels) {
+		if (!labels.includes("chrrxs")) return;
+		const chrrxs = new Chrrxs();
+		this.#started.set("chrrxs", chrrxs);
+		await chrrxs.start();
+	}
 
 	/** Makes sure that an agent finds the fixture through it, and no other place. */
 	async ready(label) {
@@ -111,7 +119,8 @@ class Others {
 
 	async #get(label) {
 		if (!this.#open.has(label)) {
-			const product = label === "roblox" ? new RobloxServer() : new Chrrxs();
+			const product = this.#started.get(label) ?? new RobloxServer();
+			this.#started.set(label, product);
 			this.#open.set(label, product);
 			await product.open();
 		}
@@ -119,7 +128,7 @@ class Others {
 	}
 
 	async close() {
-		for (const product of this.#open.values()) await product.close();
+		for (const product of this.#started.values()) await product.close();
 	}
 }
 
@@ -129,31 +138,34 @@ async function inOwnWindow(labels, job) {
 	await windows.claim();
 	windows.guard();
 	const letSleep = keepAwake();
+	const others = new Others();
 	try {
 		prepare(ORIGINAL);
 		if (labels.includes("chrrxs")) Chrrxs.preparePlugin();
 		await windows.ready([...new Set([JUDGE, ...labels.filter((label) => label !== "roblox")])], 1, [BENCH]);
 		const [window] = windows.all;
+		await others.start(labels);
 		const studio = new Studio(preparedBuild(JUDGE, BENCH));
 		try {
 			await window.arrive(() => studio.connect(Infinity), { withinMs: Number(options.wait) * 1000, say });
 		} finally {
 			await studio.close();
 		}
-		return await job(window.lost.then(() => Promise.reject(new Refused(`${CLOSED}; run again with the same --out to go on`))));
+		return await job(others, window.lost.then(() => Promise.reject(new Refused(`${CLOSED}; run again with the same --out to go on`))));
 	} finally {
 		letSleep();
+		await others.close();
 		if (windows.all.length === 0) windows.release();
 		else await putAway(windows, say);
 	}
 }
 
 /** What was compared, and with what. */
-function noteVersions(out, products) {
+function noteVersions(out, { label, builtFrom }) {
 	const file = join(out, "versions.json");
 	const known = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
-	const claude = execFileSync("claude", ["--version"], { encoding: "utf8", shell: process.platform === "win32" }).trim();
-	const now = { at: new Date().toISOString(), model: MODEL, effort: EFFORT, maxTurns: MAX_TURNS, claude, studio: options.sim ? "simulated" : installedStudio(), products: { ...known.products, ...Object.fromEntries(products.map(({ label, builtFrom }) => [label, builtFrom])) } };
+	const claude = execFileSync("claude", ["--version"], { encoding: "utf8" }).trim();
+	const now = { at: new Date().toISOString(), model: MODEL, effort: EFFORT, maxTurns: MAX_TURNS, claude, studio: options.sim ? "simulated" : installedStudio(), products: { ...known.products, [label]: builtFrom } };
 	writeFileSync(file, `${JSON.stringify(now, null, "\t")}\n`);
 }
 
@@ -204,10 +216,10 @@ async function main() {
 	const out = options.out ?? join(REPO, ".local", "agent-bench", new Date().toISOString().slice(0, 16).replace(/[-:]/g, ""));
 	mkdirSync(join(out, "transcripts"), { recursive: true });
 	if (options.sim) return runAll(chosen, labels, out);
-	return inOwnWindow(labels, (closed) => Promise.race([runAll(chosen, labels, out), closed]));
+	return inOwnWindow(labels, (others, closed) => Promise.race([runAll(chosen, labels, out, others), closed]));
 }
 
-async function runAll(chosen, labels, out) {
+async function runAll(chosen, labels, out, others) {
 	const builds = new Map();
 	for (const label of new Set([JUDGE, ...labels])) if (label === "this" || label === "original") builds.set(label, await buildFor(label));
 	const done = new Set(readResults(out).filter((record) => record.verdict !== "infra").map(({ task, product, repeat }) => `${task} ${product} ${repeat}`));
@@ -215,12 +227,11 @@ async function runAll(chosen, labels, out) {
 	const sink = await Sink.open();
 	const window = options.sim ? await openWindow([...builds.values()]) : undefined;
 	const bridges = new Bridges();
-	const others = new Others();
+	const noted = new Set();
 	let place;
 	const cleanUp = async () => {
 		await place?.endTests().catch(() => {});
 		await bridges.close();
-		await others.close();
 		window?.close();
 		sink.close();
 		if (options.sim) for (const build of builds.values()) rmSync(build.home, { recursive: true, force: true, maxRetries: 5 });
@@ -232,7 +243,8 @@ async function runAll(chosen, labels, out) {
 		const judge = await bridges.fresh(builds.get(JUDGE));
 		const own = label === JUDGE ? judge : builds.has(label) ? await bridges.fresh(builds.get(label)) : undefined;
 		const product = own ? codeMode(builds.get(label)) : await others.ready(label);
-		noteVersions(out, [product]);
+		if (!noted.has(label)) noteVersions(out, product);
+		noted.add(label);
 		place = new Place(judge, sink);
 		const outcome = await trial({ task, product: label, place, sink, attempt: () => attempt(own, product) });
 		const { text, ...rest } = outcome;

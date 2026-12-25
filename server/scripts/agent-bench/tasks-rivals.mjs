@@ -217,7 +217,7 @@ End your reply with this JSON filled in: {"statusText": "text"}`,
 		check: (run) => matchesReport(run, "order", ({ order, how }) => ["MouseButton1", "Touch"].includes(how) && { statusText: `Order ${order} is on its way` }),
 		good: async (studio) => {
 			await studio.start();
-			await studio.tool("run_timeline", { keepOpen: true, duration: 1, events: [{ at: 0, context: "client", player: 1, code: `local kiosk = game.Players.LocalPlayer:WaitForChild("PlayerGui"):WaitForChild("Kiosk") task.wait(2) input:Click(kiosk.Order)` }] });
+			await studio.tool("run_timeline", { keepOpen: true, events: [{ at: 0, context: "client", player: 1, code: `local kiosk = game.Players.LocalPlayer:WaitForChild("PlayerGui"):WaitForChild("Kiosk") task.wait(2) input:Click(kiosk.Order)` }] });
 			const statusText = await studio.luau("task.wait(0.5) return game.Players.LocalPlayer.PlayerGui.Kiosk.Status.Text", { context: "client", player: 1 });
 			await studio.stop();
 			return JSON.stringify({ statusText });
@@ -233,6 +233,8 @@ End your reply with this JSON filled in: {"statusText": "text"}`,
 	{
 		id: "mosaic-picture",
 		area: "picture",
+		// The simulated one has no Random.
+		needsStudio: true,
 		game: false,
 		setup: ["mosaic", { picture: ANCHOR }],
 		prompt: `Workspace.Mosaic is a wall of colored tiles that make a picture when you look at them from the front, from the harbor's side. What does it show: an anchor, a boat, a crab, a fish, a lighthouse or a starfish? Don't change anything.

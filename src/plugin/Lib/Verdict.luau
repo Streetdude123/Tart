@@ -146,16 +146,16 @@ local function sentBy(client: Side, heard: { Arrival }): { Culprit }
 	return sent
 end
 
--- `culprits`, or when they make up less than half of what was measured, also who else it may be. Someone who was seen
--- calling a RemoteFunction is named sooner than nobody in particular, who only gets what `culprits` surely can't be.
+-- `culprits`, or when they surely make up less than half of what was measured, also who else it may be. That a function
+-- was seen to call a RemoteFunction doesn't tell how much it moved.
 local function explained(kb: number, culprits: { Culprit }, client: Side): { Culprit }
-	local invoker = client.invokers[1]
 	local left = kb
 	for _, culprit in culprits do
-		left -= culprit.weight * if invoker then 1 else MISJUDGED
+		left -= culprit.weight * MISJUDGED
 	end
 	if left < kb / 2 or kb < NETWORK_KB then return culprits end
 	local all = table.clone(culprits)
+	local invoker = client.invokers[1]
 	local functions = client.remoteFunctions
 	local some = table.concat(functions, ", ", 1, math.min(#functions, MOST_CULPRITS))
 	table.insert(all, {

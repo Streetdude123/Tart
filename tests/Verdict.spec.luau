@@ -177,14 +177,16 @@ Spec["traffic that no remote or change explains is put down to who calls RemoteF
 	lacks(Verdict.Describe(side({ changes = changes }), side({ received = 200, invokers = { poll } })), "poll")
 end
 
-Spec["a change that may well make up most of the traffic isn't put behind nobody in particular"] = function()
+Spec["a change that may well make up most of the traffic isn't put behind a guess"] = function()
 	local function said(weight: number, seen: any): string
 		seen.received = 200
 		return Verdict.Describe(side({ changes = { culprit("Workspace.House", "new Part 7k times/s", weight) } }), side(seen))
 	end
+	local poll = { culprit("poll Shop:3", "", 2) }
 	lacks(said(80, {}), "something else")
+	lacks(said(80, { invokers = poll }), "poll")
 	expectContains(said(20, {}), "50): something else")
-	expectContains(said(80, { invokers = { culprit("poll Shop:3", "", 2) } }), "50): poll Shop:3 calling a RemoteFunction; Workspace.House")
+	expectContains(said(20, { invokers = poll }), "50): poll Shop:3 calling a RemoteFunction")
 end
 
 Spec["what a client sends counts, but not its receipts for what it got"] = function()

@@ -67,7 +67,7 @@ ctx.hit = tart.Bench.Summarise(report)
 
 - Only on slow connections: `playtest { action = "start", lag = 330 }` adds that many ms to every round trip.
 - Only on some devices: add `device = "phone"` to that call.
-- Only with exact timing: if r-engine is installed, write the repro as a failing playtest with [tart-headless](../tart-headless/SKILL.md), then confirm the fix here against the real engine.
+- Only with exact timing: if [r-engine](https://github.com/Anime-Vanguards/r-engine) is installed, write the repro as a failing playtest there, then confirm the fix here against the real engine.
 
 ## Output and errors
 

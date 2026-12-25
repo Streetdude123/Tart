@@ -32,6 +32,20 @@ return await tart.playtest({
 
 That started a playtest, set a speed on the server, checked that it reached the player and closed the test. The agent only had to read the last line.
 
+## What it's for
+
+Tart is for work that needs **live Studio**: reading and editing the open place, playtests, what the player really sees, real lag, and exporting maps and UI to files.
+
+When the project's files or an exported file can give the answer, these tools are quicker and don't need Studio. They are separate installs, and Tart works without them:
+
+| To check | Use |
+|---|---|
+| Game code: repeatable tests, several players, comparing two versions | [r-engine](https://github.com/Anime-Vanguards/r-engine) |
+| How UI looks and fits a screen | [r-interface](https://github.com/Anime-Vanguards/r-interface) |
+| How a model looks, and what it costs to draw | [r-object](https://github.com/Anime-Vanguards/r-object) |
+
+They imitate Roblox, so confirm the final result in Studio with Tart.
+
 ## What you get
 
 - **Little to read up front.** The tool list and instructions together stay under 2,800 characters, and a test fails if they grow past that. They don't change when Studio windows open and close, so the prompt cache stays valid. An agent looks up a tool's arguments with `tart.help("playtest")` when it needs them.
@@ -131,7 +145,6 @@ Some more that the names don't tell you:
 - **Building:** `tart.Scene.Lint(root)` in Luau finds floating and buried parts, overlapping surfaces that flicker, and collision mistakes. Tart builds with parts, and asks before it makes and uploads meshes.
 - **Errors:** a one-player `playtest` started with `variables: true` also shows the local variables where an error happened. This works on Windows, with Studio set to never break on errors.
 - **Icons:** `node server/scripts/icons.mjs spec.json` draws SVG icons as large PNGs, ready for `upload_image`. Run `npm --prefix openpencil-headless install` once before the first one.
-- **Without Studio:** the `tart-headless` guide runs a game through [r-engine](https://github.com/Anime-Vanguards/r-engine), which you install yourself (GPL-2.0).
 
 ## Measured
 

@@ -359,11 +359,17 @@ After the ledger write, one of three things, and say which:
   checks are not a substitute for a human deciding on a large change or playing the game with the
   new code in.
 
-## Searching headless first
+## Searching in r-engine first
 
-When a fix needs many measured tries (a hot pure-Luau function, remote calls, a leak) and r-engine is
-installed, search with [tart-headless](../../tart-headless/SKILL.md), then bring the winner back here from
-Step 10. Its costs are an estimate, so the Studio number decides.
+When a fix needs many measured tries (a hot pure-Luau function, remote calls, a leak) and
+[r-engine](https://github.com/Anime-Vanguards/r-engine) is installed (`r-engine --version`), search there
+([command reference](https://github.com/Anime-Vanguards/r-engine/blob/main/docs/cli.md)), then
+bring the winner back here from Step 10. Its costs are an estimate, so the Studio number decides.
+
+Content that exists only in Studio, such as a map, reaches r-engine as a file: call
+`export_rbxm({ name = "Workspace", service = "Workspace" })`, then add
+`--snapshot ~/.tart/files/Workspace.rbxm` to the r-engine command. Name the file after the service, or
+r-engine warns and skips it.
 
 ## Keeping this skill current
 

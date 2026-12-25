@@ -1,7 +1,7 @@
 -- Does `input:Touch` reach a game the way a real finger does? Run it from Studio with no playtest open: pass the
 -- file to execute as `luau`, with `code`
 --   return (await tart.run_luau({ code: luau, format: "json", timeoutSeconds: 60 })).data.value
--- Pass: ok is true, problems is empty and the report has tapped=1 (the button), long=true, dragged=200 or
+-- Pass: ok is true and the report has tapped=1 (the button), long=true, dragged=200 or
 -- close to it, pinched above 1.5, and down=up. If only tapped is 0, buttons need the mouse path (input:Click).
 
 local WATCH = [[
@@ -39,7 +39,6 @@ input:Touch({ 160, 260 })
 input:Touch({ 500, 300 }, 1)
 input:Touch({ 400, 300, 600, 300 }, 0.3)
 input:Touch({ { 480, 300, 380, 300 }, { 520, 300, 620, 300 } }, 0.5)
-ctx.problems = table.concat(input.problems, " | ")
 local s = tart.state.seen
 ctx.seen = `tapped={s.tapped} long={s.long} dragged={math.round(s.dragged)} pinched={s.pinched} down={s.down} up={s.up}`]],
 		},

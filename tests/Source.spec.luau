@@ -40,7 +40,7 @@ local function compiler(studio: Studio): (code: string) -> string?
 	Host.Scratch = function() return nil end
 	local ran: string? = nil
 	local name: string? = nil
-	local Inject = loadPlugin("Exec/Inject", { modules = { Host = Host }, globals = {
+	local Inject = loadPlugin("Exec/Inject", { modules = { Host = Host, Input = {} }, globals = {
 		pcall = function(run: any, target: any, ...: any): ...any
 			-- What require would be given.
 			if type(target) == "table" and target.fields then

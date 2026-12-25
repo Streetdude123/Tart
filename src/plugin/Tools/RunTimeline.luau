@@ -32,8 +32,8 @@ Tool.Definition = {
 		.. "also gets tart: tart.Tool calls other Tart tools (from the game, only to read or run_luau in the game), tart.Game.Require "
 		.. "reads a live module's real state, tart.Remotes watches remote traffic, tart.Exploit "
 		.. "replays the game's own remote traffic with its arguments broken and abuses remotes you flag, tart.Bench times a "
-		.. "function under load. Client events also "
-		.. "get input, for real keys and clicks. Starts its own playtest if one isn't already open.",
+		.. "function under load, tart.input presses a client's real keys and clicks. What an event returns comes back "
+		.. "in data.returned, by its label or as \"client 1 at 0.5s\". Starts its own playtest if one isn't already open.",
 	inputSchema = {
 		type = "object",
 		properties = {
@@ -57,13 +57,13 @@ Tool.Definition = {
 						},
 						code = {
 							type = "string",
-							description = "Luau. Runs as a function body with ctx, input and tart in scope.",
+							description = "Luau. Runs as a function body with ctx and tart in scope, and what it returns comes back.",
 						},
 						blocking = {
 							type = "boolean",
 							description = "Hold the schedule until this finishes. For setup steps.",
 						},
-						label = { type = "string", description = "Name for the log." },
+						label = { type = "string", description = "Name for the log and for what it returns." },
 					},
 					required = { "at", "context", "code" },
 				},
@@ -130,8 +130,9 @@ type Bundle = { context: string, player: number?, origin: string, events: { any 
 
 -- One bundle per DataModel. A client event names its player, so two clients are two bundles and
 -- each one only ever hears about its own events. One that names none is for `default`.
-local function split(events: { any }, default: number): { Bundle }
+local function split(events: { any }, default: number): ({ Bundle }, { string })
 	local parts: { Bundle } = {}
+	local names: { string } = {}
 	local byKey: { [string]: Bundle } = {}
 
 	for _, event in events do
@@ -149,15 +150,24 @@ local function split(events: { any }, default: number): { Bundle }
 			table.insert(parts, created)
 			part = created
 		end
-		table.insert((part :: Bundle).events, event)
+		local wanted = event.label or `{(part :: Bundle).origin} at {event.at}s`
+		local name, count = wanted, 1
+		while table.find(names, name) do
+			count += 1
+			name = `{wanted} ({count})`
+		end
+		table.insert(names, name)
+		local named = table.clone(event)
+		named.name = name
+		table.insert((part :: Bundle).events, named)
 	end
-	return parts
+	return parts, names
 end
 
 -- Run in the edit session, after everything else has stopped, against the context as it finally
 -- stands. Keeping it out of the timeline is the point: it judges the run, it isn't part of it.
 local function runAssertion(source: string, values: { [string]: any }): (boolean?, string, any)
-	local run, problem = Inject.Compile(source, "ctx, input, tart")
+	local run, problem = Inject.Compile(source, "ctx, tart")
 	if not run then
 		return false, `the assertion didn't compile: {problem}`
 	end
@@ -167,7 +177,7 @@ local function runAssertion(source: string, values: { [string]: any }): (boolean
 	if stalled then
 		return false, `the assertion didn't run: {stalled}`
 	end
-	local ok, produced = Runner.Run(run, { deadline = Scope.Deadline(), what = "the assertion" }, Runtime.Context("assertion", values), nil, env)
+	local ok, produced = Runner.Run(run, { deadline = Scope.Deadline(), what = "the assertion" }, Runtime.Context("assertion", values), env.Proxy)
 	if not ok then
 		return false, `the assertion errored: {Failure.Text(produced, source)}`
 	end
@@ -236,7 +246,7 @@ function Tool.Run(arguments: {
 		if launched.problem then return finish(Reply.Fail(launched.problem)) end
 		default = launched.player or 1
 	end
-	local parts = split(arguments.events, default)
+	local parts, names = split(arguments.events, default)
 
 	if not Bridge.CtxClear() then return finish(Reply.Fail("could not reset timeline context")) end
 	-- The tail runs past the last event, so the two add up rather than the payload having to state
@@ -247,6 +257,7 @@ function Tool.Run(arguments: {
 	local running = 0
 	local failures: { string } = {}
 	local failed: { string } = {}
+	local returned: { [string]: any } = {}
 	for _, part in parts do
 		running += 1
 		Scope.Task.spawn(function()
@@ -269,6 +280,9 @@ function Tool.Run(arguments: {
 					table.insert(failures, `{part.origin}: {result.content[1].text}`)
 				end
 			end
+			for name, given in if reached and result.structuredContent then result.structuredContent.returned or {} else {} do
+				returned[name] = given
+			end
 			running -= 1
 			-- One that didn't get to its end would be waited for.
 			if endsWithEvents and (not reached or result.isError) then Bridge.CtxMeet(part.origin, #parts, 0) end
@@ -289,16 +303,21 @@ function Tool.Run(arguments: {
 		table.insert(snapshot.notes, failure)
 	end
 
-	local passed: boolean?, verdict: string, value: any = true, "no assertion", nil
+	local passed: boolean?, verdict: string?, value: any = nil, nil, nil
 	if #failed > 0 then
 		passed, verdict = false, `{table.concat(failed, ", ")} failed`
 	elseif arguments.assertion then
 		passed, verdict, value = runAssertion(arguments.assertion, snapshot.values)
 	end
 
-	local result = Reply.Text(Report.Render(passed, verdict, snapshot, reused, Serialize.Render), passed == false)
+	local answers = {}
+	for _, name in names do
+		if returned[name] ~= nil then table.insert(answers, { name = name, value = returned[name] }) end
+	end
+	local report = Report.Render({ passed = passed, verdict = verdict, returned = answers, snapshot = snapshot, reused = reused }, Serialize.Render)
+	local result = Reply.Text(report, passed == false)
 	local converts, plain = pcall(Serialize.ToJsonValue, value)
-	result.structuredContent = { passed = passed, verdict = verdict, reused = reused, value = if converts then plain else nil, ctx = snapshot.values, notes = snapshot.notes }
+	result.structuredContent = { passed = passed, value = if converts then plain else nil, returned = if #answers > 0 then returned else nil, ctx = snapshot.values, notes = snapshot.notes }
 	return finish(result)
 end
 

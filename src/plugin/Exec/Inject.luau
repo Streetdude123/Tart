@@ -11,6 +11,7 @@
 -- back the first run's result forever no matter what the source says now.
 
 local Host = require(script.Parent.Host)
+local Input = require(script.Parent.Parent.Lib.Input)
 local Scope = require(script.Parent.Scope)
 
 local Inject = {}
@@ -27,13 +28,13 @@ local INJECTION_DENIED = "Studio won't let Tart create scripts, so run_luau can'
 -- Wrapping in a function is what lets a snippet with no `return` work at all -- a ModuleScript
 -- body that returns nothing is a hard require error. The wrapper stays on line 1 so a syntax
 -- error still reports the snippet's own line numbers. Its `task` and `coroutine` are the ones that know
--- which run a thread belongs to.
+-- which run a thread belongs to. `input` is `tart.input`, which agents write either way.
 function Inject.Compile(source: string, parameters: string?): (((...any) -> ...any)?, string?)
 	counter += 1
 	local made: boolean, created: any = pcall(
 		Host.NewScript,
 		"ModuleScript",
-		`return function(task, coroutine, {parameters or "tart"}) {source}\nend`
+		`return function(task, coroutine, input, {parameters or "tart"}) {source}\nend`
 	)
 	if not made then
 		-- Only when Studio refuses even an empty script is the permission what's missing.
@@ -53,7 +54,7 @@ function Inject.Compile(source: string, parameters: string?): (((...any) -> ...a
 		return nil, tostring(chunk)
 	end
 	return function(...: any): ...any
-		return (chunk :: any)(Scope.Task, Scope.Coroutine, ...)
+		return (chunk :: any)(Scope.Task, Scope.Coroutine, Input, ...)
 	end, nil
 end
 

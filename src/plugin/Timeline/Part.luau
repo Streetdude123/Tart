@@ -2,8 +2,6 @@
 
 -- One DataModel's share of a timeline, in whichever VM this module was required from.
 
-local RunService = game:GetService("RunService")
-
 local Env = require(script.Parent.Parent.Env)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Failure = require(script.Parent.Parent.Exec.Failure)
@@ -13,21 +11,24 @@ local Runner = require(script.Parent.Parent.Exec.Runner)
 local Runtime = require(script.Parent.Runtime)
 
 local Scope = require(script.Parent.Parent.Exec.Scope)
+local Serialize = require(script.Parent.Parent.Exec.Serialize)
 
 local Part = {}
 
 export type Request = { events: { Spec }, duration: number?, parts: number?, origin: string, prepare: Deadline.Sent? }
 
-type Spec = { at: number, blocking: boolean?, label: string?, code: string }
+type Spec = { at: number, blocking: boolean?, label: string?, name: string?, code: string }
 
--- Returns whether every event ran clean, and what to report.
-function Part.Run(request: Request): (boolean, string)
+-- Returns whether every event ran clean, what to report, and what events returned, by their names.
+function Part.Run(request: Request): (boolean, string, { [string]: any }?)
 	-- Compiled up front, all of them, before the clock starts: an event that doesn't compile
 	-- should stop the run rather than fire a hole in the middle of it.
 	local prepare = Deadline.Receive(request.prepare, Scope.Deadline())
 	local compiled: { Runtime.Event } = {}
+	local returned: { [string]: any } = {}
+	local ctx = Runtime.Context(request.origin)
 	for index, spec in request.events do
-		local run, problem = Inject.Compile(spec.code, "ctx, input, tart")
+		local run, problem = Inject.Compile(spec.code, "ctx, tart")
 		if not run then
 			return false, `{spec.label or `events[{index}]`} didn't compile: {problem}`
 		end
@@ -37,39 +38,33 @@ function Part.Run(request: Request): (boolean, string)
 		end
 		local function start(...: any)
 			local step = if Runner.Record then Runner.Record(spec.code) else nil
-			local ok: boolean, raised: any
+			local ok: boolean, produced: any
 			if step then
-				ok, raised = pcall(step.Run, run, ...)
+				ok, produced = pcall(step.Run, run, ...)
 				step.Finish()
 			else
-				ok, raised = pcall(run, ...)
+				ok, produced = pcall(run, ...)
 			end
-			if ok then return end
-			local text: string = Failure.Text(raised, spec.code)
+			if ok then
+				local converts, plain = pcall(Serialize.ToJsonValue, produced)
+				if converts then returned[spec.name or `{index}`] = plain else ctx:Note(`what {spec.name} returned was lost: {plain}`) end
+				return
+			end
+			local text: string = Failure.Text(produced, spec.code)
 			error(if step and step.note then `{text}. {step.note}` else text, 0)
 		end
 		table.insert(compiled, { at = spec.at, blocking = spec.blocking, label = spec.label, run = start })
 	end
 
-	local ctx = Runtime.Context(request.origin)
-	-- Input only exists on a client: UserInputService is client-side, and a virtual keypress on
-	-- the server would have nothing to press against.
-	local input = if RunService:IsClient() then Runtime.Input() else nil
 	local finished: boolean, succeeded: any = Runner.Run(function(): boolean
-		return Runtime.Run(compiled, ctx, input, Env.Proxy, { duration = request.duration or 0, parts = request.parts, origin = request.origin }, function(text: string): ()
+		return Runtime.Run(compiled, ctx, Env.Proxy, { duration = request.duration or 0, parts = request.parts, origin = request.origin }, function(text: string): ()
 			ctx:Note(text)
 		end)
 	end, { deadline = Scope.Deadline(), what = "the timeline" })
 
-	if input then
-		input:ReleaseEverything()
-		for _, problem in input.problems do
-			ctx:Note(`input: {problem}`)
-		end
-	end
-	if not finished then return false, tostring(succeeded) end
-	if not succeeded then return false, "event failed" end
-	return true, `{request.origin} ran {#compiled} event(s)`
+	if not finished then return false, tostring(succeeded), returned end
+	if not succeeded then return false, "event failed", returned end
+	return true, `{request.origin} ran {#compiled} event(s)`, returned
 end
 
 return Part

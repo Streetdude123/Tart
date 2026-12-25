@@ -149,7 +149,7 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 					],
 					assertion: "return ctx.got == 7",
 				});
-				assert.match(run.text, /^PASS -- assertion passed\nreused the open playtest \(\d+s old, 2 clients\)/);
+				assert.match(run.text, /^PASS -- assertion passed\nctx:/);
 				assert.match(run.text, /ctx:\n  asked = 6\n  got = 7\n  hit = 7\nnotes and output:\n  \[server\] line 1\n/);
 				assert.doesNotMatch(run.text, /writes/);
 
@@ -158,16 +158,17 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 
 				// Without duration it ends a second after the last event of any context, so the others still hear what came of it.
 				const whole = await call(0, "run_timeline", {
-					events: [server("game:GetService('RunService')"), client("task.wait(1.5) ctx.late = 5"), client("ctx.saw = ctx:Await('late', 4) task.delay(0.5, function() ctx.trailing = true end)", 2)],
+					events: [server("game:GetService('RunService')"), client("task.wait(1.5) ctx.late = 5 return 'late'"),
+						{ ...client("ctx.saw = ctx:Await('late', 4) task.delay(0.5, function() ctx.trailing = true end) return true", 2), label: "watcher" }],
 					assertion: "return ctx.late",
 				});
-				assert.match(whole.text, /^DONE -- assertion returned 5, which is neither true nor false/);
+				assert.match(whole.text, /^DONE -- assertion returned 5, which is neither true nor false\nreturned:\n  client 1 at 0s = "late"\n  watcher = true\nctx:/);
 				assert.equal(whole.isError, false);
-				assert.deepEqual([whole.data.value, whole.data.passed, whole.data.ctx], [5, undefined, { late: 5, saw: 5, trailing: true }]);
+				assert.deepEqual([whole.data.value, whole.data.passed, whole.data.returned, whole.data.ctx], [5, undefined, { "client 1 at 0s": "late", watcher: true }, { late: 5, saw: 5, trailing: true }]);
 
 				const started = Date.now();
 				const broken = await call(0, "run_timeline", { events: [server("return +"), client("return")] });
-				assert.match(broken.text, /^FAIL -- server failed/);
+				assert.match(broken.text, /^FAIL -- server failed\nran in the playtest that was open already \(\d+s old, 2 clients\)/);
 				assert.ok(Date.now() - started < 10_000, "a context that never ran was waited for");
 
 				const short = await call(0, "run_timeline", { events: [client("return", 3)] });

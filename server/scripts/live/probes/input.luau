@@ -1,8 +1,7 @@
--- A timeline event of client 1: sends each kind of input and looks at the game on the very next line, with no wait between.
--- Leaves in tart.state.input what was wrong, and how long each call took at most.
+-- On a client: sends each kind of input and looks at the game on the very next line, with no wait between.
+-- Returns what was wrong, and how long each call took at most.
 local wrong: { [string]: string } = {}
 local slowest: { [string]: number } = {}
-tart.state.input = { wrong = wrong, slowest = slowest }
 local GuiService = game:GetService("GuiService")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -106,3 +105,11 @@ for each = 1, ARGS.rounds do
 		return touchesDown == 1 and touchesUp == 1 and pressed == 1, `{touchesDown} down, {touchesUp} up, pressed {pressed} times`
 	end)
 end
+-- Left down on purpose, for the end of this code to let go of.
+local root: any = player.Character.HumanoidRootPart
+local stood = root.Position
+tart.input.Hold("W")
+task.wait(1)
+local walked = (root.Position - stood).Magnitude
+if walked < 5 then wrong.Walk = `W for a second moved the character {walked} studs` end
+return { wrong = wrong, slowest = slowest }

@@ -40,6 +40,7 @@ local Env: { [string]: any } = {
 	Film = Pictures.Film,
 	OnEnd = Scope.OnEnd,
 	Undo = Steps.Undo,
+	input = require(script.Parent.Lib.Input),
 	state = state,
 	lib = Libs.Table,
 }

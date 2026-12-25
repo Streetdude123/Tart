@@ -155,21 +155,23 @@ Some more that the names don't tell you:
 
 ## Measured
 
-Tart grew out of [Gizmo](https://github.com/V4IN-GLORY/Gizmo), which was already lean, so that is what it is measured against. `claude-sonnet-5-6` at medium effort did seven jobs in a small game with each, five times over. Both got all 35 answers right. These are medians:
+`claude-sonnet-5-6` at medium effort did 20 jobs in a small game, five times each, with Tart and with three other Studio servers: [Gizmo](https://github.com/V4IN-GLORY/Gizmo), which Tart grew out of, Roblox's own, and [Chrrxs'](https://github.com/chrrxs/robloxstudio-mcp).
 
-| | Gizmo | Tart | |
-|---|---:|---:|---:|
-| **All seven jobs:** input tokens | 279k | **215k** | **-23%** |
-| cost | $0.391 | **$0.318** | **-19%** |
-| time | **165 s** | 177 s | +7% |
-| **A job in a running game:** input tokens | 55.1k | **26.3k** | **-52%** |
-| time | 35.5 s | **19.7 s** | **-45%** |
-| **A job in the editor only:** input tokens | 29.2k | 27.4k | -6% |
-| time | 17.4 s | 17.6 s | +1% |
+| | Tart | Gizmo | Roblox | Chrrxs |
+|---|---:|---:|---:|---:|
+| Right answers | 100 of 100 | 99 of 100 | 100 of 100 | 99 of 100 |
+| **All 20 jobs once:** input tokens | **571k** | 958k | 2,773k | 1,346k |
+| cost | **$0.79** | $1.07 | $2.26 | $1.28 |
+| time | **373 s** | 505 s | 562 s | 442 s |
+| **Cost per job, beside Tart's:** all 20 | 1× | 1.3× | **3.2×** | **1.9×** |
+| 9 jobs in a running game | 1× | **1.9×** | **4.1×** | **2.3×** |
+| 11 jobs in the editor only | 1× | 1.0× | **2.6×** | **1.6×** |
 
-Tart is ahead where a job needs a running game. For editing alone the two are level, and over all seven jobs Tart wasn't faster. Two earlier versions, measured the same day, used 9% and 5% fewer tokens. The jobs that cost those versions most guided the changes, so expect less on other work. [How it was measured](server/scripts/agent-bench/EVIDENCE.md).
+The totals are medians of the five rounds. The last three rows count every job equally, and a bold one is a lead of more than 15% even at the low end of its 95% range.
 
-The same jobs in one Studio window, also through Roblox's own Studio MCP server. Medians of 30 rounds, or 10 for playtests:
+So Tart costs less than Roblox's server and Chrrxs' at both kinds of work, and less than Gizmo where the game has to run. In the editor alone, Tart and Gizmo are level. Tart isn't best at everything: Chrrxs found unused style tokens for half the cost, and Gizmo fixed a shop screen in half the time. All four got nearly everything right, so these jobs don't show which one is more accurate. This is one model and one small game, without the guides that come with Tart and Gizmo. [How it was measured](server/scripts/agent-bench/FOUR-WAY.md).
+
+How long single calls take, in one Studio window. This was measured separately, without Chrrxs' server. Medians of 30 rounds, or 10 for playtests:
 
 | | Roblox | Gizmo | Tart |
 |---|---:|---:|---:|

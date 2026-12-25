@@ -160,16 +160,15 @@ Some more that the names don't tell you:
 | | Tart | Gizmo | Roblox | Chrrxs |
 |---|---:|---:|---:|---:|
 | Right answers | 100 of 100 | 99 of 100 | 100 of 100 | 99 of 100 |
-| **All 20 jobs once:** input tokens | **571k** | 958k | 2,773k | 1,346k |
-| cost | **$0.79** | $1.07 | $2.26 | $1.28 |
-| time | **373 s** | 505 s | 562 s | 442 s |
-| **Cost per job, beside Tart's:** all 20 | 1× | 1.3× | **3.2×** | **1.9×** |
-| 9 jobs in a running game | 1× | **1.9×** | **4.1×** | **2.3×** |
-| 11 jobs in the editor only | 1× | 1.0× | **2.6×** | **1.6×** |
+| Input tokens, all 20 jobs | **571k** | 958k | 2,773k | 1,346k |
+| Time, all 20 jobs | **373 s** | 505 s | 562 s | 442 s |
+| Cost, all 20 jobs | **$0.79** | $1.07 | $2.26 | $1.28 |
+| Cost, the 9 in a running game | **$0.32** | $0.65 | $1.17 | $0.62 |
+| Cost, the 11 in the editor only | $0.46 | **$0.43** | $1.09 | $0.70 |
 
-The totals are medians of the five rounds. The last three rows count every job equally, and a bold one is a lead of more than 15% even at the low end of its 95% range.
+Each number is for doing the jobs once, the median of the five rounds. The lowest is bold.
 
-So Tart costs less than Roblox's server and Chrrxs' at both kinds of work, and less than Gizmo where the game has to run. In the editor alone, Tart and Gizmo are level. Tart isn't best at everything: Chrrxs found unused style tokens for half the cost, and Gizmo fixed a shop screen in half the time. All four got nearly everything right, so these jobs don't show which one is more accurate. This is one model and one small game, without the guides that come with Tart and Gizmo. [How it was measured](server/scripts/agent-bench/FOUR-WAY.md).
+Tart costs less than Roblox's server and Chrrxs' at both kinds of work, and less than Gizmo where the game has to run. In the editor alone, the two are about level. Tart isn't best at everything: Chrrxs found unused style tokens for half the cost, and Gizmo fixed a shop screen in half the time. All four got nearly everything right, so these jobs don't show which one is more accurate. This is one model and one small game, without the guides that come with Tart and Gizmo. [How it was measured](server/scripts/agent-bench/FOUR-WAY.md).
 
 How long single calls take, in one Studio window. This was measured separately, without Chrrxs' server. Medians of 30 rounds, or 10 for playtests:
 

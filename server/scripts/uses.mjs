@@ -8,6 +8,7 @@ export const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const PLUGIN = "src/plugin";
 /** The only loader in tests/ that follows a module's own requires. The other one gives it what the test names. */
 const REQUIRER = "tests/sim/DataModel.luau";
+const PRODUCT = /^(server\/)?src\//;
 const CODE = /\.(ts|mjs|luau)$/;
 const TEST = /^(tests\/[^/]+\.spec\.luau|server\/src\/.+\.test\.ts|server\/scripts\/test-[^/]+\.mjs)$/;
 const DECLARATION = /^(?:export )?(?:default )?(?:async )?(?:function\*?|class|const|let|interface|type) +(\w+)/;
@@ -42,31 +43,42 @@ export class Uses {
 		}
 	}
 
-	/** Everything `test` can reach, itself included, what of that it loads into its own process, and whether it starts or reads other code. */
+	/**
+	 * Every file that `test` can reach, with how far it is from being named by the test or its helpers: each module of the
+	 * product in between adds one, and what is only found by searching a folder, or read as a file, is endlessly far. And whether it starts or reads other code.
+	 */
 	of(test) {
-		if (this.#found.has(test)) return this.#found.get(test);
-		const files = new Set();
-		const loaded = new Set();
-		const seen = new Set();
-		const required = [];
-		let startsPrograms = false;
-		const waiting = [{ file: test, isLoaded: true }];
-		while (waiting.length > 0) {
-			const { file, name, isLoaded } = waiting.pop();
-			const key = `${file}#${name ?? ""}#${isLoaded}`;
-			if (seen.has(key)) continue;
-			seen.add(key);
-			files.add(file);
-			if (isLoaded) loaded.add(file);
-			for (const use of this.#usesOf(file, name)) {
-				startsPrograms ||= use.isPath && /^server\/scripts\/.*\.mjs$/.test(file) && CODE.test(use.file);
-				(use.isRequired && !files.has(REQUIRER) ? required : waiting).push({ ...use, isLoaded: isLoaded && !use.isPath });
-			}
-			if (files.has(REQUIRER) || !this.#files.has(REQUIRER)) waiting.push(...required.splice(0));
+		if (!this.#found.has(test)) {
+			const named = this.#walk(test, false);
+			this.#found.set(test, named.distance.has(REQUIRER) || !this.#files.has(REQUIRER) ? this.#walk(test, true) : named);
 		}
-		const found = { files, loaded, startsPrograms };
-		this.#found.set(test, found);
-		return found;
+		return this.#found.get(test);
+	}
+
+	/** Nearest first, so that each part is looked at once. */
+	#walk(test, followsRequires) {
+		const distance = new Map();
+		const seen = new Set();
+		const swept = [];
+		let startsPrograms = false;
+		let [now, next, away] = [[{ file: test }], [], 0];
+		while (now.length > 0) {
+			const { file, name } = now.pop();
+			const key = `${file}#${name ?? ""}`;
+			if (!seen.has(key)) {
+				seen.add(key);
+				if (!distance.has(file)) distance.set(file, away);
+				const isProduct = PRODUCT.test(file) && !isTest(file);
+				for (const use of this.#usesOf(file, name)) {
+					if (use.isRequired && !followsRequires) continue;
+					startsPrograms ||= use.isPath && /^server\/scripts\/.*\.mjs$/.test(file) && CODE.test(use.file);
+					(use.isSwept || (use.isPath && /^server\/src\//.test(file)) ? swept : isProduct && use.file !== file ? next : now).push(use);
+				}
+			}
+			if (now.length === 0) [now, next, away] = [next, [], away + 1];
+			if (now.length === 0) [now, away] = [swept.splice(0), Infinity];
+		}
+		return { distance, startsPrograms };
 	}
 
 	/** Whether a test in `file` can be called something with `text` in it. A name that is put together while it runs always can. */
@@ -76,6 +88,12 @@ export class Uses {
 			if (first[0] !== '"' || JSON.parse(first).toLowerCase().includes(wanted)) return true;
 		}
 		return false;
+	}
+
+	/** The names of its top-level suites, and whether there is a test outside them. */
+	suitesOf(file) {
+		const [suites, tests] = [/^describe\("((?:[^"\\\n]|\\.)*)"/gm, /^(?:test|it|describe\([^"])/m].map((pattern) => this.#text(file).match(pattern));
+		return { names: (suites ?? []).map((suite) => JSON.parse(suite.slice("describe(".length))), hasMore: tests !== null };
 	}
 
 	#text(file) {
@@ -118,10 +136,10 @@ export class Uses {
 		// Splitting at every quote finds what is between two of them without having to pair them up.
 		const segments = code.replace(/^import type .*$/gm, "").split(/["'`]/);
 		const uses = [];
-		const add = (found, isPath, names) => {
-			for (const target of found) uses.push(...(names ? names.map((name) => ({ file: target, name, isPath })) : [{ file: target, isPath }]));
+		const add = (found, isPath, names = [undefined]) => {
+			for (const each of found) for (const name of names) uses.push({ ...each, name, isPath });
 		};
-		const roots = isLuau ? [] : segments.filter((segment) => /^\.\.?\/[\w./-]*\/\$\{\w+\}\.js$/.test(segment)).map((segment) => segment.split("$")[0]);
+		const roots = segments.map((segment) => (isLuau ? /^([\w./-]+\/)\{\w+\}(\.luau)?$/ : /^(\.\.?\/[\w./-]*\/)\$\{\w+\}(\.js)$/).exec(segment)).filter(Boolean);
 		const loaded = new Set();
 		let joined = [];
 		segments.forEach((text, index) => {
@@ -134,8 +152,8 @@ export class Uses {
 			if (!/^[\w@.$/{}-]+$/.test(segment)) return;
 			const isImport = /(\bfrom|\bimport|\bimport\(|new URL\()\s*$/.test(before);
 			if (isImport) return add(this.#resolve(file, segment), false, importedNames(before));
-			for (const root of roots) {
-				const found = this.#resolve(file, `${root}${segment}.js`);
+			for (const [root, folder, ending = ""] of roots) {
+				const found = this.#resolve(file, `${folder}${segment}${ending}`).filter(({ isSwept }) => !isSwept);
 				if (found.length > 0) loaded.add(root);
 				add(found, false);
 			}
@@ -144,8 +162,8 @@ export class Uses {
 			else add(this.#documents(segment), !isLuau);
 			if (joined.length > 1) add(this.#resolve(file, joined.join("/")), !isLuau);
 		});
-		for (const root of roots) if (!loaded.has(root)) add(this.#resolve(file, root), false);
-		if (file.startsWith(`${PLUGIN}/`)) for (const [, target] of code.matchAll(/\brequire\(([^()]+)\)/g)) uses.push(...this.#pluginModules(target).map((module) => ({ file: module, isRequired: true })));
+		for (const [root, folder] of roots) if (!isLuau && !loaded.has(root)) add(this.#resolve(file, folder), false);
+		if (file.startsWith(`${PLUGIN}/`)) for (const [, target] of code.matchAll(/\brequire\(([^()]+)\)/g)) uses.push(...this.#pluginModules(target));
 		return uses;
 	}
 
@@ -157,12 +175,16 @@ export class Uses {
 		const bases = [posix.dirname(file), "", "server", isLuau ? PLUGIN : "server/dist"];
 		// Folders that tests make have a "server" as well, so a lone name is never one at the root.
 		if (!isLuau && !/[/.]/.test(path)) bases.splice(1, 1);
-		const found = new Set();
+		const found = new Map();
 		for (const base of /^\.\.?\//.test(path) ? bases.slice(0, 1) : bases) {
 			const target = posix.join(base, path).replace(/^server\/dist(?=\/|$)/, "server/src");
-			for (const name of rest.length > 0 ? this.#startingWith(target) : this.#at(target.replace(/\/$/, ""))) found.add(name);
+			const exact = rest.length > 0 ? [] : this.#at(target.replace(/\/$/, ""));
+			for (const each of exact) found.set(each, { file: each, isSwept: false });
+			if (exact.length > 0) continue;
+			const swept = rest.length > 0 ? this.#startingWith(target) : this.#under(target.replace(/\/$/, ""));
+			for (const each of swept) if (!found.has(each)) found.set(each, { file: each, isSwept: true });
 		}
-		return [...found];
+		return [...found.values()];
 	}
 
 	/** The loaders name the plugin's folder and add what they are given, which is written where they are called. */
@@ -171,8 +193,7 @@ export class Uses {
 	}
 
 	#at(target) {
-		const files = [target, `${target}.luau`, `${target}.mjs`, `${target}/init.luau`, target.replace(/\.js$/, ".ts")].filter((name) => this.#files.has(name));
-		return files.length > 0 ? files : this.#under(target);
+		return [target, `${target}.luau`, `${target}.mjs`, `${target}/init.luau`, target.replace(/\.js$/, ".ts")].filter((name) => this.#files.has(name));
 	}
 
 	#under(folder) {
@@ -182,14 +203,16 @@ export class Uses {
 	/** A single word is only taken for a folder that has no code in it, or every "server" would be one. */
 	#documents(word) {
 		const files = this.#under(word);
-		return files.some((file) => CODE.test(file)) ? [] : files;
+		return files.some((file) => CODE.test(file)) ? [] : files.map((file) => ({ file, isSwept: true }));
 	}
 
 	/** Matched by how the path ends, as it can start at any variable. One that names no module can be any of them. */
 	#pluginModules(target) {
 		const end = target.split(".").filter((part) => !["script", "Parent"].includes(part)).slice(target.startsWith("script") ? 0 : 1).join("/");
-		const modules = this.#under(PLUGIN);
-		return end === "" ? modules : modules.filter((file) => file.endsWith(`/${end}.luau`) || file.endsWith(`/${end}/init.luau`));
+		const isSwept = end === "";
+		return this.#under(PLUGIN)
+			.filter((file) => isSwept || file.endsWith(`/${end}.luau`) || file.endsWith(`/${end}/init.luau`))
+			.map((file) => ({ file, isSwept, isRequired: true }));
 	}
 }
 

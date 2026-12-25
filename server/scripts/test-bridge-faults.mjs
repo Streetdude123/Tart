@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
+import { on, once } from "node:events";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, request } from "node:http";
 import { createServer } from "node:net";
@@ -179,21 +179,24 @@ describe("one bridge", { concurrency: true }, () => {
 	test("a plugin or session of another version is told to update both, in one line", async () => {
 		for (const [who, params] of [["the plugin", { protocolVersion: 3 }], ["the plugin", {}], ["this session", { protocolVersion: 3, role: "proxy" }]]) {
 			const socket = new WebSocket(`ws://127.0.0.1:${box.port}`);
+			// Two messages can come in one read, and one that nobody waits for yet is kept here.
+			const heard = on(socket, "message");
+			const next = async () => JSON.parse((await heard.next()).value[0]);
 			await once(socket, "open");
 			socket.send(helloOf({ token, ...params }));
-			const { error } = JSON.parse((await once(socket, "message"))[0]);
+			const { error } = await next();
 			assert.equal(error.message, `${who} is version ${params.protocolVersion ?? "unknown"} and the server ${PROTOCOL_VERSION}: update both from the same clone`);
 			if (params.role) {
 				await once(socket, "close");
 				continue;
 			}
 			// Its window can still get the plugin that fits, and nothing else.
-			const { method, params: offered } = JSON.parse((await once(socket, "message"))[0]);
+			const { method, params: offered } = await next();
 			assert.equal(method, "updates/state");
 			assert.ok("plugin" in offered);
 			const ask = async (asked, params) => {
 				socket.send(JSON.stringify({ jsonrpc: "2.0", id: 2, method: asked, params }));
-				return JSON.parse((await once(socket, "message"))[0]);
+				return next();
 			};
 			assert.deepEqual((await ask("updates/check", {})).result, { ok: true, ...offered });
 			assert.match((await ask("plugin/update-apply", { sha256: "not the one offered" })).error.message, /changed since it was offered|nothing to update/);

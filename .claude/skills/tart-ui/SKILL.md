@@ -110,7 +110,7 @@ Story rules:
 - Use `props.target` only: no `StarterGui`, `Players` or `tart.*`.
 - Page stories go on `Stage.new(props.target, Vector2.new(1920, 990))`.
 - Never yield. UI Labs abandons yielding stories (`CreateHumanoidModelFromDescription` yields, `Stage.Dummy()` doesn't).
-- Every prop worth flipping is a control: `UILabs.Number(def, min, max, step)`, `String`, `Boolean`, `Choose(list, i)`, `EnumList`, `Datatype.Color3`. `mount_story` overrides take raw values; Color3 takes `"r,g,b"`.
+- Every prop worth flipping is a control: `UILabs.Number(def, min, max, step)`, `String`, `Boolean`, `Choose(list, i)`, `EnumList`, `Datatype.Color3`. `mount_story` overrides take raw values; Color3 takes `"r,g,b"`, and a `ControlGroup` a table of its own controls.
 - `mount_story` mounts with fixed values, so it can't catch a control that never updates. Only UI Labs shows that bug.
 
 ## Design module

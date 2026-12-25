@@ -150,13 +150,17 @@ Spec["a story can be named itself"] = function()
 end
 
 Spec["a control or colour the story can't take is refused, not ignored"] = function()
+	local group = { EntryType = "ControlGroup", Controls = { Edge = roblox.Color3.new(1, 0, 0) } }
 	local cases: { [string]: any } = {
-		['no control "Titel"; it has Fill, Title'] = { controls = { Titel = "Hi" } },
+		['no control "Look.Edg"; it has Look.Edge'] = { controls = { Look = { Edg = 1 } } },
+		['control Look.Edge is a colour'] = { controls = { Look = { Edge = "red" } } },
+		["control Look is a group"] = { controls = { Look = 5 } },
+		['no control "Titel"; it has Fill, Look, Title'] = { controls = { Titel = "Hi" } },
 		['control Fill is a colour'] = { controls = { Fill = "red" } },
 		['background must be "r,g,b"'] = { background = "#fff" },
 	}
 	for expected, asked in cases do
-		local ok, reply = mount(picture, nil, asked, { Title = "a", Fill = roblox.Color3.new(1, 0, 0) })
+		local ok, reply = mount(picture, nil, asked, { Title = "a", Fill = roblox.Color3.new(1, 0, 0), Look = group })
 		assert(ok and reply.isError and string.find(reply.content[1].text, expected, 1, true), reply.content and reply.content[1].text or reply)
 	end
 end
@@ -206,6 +210,33 @@ Spec["a story that shows nothing is still read, soon"] = function()
 	assert(ok, reply)
 	assert(os.clock() - startedAt < 2)
 	assert(string.find(reply.content[1].text, "drew nothing", 1, true), reply.content[1].text)
+end
+
+Spec["a group of controls reaches a story as a table of their values, and one of them can be asked for"] = function()
+	local controls = {
+		Title = "Hi",
+		Size = { EntryType = "ControlGroup", Controls = {
+			Width = { EntryType = "Control", Type = "Slider", ControlValue = 10 },
+			Pad = { EntryType = "ControlGroup", Controls = { Left = 1, Right = 2 } },
+		} },
+	}
+	local got: any = nil
+	local function draw(props: any) got = props.controls end
+	local Vide = {
+		source = function(value: any): any return function(): any return value end end,
+		root = function(run: () -> ()): any
+			run()
+			return function() end
+		end,
+	}
+	for kind, story in { generic = { render = draw, controls = controls }, vide = { vide = Vide, story = draw, controls = controls } } :: { [string]: any } do
+		local ok, reply = mount(picture, nil, { controls = { Size = { Pad = { Left = 7 } } } }, nil, nil, nil, nil, story)
+		assert(ok and not reply.isError, if ok then reply.content[1].text else reply)
+		local function read(value: any): any return if kind == "vide" then value() else value end
+		local size = got.Size
+		assert(read(got.Title) == "Hi" and read(size.Width) == 10 and read(size.Pad.Left) == 7 and read(size.Pad.Right) == 2, `{kind} got other values`)
+		assert(string.find(reply.content[1].text, "controls: Size.Pad.Left=7, Size.Pad.Right=2, Size.Width=10, Title=Hi", 1, true), reply.content[1].text)
+	end
 end
 
 -- React and Roact as far as a mount uses them: a hook works only while the renderer draws, and what is mounted holds an

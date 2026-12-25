@@ -449,7 +449,7 @@
           "type": "string"
         },
         "controls": {
-          "description": "Control values to override the story's defaults, keyed by control name.",
+          "description": "Control values to override the story's defaults, keyed by control name, a group as a table.",
           "type": "object"
         },
         "keep": {

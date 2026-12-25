@@ -279,6 +279,12 @@ export class Passes {
 		this.#save();
 	}
 
+	/** Drops every pass of this run: any of its checks may be the one that left something behind. */
+	forget() {
+		for (const name of this.#uses.keys()) delete this.#passes[name];
+		this.#save();
+	}
+
 	#remember(check, own) {
 		const use = Use.of(this.#always, this.#phase, own);
 		const { ran, words, lost, inTest } = use;

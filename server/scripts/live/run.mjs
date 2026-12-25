@@ -126,7 +126,10 @@ async function runChecks(studio, chosen, build, bridge, window, passes) {
 		if (window.isLost) return;
 		const { clean, detail } = await studio.cleanUp();
 		window.isBusy = !clean;
-		if (!clean) summary.add("FAIL", `clean after ${when}`, detail);
+		if (!clean) {
+			summary.add("FAIL", `clean after ${when}`, detail);
+			passes?.forget();
+		}
 		say(`${clean ? "pass" : "FAIL"}  ${`clean after ${when}`.padEnd(20)}  ${detail}`);
 	};
 	if (passes) studio.stops = passes.share(studio.stops);

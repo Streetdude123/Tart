@@ -137,6 +137,37 @@ test("a check is left out until something it used changes, and one that failed n
 	assert.match(listed, /^  runs {2}query-descendants .*\[hasn't passed here\]/m);
 });
 
+test("only a pass is remembered, and none of a run that left something behind", () => {
+	const file = join(mkdtempSync(join(tmpdir(), "tart-passes-")), "passes.json");
+	// It covers its whole process and all that one starts, so it gets one of its own.
+	const script = `
+		import { Passes, readNow } from ${JSON.stringify(new URL("./live/passes.mjs", import.meta.url).href)};
+		const now = readNow({ findStudio: () => "one" });
+		const due = () => ["paused", "touch", "input-seen"].filter((name) => new Passes(process.argv[1], now).why(name));
+		const passes = new Passes(process.argv[1], now);
+		const seen = [];
+		const run = async (names, endings) => {
+			await passes.watch(names.map((name) => ({ name })));
+			await passes.connected();
+			for (const [name, passed] of endings) {
+				await passes.begin({ name });
+				await passes.end({ name }, passed);
+			}
+			seen.push(due());
+		};
+		await run(["paused", "touch", "input-seen"], [["paused", true], ["touch", false]]);
+		await run(["paused"], []);
+		await run(["paused", "touch"], [["paused", true], ["touch", true]]);
+		passes.forget();
+		seen.push(due());
+		passes.close();
+		console.log(JSON.stringify(seen));
+		process.exit();
+	`;
+	const { stdout, stderr } = spawnSync(process.execPath, ["--input-type=module", "-e", script, file], { encoding: "utf8" });
+	assert.deepEqual(JSON.parse(stdout || "null"), [["touch", "input-seen"], ["paused", "touch", "input-seen"], ["input-seen"], ["paused", "touch", "input-seen"]], stderr);
+});
+
 test("what a check used is found again wherever it moved, and not once it's different", () => {
 	const text = `import { sleep } from "./a.mjs";
 const USED = 1;

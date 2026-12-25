@@ -12,7 +12,7 @@ import { withSink } from "./facts.mjs";
 import { input } from "./input.mjs";
 import { otherTart, STREAMS } from "./neighbour.mjs";
 import { measurePicture } from "./pictures.mjs";
-import { IN_PLUGIN_VM, SERVER, client, firstLine, median, ms, sleep } from "./studio.mjs";
+import { IN_PLUGIN_VM, SERVER, client, firstLine, isAlive, median, ms, oneStart, sleep } from "./studio.mjs";
 import { runErrors } from "./run-errors.mjs";
 import { variableChecks } from "./crash-questions.mjs";
 import { recovery } from "./recovery.mjs";
@@ -315,14 +315,18 @@ solo.push(
 	},
 );
 
-/** Takes one picture as an agent would, saves it, and measures the fixture's marker colours in it. */
-async function picture(run, name, args) {
+/** Takes one picture as an agent would, and saves it. */
+async function shoot(run, name, args) {
 	const { text, images } = await run.studio.raw("return await studio.capture_view(" + JSON.stringify({ ...PLAYER, ...args }) + ");");
 	if (images.length !== 1) throw new Error(`${images.length} pictures came back: ${text}`);
 	const path = join(run.out, `${name}.jpg`);
 	writeFileSync(path, images[0]);
-	return { path, ...(await measurePicture(path)) };
+	return path;
 }
+
+/** Measures the fixture's marker colours in one. */
+const measured = async (path) => ({ path, ...(await measurePicture(path)) });
+const picture = async (...asked) => measured(await shoot(...asked));
 
 const NOT_DRAWING = "Studio isn't drawing (is the display off?)";
 
@@ -376,9 +380,9 @@ const screenshots = [
 		proves: "a posed camera is what gets drawn, with the HUD left out and untouched, and the game's own camera script carries on from where it was",
 		async run(run) {
 			const before = await viewState(run);
-			const shot = await picture(run, "custom-camera", atRedWall);
+			const posed = await shoot(run, "custom-camera", atRedWall);
 			const after = await viewState(run);
-			const next = await picture(run, "after-custom-camera", {});
+			const [shot, next] = await Promise.all([posed, await shoot(run, "after-custom-camera", {})].map(measured));
 			if (shot.hud === undefined) return { skip: `saved ${shot.path}; no PowerShell here to measure it` };
 			const moved = Math.max(...before.pose.map((value, index) => Math.abs(value - after.pose[index])));
 			return {
@@ -438,7 +442,7 @@ const factsSolo = {
 			studio.probe("end_test", { ...SERVER, ...IN_PLUGIN_VM }).catch(() => {}),
 		]);
 		if (seconds >= 0) studio.mayBeRunning = false;
-		answers.linkLoss = seconds < 0 ? "never" : seconds < 0.2 ? "at once" : seconds <= 1.5 ? "0.2 to 1.5 s after EndTest" : "later than 1.5 s after EndTest";
+		answers.linkLoss = seconds < 0 ? "never" : seconds < 0.2 ? "at once" : "0.2 s or more after EndTest";
 		const { ok, value, skip } = facts.compare(answers, needed);
 		const gone = `; links gone ${seconds.toFixed(2)} s after EndTest${"streamClients" in answers ? "" : "; stream limit not compared, as other plugins hold some"}`;
 		return skip ? { skip: skip + gone } : { ok, value: value + gone };
@@ -465,7 +469,7 @@ const stopTruth = {
 export async function studioWindows() {
 	if (process.platform !== "win32") return undefined;
 	const listed = await promisify(execFile)("tasklist", ["/FI", "IMAGENAME eq RobloxStudioBeta.exe", "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true }).catch(() => undefined);
-	return listed && [...listed.stdout.matchAll(/^"RobloxStudioBeta\.exe","(\d+)"/gm)].map(([, id]) => id);
+	return listed && [...listed.stdout.matchAll(/^"RobloxStudioBeta\.exe","(\d+)"/gm)].map(([, id]) => Number(id));
 }
 
 const FIXTURE_MAIN = "ServerScriptService.Fixture.Main";
@@ -544,16 +548,14 @@ const twoClients = [
 const twoStop = {
 	name: "two-stop",
 	proves: "ending a multiplayer test closes the server's and both clients' windows",
-	async run({ studio, windowsBefore, studioWindows }) {
-		// By id, because the person may open or close a window of their own meanwhile.
-		const opened = (await studioWindows())?.filter((id) => !windowsBefore?.includes(id)) ?? [];
-		const left = async () => ((await studioWindows()) ?? []).filter((id) => opened.includes(id)).length;
+	async run({ studio, opened }) {
+		const left = () => opened.filter(isAlive).length;
 		const { answered, leftOver, gone } = await studio.stop();
 		const deadline = Date.now() + 10_000;
-		while ((await left()) > 0 && Date.now() < deadline) await sleep(250);
+		while (left() > 0 && Date.now() < deadline) await sleep(100);
 		const links = `answered in ${ms(answered)} with ${leftOver} links left${gone === undefined ? " that never went" : ""}`;
 		if (leftOver === 0 && opened.length === 0) return { skip: `${links}; no Studio process was seen starting, so nothing says the windows closed` };
-		const still = await left();
+		const still = left();
 		return { ok: leftOver === 0 && still === 0, value: `${links}; of the ${opened.length} Studio processes it opened, ${still} still run` };
 	},
 };
@@ -588,7 +590,10 @@ async function startBySwap(run) {
 	run.swapped = await swapWith(run.studio, 2).catch((err) => ({ ok: false, value: firstLine(err.message) }));
 	const status = async () => (await run.studio.tool("playtest", { action: "status" })).text;
 	if (!/^Running/.test(await status())) return run.studio.start({ players: 2 });
-	while (!/2 clients/.test(await status()) && performance.now() - startedAt < 90_000) await sleep(200);
+	while (!/2 clients/.test(await status()) && performance.now() - startedAt < 90_000) {
+		if (!run.swapped.ok && (await run.studio.links()) === 0) throw new Error(`try_scripts gave up and nothing of its test is linked: ${run.swapped.value}`);
+		await sleep(200);
+	}
 	return performance.now() - startedAt;
 }
 
@@ -612,10 +617,7 @@ export function pluginsFor(chosen) {
 	return [...wanted];
 }
 
-/**
- * `alone`: never two of these at once, in whatever windows, for what they use is one for all of Studio: every multiplayer
- * test starts from the same server.rbxl, and a test that reads variables sets the break mode that Studio saves for every process that starts.
- */
+/** `alone`: never two of these at once, as all of Studio has one server.rbxl that multiplayer tests start from, and one saved break mode. */
 export const phases = [
 	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherTart, ...edit, editView, ...styles.map((check) => needsDrawing(check, {})), ...editConnections] },
 	{
@@ -633,10 +635,12 @@ export const phases = [
 		name: "two",
 		alone: true,
 		opens: "one multiplayer test: three extra Studio windows, a server and two clients",
-		async prepare(run) {
-			run.windowsBefore = await run.studioWindows();
-			return startWith(run, 2, run.wants("swap-two") ? () => startBySwap(run) : undefined);
-		},
+		prepare: (run) => oneStart(async () => {
+			const before = await run.studioWindows();
+			await startWith(run, 2, run.wants("swap-two") ? () => startBySwap(run) : undefined);
+			// By id, and before another window may open: the person may close one of their own meanwhile.
+			run.opened = (await run.studioWindows())?.filter((id) => !before?.includes(id)) ?? [];
+		}),
 		checks: [
 			swapTwo, ...twoClients, ...twoConnections, twoStop,
 			leavesNothing("two-leaves-nothing"),
@@ -645,8 +649,8 @@ export const phases = [
 	{ name: "errors", opens: "Play Solo twice, once with a script of the check's own that throws", checks: runErrors },
 	{ name: "again", alone: true, opens: "a multiplayer test that is slow to end, and Play Solo meanwhile", onRequest: true, checks: [playAgain] },
 	{ name: "server-off", opens: "Play Solo once (four times with --all), losing the server on the way", checks: [serverOff] },
-	{ name: "undo", opens: "nothing, but it makes and undoes steps in the fixture window", checks: undo },
-	{ name: "undo-engine", opens: "Play Solo once, and it times and asks what the undo steps stand on", onRequest: true, checks: undoEngine },
+	{ name: "undo", opens: "nothing, but it makes and undoes steps in the fixture window", prepare: ({ studio }) => studio.probe("settled"), checks: undo },
+	{ name: "undo-engine", opens: "Play Solo once, and it times and asks what the undo steps stand on", onRequest: true, prepare: ({ studio }) => studio.probe("settled"), checks: undoEngine },
 	{ name: "starts", opens: "Play Solo, started and stopped --starts times", onRequest: true, checks: [bootOrder] },
 	{ name: "by-hand", opens: "whatever you start: it asks you to press Play", onRequest: true, checks: byHand },
 	{ name: "recovery", alone: true, opens: "Play Solo once, and it ends the fixture's Studio in the middle and opens it again", onRequest: true, checks: [recovery] },

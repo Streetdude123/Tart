@@ -44,8 +44,6 @@ live.Dispatch.Handle(send, { id = id, method = "tool/call", params = { name = "r
 local started = untilTrue(START_SECONDS, function()
 	return reply ~= nil or marks:GetAttribute(MARK) == "waiting"
 end)
--- Past the line that said so, and into the wait.
-task.wait(0.1)
 local early = reply ~= nil
 local cancelledAt = os.clock()
 live.Dispatch.Handle(send, { method = "tool/cancel", params = { id = id } })

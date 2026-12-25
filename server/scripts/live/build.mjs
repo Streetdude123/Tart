@@ -28,15 +28,19 @@ export const ORIGINAL = join(homedir(), "Gizmo");
 /** On the place while the build to compare with has a server to reach. Its plugin stays out of playtests otherwise. */
 export const COMPARING = "TartLiveComparing";
 const PORTS = { this: 8801, original: 8802 };
-/** Every window loads the same plugin file, so the place says which window it is, and that which server is its own. */
-const WINDOW = "TartLiveWindow";
 const PORTS_APART = 10;
+/** Every window loads the same plugin file, so the place says which servers are its own. */
+const portAttribute = (label) => `TartLivePort_${label}`;
 const portOf = (label, window) => PORTS[label] + (window - 1) * PORTS_APART;
 /** What a server notes there is about its window alone. */
 export const homeOf = (label, window = 1) => join(OUT, label, window > 1 ? `home${window}` : "home");
 
-const WAKE_ONLY_IN_FIXTURE = `
--- Added by server/scripts/live/build.mjs: marks when the plugin ran, and stops here in any other place.
+// A plugin still dialling as its test ends leaves the connection behind, and after three or four no HTTP request of this Studio finishes.
+const WAKE_ONLY_COMPARED = `
+if not game:GetService("RunService"):IsEdit() and not workspace:GetAttribute("${COMPARING}") then return end`;
+
+/** Put before a plugin's entry script: it stops that in any other place, and stands in for its `plugin`. */
+const preamble = (label, token) => `-- Added by server/scripts/live/build.mjs.
 do
 	local RunService = game:GetService("RunService")
 	if not RunService:IsEdit() and RunService:GetAttribute("LivePluginAt") == nil then
@@ -44,7 +48,7 @@ do
 	end
 	local function isFixture(): boolean
 		-- The name is there before the place is.
-		if RunService:IsEdit() then return workspace:GetAttribute("${WINDOW}") ~= nil end
+		if RunService:IsEdit() then return workspace:GetAttribute("${portAttribute(label)}") ~= nil end
 		return string.find(game.Name, "^${FIXTURE}") ~= nil or workspace:GetAttribute("${FIXTURE}") == true
 	end
 	local deadline = os.clock() + 20
@@ -53,43 +57,41 @@ do
 		task.wait()
 	end
 end
-`;
+${label === "original" ? WAKE_ONLY_COMPARED : ""}
+local plugin: any = (function(studio: any): any
+	local standIn = {}
+	function standIn:GetSetting(key: string): any
+		if key == "port" then return string.format("%d", workspace:GetAttribute("${portAttribute(label)}")) end
+		if key == "token" then return "${token}" end
+		-- Every local plugin of every window saves in one file, so nothing is written there that a run doesn't need.
+		if key == "placeGuid" then return "${FIXTURE}" end
+		return studio:GetSetting("live_" .. key)
+	end
+	function standIn:SetSetting(key: string, value: any)
+		studio:SetSetting("live_" .. key, value)
+	end
+	return setmetatable(standIn, {
+		__index = function(_, key: string): any
+			local value = studio[key]
+			if type(value) ~= "function" then return value end
+			return function(_, ...) return value(studio, ...) end
+		end,
+	})
+end)(plugin)
 
-// A test that ends while a plugin is still dialling leaves that connection behind, and after three or four of them no HTTP
-// request of this Studio finishes: no character spawns in any later playtest.
-const WAKE_ONLY_COMPARED = `
-if not game:GetService("RunService"):IsEdit() and not workspace:GetAttribute("${COMPARING}") then return end
-`;
-
-const INIT = "Bridge.Init(script.Tools, { GetPlaceGuid = getPlaceGuid })\n";
-// So probes/cancel.luau can send a call and cancel it as the server does, and read what became of it.
-const SHOW_DISPATCH = `do
+-- So probes/cancel.luau can send a call and cancel it as the server does. Once the bridge is set up.
+task.defer(function()
 	local dispatch = script.Bridge:FindFirstChild("Dispatch")
 	if dispatch then
 		require(script.Env).state.live = { Dispatch = (require :: any)(dispatch) }
 	end
-end
+end)
 `;
 
-/** The plugin's entry script, tied to one server and to the fixture. Throws if the script no longer has the parts it replaces. */
-export function rewireEntry(source, port, token, onlyCompared = false) {
-	const replace = (text, from, to) => {
-		if (!text.includes(from)) throw new Error(`src/plugin/init.server.luau no longer contains ${from}; update rewireEntry in build.mjs`);
-		return text.replaceAll(from, to);
-	};
-	let entry = replace(source, "--!strict\n", `--!strict\n${WAKE_ONLY_IN_FIXTURE}${onlyCompared ? WAKE_ONLY_COMPARED : ""}`);
-	entry = replace(entry, INIT, INIT + SHOW_DISPATCH);
-	entry = replace(entry, 'plugin:GetSetting("port")', `string.format("%d", ${port} + (workspace:GetAttribute("${WINDOW}") - 1) * ${PORTS_APART})`);
-	entry = replace(entry, 'plugin:GetSetting("token")', `"${token}"`);
-	// Every local plugin of every window saves in one file, so nothing is written there that a run doesn't need.
-	entry = replace(entry, 'plugin:GetSetting("placeGuid")', `"${FIXTURE}"`);
-	return entry.replaceAll('plugin:GetSetting("', 'plugin:GetSetting("live_').replaceAll('plugin:SetSetting("', 'plugin:SetSetting("live_');
-}
+/** The plugin's entry script, tied to the fixture and to the servers its place names. */
+export const rewireEntry = (source, label, token) => preamble(label, token) + source;
 
-/**
- * Names the copies of Tart in one Studio would share: each would destroy the other's way into the game's VM, and take
- * the other's hooks in _G for its own. A client's number is an attribute in CoreGui, given by each one's own server.
- */
+/** Names what two copies of Tart in one Studio would share, or each would destroy the other's way into the game's VM and take its hooks in _G. */
 export function renameShared(plugin, label, product = "Tart") {
 	const mine = `__TARTLIVE_${label}_`;
 	for (const entry of readdirSync(plugin, { recursive: true, withFileTypes: true })) {
@@ -138,13 +140,12 @@ function buildRepo(label, repo) {
 	}
 	const entry = join(dir, "plugin", "init.server.luau");
 	cpSync(join(repo, "src", "plugin"), join(dir, "plugin"), { recursive: true });
-	writeFileSync(entry, rewireEntry(readFileSync(entry, "utf8").replaceAll("\r\n", "\n"), PORTS[label], token, label === "original"));
+	writeFileSync(entry, rewireEntry(readFileSync(entry, "utf8").replaceAll("\r\n", "\n"), label, token));
 	const product = productOf(repo);
 	writeFileSync(join(dir, "product"), product);
 	renameShared(join(dir, "plugin"), label, product);
 	const project = join(dir, "plugin.project.json");
 	writeFileSync(project, JSON.stringify({ name: `TartLive-${label}`, tree: { $path: "plugin" } }));
-	mkdirSync(join(OUT, "plugins"), { recursive: true });
 	execFileSync("rojo", ["build", project, "-o", pluginFile(label)], { stdio: "ignore" });
 
 	const git = (...args) => execFileSync("git", ["--no-optional-locks", "-C", repo, ...args], { encoding: "utf8" }).trim();
@@ -156,7 +157,7 @@ function buildPlace(file, window, change = () => {}) {
 	const fixture = join(HERE, "fixture");
 	const withFullPaths = (node) => Object.fromEntries(Object.entries(node).map(([name, value]) => [name, name === "$path" ? join(fixture, value) : value?.constructor === Object ? withFullPaths(value) : value]));
 	const { tree } = withFullPaths(JSON.parse(readFileSync(join(fixture, "default.project.json"), "utf8")));
-	tree.Workspace.$properties.Attributes[WINDOW] = { Float64: window };
+	for (const label of Object.keys(PORTS)) tree.Workspace.$properties.Attributes[portAttribute(label)] = { Float64: portOf(label, window) };
 	change(tree);
 	const name = basename(file, ".rbxl");
 	const project = join(OUT, `${name}.project.json`);

@@ -3,32 +3,28 @@
 import { cpus, freemem } from "node:os";
 import { MOST_WINDOWS } from "./build.mjs";
 
+/** From one window's opening to its plugin's connection, and only then does the next one open. */
+const OPENS_SECONDS = 8;
+
 export class Work {
-	#left;
 	#secondsOf;
 	#aloneIsRunning = false;
 
 	/** `secondsOf` gives how long a phase should take. */
 	constructor(phases, secondsOf) {
-		this.#left = [...phases];
+		this.left = [...phases];
 		this.#secondsOf = secondsOf;
 	}
 
-	/** What nobody took. */
-	get left() {
-		return this.#left;
+	/** The phase a window should run now, or undefined: what has to wait goes to the window it waits for. */
+	get next() {
+		return this.left.filter(({ alone }) => !(alone && this.#aloneIsRunning)).toSorted((a, b) => this.#secondsOf(b) - this.#secondsOf(a))[0];
 	}
 
-	/** The next phase, or undefined when there is none for this window: what has to wait goes to the window it waits for. */
 	take() {
-		const free = this.#left.filter(({ alone }) => !(alone && this.#aloneIsRunning));
-		// Those that can't overlap are as long as all of them together.
-		const waiting = this.#left.filter(({ alone }) => alone).reduce((total, phase) => total + this.#secondsOf(phase), 0);
-		const weight = (phase) => (phase.alone ? waiting : this.#secondsOf(phase));
-		const next = free.toSorted((a, b) => weight(b) - weight(a))[0];
-		if (!next) return undefined;
-		this.#left.splice(this.#left.indexOf(next), 1);
-		if (next.alone) this.#aloneIsRunning = true;
+		const { next } = this;
+		this.left = this.left.filter((phase) => phase !== next);
+		if (next?.alone) this.#aloneIsRunning = true;
 		return next;
 	}
 
@@ -37,10 +33,10 @@ export class Work {
 	}
 }
 
-/** Seconds until the last of `windows` is done with these phases. */
+/** Seconds from the first window's connection until the last of `windows` is done with these phases. */
 export function lasting(phases, secondsOf, windows) {
 	const work = new Work(phases, secondsOf);
-	const busy = Array.from({ length: windows }, () => ({ until: 0 }));
+	const busy = Array.from({ length: windows }, (_, index) => ({ until: index * OPENS_SECONDS }));
 	let end = 0;
 	while (busy.length > 0) {
 		const window = busy.sort((a, b) => a.until - b.until)[0];
@@ -55,11 +51,11 @@ export function lasting(phases, secondsOf, windows) {
 /** A window that saves less isn't worth its memory. */
 const WORTH_SECONDS = 4;
 export const GB = 2 ** 30;
-/** What a run took in Studio 0.751: the first window with a multiplayer test's three, and each further one beside it. */
+/** Measured in Studio 0.751: the first window with a multiplayer test's three, and each further one beside it. */
 const FIRST_WINDOW = 7 * GB;
 const NEXT_WINDOW = 3 * GB;
 const LEFT_TO_OTHERS = 4 * GB;
-/** A second window halves the wait even on a full processor. A third saved 8 of 96 seconds there, and fills it for everyone else. */
+/** On a full processor a third window saved little, and slowed everyone else. */
 const IDLE_FOR_THIRD = 0.25;
 
 function processorTime() {
@@ -68,8 +64,8 @@ function processorTime() {
 }
 const atStart = processorTime();
 
-/** What nobody uses now: bytes of memory, and the share of the processor since this was loaded. */
-export function whatIsFree() {
+/** Bytes of memory, and the share of the processor since this was loaded. */
+function whatIsFree() {
 	const now = processorTime();
 	return { memory: freemem(), idle: now.all > atStart.all ? (now.idle - atStart.idle) / (now.all - atStart.all) : 1 };
 }

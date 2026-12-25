@@ -18,8 +18,7 @@ export const recovery = {
 		if ((await window.end()) === 0) throw new Error(`no Studio window has ${window.file} in its title, so none was ended`);
 		const reopenedAt = performance.now();
 		const left = await breakMode(build);
-		await window.open();
-		await studio.find(REOPENED_WITHIN_MS).catch((err) => {
+		await window.arrive(() => studio.find(Infinity), { withinMs: REOPENED_WITHIN_MS }).catch((err) => {
 			throw new Error(`${err.message}; open it, and see that Studio's break on errors is never`);
 		});
 		studio.mayBeRunning = false;

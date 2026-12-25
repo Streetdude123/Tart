@@ -1,7 +1,7 @@
 // Whether playtests stay reachable while their connections fail in the ways a run can cause: cut sockets, full slots, a server that goes away.
 
 import { httpAlive, withSink } from "./facts.mjs";
-import { IN_PLUGIN_VM, SERVER, client, ms, problem, sleep } from "./studio.mjs";
+import { IN_PLUGIN_VM, SERVER, client, ms, oneStart, problem, sleep } from "./studio.mjs";
 
 const MB = 1024 * 1024;
 
@@ -130,7 +130,7 @@ export const playAgain = {
 	name: "play-again",
 	seconds: 30,
 	proves: "a playtest started while the last one's server is still shutting down has its own server and clients, numbered from 1",
-	async run({ studio, tap }) {
+	run: ({ studio, tap }) => oneStart(async () => {
 		const from = tap.linked.length;
 		const wrong = [];
 		studio.mayBeRunning = true;
@@ -157,7 +157,7 @@ export const playAgain = {
 		const overlap = servers[0]?.wentAt - servers[1]?.cameAt;
 		if (!(overlap > 0)) wrong.push("the first test was gone before the next one came, so this proves nothing");
 		return { ok: wrong.length === 0, value: [...wrong, `the first test's server went ${ms(overlap)} after the next one's came`].join("; ") };
-	},
+	}),
 };
 
 export const twoConnections = [

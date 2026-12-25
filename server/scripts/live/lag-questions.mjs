@@ -112,6 +112,28 @@ game:GetService("RunService").PreRender:Connect(function()
 end)`,
 };
 
+const LEADERBOARD = {
+	server: `local remote = Instance.new("RemoteFunction")
+remote.Name = "GetLeaderboard"
+remote.Parent = game:GetService("ReplicatedStorage")
+local rows = {}
+for index = 1, 200 do
+	rows[index] = { rank = index, name = "Player" .. index, coins = index * 1000, wins = index % 90 }
+end
+remote.OnServerInvoke = function()
+	return rows
+end`,
+	client: `local remote = game:GetService("ReplicatedStorage"):WaitForChild("GetLeaderboard")
+local shown
+local function pollLeaderboard()
+	shown = remote:InvokeServer()
+end
+while true do
+	pollLeaderboard()
+	task.wait()
+end`,
+};
+
 const COINS = `${PART}
 local folder = Instance.new("Folder")
 folder.Name = "SpinningCoins"
@@ -346,6 +368,7 @@ export const lagCases = [
 	{ name: "lag-freeze", broken: "a game whose server saves for 150 ms once a second", game: { server: SAVES }, expects: ["freezes", "autosaveProfiles"] },
 	{ name: "lag-remote-out", isEveryday: true, broken: "a game that sends every enemy to every player each frame", game: SNAPSHOTS, expects: ["network to each player", "EnemySnapshot"] },
 	{ name: "lag-remote-in", isDrawn: true, broken: "a game whose clients report every bullet each frame", game: BULLETS, expects: ["network from each player", "BulletMoved"] },
+	{ name: "lag-remote-function", broken: "a game whose clients ask for the whole leaderboard each frame", game: LEADERBOARD, expects: ["network to each player", "pollLeaderboard", "RemoteFunction"] },
 	{ name: "lag-moved-parts", broken: "a game whose server turns 400 anchored coins each frame", game: { server: COINS }, expects: ["network to each player", "SpinningCoins"] },
 	{ name: "lag-physics", broken: "a game with 1200 loose crates in a pit that is stirred", game: { server: CRATES }, expects: ["physics", "CratePit"] },
 	{ name: "lag-triangles", isEveryday: true, isDrawn: true, broken: "a game with 6000 balls in view", game: { server: FLOWERS }, expects: ["drawing", "FlowerField"] },

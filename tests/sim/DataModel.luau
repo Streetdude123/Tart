@@ -198,6 +198,7 @@ function DataModel.new(options: Options): (path: string) -> any
 		},
 		GuiService = {},
 		PluginGuiService = {},
+		Stats = {},
 		UserInputService = {},
 	}
 	for name, service in options.services do

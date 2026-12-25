@@ -116,6 +116,38 @@ it("everyone waiting on a playtest shares its deadline, which one that is linked
 	assert.deepEqual(await back, { ready: true, player: 1 });
 });
 
+it("a launch is over once each of its DataModels was here, or it ended, or it had its time, however its connections come and go", async (t) => {
+	t.after(() => mock.timers.reset());
+	mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+	const launch = () => {
+		const linked = linkedTest();
+		linked.test.expect(2);
+		const seen = { isOver: false };
+		void linked.test.launched().then(() => (seen.isOver = true));
+		const isOver = async () => (await Promise.resolve(), seen.isOver);
+		return { ...linked, isOver };
+	};
+	const up = launch();
+	up.join(up.link(1), "server");
+	up.join(up.link(2, 1), "client");
+	up.hear(2, say.gone);
+	assert.equal(await up.isOver(), false);
+	up.join(up.link(3, 2), "client");
+	assert.equal(await up.isOver(), true);
+
+	const refused = launch();
+	refused.test.finish("Studio couldn't start it");
+	assert.equal(await refused.isOver(), true);
+
+	const flapping = launch();
+	for (let second = 0; second < 90; second += 5) {
+		assert.equal(await flapping.isOver(), false);
+		flapping.link(1);
+		mock.timers.tick(5_000);
+	}
+	assert.equal(await flapping.isOver(), true);
+});
+
 const client = (sessionId: string, player: number) =>
 	Object.assign(openSession(sessionId), { role: "client", player });
 

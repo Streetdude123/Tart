@@ -1,9 +1,7 @@
 // What to find out from a real Studio. Each check returns { ok, value } or { skip: why }, and throws when a call failed.
 
-import { execFile } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { clicks } from "./clicks.mjs";
 import { killedServer } from "./killed.mjs";
 import { editConnections, leavesNothing, playAgain, serverOff, soloConnections, twoConnections } from "./connections.mjs";
@@ -13,15 +11,14 @@ import { input } from "./input.mjs";
 import { otherTart, STREAMS } from "./neighbour.mjs";
 import { measurePicture } from "./pictures.mjs";
 import { IN_PLUGIN_VM, SERVER, client, firstLine, median, ms, sleep } from "./studio.mjs";
-import { isAlive } from "../../dist/studio/processes.js";
-import { oneStart } from "../../dist/studio/starts.js";
+import { isAlive, processesConnectedTo } from "../../dist/studio/processes.js";
 import { runErrors } from "./run-errors.mjs";
 import { conditionChecks, conditionsTwo } from "./condition-questions.mjs";
 import { variableChecks } from "./crash-questions.mjs";
 import { deviceChecks } from "./device-questions.mjs";
 import { lagChecks, otherLagChecks } from "./lag-questions.mjs";
 import { leakChecks } from "./leak-questions.mjs";
-import { openAndClose } from "./open.mjs";
+import { oneAtATime, openAndClose } from "./open.mjs";
 import { readyChecks } from "./ready.mjs";
 import { recovery } from "./recovery.mjs";
 import { reactStory } from "./stories.mjs";
@@ -476,12 +473,21 @@ const stopTruth = {
 	},
 };
 
-/** The process ids of the open ones, or undefined when this machine can't say. */
-export async function studioWindows() {
-	if (process.platform !== "win32") return undefined;
-	const listed = await promisify(execFile)("tasklist", ["/FI", "IMAGENAME eq RobloxStudioBeta.exe", "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true }).catch(() => undefined);
-	return listed && [...listed.stdout.matchAll(/^"RobloxStudioBeta\.exe","(\d+)"/gm)].map(([, id]) => Number(id));
+/** The processes that the window's DataModels are in: its own, and one for each side of a multiplayer test. None when this machine can't say. */
+async function processesOf({ tap }) {
+	return process.platform === "win32" ? [...new Set((await processesConnectedTo(tap.port)).values())] : [];
 }
+
+const oneProcess = {
+	name: "solo-process",
+	seconds: 1,
+	proves: "Play Solo runs in the window's own process, so it needs no turn among the Studios that start",
+	async run(run) {
+		const [sockets, processes] = [await run.tap.until(() => run.tap.own().length > 0, 2_000), await processesOf(run)];
+		if (processes.length === 0) return { skip: "this machine doesn't say which process a connection belongs to" };
+		return { ok: Boolean(sockets) && processes.length === 1, value: `${run.tap.own().length} playtest sockets beside the window's, from ${processes.length} process` };
+	},
+};
 
 const FIXTURE_MAIN = "ServerScriptService.Fixture.Main";
 const fixtureSource = (name) => readFileSync(new URL(`./fixture/server/${name}`, import.meta.url), "utf8");
@@ -565,7 +571,7 @@ const twoStop = {
 		const deadline = Date.now() + 10_000;
 		while (left() > 0 && Date.now() < deadline) await sleep(100);
 		const links = `answered in ${ms(answered)} with ${leftOver} links left${gone === undefined ? " that never went" : ""}`;
-		if (leftOver === 0 && opened.length === 0) return { skip: `${links}; no Studio process was seen starting, so nothing says the windows closed` };
+		if (leftOver === 0 && opened.length === 0) return { skip: `${links}; this machine doesn't say which processes it opened, so nothing says the windows closed` };
 		const still = left();
 		return { ok: leftOver === 0 && still === 0, value: `${links}; of the ${opened.length} Studio processes it opened, ${still} still run` };
 	},
@@ -637,7 +643,7 @@ export const phases = [
 		prepare: (run) => startWith(run, 1),
 		checks: [
 			...solo, ...screenshots, needsDrawing(touch), needsDrawing(clicks), needsDrawing(input), ...soloConnections,
-			factsSolo,
+			factsSolo, oneProcess,
 			leavesNothing("solo-leaves-nothing"),
 		],
 	},
@@ -646,12 +652,12 @@ export const phases = [
 		name: "two",
 		alone: true,
 		opens: "one multiplayer test: three extra Studio windows, a server and two clients",
-		prepare: (run) => oneStart(async () => {
-			const before = await run.studioWindows();
+		prepare: async (run) => {
+			const before = await processesOf(run);
 			await startWith(run, 2, run.wants("swap-two") ? () => startBySwap(run) : undefined);
-			// By id, and before another window may open: the person may close one of their own meanwhile.
-			run.opened = (await run.studioWindows())?.filter((id) => !before?.includes(id)) ?? [];
-		}),
+			await run.tap.until(() => run.tap.own().length === 3, 2_000);
+			run.opened = (await processesOf(run)).filter((id) => !before.includes(id));
+		},
 		checks: [
 			swapTwo, ...twoClients, ...twoConnections, twoStop,
 			leavesNothing("two-leaves-nothing"),
@@ -670,5 +676,6 @@ export const phases = [
 	{ name: "conditions", alone: true, opens: "a multiplayer test: three extra Studio windows", onRequest: true, checks: [conditionsTwo] },
 	{ name: "recovery", alone: true, opens: "Play Solo once, and it ends the fixture's Studio in the middle and opens it again", onRequest: true, checks: [recovery] },
 	{ name: "open", opens: "a Rojo project four times through tart.open, in a window beside the fixture's", checks: [openAndClose] },
+	{ name: "turns", alone: true, opens: "a multiplayer test twice, and a window beside the fixture's through tart.open meanwhile", onRequest: true, checks: [oneAtATime] },
 	{ name: "killed", opens: "Play Solo eight times through the original's server", onRequest: true, byOriginal: true, checks: [killedServer] },
 ];

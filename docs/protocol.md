@@ -372,7 +372,7 @@ Stopping "the current one" at the end of a timeline could otherwise end a person
 
 | method | params | result |
 |---|---|---|
-| `test/start` | `players`, `variables?`: errors are to come with their variables | `id`, or an error describing the one Studio would refuse it for. A person's that is still closing after a few seconds isn't one: Studio is asked |
+| `test/start` | `players`, `variables?`: errors are to come with their variables, `remainingMs?`: what is left of the call's own time | `id`, or an error describing the one Studio would refuse it for. A person's that is still closing after a few seconds isn't one: Studio is asked. With two or more players the answer comes once no other Studio is starting on the machine, see below |
 | `test/ended` | `id`, `reason?` | `ok`. The call that started that test has returned, whether or not it is the current one |
 | `test/status` | — | `running`: its age and clients as text, and how many other playtests are open. Absent when there isn't one. `id`: which one that is |
 | `test/await` | `clients`: how many, `named?`: which numbers | `ready`, `reason` when it isn't, and `player`, the client that a call naming none reaches. The playtest knows how long its DataModels may take |
@@ -391,6 +391,12 @@ A playtest is over when the last of its DataModels is gone. One that Tart starte
 Studio won't start another before then. From the moment its server is gone it is *closing*: a new DataModel is no longer
 guessed to be part of it, and when it is the current one, `test/*` other than `test/ended` first waits for the rest to go.
 So a `test/stop` that succeeds has left nothing of that test behind.
+
+The server and each client of a test with two or more players are Studios of their own, and those start one at a time (section
+12). So `test/start` waits for its turn, telling the call it is part of every 5 s what it waits for, which starts that call's
+timeout over but not its deadline. The turn lasts until each of them has connected once, the test is over, or 90 s have
+passed. `test/start` takes `tool/cancel`, and the plugin then still waits for the answer: the turn may have been given
+already, and it gives it back with `test/ended`.
 
 ### How a playtest DataModel gets here
 
@@ -639,7 +645,8 @@ nothing on the plugin's connection can carry it.
 
 `open` and `close` are the server's own tools (`studio/opened.ts`). The client's process resolves the path and builds a Rojo
 project, since only it has the agent's folder and `PATH`. The bridge does the rest, one start at a time on the whole
-machine (`studio/starts.ts`): Studios that start together can sign the person out.
+machine (`studio/starts.ts`), in the same queue as playtests with several players: Studios that start together can sign the
+person out.
 
 Closing ends a process, and the person's own windows are processes of the same program. So `opened-windows.json` in the
 state folder keeps the process id *and start time* of each window Tart opened, and a window is ended only if all of these agree:

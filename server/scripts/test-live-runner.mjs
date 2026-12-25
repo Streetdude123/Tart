@@ -17,7 +17,6 @@ import { canReuse, removeOurs } from "./live/fixture-window.mjs";
 import { Passes, readNow } from "./live/passes.mjs";
 import { PluginGraph, readPlugin } from "./live/plugin-graph.mjs";
 import { isOfPlace } from "../dist/studio/processes.js";
-import { oneStart } from "../dist/studio/starts.js";
 import { whyNotReady } from "../dist/studio/log.js";
 import { Trace } from "./live/trace.mjs";
 import { GB, Work, lasting, windowsFor } from "./live/work.mjs";
@@ -470,20 +469,6 @@ print("saved", saved.linkId, saved.live_linkId)
 	assert.deepEqual(run("original", { ...second, isEdit: false }), asleep);
 	assert.equal(run("original", { ...second, isEdit: false, attributes: `{ TartLivePort_original = 8812, ${COMPARING} = true }` }).length, 3);
 	assert.deepEqual([1, 2, 3].map((window) => fixtureFile(window).split(/[\\/]/).at(-1)), ["TartLiveFixture.rbxl", "TartLiveFixture2.rbxl", "TartLiveFixture3.rbxl"]);
-});
-
-test("Studios start one at a time, and one that fails lets the next start", async () => {
-	const said = [];
-	const start = (name, fails) => oneStart(async () => {
-		said.push(`${name} starts`);
-		await new Promise((resolve) => setTimeout(resolve, 5));
-		said.push(`${name} is up`);
-		if (fails) throw new Error("signed out");
-		return name;
-	});
-	const all = await Promise.allSettled([start("one"), start("two", true), start("three")]);
-	assert.deepEqual(said, ["one starts", "one is up", "two starts", "two is up", "three starts", "three is up"]);
-	assert.deepEqual(all.map(({ status }) => status), ["fulfilled", "rejected", "fulfilled"]);
 });
 
 test("a window that will never connect says why, by the log of the Studio that was started for it", () => {

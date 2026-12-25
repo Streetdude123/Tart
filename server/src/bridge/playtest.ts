@@ -144,6 +144,14 @@ export class Playtest {
 		this.upBy = Math.max(this.upBy, Date.now() + (players > 1 ? BOOT_MS.multiplayer : BOOT_MS.solo));
 	}
 
+	/**
+	 * Until every process it opens has been here once, which each is only when it has signed in, or it's over. Never longer
+	 * than a launch may take, whatever its connections do meanwhile: nobody else may start a Studio until then.
+	 */
+	launched(): Promise<void> {
+		return this.until(() => !this.live || (this.hadServer && this.used.size >= (this.launching ?? 0)), BOOT_MS.multiplayer);
+	}
+
 	join(peer: Session, uptimeSeconds: number): void {
 		this.startedAt = Math.min(this.startedAt, Date.now() - uptimeSeconds * 1000);
 		if (peer.role === "server") {

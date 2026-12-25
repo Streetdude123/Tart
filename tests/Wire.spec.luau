@@ -72,7 +72,7 @@ local function runDeferred(session: Session)
 end
 
 -- A connected Bridge, over the real WebSocket transport and a stand-in for the engine's socket.
-local function connect(server: any): Session
+local function connect(server: any, links: any?): Session
 	local session: Session = { bridge = nil, scope = nil, sent = {}, refuse = false, warned = {}, deferred = {}, registry = nil, receive = nil :: any }
 	local handlers: { [string]: (...any) -> () } = {}
 	local socket: any = setmetatable({
@@ -111,7 +111,7 @@ local function connect(server: any): Session
 		task = task,
 		warn = function(text: string) table.insert(session.warned, text) end,
 		time = function(): number return 0 end,
-	}, http).bridge
+	}, http, links).bridge
 	session.bridge.Init({}, {})
 	session.bridge.Connect("1", "token")
 	handlers.Opened(101)
@@ -270,6 +270,27 @@ Spec["a tool called by a tool gets the time that is left, and is cancelled with 
 	assert(answer.ok == false and string.find(answer.why, "cancelled", 1, true), tostring(answer.why))
 	local told: any = serde.decode("json", session.sent[3])
 	assert(#session.sent == 3 and told.method == "tool/cancel" and told.params.id == asked.id and told.id == nil)
+end
+
+Spec["a cancelled start of a playtest still hears whether it had its turn, which it then gives back"] = function()
+	local session = connect(SERVER, { Connected = { Connect = function() end }, GetPluginConnectionsOfType = function(): any return {} end })
+	local before: number = #session.sent
+	local deadline = Deadline.In(5)
+	local answer: any = nil
+	resume(function()
+		session.scope.Adopt(session.scope.Root(deadline, 0))
+		answer = session.bridge.Test("start", { players = 2 })
+	end)
+	runDeferred(session)
+	local asked: any = serde.decode("json", session.sent[before + 1])
+	assert(asked.method == "test/start" and asked.params.remainingMs <= 5000)
+	Deadline.Cancel(deadline)
+	runDeferred(session)
+	local told: any = serde.decode("json", session.sent[before + 2])
+	assert(told.method == "tool/cancel" and told.params.id == asked.id and answer == nil)
+	session.receive(serde.encode("json", { jsonrpc = "2.0", id = asked.id, result = { id = "t1" } }))
+	runDeferred(session)
+	assert(answer.id == "t1")
 end
 
 Spec["an answer that can't be sent still says the libraries arrived"] = function()

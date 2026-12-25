@@ -97,7 +97,10 @@ function Session.Start(players: number, over: (() -> ())?, variables: boolean?, 
 		return refused
 	end
 
-	local failure = if wanted then Conditions.Before(players, wanted) else nil
+	local failure = if Deadline.Passed(Scope.Deadline())
+		then "the call was over before its playtest started"
+		elseif wanted then Conditions.Before(players, wanted)
+		else nil
 	if failure then
 		Loans.ReturnAll()
 		Bridge.Test("ended", { id = test.id, reason = failure })

@@ -80,3 +80,10 @@ local result, id = AssetService:CreateAssetAsync(part.MeshContent.Object, Enum.A
 2. Use `capture_view` with custom cameras at eye level. Each fine detail fills most of a frame, and natural areas are seen along their length. Wide shots hide these problems.
 3. Anything that looks odd is a bug: visible primitives, steps, gaps, floating pieces, copies that look pasted, textures too large for the object.
 4. Rebuild a bad object instead of adding trim to it, then take the same shot again.
+
+**Without Studio:** if [r-object](https://github.com/Anime-Vanguards/r-object) is installed (`r-object --version`), export the model once with `export_rbxm({ name = "Hut", paths = { "Workspace.Hut" } })`, then use the file:
+
+- `r-object render ~/.tart/files/Hut.rbxm --views front,iso,turntable:8 --out <folder>` draws it from many angles.
+- `r-object cost ~/.tart/files/Hut.rbxm --views iso --preset phone --out <folder>` estimates its draw calls and triangles.
+
+Mesh previews that aren't uploaded yet won't be there. Take the final close-ups with `capture_view`.

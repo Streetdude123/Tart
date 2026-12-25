@@ -6,7 +6,6 @@ import { decodePng, encodePng, pngSize, rasterize, type Recording, type Surface 
 import { encodeJpeg } from "./jpeg.js";
 import { TILE_FORMATS } from "./capture-pixels.js";
 import { captureStudioFrame, stitchContactSheet } from "./capture.js";
-import { renderUiWithRur, type RurUiDirective } from "./rur.js";
 import { renderUiScene, type UiScene } from "./ui.js";
 import { rememberAsset, uploadImage } from "./upload.js";
 
@@ -161,13 +160,9 @@ async function draw(directive: Directive, kind: "ui" | "png"): Promise<Outcome> 
 		let png: Buffer;
 		let note = "";
 		if (kind === "ui") {
-			if (typeof directive.rbxm === "string") {
-				({ png, note } = await renderUiWithRur(directive as unknown as RurUiDirective));
-			} else {
-				const rendered = renderUiScene(directive as unknown as UiScene);
-				png = encodePng(rendered.surface);
-				note = rendered.note;
-			}
+			const rendered = renderUiScene(directive as unknown as UiScene);
+			png = encodePng(rendered.surface);
+			note = rendered.note;
 		} else {
 			png = encodePng(rasterize(directive as unknown as Recording));
 		}

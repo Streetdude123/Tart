@@ -111,6 +111,14 @@ Story rules:
 - Every prop worth flipping is a control: `UILabs.Number(def, min, max, step)`, `String`, `Boolean`, `Choose(list, i)`, `EnumList`, `Datatype.Color3`. `mount_story` overrides take raw values; Color3 takes `"r,g,b"`.
 - `mount_story` mounts with fixed values, so it can't catch a control that never updates. Only UI Labs shows that bug.
 
+## Without Studio
+
+If [r-interface](https://github.com/Anime-Vanguards/r-interface) is installed (`r-interface --version`), it draws a story from the project's files with real fonts and 9-slice images, and writes every element's position to `scene.json`. From the project folder:
+
+`r-interface render --story src/HexStat.story.luau --viewport 844x390 --dir <absolute folder>` (`--out` instead of `--dir` when it was built from source)
+
+For UI that exists only in Studio, `export_rbxm` it and pass `--model <file>` instead of `--story`. StyleSheet rules don't show that way, even with the sheet exported too, so look at styled UI with `screenshot_ui`.
+
 ## Design module
 
 `ReplicatedStorage.Design.Build()` creates the Style Editor layout under itself: `StyleSheet`, `TokenSheet`, and `Themes/<Group>/<Name>`. Rojo can't author StyleRule properties, so it's built on first require. `Design.SetTheme("Ice")` restyles everything.

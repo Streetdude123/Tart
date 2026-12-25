@@ -19,7 +19,6 @@ import {
 	type ToolsChangedParams,
 } from "../protocol.js";
 import { refusal, runPostProcess, settle } from "../postprocess.js";
-import { drawsModels } from "../rur.js";
 import { isNames, rojoMap, type ScriptHash } from "../rojo.js";
 import { readLedger, writeLedger } from "../ledger.js";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -238,11 +237,6 @@ function attach(socket: WebSocket, origin: HttpRequest | LinkedSocket, registry:
 		if (msg.method === "tool/invoke") {
 			// A notification would have nowhere to put the answer, and the answer is the point.
 			if ("id" in msg) await invokeTool(socket, msg as JsonRpcRequest, session, registry);
-			return;
-		}
-
-		if (msg.method === "ui/renderer") {
-			replyOk(socket, msg, { drawsModels: drawsModels() });
 			return;
 		}
 

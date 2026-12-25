@@ -1,13 +1,16 @@
 // The Studio windows a run has to itself. The person's own are never touched, so a process is matched to the fixture first, and a file by its name.
 
 import { execFileSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { NotOpenedError, arrive, untilUpdated } from "../../dist/studio/arrival.js";
-import { CREATE, endAll, isAlive, isOfPlace, isStudio, listProcesses, powershell, quoted } from "../../dist/studio/processes.js";
+import { robloxFolder } from "../../dist/config.js";
+import { arrive, untilUpdated } from "../../dist/studio/arrival.js";
+import { OPENED } from "../../dist/studio/opened.js";
+import { PLACES, hashOf } from "../../dist/studio/place-files.js";
+import { CREATE, NotOpenedError, endAll, isAlive, isOfPlace, isStudio, listProcesses, powershell, quoted } from "../../dist/studio/processes.js";
 import { oneStart } from "../../dist/studio/starts.js";
 import { BORROWED } from "../../dist/studio-settings.js";
 import { OPENS, REPO, fixtureFile, homeOf, pluginFile } from "./build.mjs";
@@ -21,9 +24,8 @@ const LOOK_EVERY_MS = 250;
 export const CLOSED = "the fixture's Studio window closed";
 const PUT_BACK_WITHIN_MS = 10_000;
 
-const studioFolder = (...names) => join(process.env.LOCALAPPDATA, "Roblox", ...names);
-const pluginsFolder = () => studioFolder("Plugins");
-const autosavesFolder = () => studioFolder("RobloxStudio", "AutoSaves");
+const pluginsFolder = () => robloxFolder("Plugins");
+const autosavesFolder = () => robloxFolder("RobloxStudio", "AutoSaves");
 
 const GUARD = fileURLToPath(new URL("./guard.mjs", import.meta.url));
 const startGuard = (...args) => powershell(`$hidden = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0; CreateFlags = [uint32]16 }
@@ -49,8 +51,6 @@ function recordFile() {
 	return join(git, "..", ".local", "live-window.json");
 }
 
-const hash = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
-
 /** What a test borrowed of Studio's settings is noted, and only a window that connects can put it back. */
 const noteIn = (home) => join(home, BORROWED);
 export const isAnythingBorrowed = (home) => Boolean(home) && existsSync(noteIn(home));
@@ -61,9 +61,8 @@ export async function untilPutBack(home) {
 }
 
 /** Those that the server for tart.open has open, by its own record. */
-const RECORD_OF_OPENED = "opened-windows.json";
 function openedIn(home) {
-	const file = join(home, RECORD_OF_OPENED);
+	const file = join(home, OPENED);
 	return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
 }
 
@@ -94,8 +93,7 @@ export class FixtureWindow {
 	arrive(connect, { withinMs, say, isNeeded = () => true }) {
 		return oneStart(async () => {
 			if (!isNeeded()) return undefined;
-			const told = say && ((what) => what.includes("updating") && say(what));
-			const answer = await arrive({ file: this.file, opened: this.opened, connect, withinMs, say: told, onOpened: (opened) => this.#nowIs(opened) });
+			const answer = await arrive({ file: this.file, opened: this.opened, connect, withinMs, say, onOpened: (opened) => this.#nowIs(opened) });
 			this.#watchOver();
 			return answer;
 		}).catch((err) => {
@@ -191,7 +189,7 @@ export class FixtureWindows {
 	/** Makes `count` windows ready to be opened with these plugins and no others of ours. Says what it found, if anything. */
 	async ready(labels, count) {
 		this.all = Array.from({ length: count }, (_, index) => this.#window(index + 1));
-		const files = Object.fromEntries([...this.all.map(({ file }) => file), ...labels.map(pluginFile)].map((path) => [path, hash(path)]));
+		const files = Object.fromEntries([...this.all.map(({ file }) => file), ...labels.map(pluginFile)].map((path) => [path, hashOf(path)]));
 		const left = (this.#record = this.#read());
 		await this.#guard;
 		const running = (await this.#listed).filter((each) => isStudio(each) && isAlive(each.id) && this.#isOurs(each));
@@ -258,7 +256,7 @@ export class FixtureWindows {
 		removeOurs(autosavesFolder());
 		// It names a process that is gone, and Studio takes whoever has that number next for another editor.
 		for (const { file } of [...this.all, ...this.#left()]) rmSync(`${file}.lock`, { force: true });
-		if (this.#record?.opens) for (const name of [RECORD_OF_OPENED, "places"]) rmSync(join(this.#record.opens, name), { recursive: true, force: true });
+		if (this.#record?.opens) for (const name of [OPENED, PLACES]) rmSync(join(this.#record.opens, name), { recursive: true, force: true });
 		rmSync(this.#recordFile, { force: true });
 	}
 }

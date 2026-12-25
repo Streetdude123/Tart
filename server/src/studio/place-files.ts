@@ -18,11 +18,12 @@ export interface PlaceFile {
 	project?: string;
 }
 
-const placesFolder = () => join(config.stateDir, "places");
+/** In the state folder: the builds of Rojo projects that Tart opens. */
+export const PLACES = "places";
 export const hashOf = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
 function build(project: string): Promise<PlaceFile> {
-	const folder = placesFolder();
+	const folder = join(config.stateDir, PLACES);
 	mkdirSync(folder, { recursive: true });
 	const inFolder = basename(project) === "default.project.json" ? basename(dirname(project)) : basename(project).replace(/\.project\.json$/i, "");
 	const { name = inFolder } = readProject(project);

@@ -7,11 +7,18 @@ import { runPlaytestOnce } from "../playtest-run.js";
 import { withErrorHint } from "./error-hints.js";
 import { Deadline } from "./deadline.js";
 import { QuickJsExecutor } from "./executor.js";
+import { TART_BUILTINS } from "./sandbox.js";
 
 const shared = new QuickJsExecutor();
 function run(code: string, timeoutMs = 5_000) {
 	return shared.execute(code, { deadline: new Deadline(timeoutMs), invoke: async () => ({ value: {} }) });
 }
+
+it("the list of what tart has besides its tools names only what is there", async () => {
+	// A tool is a new function each time it's asked for.
+	const { value } = await run(`return ${JSON.stringify([...TART_BUILTINS, "run_luau"])}.filter((name) => tart[name] === tart[name]);`);
+	assert.deepEqual(value, TART_BUILTINS);
+});
 
 describe("sandbox timers", () => {
 	it("waits, passes args, and fires in delay order", async () => {

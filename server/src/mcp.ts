@@ -139,13 +139,13 @@ const OPEN_TOOL: Tool = {
 	name: "open",
 	description:
 		"Opens a place in a Studio window of its own and answers once Tart's plugin in it is connected. `file` is a .rbxl or .rbxlx, or a Rojo project " +
-		"(.project.json or its folder), which is built as its files are now. A window that is open from an older build is closed for the new one. " +
-		"A file that is open already gives that window. In `execute`: `const game = await tart.open(\"build/test.rbxl\")`, then game.<tool>() and game.close(). Windows only.",
+		"(.project.json or its folder), which is built as its files are now. A file that is open already gives that window, unless Tart " +
+		"opened it and the file or project has changed since: that window is closed for a new one, or this fails and says why it can't be. In `execute`: `const game = await tart.open(\"build/test.rbxl\")`, then game.<tool>() and game.close(). Windows only.",
 	inputSchema: {
 		type: "object",
 		properties: {
 			file: { type: "string", description: "Relative to the folder the agent was started in." },
-			discard: { type: "boolean", description: "Close an older build's window even if somebody changed it by hand." },
+			discard: { type: "boolean", description: "Close an outdated window even if somebody changed it by hand." },
 		},
 		required: ["file"],
 	},
@@ -277,8 +277,8 @@ function handleLibs(registry: SessionRegistry, args: Record<string, unknown>): C
 }
 
 async function statusReport(registry: SessionRegistry, opened: OpenedWindows): Promise<CallToolResult> {
-	const { of, others } = await opened.describe();
-	const lines = [`tart pid ${process.pid} on port ${config.port}`, ...registry.describe(of), ...others];
+	const { opened: openedFrom, others } = await opened.describe();
+	const lines = [`tart pid ${process.pid} on port ${config.port}`, ...registry.describe(openedFrom), ...others];
 	const [refused] = registry.refused.values();
 	if (!registry.hasSessions() && refused) lines.push(`a Studio window was refused: ${refused.why}`);
 	else if (!registry.hasSessions()) {

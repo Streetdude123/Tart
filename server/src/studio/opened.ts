@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { SessionRegistry } from "../bridge/registry.js";
-import type { Session } from "../bridge/session.js";
+import type { Connection, Session } from "../bridge/session.js";
 import { config, log } from "../config.js";
 import { untilAborted, type CallLimits } from "../limits.js";
 import { findTartPlugins, pluginsFolder } from "../plugin-update.js";
@@ -39,16 +39,20 @@ export const studio = {
 };
 export type StudioMachine = typeof studio;
 
-const RECORD = "opened-windows.json";
+/** In the state folder: which windows Tart opened. */
+export const OPENED = "opened-windows.json";
 const STILL_THERE = "it was open already, and whatever was changed in it is still there";
-const CHANGED = "it was open already, and the file has changed since: close() this window and open it again for what the file holds now";
 const NOT_OURS = "somebody else had it open already, so Tart won't close it";
 
-const noteOf = ({ file, hash, project }: OpenedWindow) => (project || hashOf(file) === hash ? STILL_THERE : CHANGED);
+/** Whether what is to be opened has changed since Tart opened its window. Only a new build says so of a project: a build that differs from what it was is somebody's save. */
+function isOutdated({ file, built, project }: PlaceFile, mine: OpenedWindow | undefined): boolean {
+	if (built) return hashOf(built) !== mine?.hash;
+	return !project && mine !== undefined && hashOf(file) !== mine.hash;
+}
 
 /** Opens places in Studio windows of their own, and closes those windows and no others. */
 export class OpenedWindows {
-	private readonly path = join(config.stateDir, RECORD);
+	private readonly path = join(config.stateDir, OPENED);
 	/** By file, for whoever wants it opened again. */
 	private readonly closing = new Map<string, Promise<unknown>>();
 
@@ -81,19 +85,17 @@ export class OpenedWindows {
 	}
 
 	/** For tart.status(): what each connected window was opened from, and those that aren't connected. */
-	async describe(): Promise<{ of: (session: Session) => string | undefined; others: string[] }> {
+	async describe(): Promise<{ opened: Map<Session, string>; others: string[] }> {
 		const windows = this.read().filter(({ id }) => this.on.isAlive(id));
 		const from = ({ file, project }: OpenedWindow) => project ?? file;
-		const found = new Map<Session, OpenedWindow>();
+		const opened = new Map<Session, string>();
+		const others: string[] = [];
 		for (const window of windows) {
 			const session = await this.sessionOf(window);
-			if (session) found.set(session, window);
+			if (session) opened.set(session, from(window));
+			else others.push(`opened by Tart, not connected: ${from(window)} (process ${window.id})`);
 		}
-		const connected = [...found.values()];
-		return {
-			of: (session) => (found.has(session) ? from(found.get(session)!) : undefined),
-			others: windows.filter((window) => !connected.includes(window)).map((window) => `opened by Tart, not connected: ${from(window)} (process ${window.id})`),
-		};
+		return { opened, others };
 	}
 
 	async open(place: PlaceFile, discard: boolean, say: (what: string) => void, limits?: CallLimits): Promise<OpenedPlace> {
@@ -109,14 +111,15 @@ export class OpenedWindows {
 	}
 
 	/** The window Tart opened for just this, if it's connected, which takes no look at all of Studio and no turn. */
-	private async asOpened({ file, built }: PlaceFile): Promise<OpenedPlace | undefined> {
+	private async asOpened(place: PlaceFile): Promise<OpenedPlace | undefined> {
+		const { file, built } = place;
 		const mine = this.read().find((window) => window.file === file);
 		if (!mine || lockedBy(file) !== mine.id) return undefined;
 		const session = await this.sessionOf(mine);
 		if (!session || session.isEnding) return undefined;
-		if (built && hashOf(built) !== mine.hash) return undefined;
+		if (isOutdated(place, mine)) return undefined;
 		if (built) clearBuild(built, mine.hash);
-		return { handle: this.registry.handleOf(session), note: noteOf(mine) };
+		return { handle: this.registry.handleOf(session), note: STILL_THERE };
 	}
 
 	private async openInTurn(place: PlaceFile, discard: boolean, say: (what: string) => void): Promise<OpenedPlace> {
@@ -133,26 +136,25 @@ export class OpenedWindows {
 		const already = listed.find((each) => isWindowOf(each, file, mine));
 		if (!already) return this.start(place, putInPlace(place, mine?.hash) ?? kept, say);
 
-		const build = place.built && hashOf(place.built);
-		if (build === undefined || build === mine?.hash) {
-			if (build) clearBuild(place.built!, build);
+		if (!isOutdated(place, mine)) {
+			if (place.built) clearBuild(place.built, mine!.hash);
 			// It stays whose it was.
-			return { handle: await this.connected(file, already, say), note: mine ? noteOf(mine) : NOT_OURS };
+			return { handle: await this.connected(file, already, say), note: mine ? STILL_THERE : NOT_OURS };
 		}
 		const session = await this.sessionOf(already);
-		if (session?.tests.live.length) throw this.stale(place, build, "a playtest is running in it. Stop that first");
+		if (session?.tests.live.length) throw this.stale(place, "a playtest is running in it. Stop that first");
 		try {
 			await this.end(session, mine, listed, discard);
 		} catch (err) {
-			throw this.stale(place, build, (err as Error).message);
+			throw this.stale(place, (err as Error).message);
 		}
 		const opened = await this.start(place, putInPlace(place), say);
-		return { ...opened, note: `its files had changed, so the window it was open in was closed for this new one, without what was changed there${opened.note ? `; ${opened.note}` : ""}` };
+		return { ...opened, note: `${place.project ? "its files" : "the file"} had changed, so the window it was open in was closed for this new one, without what was changed there${opened.note ? `; ${opened.note}` : ""}` };
 	}
 
-	private stale(place: PlaceFile, build: string, why: string): Error {
-		clearBuild(place.built!, build);
-		return new Error(`${basename(place.file)} is open from an older build of ${place.project}, and that window couldn't be closed for the new one: ${why}`);
+	private stale({ file, built, project }: PlaceFile, why: string): Error {
+		if (built) rmSync(built, { force: true });
+		return new Error(`${basename(file)} is open, but without what ${project ?? "the file"} holds now, and that window couldn't be closed for the new one: ${why}`);
 	}
 
 	private async start({ file, project }: PlaceFile, kept: string | undefined, say: (what: string) => void): Promise<OpenedPlace> {
@@ -164,6 +166,7 @@ export class OpenedWindows {
 
 	/** The window's handle, once its plugin is there. */
 	private async connected(file: string, opened: Started | undefined, say: (what: string) => void, onOpened: (opened: Started) => void = () => {}): Promise<string> {
+		say("waiting for Studio");
 		let current = opened;
 		let isOver = false;
 		let shownAt: number | undefined;
@@ -209,22 +212,25 @@ export class OpenedWindows {
 	}
 
 	/** Which process has the other end of this window's connection, by Windows' own word. It keeps it for as long as the connection lasts. */
-	private async processOf(session: Session): Promise<number | undefined> {
-		const { from } = session;
+	private async processOf({ from }: { from?: Connection }): Promise<number | undefined> {
 		if (!from) return undefined;
 		from.process ??= (await this.on.connectedTo(from.to)).get(from.port);
 		return from.process;
 	}
 
 	private async sessionOf({ id }: Started): Promise<Session | undefined> {
-		for (const session of this.registry.all()) if ((await this.processOf(session)) === id) return session;
-		return undefined;
+		return this.inProcess(id, this.registry.all());
 	}
 
 	/** Why the plugin in that process was turned away, if it was. */
 	private async refusalOf({ id }: Started): Promise<string | undefined> {
-		for (const { why, from } of this.registry.refused.values()) if ((await this.on.connectedTo(from.to)).get(from.port) === id) return why;
-		return undefined;
+		return (await this.inProcess(id, [...this.registry.refused.values()]))?.why;
+	}
+
+	private async inProcess<T extends { from?: Connection }>(id: number, connected: readonly T[]): Promise<T | undefined> {
+		// At the same time, so that Windows is asked once for all of them.
+		const processes = await Promise.all(connected.map((each) => this.processOf(each)));
+		return connected[processes.indexOf(id)];
 	}
 
 	/** Ends a window that Tart opened, and says so. */
@@ -261,7 +267,7 @@ export class OpenedWindows {
 		// Its tests' server and clients outlive it.
 		const isTest = ({ command }: StudioProcess) => isTestOf(command, mine.file) === true && Number(/-editpid (\d+)/i.exec(command)?.[1] ?? mine.id) === mine.id;
 		if (session) session.isEnding = true;
-		await this.on.endAll((each) => isTest(each) || (isSame(each, mine) && isTitleOf(each.title, mine.file)));
+		await this.on.endAll((each) => isTest(each) || (isSame(each, mine) && isTitleOf(each.title, mine.file)), listed);
 		if (this.on.isAlive(mine.id) && (await this.on.list()).some((each) => isSame(each, mine))) {
 			if (session) session.isEnding = false;
 			throw refuse("this window went on to another place just now");

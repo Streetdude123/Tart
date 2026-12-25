@@ -3,9 +3,11 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sleep } from "../../dist/studio/processes.js";
 import { startClient } from "../harness.mjs";
 import { FIXTURE, IS_FIXTURE } from "./build.mjs";
 
+export { sleep };
 const PROBES = join(dirname(fileURLToPath(import.meta.url)), "probes");
 const GONE_WITHIN_MS = 20_000;
 const MARK = "@@live@@";
@@ -19,7 +21,6 @@ export const client = (player) => ({ context: "client", player });
 export const firstLine = (text) => text.split("\n")[0];
 export const problem = (err) => firstLine(err.message).slice(0, 200);
 export const ms = (value) => `${Math.round(value)} ms`;
-export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** The smallest sample that `share` of them don't exceed. */
 export function percentile(samples, share) {
 	const sorted = [...samples].sort((a, b) => a - b);

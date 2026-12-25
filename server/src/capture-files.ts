@@ -1,9 +1,9 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { robloxFolder } from "./config.js";
 
 // Studio gives a plugin no pixels, but it writes each picture here as a PNG before it says the picture is ready.
-export const folder = join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Roblox", "tmp-capture-storage");
+export const folder = robloxFolder("tmp-capture-storage");
 // Named after the Studio process that took it, then that process's count of them.
 const PICTURE = /^wob-(\d+)\d{6}$/;
 const CLOCK_SLACK_MS = 2;

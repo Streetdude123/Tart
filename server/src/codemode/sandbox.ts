@@ -39,6 +39,9 @@ function renderLogArg(arg: unknown): string {
 	return text + (left ? `\n…[${left}]` : "") + (sections ? `\n${sections}` : "");
 }
 
+/** What `tart` has besides its tools. The names are the keys of `builtins` below. */
+export const TART_BUILTINS = ["status", "help", "search", "out", "places", "place", "open"] as const;
+
 /** Gives back what starts a script and what hands it an answer. Everything a script must not reach or imitate stays inside the closure. */
 const BOOTSTRAP_JS = `
 ((callHost, readHost, logHost, sleepHost, cleanupHost, doneHost) => {

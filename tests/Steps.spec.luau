@@ -426,6 +426,13 @@ Spec["what others did in the place is told from Tart's own work, even under Tart
 	moved.run("-- Paint\nlocal x", function() moved.part("After") end)
 	assert(moved.Steps.OthersDid() == 'the step "Move Door" in its undo history')
 
+	-- However much it's called like one of Tart's.
+	for _, name in { "Move Tart 3: Door", "Tart 9: Door", "Changes before Tart 9: Door" } do
+		local alike = fresh()
+		alike.person(name)
+		assert(alike.Steps.OthersDid() == `the step "{name}" in its undo history`, name)
+	end
+
 	local wrote = fresh()
 	wrote.pass(2)
 	wrote.run("return 1", function() wrote.typed("ServerScriptService.Shop") end)

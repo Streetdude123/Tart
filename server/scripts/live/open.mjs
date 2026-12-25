@@ -1,8 +1,11 @@
 // tart.open and close with a real Studio, through a bridge of their own. What that bridge opened is in its own record, by
 // which the run puts it away too, however this ends.
 
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { OPENED } from "../../dist/studio/opened.js";
+import { PLACES } from "../../dist/studio/place-files.js";
 import { isAlive, isTestOf, listProcesses } from "../../dist/studio/processes.js";
 import { startClient, textOf } from "../harness.mjs";
 import { FIXTURE, OPENS, preparedBuild, projectFor } from "./build.mjs";
@@ -14,10 +17,11 @@ const NAME = `${FIXTURE}Open`;
 function ownProject() {
 	const build = preparedBuild("this", OPENS);
 	const folder = join(build.home, "project");
-	const recordFile = join(build.home, "opened-windows.json");
+	const recordFile = join(build.home, OPENED);
 	mkdirSync(folder, { recursive: true });
 	return {
 		build,
+		folder,
 		recordFile,
 		record: () => JSON.parse(readFileSync(recordFile, "utf8")),
 		write: (version) => writeFileSync(join(folder, "default.project.json"), JSON.stringify(projectFor(NAME, OPENS, version))),
@@ -85,11 +89,11 @@ export const oneAtATime = {
 
 export const openAndClose = {
 	name: "open-and-close",
-	seconds: 100,
+	seconds: 115,
 	plugins: ["person"],
-	proves: "tart.open builds and opens a Rojo project, opens it anew when its files changed, and close ends that window and no other: not one of another start, of another place, or that somebody edited",
+	proves: "tart.open builds and opens a Rojo project, opens it or a .rbxl anew when its files changed, and close ends that window and no other: not one of another start, of another place, or that somebody edited",
 	async run({ tell }) {
-		const { build, recordFile, record, write, agent: start } = ownProject();
+		const { build, folder, recordFile, record, write, agent: start } = ownProject();
 		let agent;
 		const begin = async () => (agent = await start());
 		const wrong = [];
@@ -155,7 +159,21 @@ export const openAndClose = {
 			await say("start a test", inIt('return game.playtest({ action: "start" })'));
 			want(await say("close it", close()), /^closed /, "closing a window only Tart used");
 			for (const { id } of [last, untouched]) if (isAlive(id)) wrong.push(`process ${id} is still open`);
-			const places = join(build.home, "places");
+
+			const own = `${NAME}Own.rbxl`;
+			const rebuild = (version) => {
+				write(version);
+				execFileSync("rojo", ["build", "-o", own], { cwd: folder, stdio: "ignore" });
+			};
+			const openOwn = `const game = await tart.open("${own}"); return (await game.run_luau({ code: "return workspace:GetAttribute('Version')" })).data.value;`;
+			rebuild("three");
+			want(await say("open a .rbxl", openOwn), /three/, "opening a .rbxl");
+			rebuild("four");
+			want(await say("open the rebuilt .rbxl", openOwn), /the file had changed[\s\S]*four/, "opening it rebuilt");
+			want(await say("close the .rbxl", close()), /^closed /, "closing the .rbxl");
+			if (!existsSync(join(folder, own))) wrong.push("the .rbxl is gone with its window");
+
+			const places = join(build.home, PLACES);
 			const left = existsSync(places) ? readdirSync(places) : [];
 			if (left.length > 0) wrong.push(`left in ${basename(places)}: ${left.join(", ")}`);
 			if (record().length > 0) wrong.push("the record still names a window");

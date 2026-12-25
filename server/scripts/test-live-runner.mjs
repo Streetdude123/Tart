@@ -17,7 +17,7 @@ import { canReuse, removeOurs } from "./live/fixture-window.mjs";
 import { Passes, readNow } from "./live/passes.mjs";
 import { PluginGraph, readPlugin } from "./live/plugin-graph.mjs";
 import { isOfPlace } from "../dist/studio/processes.js";
-import { whyNotReady } from "../dist/studio/log.js";
+import { watchLog } from "../dist/studio/log.js";
 import { Trace } from "./live/trace.mjs";
 import { GB, Work, lasting, windowsFor } from "./live/work.mjs";
 import { sandbox } from "./harness.mjs";
@@ -476,7 +476,7 @@ test("a window that will never connect says why, by the log of the Studio that w
 	const file = "C:\\repo\\.local\\live\\TartLiveFixture.rbxl";
 	const since = Date.UTC(2026, 11, 25, 2, 0, 0);
 	const write = (time, id, command, ...lines) => writeFileSync(join(folder, `0.751.0.7511605_20261225T${time}Z_Studio_${id}_last.log`), ["[FLog::StudioMain] ", "", "Command line:", `C:\\Studio.exe ${command}`, "", ...lines].join("\r\n"));
-	const why = () => whyNotReady(file, since, folder);
+	const why = watchLog(file, since, folder);
 	const [failure, success, dialog] = ["login [end][failure]", "login [end][success]", "show login dialog [start]"].map((event) => `[FLog::StudioKeyEvents] ${event}`);
 	assert.equal(why(), undefined);
 	write("015900", "00001", file, failure);
@@ -492,7 +492,13 @@ test("a window that will never connect says why, by the log of the Studio that w
 	assert.equal(why(), "signed out");
 	write("020200", "00005", relaunched, dialog, success);
 	assert.equal(why(), undefined);
-	write("020300", "00006", file, failure, dialog);
+	const newest = [file, failure, dialog];
+	write("020300", "00006", ...newest);
 	assert.equal(why(), "signed out");
+	// Studio writes when it likes, so a look can find half a line.
+	write("020300", "00006", ...newest, success.slice(0, -5));
+	assert.equal(why(), "signed out");
+	write("020300", "00006", ...newest, success);
+	assert.equal(why(), undefined);
 });
 });

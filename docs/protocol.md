@@ -667,8 +667,11 @@ state folder keeps the process id *and start time* of each window Tart opened, a
 - its title and Studio's `.lock` file still name the file it was opened with
 
 Studio can't be asked whether there is something to save: it says yes to every place a plugin has been in. Instead the
-plugin notes what others did (`Exec/Hands.luau`): steps in the undo history that aren't Tart's, and text typed in a script.
+plugin notes what others did (`Exec/Hands.luau`): steps in the undo history that it didn't make itself, and text typed in a script.
 The server asks for that with `peer`, action `others did`. A yes, or no answer, keeps the window open unless the agent passes `discard`.
+
+`open` swaps a window that Tart opened when its file, or its project's build, differs from what the window was opened with. The
+old one has to pass everything above, and `open` fails if it doesn't, so no agent tests old code unawares.
 
 ## Luau gotchas
 

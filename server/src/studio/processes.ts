@@ -63,7 +63,8 @@ export const listProcesses = async (): Promise<StudioProcess[]> => JSON.parse(aw
 export const isStudio = ({ name }: StudioProcess) => name === STUDIO;
 export const isInstaller = ({ name }: StudioProcess) => name === INSTALLER;
 
-export class NotInstalledError extends Error {}
+/** Nothing more can come of waiting for a place to open. */
+export class NotOpenedError extends Error {}
 
 /** Opens a file with the program Windows opens places with. Prints the new process, or what is registered instead of a program. */
 // Asked of Windows itself: an app from the Store, the Claude desktop app included, gives whatever it runs an older copy of the registry.
@@ -78,9 +79,9 @@ Get-CimInstance Win32_Process -Filter "ProcessId=$id" | ForEach-Object { "$id " 
 /** Starts a Studio of its own on `file`. Only inside `oneStart`. */
 export async function openInStudio(file: string): Promise<Started> {
 	const answer = (await powershell(openPlace(file))).trim();
-	if (answer.startsWith("nothing")) throw new NotInstalledError(`no program that is there is registered for place files (${answer}); start Studio once, or install it`);
+	if (answer.startsWith("nothing")) throw new NotOpenedError(`no program that is there is registered for place files (${answer}); start Studio once, or install it`);
 	const [id, started] = answer.split(/\s+/).map(Number);
-	if (!id || !started) throw new Error("Studio ended as soon as it was started");
+	if (!id || !started) throw new NotOpenedError("Studio ended as soon as it was started");
 	return { id, started };
 }
 
@@ -126,14 +127,15 @@ foreach ($each in (ConvertFrom-Json ${quoted(JSON.stringify(wanted.map(({ id, st
 
 /**
  * Ends every Studio that `isWanted`, and gives how many processes that was. Each is judged as Windows lists it and
- * ended only if it still is just that, or else judged again. `running` is what was just listed, which takes a second.
+ * ended only if it still is just that, or else judged again. `listed` is what was just listed, which takes most of a second.
  */
-export async function endAll(isWanted: (studio: StudioProcess) => boolean, running?: StudioProcess[]): Promise<number> {
-	const list = async () => (await listProcesses()).filter((each) => isStudio(each) && isWanted(each));
+export async function endAll(isWanted: (studio: StudioProcess) => boolean, listed?: StudioProcess[]): Promise<number> {
+	const pick = (all: StudioProcess[]) => all.filter((each) => isStudio(each) && isWanted(each));
+	const list = async () => pick(await listProcesses());
 	const ended = new Set<number>();
 	const deadline = Date.now() + ENDED_WITHIN_MS;
 	// A server that is still starting its clients adds to them meanwhile.
-	for (running ??= await list(); running.length > 0; running = await list()) {
+	for (let running = listed ? pick(listed) : await list(); running.length > 0; running = await list()) {
 		if (Date.now() > deadline + SIGNED_IN_MS) throw new Error(`Studio won't end: process ${running.map(({ id }) => id).join(", ")}`);
 		await sleep(Math.max(0, ...running.map(({ started }) => started + SIGNED_IN_MS - Date.now())));
 		await endUnchanged(running);
@@ -143,8 +145,18 @@ export async function endAll(isWanted: (studio: StudioProcess) => boolean, runni
 	return ended.size;
 }
 
-/** Which process is at the other end of each connection to `port` here, by that end's own port. */
-export async function processesConnectedTo(port: number): Promise<Map<number, number>> {
+const asking = new Map<number, Promise<Map<number, number>>>();
+
+/** Which process is at the other end of each connection to `port` here, by that end's own port. Asked for many at once, Windows is asked once. */
+export function processesConnectedTo(port: number): Promise<Map<number, number>> {
+	const asked = asking.get(port) ?? listConnected(port);
+	asking.set(port, asked);
+	// Later, the answer could lack a connection that whoever asks has already seen.
+	queueMicrotask(() => asking.delete(port));
+	return asked;
+}
+
+async function listConnected(port: number): Promise<Map<number, number>> {
 	const { stdout } = await run("netstat", ["-ano", "-p", "TCP"], { windowsHide: true, maxBuffer: 1 << 24 });
 	const found = new Map<number, number>();
 	// What a connection's state is called depends on the language of Windows. One that is over belongs to process 0.

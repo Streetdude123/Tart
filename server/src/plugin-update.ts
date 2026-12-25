@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { log } from "./config.js";
+import { log, robloxFolder } from "./config.js";
 
 const ASSET = "Tart.rbxmx";
 
@@ -17,9 +17,7 @@ export interface PluginUpdate {
 
 export function pluginsFolder(): string {
 	if (process.env.TART_PLUGINS_DIR) return process.env.TART_PLUGINS_DIR;
-	if (process.platform === "win32") {
-		return join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Roblox", "Plugins");
-	}
+	if (process.platform === "win32") return robloxFolder("Plugins");
 	return join(homedir(), "Documents", "Roblox", "Plugins");
 }
 

@@ -643,8 +643,8 @@ export const phases = [
 		opens: "Play Solo once in the fixture window",
 		prepare: (run) => startWith(run, 1),
 		checks: [
-			...solo, ...screenshots, ...filmChecks.map(needsView), needsDrawing(touch), needsDrawing(clicks), needsDrawing(input), ...soloConnections,
-			factsSolo, oneProcess,
+			oneProcess, ...solo, ...screenshots, ...filmChecks.map(needsView), needsDrawing(touch), needsDrawing(clicks), needsDrawing(input), ...soloConnections,
+			factsSolo,
 			leavesNothing("solo-leaves-nothing"),
 		],
 	},
@@ -676,7 +676,7 @@ export const phases = [
 	{ name: "by-hand", opens: "whatever you start: it asks you to press Play", onRequest: true, checks: byHand },
 	{ name: "conditions", alone: true, opens: "a multiplayer test: three extra Studio windows", onRequest: true, checks: [conditionsTwo] },
 	{ name: "recovery", alone: true, opens: "Play Solo once, and it ends the fixture's Studio in the middle and opens it again", onRequest: true, checks: [recovery] },
-	{ name: "open", opens: "a Rojo project four times through tart.open, in a window beside the fixture's", checks: [openAndClose] },
+	{ name: "open", opens: "a Rojo project four times and a .rbxl twice through tart.open, in a window beside the fixture's", checks: [openAndClose] },
 	{ name: "turns", alone: true, opens: "a multiplayer test twice, and a window beside the fixture's through tart.open meanwhile", onRequest: true, checks: [oneAtATime] },
 	{ name: "killed", opens: "Play Solo eight times through the original's server", onRequest: true, byOriginal: true, checks: [killedServer] },
 ];

@@ -7,19 +7,24 @@
 -- goes by unseen. What is typed in a script isn't in the history, so the editor is heard for that.
 -- Measured in Studio 0.751: changes that no step names say nothing, as Studio and idle plugins make some too.
 
-local OURS = "Tart %d+:"
-
 local Hands = {}
 
 local seen: string? = nil
+-- By name, as made in this session. A pattern would also take a person's "Move Tart 3: Door" for one of these.
+local ours: { [string]: boolean } = {}
 
 local function saw(what: string)
 	seen = seen or what
 end
 
+-- Before a step of Tart's gets this name.
+function Hands.Own(step: string)
+	ours[step] = true
+end
+
 -- `step` is the one on top of the undo history.
 function Hands.Look(step: string?)
-	if step and not string.find(step, OURS) then saw(`the step "{step}" in its undo history`) end
+	if step and not ours[step] then saw(`the step "{step}" in its undo history`) end
 end
 
 -- `mayBeOurs` says whether code that Tart runs may have changed a script's text just now.

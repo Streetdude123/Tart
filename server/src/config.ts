@@ -53,6 +53,9 @@ export const config = {
 	listOfflineTools: process.env.TART_LIST_OFFLINE === "1",
 };
 
+/** Where Studio keeps what is the user's, on Windows. */
+export const robloxFolder = (...names: string[]): string => join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Roblox", ...names);
+
 /** stdout belongs to the MCP stdio transport, so every log line goes to stderr. */
 export function log(...parts: unknown[]): void {
 	console.error("[tart]", ...parts);

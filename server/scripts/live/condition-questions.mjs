@@ -1,7 +1,7 @@
 // Whether a test runs with the lag and on the device it asked for, and leaves the person's own as they were.
 
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { robloxFolder } from "../../dist/config.js";
 import { IN_PLUGIN_VM, client, sleep, withScripts } from "./studio.mjs";
 
 const NAME = "TartLiveConditions";
@@ -16,7 +16,7 @@ const ownSettings = (studio) => studio.luau(SETTINGS, IN_PLUGIN_VM);
 
 /** What a Studio that opens now would start with, both ways added. */
 export function savedLag() {
-	const xml = readFileSync(join(process.env.LOCALAPPDATA, "Roblox", "GlobalSettings_13.xml"), "utf8");
+	const xml = readFileSync(robloxFolder("GlobalSettings_13.xml"), "utf8");
 	return ["Inbound", "Outbound"].reduce((sum, way) => sum + Number(new RegExp(`"${way}NetworkMinDelayMs">([^<]*)`).exec(xml)?.[1] ?? 0), 0);
 }
 

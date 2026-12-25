@@ -8,12 +8,12 @@ import { fileURLToPath } from "node:url";
 import { pluginTools as codeModeTools } from "../dist/codemode/plugin-tools.js";
 import { findArgumentProblem } from "../dist/codemode/schema-to-ts.js";
 import { AGENTS_BLOCK } from "../dist/init.js";
+import { TART_BUILTINS } from "../dist/codemode/sandbox.js";
 import { SERVER_PARAMS } from "../dist/query.js";
 import { connectPlugin, sandbox, startClient } from "./harness.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PLUGIN = join(ROOT, "src", "plugin");
-const CODE_MODE_ONLY = ["status", "help", "search", "out", "place", "places", "open"];
 const TAKES_ANY_KEY = ["Style.Apply", "Style.Check"];
 const served = (...options) => ({ inputSchema: { properties: Object.fromEntries(options.map((option) => [option, {}])) } });
 const tools = new Map(codeModeTools.map((tool) => [tool.name, tool]));
@@ -104,7 +104,7 @@ test("every tart name and tool option in the docs exists", () => {
 		const report = (problem) => problems.push(`${doc}: ${problem}`);
 		for (const [whole, name, member] of text.matchAll(/(?<![\w/.-])tart\.([A-Za-z]\w*)(?:\.([A-Za-z]\w*))?/g)) {
 			seen.names++;
-			if (!luau.has(name) && !tools.has(name) && !CODE_MODE_ONLY.includes(name)) report(`${whole} doesn't exist`);
+			if (!luau.has(name) && !tools.has(name) && !TART_BUILTINS.includes(name)) report(`${whole} doesn't exist`);
 			const source = luau.get(name);
 			if (member && source && !new RegExp(`^(?:function )?\\w+\\.${member}\\b\\s*(?:[(<]|=)`, "m").test(source)) report(`${whole} doesn't exist`);
 		}

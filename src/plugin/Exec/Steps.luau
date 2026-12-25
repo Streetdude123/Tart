@@ -91,6 +91,7 @@ local function cut(name: string): Cut
 	Hands.Look(top())
 	local id: string? = History:TryBeginRecording(name)
 	if not id then return "refused" end
+	Hands.Own(name)
 	local ok: boolean, problem: any = pcall(History.FinishRecording, History, id, Enum.FinishRecordingOperation.Commit)
 	if not ok then warn(`[Tart] couldn't end an undo step: {problem}`) end
 	return if top() == name then "made" else "empty"

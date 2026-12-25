@@ -10,7 +10,7 @@ export interface ErrorHintContext {
 	signature?: string;
 }
 
-const BUILTIN_TART_METHODS = ["status", "help", "out", "places", "place"] as const;
+import { TART_BUILTINS } from "./sandbox.js";
 
 // Luau patterns are anchored to the "error:" line because unrelated Studio output shares the same text.
 const ERROR_HINTS: readonly ErrorHint[] = [
@@ -92,7 +92,7 @@ function dynamicHint(message: string, ctx?: ErrorHintContext): string | undefine
 	const refMatch = message.match(/^ReferenceError: '?(\w+)'? is not defined/);
 	if (refMatch) {
 		const ident = refMatch[1]!;
-		const candidates = [...BUILTIN_TART_METHODS, ...(ctx?.tools ?? [])];
+		const candidates = [...TART_BUILTINS, ...(ctx?.tools ?? [])];
 		const matched = findClosestToolName(ident, candidates);
 		if (matched) {
 			return `Tools live on \`tart\`: call \`await tart.${matched}(...)\` instead of \`${ident}(...)\`.`;

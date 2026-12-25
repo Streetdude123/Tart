@@ -17,13 +17,13 @@ const PLUGIN = join(process.env.TART_PLUGINS_DIR, "Tart.rbxmx");
 writeFileSync(PLUGIN, "");
 
 const { connectPlugin, serveHere, textOf, until, wait } = await import("./harness.mjs");
-const { OpenedWindows, studio } = await import("../dist/studio/opened.js");
+const { OPENED, OpenedWindows, studio } = await import("../dist/studio/opened.js");
 const { endUnchanged, isAlive, powershell, processesConnectedTo } = await import("../dist/studio/processes.js");
 const { WAITING_FOR_ITS_TURN, oneStart } = await import("../dist/studio/starts.js");
-const { findPlace } = await import("../dist/studio/place-files.js");
+const { PLACES, findPlace } = await import("../dist/studio/place-files.js");
 const { config } = await import("../dist/config.js");
 
-const RECORD = join(config.stateDir, "opened-windows.json");
+const RECORD = join(config.stateDir, OPENED);
 const records = () => (existsSync(RECORD) ? JSON.parse(readFileSync(RECORD, "utf8")) : []);
 const titleOf = (file) => `${file} - Roblox Studio`;
 const isWindows = process.platform === "win32";
@@ -63,7 +63,7 @@ class FakeStudio {
 			return process;
 		},
 		isAlive: (id) => this.processes.some((each) => each.id === id),
-		whyNotReady: () => this.trouble,
+		watchLog: () => () => this.trouble,
 		connectedTo: async () => this.ports,
 		endAll: async (isWanted) => {
 			const wanted = this.processes.filter(isWanted);
@@ -122,8 +122,25 @@ describe("tart.open", { skip: !isWindows }, () => {
 		const both = await run(`const [a, b] = await Promise.all([tart.open(${js(file)}), tart.open(${js(file)})]); return String(a) === String(b);`);
 		assert.match(both, /true/);
 		assert.deepEqual(fake.opens, [file]);
+	});
+
+	test("a file that was rebuilt gets a new window, under the same rules as closing the old one", async (t) => {
+		const { fake, place, run } = await withStudio(t);
+		const file = place("Test.rbxl");
+		const open = (options = "") => run(`return tart.open(${js(file)}${options})`);
+		await open();
 		writeFileSync(file, "newer");
-		assert.match(await run(`return tart.open(${js(file)})`), /the file has changed since/);
+		fake.hands = 'the step "Move Door" in its undo history';
+		assert.match(await open(), /^Error: .*without what the file holds now.*couldn't be closed.*Move Door/s);
+		fake.hands = false;
+		assert.deepEqual([fake.opens.length, fake.ended], [1, []]);
+		assert.match(await open(), /the file had changed, so the window it was open in was closed/);
+		assert.deepEqual([fake.opens.length, fake.ended.length, readFileSync(file, "utf8")], [2, 1, "newer"]);
+		assert.match(await open(), /open already/);
+
+		writeFileSync(file, "newest");
+		fake.hands = 'the step "Move Door" in its undo history';
+		assert.match(await open(", { discard: true }"), /the file had changed/);
 	});
 
 	test("only the window that Tart opened, still showing its file, is ever closed", async (t) => {
@@ -224,7 +241,7 @@ describe("tart.open", { skip: !isWindows }, () => {
 		const project = join(folder, "default.project.json");
 		const write = (value) => writeFileSync(project, js({ name: "Burrito Shop", tree: { $className: "DataModel", Workspace: { Door: { $className: "StringValue", $properties: { Value: value } } } } }));
 		const open = () => run(`return tart.open(${js(folder)})`);
-		const places = join(config.stateDir, "places");
+		const places = join(config.stateDir, PLACES);
 		write("one");
 		assert.match(await open(), /^<?tart\.place\("Burrito_Shop_/m);
 		const [file] = fake.opens;
@@ -234,7 +251,7 @@ describe("tart.open", { skip: !isWindows }, () => {
 
 		write("two");
 		fake.hands = 'the step "Move Door" in its undo history';
-		assert.match(await open(), /open from an older build .*Move Door/);
+		assert.match(await open(), /without what .*default\.project\.json holds now.*Move Door/);
 		assert.deepEqual([fake.ended.length, readdirSync(places).filter((name) => name.includes(".new"))], [0, []]);
 		fake.hands = false;
 		assert.match(await open(), /files had changed, so the window it was open in was closed/);
@@ -371,7 +388,10 @@ describe("the machine's own processes", { skip: !isWindows }, () => {
 		const socket = connect(port, "127.0.0.1");
 		t.after(() => (socket.destroy(), server.close()));
 		await once(socket, "connect");
-		assert.equal((await processesConnectedTo(port)).get(socket.localPort), process.pid);
+		const asked = processesConnectedTo(port);
+		assert.equal(processesConnectedTo(port), asked, "Windows was asked twice for one look");
+		assert.equal((await asked).get(socket.localPort), process.pid);
+		assert.notEqual(processesConnectedTo(port), asked);
 	});
 
 	test("a start waits for one in another program, however that ends", async () => {

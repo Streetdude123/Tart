@@ -7,6 +7,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
+import { robloxFolder } from "../../dist/config.js";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { REPO, rewireEntry } from "./build.mjs";
 import { phases } from "./checks.mjs";
@@ -57,7 +58,7 @@ const loadedScripts = await loadScripts();
 const loadedRuns = phases.flatMap((phase) => phase.checks).map(({ name, run }) => [name, plain(run.toString())]);
 
 /** Which Studio would open, without opening it. Undefined where this can't tell, and then nothing is remembered. */
-export function installedStudio(folder = process.platform === "win32" ? join(process.env.LOCALAPPDATA, "Roblox", "Versions") : undefined) {
+export function installedStudio(folder = process.platform === "win32" ? robloxFolder("Versions") : undefined) {
 	if (!folder || !existsSync(folder)) return undefined;
 	const programs = readdirSync(folder).map((name) => join(folder, name, "RobloxStudioBeta.exe")).filter(existsSync);
 	return programs.length > 0 ? programs.map((path) => `${basename(dirname(path))} ${statSync(path).size}`).sort().join(", ") : undefined;

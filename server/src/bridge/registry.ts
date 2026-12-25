@@ -128,12 +128,12 @@ export class SessionRegistry extends EventEmitter {
 	}
 
 	/** One line per live Studio session, then the few most recently seen remembered places, for tart_status. */
-	describe(openedByTart: (session: Session) => string | undefined = () => undefined): string[] {
+	describe(openedByTart: ReadonlyMap<Session, string> = new Map()): string[] {
 		const lines: string[] = [];
 		if (this.sessions.size === 0) lines.push("connected Studio sessions: none");
 		for (const session of this.sessions.values()) {
 			const peers = [session.peers.server ? "server" : "", ...session.peers.clients.map(({ player }) => `client${player}`)].filter(Boolean);
-			const file = openedByTart(session);
+			const file = openedByTart.get(session);
 			lines.push(
 				`connected: "${session.placeName}" placeId=${session.placeId} session=${windowTag(session)} ` +
 					`tools=${session.tools.length}` + (peers.length ? ` playtest=[${peers.join(", ")}]` : "") +

@@ -2,6 +2,7 @@ import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { hintIn, isErrorLine } from "./bridge/game-errors.js";
 import type { ProgressUpdate } from "./bridge/session.js";
 import { RequestLimits, cleanupLimits, type CallLimits } from "./limits.js";
+import { compact } from "./query.js";
 import { errorResult } from "./results.js";
 
 export interface ToolCaller {
@@ -52,8 +53,6 @@ export function extendPlaytestTool(tool: Tool): Tool {
 	};
 }
 
-const definedOf = (args: Record<string, unknown>) => Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined));
-
 function textOf(result: CallToolResult): string {
 	return result.content
 		.filter((block): block is { type: "text"; text: string } => block.type === "text")
@@ -82,7 +81,7 @@ export async function runPlaytestOnce(
 	onProgress?: (update: ProgressUpdate) => void,
 	limits: CallLimits = new RequestLimits(),
 ): Promise<CallToolResult> {
-	const { server, client, waitUntil, logs, players, variables, lag, device, format, timeoutSeconds = DEFAULT_RUN_TIMEOUT_SECONDS } = args;
+	const { server, client, waitUntil, logs, format, timeoutSeconds = DEFAULT_RUN_TIMEOUT_SECONDS, ...forStart } = args;
 	if (server !== undefined && (typeof server !== "string" || !server)) {
 		return errorResult("server must be a non-empty string");
 	}
@@ -101,7 +100,7 @@ export async function runPlaytestOnce(
 	}
 
 	const prefix = playtestName.replace(/playtest$/, "");
-	const startArgs = { action: "start", ...definedOf({ players, variables, lag, device }) };
+	const startArgs = { ...compact(forStart), action: "start" };
 
 	const cleanup = cleanupLimits(limits);
 	const startResult = await service.call(playtestName, startArgs, onProgress, limits);

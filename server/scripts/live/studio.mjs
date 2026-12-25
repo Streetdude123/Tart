@@ -60,6 +60,19 @@ export function probe(name, args = {}) {
 	return `local ARGS = ${toLuau(args)}; ${readFileSync(join(PROBES, `${name}.luau`), "utf8")}`;
 }
 
+/** Has the edit place, and so every test started while `job` runs, hold these scripts: `server` and `client` are Luau. */
+export async function withScripts(studio, name, { server, client: own }, job) {
+	const make = (className, parent, source) =>
+		source === undefined ? "" : `do local s = Instance.new("${className}") s.Name = "${name}" s.Source = ${JSON.stringify(source)} s.Parent = ${parent} end\n`;
+	await studio.luau(make("Script", 'game:GetService("ServerScriptService")', server) + make("LocalScript", 'game:GetService("StarterPlayer").StarterPlayerScripts', own));
+	try {
+		return await job();
+	} finally {
+		if (studio.mayBeRunning) await studio.stop();
+		await studio.luau(`for _, s in game:QueryDescendants("#${name}") do s:Destroy() end`);
+	}
+}
+
 export class Refused extends Error {}
 export class SignedOut extends Refused {}
 

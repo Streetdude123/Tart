@@ -1,5 +1,7 @@
 // Whether a script that leaks is the first one named.
 
+import { withScripts } from "./studio.mjs";
+
 const NAME = "TartLiveLeaky";
 const SECONDS = 2;
 const LEAKS = `local held = {}
@@ -10,17 +12,6 @@ game:GetService("RunService").Heartbeat:Connect(function()
 	table.insert(held, part)
 end)`;
 
-/** Has the game leak a part each frame, in every test started while `job` runs. */
-async function withLeak(studio, job) {
-	await studio.luau(`local s = Instance.new("Script") s.Name = "${NAME}" s.Source = ${JSON.stringify(LEAKS)} s.Parent = game:GetService("ServerScriptService")`);
-	try {
-		return await job();
-	} finally {
-		if (studio.mayBeRunning) await studio.stop();
-		await studio.luau(`for _, s in game:QueryDescendants("#${NAME}") do s:Destroy() end`);
-	}
-}
-
 /** For checks.mjs. */
 export const leakChecks = [
 	{
@@ -29,7 +20,7 @@ export const leakChecks = [
 		proves: "a script that keeps parts it took out of the game comes first by growth, as a steady leak with their number, and one reading counts them too",
 		async run({ studio }) {
 			if (studio.mayBeRunning) await studio.stop();
-			return withLeak(studio, async () => {
+			return withScripts(studio, NAME, { server: LEAKS }, async () => {
 				studio.mayBeRunning = true;
 				const { text } = await studio.tool("profile_scripts", { memory: SECONDS });
 				const [, first = text] = text.split("\n");

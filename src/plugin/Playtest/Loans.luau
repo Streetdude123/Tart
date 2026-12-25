@@ -9,57 +9,64 @@ local Bridge = require(script.Parent.Parent.Bridge)
 local Loans = {}
 
 local giveBack: { [string]: (was: any) -> () } = {}
-local out: { [string]: any } = {}
+-- In the order they were borrowed.
+local out: { { name: string, undo: () -> () } } = {}
+
+local function indexOf(name: string): number?
+	for index, loan in out do
+		if loan.name == name then return index end
+	end
+	return nil
+end
 
 function Loans.Define(name: string, how: (was: any) -> ())
 	giveBack[name] = how
 end
 
+function Loans.Has(name: string): boolean
+	return indexOf(name) ~= nil
+end
+
 -- For what Studio doesn't save, so that nothing is left of it in one that dies.
 function Loans.Undo(name: string, undo: () -> ())
-	out[name] = undo
+	out[indexOf(name) or #out + 1] = { name = name, undo = undo }
 end
 
-function Loans.Has(name: string): boolean
-	return out[name] ~= nil
-end
-
--- For an undo that somebody else has done. A later one stays.
-function Loans.Forget(name: string, undo: () -> ())
-	if out[name] == undo then out[name] = nil end
+function Loans.Forget(name: string)
+	local index = indexOf(name)
+	if index then table.remove(out, index) end
 end
 
 -- Before the setting is changed. False when no note can be kept, and then it must stay as it is.
 function Loans.Take(name: string, was: any): boolean
-	out[name] = was
-	if not Bridge.Test("borrow", { name = name, was = was }) then out[name] = nil end
+	Loans.Undo(name, function()
+		giveBack[name](was)
+		-- Not reached if that fails, so it stays noted.
+		task.spawn(Bridge.Test, "return", { name = name })
+	end)
+	if not Bridge.Test("borrow", { name = name, was = was }) then Loans.Forget(name) end
 	-- The test may have ended meanwhile, and all been returned.
-	return out[name] ~= nil
+	return Loans.Has(name)
 end
 
 function Loans.Return(name: string)
-	local was = out[name]
-	if was == nil then return end
-	out[name] = nil
-	if type(was) == "function" then
-		pcall(was)
-		return
-	end
-	-- Still noted if that fails.
-	if pcall(giveBack[name], was) then task.spawn(Bridge.Test, "return", { name = name }) end
+	local loan = out[indexOf(name) or 0]
+	Loans.Forget(name)
+	if loan then pcall(loan.undo) end
 end
 
 function Loans.ReturnAll()
-	for name in table.clone(out) do Loans.Return(name) end
+	while #out > 0 do
+		Loans.Return(out[#out].name)
+	end
 end
 
--- Not in the middle of this window's own test. During another window's, that one keeps what it has: only what this one took
--- over from the saved settings is undone.
+-- Not what this window's own test has. During another window's, that one keeps what it has: only what this one took over
+-- from the saved settings is undone.
 function Loans.PutBack(noted: { [string]: any }): boolean
-	if next(out) ~= nil then return false end
 	local isDone = true
 	for name, was in noted do
-		isDone = giveBack[name] ~= nil and pcall(giveBack[name], was) and isDone
+		isDone = not Loans.Has(name) and giveBack[name] ~= nil and pcall(giveBack[name], was) and isDone
 	end
 	return isDone
 end

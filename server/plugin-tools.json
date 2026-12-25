@@ -533,8 +533,7 @@
             "break",
             "conditions",
             "put back",
-            "watch device",
-            "device is back"
+            "hold device"
           ],
           "type": "string"
         },
@@ -558,6 +557,9 @@
         "player": {
           "minimum": 1,
           "type": "integer"
+        },
+        "way": {
+          "type": "array"
         }
       },
       "required": [

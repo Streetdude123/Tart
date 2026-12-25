@@ -4,8 +4,10 @@
 -- with the edit session. In a multiplayer test every client has its own, which takes nothing over from edit.
 
 local Bridge = require(script.Parent.Parent.Bridge)
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Device = require(script.Parent.Parent.Capture.Device)
 local Loans = require(script.Parent.Loans)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 
 export type Wanted = { lag: number?, device: string? }
 
@@ -30,9 +32,14 @@ function Conditions.Set(wanted: Wanted): string?
 	if wanted.device then
 		local device, problem = Device.Named(wanted.device)
 		if not device then return problem end
-		local isSet, undo: any = pcall(Device.Use, device)
-		if not isSet then return `Studio can't show {wanted.device}: {undo}` end
-		Loans.Undo("device", undo)
+		local isSet, why = pcall(function()
+			Device.Borrow(function(way)
+				Loans.Undo("device", function()
+					Device.Restore(way)
+				end)
+			end)(device)
+		end)
+		if not isSet then return `Studio can't show {wanted.device}: {why}` end
 	end
 	if wanted.lag then
 		local isSet, why = pcall(setDelay, wanted.lag / 2, wanted.lag / 2)
@@ -43,17 +50,16 @@ end
 
 local function setInClients(players: number, wanted: Wanted): string?
 	local left, problem = players, nil :: string?
-	local waiting = coroutine.running()
+	local all = Deadline.Gate()
 	for player = 1, players do
 		task.spawn(function()
 			local reached, result = Bridge.Invoke("peer", { action = "conditions", context = "client", player = player, lag = wanted.lag, device = wanted.device })
 			if not reached or result.isError then problem = if reached then result.content[1].text else tostring(result) end
 			left -= 1
-			if left == 0 and coroutine.status(waiting) == "suspended" then task.spawn(waiting) end
+			if left == 0 then all.Open() end
 		end)
 	end
-	if left > 0 then coroutine.yield() end
-	return problem
+	return if all.Wait(Scope.Deadline()) then problem else `it stopped {Deadline.Spent(Scope.Deadline())}`
 end
 
 -- Before the test starts, since a game may ask once, in its first line, whether there is a touch screen.
@@ -63,9 +69,13 @@ function Conditions.Before(players: number, wanted: Wanted): string?
 	return Conditions.Set({ device = wanted.device })
 end
 
+-- Whether `After` has anything to do.
+function Conditions.HasAfter(players: number, wanted: Wanted): boolean
+	return wanted.lag ~= nil or players > 1 and wanted.device ~= nil
+end
+
 -- Once everyone is in: joining over a slow network would only take longer.
 function Conditions.After(players: number, wanted: Wanted): string?
-	if not wanted.lag and (players == 1 or not wanted.device) then return nil end
 	if wanted.lag then
 		local service = network()
 		local was = { inbound = service.InboundNetworkMinDelayMs, outbound = service.OutboundNetworkMinDelayMs }

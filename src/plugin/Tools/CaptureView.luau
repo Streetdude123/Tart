@@ -139,10 +139,10 @@ local function computeBounds(target: Instance): (Vector3, Vector3)
 	return (minV + maxV) * 0.5, maxV - minV
 end
 
--- A game may move its UI to a new size over some frames.
-local function awaitStillUi()
+-- A game may move its UI to a new size over some frames. Returns false for one that is still moving.
+local function awaitStillUi(seconds: number): boolean
 	local gui = (Players.LocalPlayer :: Player):FindFirstChildOfClass("PlayerGui") :: PlayerGui
-	local deadline = Deadline.Within(Scope.Deadline(), UI_TIMEOUT)
+	local deadline = Deadline.Within(Scope.Deadline(), seconds)
 	local before, now: number? = nil, nil
 	repeat
 		if not Drawn.Frames(1) then error(Drawn.FROZEN, 0) end
@@ -153,6 +153,7 @@ local function awaitStillUi()
 		end
 		before, now = now, sum
 	until now == before or Deadline.Passed(deadline)
+	return now == before
 end
 
 local function waitUntil(seconds: number, ready: () -> boolean): boolean
@@ -480,12 +481,14 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 		end
 	end
 
+	-- UI that never rests costs that time once, not on every device.
+	local patience = UI_TIMEOUT
 	local function takeAll(aim: View.Aim, use: ((chosen: Device.Chosen) -> ())?)
 		for index, shot: ShotPlan in shots do
 			if use and shot.device then
 				use(shot.device)
 				shot.name ..= ` {math.round(camera.ViewportSize.X)}x{math.round(camera.ViewportSize.Y)}`
-				if asSeen then awaitStillUi() end
+				if asSeen and not awaitStillUi(patience) then patience = 0 end
 			end
 			if shot.pos and shot.lookAt then
 				aim(shot.pos, shot.lookAt, shot.fov)

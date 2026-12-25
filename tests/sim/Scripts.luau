@@ -40,6 +40,13 @@ function methods.IsDescendantOf(self: any, ancestor: any): boolean
 	end
 	return at ~= nil
 end
+function methods.FindFirstChildOfClass(self: any, class: string): any
+	for _, child in self:GetChildren() do
+		if child.ClassName == class then return child end
+	end
+	return nil
+end
+
 function methods.FindFirstChild(self: any, name: string): any
 	for _, child in rawget(self, "children") do
 		if child.Name == name then return child end

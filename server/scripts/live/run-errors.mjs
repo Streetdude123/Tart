@@ -1,23 +1,16 @@
 // Whether a one-call playtest says what the game threw, and says nothing of a game that threw nothing.
 
-import { ms } from "./studio.mjs";
+import { ms, withScripts } from "./studio.mjs";
 
 const NAME = "TartLiveThrows";
 const LABEL = "game errors: ";
 
 /** Puts scripts that throw into the edit place for as long as `job` takes. */
-async function withThrowers(studio, job) {
-	const make = (className, parent, source) =>
-		`local s = Instance.new("${className}") s.Name = "${NAME}" s.Source = ${JSON.stringify(source)} s.Parent = ${parent}`;
-	await studio.luau(`do ${make("Script", 'game:GetService("ServerScriptService")', "error('live startup')")} end
-do ${make("LocalScript", 'game:GetService("StarterPlayer").StarterPlayerScripts', "error('live client', 0)")} end
-warn("edit noise") task.spawn(error, "live edit error")`);
-	try {
-		return await job();
-	} finally {
-		await studio.luau(`for _, s in game:QueryDescendants("#${NAME}") do s:Destroy() end`);
-	}
-}
+const withThrowers = (studio, job) =>
+	withScripts(studio, NAME, { server: "error('live startup')", client: "error('live client', 0)" }, async () => {
+		await studio.luau('warn("edit noise") task.spawn(error, "live edit error")');
+		return job();
+	});
 
 /** The fixture has a script that always throws. It sleeps for as long as `job` takes. */
 async function withoutNoisy(studio, job) {

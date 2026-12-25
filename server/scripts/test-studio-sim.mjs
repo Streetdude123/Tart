@@ -538,7 +538,7 @@ describe("with settings of the person's own", { skip }, () => {
 		await call(0, "playtest", { action: "stop" });
 		assert.deepEqual(await conditions(), own);
 
-		await call(0, "playtest", { action: "start", players: 2, lag: 100, device: "tablet" });
+		assert.match((await call(0, "playtest", { action: "start", players: 2, lag: 100, device: "tablet" })).text, /are connected/);
 		for (const player of [1, 2]) assert.deepEqual(await conditions(player), { lag: 100, device: "ipad_10th_generation LandscapeLeft" });
 		assert.equal((await conditions()).device, own.device);
 		await call(0, "playtest", { action: "stop" });

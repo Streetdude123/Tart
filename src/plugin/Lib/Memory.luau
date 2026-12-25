@@ -76,25 +76,28 @@ local function isSteady(first: number, second: number): boolean
 end
 
 local function rowsOf(readings: { Reading }): { Row }
-	local first, middle, last = readings[1], readings[2], readings[3]
+	local isGrowth = #readings > 1
+	local atFirst = if isGrowth then readings[1].scripts else {}
+	local atHalf = if isGrowth then readings[2].scripts else {}
 	local rows: { Row } = {}
-	for path, now in (last or first).scripts do
-		local before = if last then first.scripts[path] or NOTHING else NOTHING
-		local halfway = if last then middle.scripts[path] or NOTHING else NOTHING
+	for path, now in readings[#readings].scripts do
+		local before, halfway = atFirst[path] or NOTHING, atHalf[path] or NOTHING
 		local bytes, held = now.bytes - before.bytes, now.heldTotal - before.heldTotal
 		local hasBytes, hasHeld = bytes >= NOISE_BYTES, held >= NOISE_HELD
 		if not hasBytes and not hasHeld then continue end
 
 		local earlyBytes, earlyHeld = halfway.bytes - before.bytes, halfway.heldTotal - before.heldTotal
-		local score = (if hasBytes then bytes else 0) + (if hasHeld then held * INSTANCE_BYTES else 0)
-		local early = (if hasBytes then earlyBytes else 0) + (if hasHeld then earlyHeld * INSTANCE_BYTES else 0)
+		local function weigh(someBytes: number, someHeld: number): number
+			return (if hasBytes then someBytes else 0) + (if hasHeld then someHeld * INSTANCE_BYTES else 0)
+		end
+		local score = weigh(bytes, held)
 		table.insert(rows, {
 			path = path,
 			now = now,
 			before = before,
 			score = score,
 			isSteady = hasBytes and isSteady(earlyBytes, bytes - earlyBytes) or hasHeld and isSteady(earlyHeld, held - earlyHeld),
-			inFirstHalf = early > score / 2,
+			inFirstHalf = weigh(earlyBytes, earlyHeld) > score / 2,
 		})
 	end
 	table.sort(rows, function(a, b)

@@ -62,6 +62,7 @@ type Options = {
 	filing: number?,
 	-- Frames the UI keeps moving for after the device changed.
 	slides: number?,
+	held: string?,
 }
 
 -- A Studio small enough to step by hand: a camera, a render step, a game that moves the camera.
@@ -157,14 +158,14 @@ local function studio(options: Options): World
 
 	local services: any = {
 		Players = { LocalPlayer = { FindFirstChildOfClass = function(): any
-			return { QueryDescendants = function(): { any }
+			return { ScreenOrientation = { Name = options.held or "Sensor" }, QueryDescendants = function(): { any }
 				return { { AbsolutePosition = { X = slides, Y = 0 }, AbsoluteSize = { X = 9, Y = 9 } } }
 			end }
 		end } },
 		StudioDeviceSimulatorService = {
 			GetDeviceListAsync = function(): { string } return { "iphone_16", "xbox" } end,
 			GetDeviceAsync = function(): string return device end,
-			GetOrientationAsync = function(): string return turned[device] end,
+			GetOrientationAsync = function(): any return { Name = turned[device] or "LandscapeRight" } end,
 			SetDeviceAsync = function(_: any, id: string): ()
 				task.wait()
 				device = id
@@ -172,7 +173,8 @@ local function studio(options: Options): World
 				slides = options.slides or 0
 				table.insert(chosen, id)
 			end,
-			SetOrientationAsync = function(_: any, way: string): ()
+			SetOrientationAsync = function(_: any, orientation: any): ()
+				local way = orientation.Name
 				assert(device == "iphone_16", "orientation can only be set on mobile (phone or tablet) devices")
 				if turned[device] == way then return end
 				turned[device] = way
@@ -259,7 +261,7 @@ local function studio(options: Options): World
 		ScreenshotCaptureResult = { Success = "Success" },
 		UICaptureMode = { None = "none", All = "all" },
 		CompressionAlgorithm = {},
-		ScreenOrientation = { Portrait = "Portrait", LandscapeLeft = "LandscapeLeft" },
+		ScreenOrientation = { Portrait = { Name = "Portrait" }, LandscapeLeft = { Name = "LandscapeLeft" }, LandscapeRight = { Name = "LandscapeRight" } },
 	}
 
 	local environment: any = {
@@ -379,7 +381,7 @@ function Spec.EachDeviceShowsThePlayersViewOnceItsUiIsStill()
 	end
 	expect("only the large one is scaled", table.concat(world.scales, " "), "1568x880 784x440")
 	task.wait()
-	expect("switches", table.concat(world.chosen, " "), "watch device iphone_16 LandscapeLeft iphone_16 Portrait LandscapeLeft iphone_16 Portrait default device is back")
+	expect("switches", table.concat(world.chosen, " "), "hold device iphone_16 hold device LandscapeLeft hold device Portrait iphone_16 default hold device")
 	expect("all as it was for the next call", world.device(), "default Portrait 1576")
 
 	local edit = studio({})
@@ -387,7 +389,7 @@ function Spec.EachDeviceShowsThePlayersViewOnceItsUiIsStill()
 	assert(not posed.isError, posed.content[1].text)
 	expect("one camera in edit", table.concat(posedJob.angles, ", "), "phone 735x413, xbox 1920x1080")
 	expect("HUD out", edit.seen[1].ui, "none")
-	expect("nobody told", table.concat(edit.chosen, " "), "iphone_16 LandscapeLeft xbox iphone_16 Portrait default")
+	expect("nobody told", table.concat(edit.chosen, " "), "iphone_16 LandscapeLeft Portrait xbox default")
 end
 
 function Spec.AUiThatNeverHoldsStillIsTakenAnyway()
@@ -399,9 +401,10 @@ function Spec.DevicesRefusedChangeNothing()
 	for words, asked in {
 		["there is no device \"fridge\""] = { devices = { "phone", "fridge" } },
 		["1 to 6"] = { devices = {} },
+		["can't hold this game upright: StarterGui.ScreenOrientation is LandscapeSensor"] = { devices = { "phone portrait" } },
 		["one view"] = { devices = { "phone" }, cameras = CAMERAS },
 	} :: { [string]: any } do
-		local world = studio({ running = true })
+		local world = studio({ running = true, held = "LandscapeSensor" })
 		local result = world.Tool.Run(asked)
 		assert(result.isError and string.find(result.content[1].text, words, 1, true), result.content[1].text)
 		expect("nothing chosen", #world.chosen, 0)
@@ -436,29 +439,31 @@ function Spec.TheDeviceComesBackHoweverTheCaptureEnds()
 end
 
 function Spec.TheEditSessionPutsBackWhatADeadClientCouldNot()
-	for wasReturned, wanted in { [false] = 1, [true] = 0 } do
+	local home = { id = "default", turned = "LandscapeRight" }
+	for wasReturned, wanted in { [false] = "iphone_16 LandscapeLeft default", [true] = "" } do
 		local world = studio({})
-		world.loan.Watch()
+		world.loan.Hold({ home })
+		world.loan.Hold({ { id = "iphone_16", turned = "LandscapeLeft" }, home })
 		task.wait(0.05)
 		expect("not while the test runs", #world.chosen, 0)
-		if wasReturned then world.loan.Returned() end
+		if wasReturned then world.loan.Hold(nil) end
 		world.studioTest.EditModeActive = true
 		task.wait(0.1)
-		expect(`returned: {wasReturned}`, #world.chosen, wanted)
+		expect(`returned: {wasReturned}`, table.concat(world.chosen, " "), wanted)
 	end
+	local other = studio({})
+	other.loan.Hold({ { id = "xbox", turned = "LandscapeRight" } })
+	other.loans.ReturnAll()
+	expect("a multiplayer client's own device", #other.chosen, 0)
 end
 
-function Spec.ATestStartedOnADevicePutsBackWhatItHadItself()
+function Spec.WhatACaptureLeavesIsUndoneBeforeWhatItsTestBorrowed()
 	local world = studio({})
-	local undone = 0
-	world.loans.Undo("device", function() undone += 1 end)
-	world.loan.Watch()
-	world.loan.Returned()
-	expect("still owed", world.loans.Has("device"), true)
+	local order: { number } = {}
+	world.loans.Undo("device", function() table.insert(order, #world.chosen) end)
+	world.loan.Hold({ { id = "default", turned = "LandscapeRight" } })
 	world.loans.ReturnAll()
-	world.studioTest.EditModeActive = true
-	task.wait(0.1)
-	expect("once, by the test", `{undone} {#world.chosen}`, "1 0")
+	expect("the test's comes last", table.concat(order, " "), "1")
 end
 
 function Spec.APluginUnloadedMidCaptureGivesTheViewBack()

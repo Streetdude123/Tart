@@ -92,7 +92,7 @@ In a script, every tool is `await tart.<name>(args)`.
 
 | Test | |
 |---|---|
-| `playtest` | Starts, stops or checks a playtest, or does a whole run in one call. |
+| `playtest` | Starts, stops or checks a playtest, or does a whole run in one call. It can add network lag, or play on a phone, tablet or console. |
 | `run_timeline` | Runs steps on Studio, the server and the clients on one clock, with real input and assertions. |
 
 | Look | |

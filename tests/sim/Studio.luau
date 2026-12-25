@@ -374,7 +374,7 @@ for _, spec in config.windows do
 				for _, link in window.linked do
 					if arguments.player and link.number == arguments.player then process = link.life.process end
 				end
-				return serde.encode("json", { lag = process.InboundNetworkMinDelayMs + process.OutboundNetworkMinDelayMs, device = `{process.device} {process.orientation}` })
+				return serde.encode("json", { lag = process.InboundNetworkMinDelayMs + process.OutboundNetworkMinDelayMs, device = `{process.device} {process.turned[process.device] or "LandscapeLeft"}` })
 			elseif arguments.press == "break mode" then
 				return window.debugging.mode
 			end

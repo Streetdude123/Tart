@@ -58,10 +58,12 @@ local function newWorld(links: boolean): any
 	state.instance, state.fields = instance, fields
 
 	local Session = {
+		Conditions = function(): any return state.conditions end,
 		IsRunning = function(): boolean
 			return false
 		end,
-		Start = function(): string?
+		Start = function(_: number, _: any, _: any, conditions: any): string?
+			state.playedUnder = conditions
 			state.atStart = fields.Source
 			state.starts += 1
 			if state.onStart then state.onStart() end
@@ -160,6 +162,12 @@ Spec["the test starts on the replacement, and Studio has the original back befor
 	assert(state.fields.Source == "return 'old'" and next(state.tagged) == nil)
 	assert(state.listening == 0, "it still listens for tests")
 	assert(#state.told == 2 and string.find(state.told[1], "'new'", 1, true) and state.told[2] == "return 'old'", table.concat(state.told, " | "))
+end
+
+Spec["a test that takes another's place is played under the same lag and device"] = function()
+	local state = newWorld(true)
+	state.conditions = { lag = 330 }
+	assert(start(state) == nil and state.playedUnder == state.conditions)
 end
 
 Spec["a test that never starts leaves the original"] = function()

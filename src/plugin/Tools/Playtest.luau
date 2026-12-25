@@ -1,6 +1,5 @@
 --!strict
 
-local Conditions = require(script.Parent.Parent.Playtest.Conditions)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 local Session = require(script.Parent.Parent.Playtest.Session)
 
@@ -78,8 +77,7 @@ function Tool.Run(arguments: { action: string?, players: number?, variables: boo
 	end
 
 	local players = math.clamp(arguments.players or 1, 1, MAX_PLAYERS)
-	local wanted = { lag = arguments.lag, device = arguments.device }
-	local failure = Session.Start(players, nil, arguments.variables, wanted)
+	local failure = Session.Start(players, nil, arguments.variables, { lag = arguments.lag, device = arguments.device })
 	if failure then
 		return Reply.Fail(failure)
 	end
@@ -89,11 +87,6 @@ function Tool.Run(arguments: { action: string?, players: number?, variables: boo
 	if missing then
 		Session.EndIfCancelled()
 		return Reply.Fail(`Playtest started, but {missing}. Studio's Output has any [Tart] warnings.`)
-	end
-	local problem = Conditions.After(players, wanted)
-	if problem then
-		Session.Stop()
-		return Reply.Fail(problem)
 	end
 	return Reply.Text(`Playtest started. Server and {players} client(s) are connected.{if noVariables then ` No variables: {noVariables}.` else ""}`)
 end

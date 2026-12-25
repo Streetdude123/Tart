@@ -6,7 +6,7 @@
 -- "stop" is how a playtest ends: EndTest only works from inside the test server, which the edit
 -- session isn't. "watch" and then "break" have the debugger read the variables of errors here, see
 -- Playtest/Crashes. "conditions" is Playtest/Conditions in a client, and "put back" undoes what a Studio that died
--- left of either in the person's settings. "watch device" and "device is back" are for Capture/DeviceLoan.
+-- left of either in the person's settings. "hold device" is for Capture/DeviceLoan.
 
 local Conditions = require(script.Parent.Parent.Playtest.Conditions)
 local Crashes = require(script.Parent.Parent.Playtest.Crashes)
@@ -26,19 +26,20 @@ Tool.Definition = {
 	inputSchema = {
 		type = "object",
 		properties = {
-			action = { type = "string", enum = { "stop", "watch", "break", "conditions", "put back", "watch device", "device is back" } },
+			action = { type = "string", enum = { "stop", "watch", "break", "conditions", "put back", "hold device" } },
 			context = { type = "string", enum = { "plugin", "server", "client" } },
 			player = { type = "integer", minimum = 1 },
 			lag = { type = "number" },
 			device = { type = "string" },
 			noted = { type = "object" },
+			way = { type = "array" },
 		},
 		required = { "action" },
 	},
 	tags = { title = "Peer", internal = true },
 }
 
-function Tool.Run(arguments: { action: string?, lag: number?, device: string?, noted: { [string]: any }? }): Result
+function Tool.Run(arguments: { action: string?, lag: number?, device: string?, noted: { [string]: any }?, way: { any }? }): Result
 	if arguments.action == "watch" then
 		if not Crashes.Listen() then return Reply.Fail("this Studio's debugger can't be used") end
 		return Reply.Text("watching")
@@ -53,12 +54,8 @@ function Tool.Run(arguments: { action: string?, lag: number?, device: string?, n
 		local problem = Conditions.Set(arguments)
 		return if problem then Reply.Fail(problem) else Reply.Text("set")
 	end
-	if arguments.action == "watch device" then
-		DeviceLoan.Watch()
-		return Reply.Text("watching")
-	end
-	if arguments.action == "device is back" then
-		DeviceLoan.Returned()
+	if arguments.action == "hold device" then
+		DeviceLoan.Hold(arguments.way)
 		return Reply.Text("done")
 	end
 	Crashes.Stop()

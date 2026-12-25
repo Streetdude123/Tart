@@ -100,6 +100,7 @@ local function setAll(points: Breakpoints.Breakpoints): Set
 end
 
 local function start(points: Breakpoints.Breakpoints, players: number, over: () -> ()): string
+	local conditions = Session.Conditions()
 	local failure = Session.Stop()
 	if failure then error(failure, 0) end
 	InvokeWatch.Remove()
@@ -110,7 +111,7 @@ local function start(points: Breakpoints.Breakpoints, players: number, over: () 
 	local missed = (if #set.notWatched > 0 then `\nNot watched:\n  {some(set.notWatched)}` else "") .. (if notice then `\n{notice}` else "")
 	if set.lines == 0 then error(`no RemoteFunction handler here can be watched, so no playtest was started{missed}`, 0) end
 
-	failure = Session.Start(players, over)
+	failure = Session.Start(players, over, nil, conditions)
 	if not failure then failure = Session.Await(players) end
 	Session.EndIfCancelled()
 	if failure then error(failure, 0) end

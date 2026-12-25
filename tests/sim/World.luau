@@ -38,6 +38,7 @@ function World.place(root: string, isFixture: boolean): any
 	for _, name in CONTAINERS do
 		Scripts.new(name, name, place)
 	end
+	place.StarterGui.ScreenOrientation = roblox.Enum.ScreenOrientation.Sensor
 	if not isFixture then return place end
 	local function add(parent: any, className: string, path: string)
 		local name = string.match(path, "/(%w+)[%w%.]*$") :: string
@@ -58,7 +59,7 @@ end
 local function player(number: number, isNumbered: boolean): any
 	local made = Scripts.new("Player", `Player{number}`)
 	made.UserId = if isNumbered then -number else 1
-	Scripts.new("PlayerGui", "PlayerGui", made)
+	Scripts.new("PlayerGui", "PlayerGui", made).ScreenOrientation = roblox.Enum.ScreenOrientation.Sensor
 	return made
 end
 

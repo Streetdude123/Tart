@@ -2,7 +2,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { IN_PLUGIN_VM, client, sleep } from "./studio.mjs";
+import { IN_PLUGIN_VM, client, sleep, withScripts } from "./studio.mjs";
 
 const NAME = "TartLiveConditions";
 const REMOTE = "TartLiveEcho";
@@ -25,8 +25,10 @@ async function untilSaved(lag) {
 	return savedLag();
 }
 
-const EDIT = `local s = Instance.new("LocalScript") s.Name = "${NAME}" s.Source = 'script.Parent:SetAttribute("Touch", game:GetService("UserInputService").TouchEnabled)' s.Parent = game:GetService("StarterPlayer").StarterPlayerScripts
-local e = Instance.new("Script") e.Name = "${NAME}" e.Source = 'local r = Instance.new("RemoteFunction") r.Name = "${REMOTE}" r.OnServerInvoke = function() return true end r.Parent = game:GetService("ReplicatedStorage")' e.Parent = game:GetService("ServerScriptService")`;
+const GAME = {
+	client: 'script.Parent:SetAttribute("Touch", game:GetService("UserInputService").TouchEnabled)',
+	server: `local r = Instance.new("RemoteFunction") r.Name = "${REMOTE}" r.OnServerInvoke = function() return true end r.Parent = game:GetService("ReplicatedStorage")`,
+};
 const PLAYED = `local r = game:GetService("ReplicatedStorage"):WaitForChild("${REMOTE}") r:InvokeServer() local fastest = math.huge
 for _ = 1, 5 do local t = os.clock() r:InvokeServer() fastest = math.min(fastest, os.clock() - t) end
 local view = workspace.CurrentCamera.ViewportSize
@@ -35,8 +37,7 @@ return { trip = math.round(fastest * 1000), first = game:GetService("Players").L
 async function played(studio, options, players) {
 	if (studio.mayBeRunning) await studio.stop();
 	const before = await ownSettings(studio);
-	await studio.luau(EDIT);
-	try {
+	return withScripts(studio, NAME, GAME, async () => {
 		await studio.start({ ...options, ...(players > 1 ? { players } : {}) });
 		const seen = await Promise.all(Array.from({ length: players }, (_, i) => studio.luau(PLAYED, client(i + 1))));
 		await studio.stop();
@@ -44,10 +45,7 @@ async function played(studio, options, players) {
 		const saved = await untilSaved(before.lag);
 		const isBack = JSON.stringify(after) === JSON.stringify(before) && saved === before.lag;
 		return { seen, isBack, told: `${isBack ? "all as it was" : `was ${JSON.stringify(before)}, is ${JSON.stringify(after)}, saved lag ${saved}`}` };
-	} finally {
-		if (studio.mayBeRunning) await studio.stop();
-		await studio.luau(`for _, s in game:QueryDescendants("#${NAME}") do s:Destroy() end`);
-	}
+	});
 }
 
 const isLagged = ({ trip }) => trip >= LAG && trip < LAG * 1.75;

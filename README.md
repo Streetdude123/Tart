@@ -40,7 +40,7 @@ When the project's files or an exported file can give the answer, these tools ar
 
 | To check | Use |
 |---|---|
-| Game code: repeatable tests, several players, comparing two versions | [r-engine](https://github.com/Anime-Vanguards/r-engine), with the `tart-headless` guide |
+| Game code: repeatable tests, several players, comparing two versions | [r-engine](https://github.com/Anime-Vanguards/r-engine) |
 | How UI looks and fits a screen | [r-interface](https://github.com/Anime-Vanguards/r-interface) |
 | How a model looks, and what it costs to draw | [r-object](https://github.com/Anime-Vanguards/r-object) |
 

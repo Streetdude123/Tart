@@ -28,7 +28,6 @@ Before a job below, read its guide with \`tart.help("<guide>")\`, or load it as 
 - \`tart-timeline\`: playtests with timing, input or several players
 - \`tart-debugging\`: live game state, remote traffic and remote security
 - \`tart-optimization\`: lag, stutter, slow scripts and memory
-- \`tart-headless\`: many repeatable playtests without Studio
 - \`tart-code-orchestration\`: splitting work between agents
 ${END}`;
 

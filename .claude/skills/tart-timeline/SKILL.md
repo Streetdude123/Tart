@@ -112,4 +112,4 @@ Events normally fire and move on. `"blocking": true` makes the schedule wait. Us
 - All events compile before the clock starts, so a syntax error stops the run up front.
 - The report cuts a string in `ctx` at 400 characters, so store the few numbers you need.
 - Slow network or another device: `run_timeline` has no option for either. Start the test first with `playtest { action = "start", lag = 100, device = "phone" }` (`lag` is ms per round trip: 100 is mobile data, 330 a bad one) and the timeline runs in it. `try_scripts` keeps both when it restarts the test, and Studio's own settings come back afterwards.
-- Frame-exact repeats: use a [tart-headless](../tart-headless/SKILL.md) playtest if r-engine is installed.
+- Frame-exact repeats: use [r-engine](https://github.com/Anime-Vanguards/r-engine) if it is installed.

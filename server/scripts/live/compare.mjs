@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { toolsOf } from "../agent-bench/sim/window.mjs";
 import { sandbox, startClient } from "../harness.mjs";
-import { COMPARING, FIXTURE, FIXTURE_FILE, OUT, REPO, preparedBuild } from "./build.mjs";
+import { COMPARING, FIXTURE, OUT, REPO, preparedBuild } from "./build.mjs";
 import { TARGET, measureAll, printJobs } from "./jobs.mjs";
 import { CodeMode, Roblox, bytes } from "./products.mjs";
 import { Refused, firstLine, serverEnv } from "./studio.mjs";
@@ -34,11 +34,13 @@ function costOf({ instructions = "" }, tools) {
 	};
 }
 
+const COLUMNS = ["tools", "instr. B", "as sent B", "model chars", "~tokens", "deferred ~tokens", "+ jobs' tools ~tokens"].map((title) => [title, Math.max(12, title.length + 2)]);
+
 function printUpfront(rows) {
-	say(`\n${"before any work".padEnd(28)}${["tools", "instr. B", "as sent B", "model chars", "~tokens", "deferred ~tokens", "+ jobs' tools ~tokens"].map((title) => title.padStart(Math.max(12, title.length + 2))).join("")}`);
+	say(`\n${"before any work".padEnd(28)}${COLUMNS.map(([title, width]) => title.padStart(width)).join("")}`);
 	for (const [label, row] of rows) {
 		const cells = [row.tools, row.instructions, row.asSent, row.model, tokens(row.model), tokens(row.deferred), tokens(row.withJobs)];
-		say(`${label.padEnd(28)}${cells.map((cell, index) => String(cell).padStart([12, 12, 12, 13, 12, 18, 23][index])).join("")}`);
+		say(`${label.padEnd(28)}${cells.map((cell, index) => String(cell).padStart(COLUMNS[index][1])).join("")}`);
 	}
 }
 
@@ -73,55 +75,45 @@ export async function upfront(original) {
 	printUpfront(rows);
 }
 
-/** In a window that has both plugins. */
-export async function compare(options, window) {
-	const builds = ["this", "original"].map(preparedBuild);
-	const [tart, original] = builds.map((build) => new CodeMode(build));
+/** Ends any playtest and takes out what the jobs put in the place. */
+export async function clearAway(tart) {
+	const ended = await tart.cleanUp();
+	await tart.luau(`local s=game.ServerStorage:FindFirstChild("${TARGET}") if s then s:Destroy() end for _,n in {"${COMPARING}","${MARK}"} do workspace:SetAttribute(n,nil) end`);
+	return ended;
+}
+
+/** In a window that has both plugins, with `tart` connected to it. */
+export async function compare(tart, options, window) {
+	const original = new CodeMode(preparedBuild("original"));
 	const others = [original, ...(options["no-roblox"] ? [] : [new Roblox()])];
 	const products = [tart, ...others];
-	let connected = false;
-	let interrupted = false;
-	const cleanUp = async () => {
-		const ended = await tart.cleanUp();
-		await tart.luau(`local s=game.ServerStorage:FindFirstChild("${TARGET}") if s then s:Destroy() end for _,n in {"${COMPARING}","${MARK}"} do workspace:SetAttribute(n,nil) end`);
-		return ended;
-	};
-	const end = async () => {
-		const { clean, detail } = connected ? await cleanUp().catch((err) => ({ clean: false, detail: firstLine(err.message) })) : { clean: true, detail: "nothing was touched" };
-		say(`${clean ? "pass" : "FAIL"}  clean  ${detail}`);
-		window.isBusy = !clean;
-		if (!clean) process.exitCode = 1;
-		await Promise.all(products.map((product) => product.close()));
-	};
-	// In a window of the run's own the guard sees to it.
-	if (!window.isOwn) process.once("SIGINT", () => {
-		interrupted = true;
-		void end().then(() => process.exit(130));
-	});
 	try {
-		for (const product of products) await product.open();
-		const waitMs = Number(options.wait) * 1000;
-		await tart.connect(waitMs, () => window.isOwn || say(`>>    Open ${FIXTURE_FILE} in Studio, with the plugins installed.`));
-		connected = true;
 		const mark = randomUUID();
 		await tart.luau(`workspace:SetAttribute("${COMPARING}",true) workspace:SetAttribute("${MARK}","${mark}")`);
+		await Promise.all(others.map((product) => product.open()));
 		for (const product of others) {
-			await product.connect(waitMs);
+			await product.connect(Number(options.wait) * 1000);
 			const seen = await product.luau(`return workspace:GetAttribute("${MARK}")`);
 			if (!String(seen).includes(mark)) throw new Refused(`${product.label} is in another window than tart`);
 		}
-		say(`all are in the same window: ${[tart, original].map(({ label }, index) => `${label} ${builds[index].builtFrom}`).join("; ")}`);
+		say(`all are in the same window: ${[tart, original].map(({ label, builtFrom }) => `${label} ${builtFrom}`).join("; ")}`);
 		const upfronts = [];
 		for (const product of products) upfronts.push([product.label, costOf(product.hello, await listTools(product.client))]);
 		const roundsOf = (job) => Math.min(job.rounds ?? Infinity, Number(job.playtest ? options.playtests : options.rounds ?? 40));
-		const results = await measureAll(products, tart, roundsOf, say);
+		const results = await Promise.race([measureAll(products, tart, roundsOf, say), window.lost.then(() => Promise.reject(new Refused("the fixture's Studio window closed")))]);
 		mkdirSync(OUT, { recursive: true });
 		const servers = Object.fromEntries(products.map(({ label, hello }) => [label, hello.serverInfo]));
-		writeFileSync(RESULTS, JSON.stringify({ at: new Date().toISOString(), builds: builds.map(({ builtFrom }) => builtFrom), servers, upfront: Object.fromEntries(upfronts), results }, null, "\t"));
+		writeFileSync(RESULTS, JSON.stringify({ at: new Date().toISOString(), builds: [tart, original].map(({ builtFrom }) => builtFrom), servers, upfront: Object.fromEntries(upfronts), results }, null, "\t"));
 		printUpfront(upfronts);
 		printJobs(results, say, tart.label, original.label);
 		say(`\nevery sample is in ${RESULTS}`);
 	} finally {
-		if (!interrupted) await end();
+		if (!window.isLost) {
+			const { clean, detail } = await clearAway(tart).catch((err) => ({ clean: false, detail: firstLine(err.message) }));
+			say(`${clean ? "pass" : "FAIL"}  clean  ${detail}`);
+			window.isBusy = !clean;
+			if (!clean) process.exitCode = 1;
+		}
+		await Promise.all(others.map((product) => product.close()));
 	}
 }

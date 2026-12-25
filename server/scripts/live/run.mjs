@@ -7,11 +7,12 @@ import { parseArgs } from "node:util";
 import { Bridge } from "./bridge.mjs";
 import { FIXTURE_FILE, ORIGINAL, OUT, REPO, compileServer, prepare, preparedBuild } from "./build.mjs";
 import { phases, pluginsFor, studioWindows } from "./checks.mjs";
-import { compare, upfront } from "./compare.mjs";
+import { clearAway, compare, upfront } from "./compare.mjs";
 import { FACTS_FILE, Facts } from "./facts.mjs";
 import { FixtureWindow, untilPutBack } from "./fixture-window.mjs";
 import { putAway } from "./guard.mjs";
 import { Passes, installedStudio, readNow } from "./passes.mjs";
+import { CodeMode } from "./products.mjs";
 import { Refused, Studio } from "./studio.mjs";
 import { Summary, estimate, spoken } from "./summary.mjs";
 import { Trace } from "./trace.mjs";
@@ -177,11 +178,10 @@ async function runChecks(studio, chosen, build, bridge, window, passes) {
 }
 
 /** Connects to the fixture, does the job, and ends any playtest however the job went. */
-async function withStudio(build, job, window, bridge) {
-	const studio = new Studio(bridge ? { ...build, port: bridge.port } : build);
+async function withStudio(build, job, window, { bridge, studio = new Studio(bridge ? { ...build, port: bridge.port } : build), cleanUp = () => studio.cleanUp() } = {}) {
 	const interrupted = () => {
 		say("\ninterrupted: ending the playtest");
-		void studio.cleanUp().then(({ clean, detail }) => {
+		void cleanUp().then(({ clean, detail }) => {
 			say(`${clean ? "pass" : "FAIL"}  clean  ${detail}`);
 			process.exit(130);
 		});
@@ -280,7 +280,11 @@ async function main() {
 	if (options.upfront) return upfront(options.original);
 	const inWindow = OPENS_STUDIO && !options.port ? inOwnWindow : inTheirWindow;
 	if (options.compare) {
-		await inWindow(["original", "this"], (window) => compare(options, window));
+		await inWindow(["original", "this"], (window) => {
+			const build = preparedBuild("this");
+			const tart = new CodeMode(build);
+			return withStudio(build, () => compare(tart, options, window), window, { studio: tart, cleanUp: () => clearAway(tart) });
+		});
 		return;
 	}
 	const candidates = selectedPhases();
@@ -312,7 +316,7 @@ async function checkThrough(build, chosen, window, passes) {
 		await passes?.connected();
 		if (options["allow-capture"]) say(`screenshots allowed: ${await studio.probe("ask_capture", { timeoutSeconds: 60 })}`);
 		return runChecks(studio, chosen, build, bridge, window, passes);
-	}, window, bridge).finally(() => passes?.close());
+	}, window, { bridge }).finally(() => passes?.close());
 }
 
 await main().catch((err) => {

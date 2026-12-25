@@ -100,7 +100,7 @@ export const soloConnections = [
 				const values = [`${all} streams held (${held.held} before its own was cut)`];
 				let ok = false;
 				try {
-					await (await tap.cutWindow()).back;
+					await tap.cutWindow();
 					const answer = await studio.probe("where", client(1)).then(({ client: isClient }) => (isClient ? undefined : "it wasn't the client"), problem);
 					const kept = tap.own("client").length;
 					ok = !answer && kept === 0;
@@ -108,7 +108,7 @@ export const soloConnections = [
 				} finally {
 					await studio.probe("free_slots", where).catch((err) => values.push(`the slots weren't freed: ${problem(err)}`));
 				}
-				await (await tap.cutWindow()).back;
+				await tap.cutWindow();
 				const returned = await tap.until(() => tap.own("client").length === 1, 10_000);
 				return { ok: ok && returned === true, value: [...values, returned ? "its own socket is back" : "it never got its own socket back"].join(", ") };
 			}),

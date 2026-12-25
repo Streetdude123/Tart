@@ -66,17 +66,15 @@ const names = (title, file) => title.startsWith(file) && !/^\w/.test(title.slice
 const samePath = (a, b) => a.replaceAll("\\", "/").toLowerCase() === b.replaceAll("\\", "/").toLowerCase();
 
 /**
- * Which of these Studio processes belong to the fixture in `file`: windows with it in their title, one started with it
- * or that a run `opened`, unless it shows another place by now, and the server and clients of its tests, which outlive the window they came from.
+ * Whether a Studio process belongs to the fixture in `file`: a window with it in its title, one started with it or that a
+ * run `opened`, unless it shows another place by now, and the server and clients of its tests, which outlive the window they came from.
  */
-export function ofFixture(processes, file, opened) {
-	return processes.filter(({ id, started, title, command }) => {
-		if (names(title, file)) return true;
-		const [, inQuotes, plain] = /-localProjectFile (?:"([^"]*)"|(\S+))/.exec(command) ?? [];
-		if (inQuotes ?? plain) return samePath(inQuotes ?? plain, file);
-		const isOpened = command.endsWith(`"${file}"`) || (id === opened?.id && Math.abs(started - opened.at) < START_SLACK_MS);
-		return isOpened && !title.endsWith(" - Roblox Studio");
-	});
+export function isOfFixture({ id, started, title, command }, file, opened) {
+	if (names(title, file)) return true;
+	const [, inQuotes, plain] = /-localProjectFile (?:"([^"]*)"|(\S+))/.exec(command) ?? [];
+	if (inQuotes ?? plain) return samePath(inQuotes ?? plain, file);
+	const isOpened = command.endsWith(`"${file}"`) || (id === opened?.id && Math.abs(started - opened.at) < START_SLACK_MS);
+	return isOpened && !title.endsWith(" - Roblox Studio");
 }
 
 /** Whether a window that was kept has loaded what this run needs. */
@@ -218,7 +216,7 @@ export class FixtureWindow {
 	async #running() {
 		const processes = JSON.parse(await powershell(PROCESSES));
 		const files = new Set([FIXTURE_FILE, this.#record?.file ?? FIXTURE_FILE]);
-		return processes.filter((each) => [...files].some((file) => ofFixture([each], file, this.#record).length > 0));
+		return processes.filter((each) => [...files].some((file) => isOfFixture(each, file, this.#record)));
 	}
 
 	/** Ends the fixture's Studio and its tests', and gives how many processes that was. `running` is what was just listed, which takes a second. */

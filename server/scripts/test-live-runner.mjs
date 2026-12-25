@@ -13,7 +13,7 @@ import { toolsEngine } from "./live/engine.mjs";
 import { styles } from "./live/styles.mjs";
 import { encodePng, Surface } from "../dist/image.js";
 import { Facts, NOT_RECORDED, readFacts } from "./live/facts.mjs";
-import { canReuse, ofFixture, removeOurs } from "./live/fixture-window.mjs";
+import { canReuse, isOfFixture, removeOurs } from "./live/fixture-window.mjs";
 import { Passes, readNow } from "./live/passes.mjs";
 import { PluginGraph, readPlugin } from "./live/plugin-graph.mjs";
 import { entryOf, holds, parse, slice } from "./live/slices.mjs";
@@ -218,7 +218,7 @@ test("only the fixture's own Studio processes may be ended", () => {
 	const file = "C:\\repo\\.local\\live\\TartLiveFixture.rbxl";
 	const studio = '"C:\\Roblox\\RobloxStudioBeta.exe"';
 	const opened = { id: 7, at: 50_000 };
-	const isOurs = (process) => ofFixture([{ id: 1, started: 1_000, title: "", command: studio, ...process }], file, opened).length === 1;
+	const isOurs = (process) => isOfFixture({ id: 1, started: 1_000, title: "", command: studio, ...process }, file, opened);
 	const inTest = (path) => ({ title: "Server - Roblox Studio", command: `${studio} -task StartServer -localProjectFile ${path} -placeId 0 -editpid 7` });
 	for (const ours of [
 		{ title: `${file} - Roblox Studio` },

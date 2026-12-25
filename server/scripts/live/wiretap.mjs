@@ -178,11 +178,11 @@ export class Wiretap {
 		return answered && answered - startedAt;
 	}
 
-	/** Cuts the edit window off, and gives back its next connection. */
+	/** Cuts the edit window off, and gives its next connection once that is there. */
 	async cutWindow() {
 		const gone = this.window();
 		gone?.cut();
-		return { back: this.until(() => this.window() !== gone && this.window(), 20_000) };
+		return this.until(() => this.window() !== gone && this.window(), 20_000);
 	}
 
 	/** Studio finds nothing on the port until `listen`. */

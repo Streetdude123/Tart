@@ -1,27 +1,38 @@
 #!/usr/bin/env node
-// What a real agent pays and gets right on the same jobs with each product. First: mise run live -- --prepare, copy the plugins it names into Studio's plugins folder, and open .local/live/TartLiveFixtureBench.rbxl
+// What a real agent pays and gets right on the same jobs with each product, in a Studio window of its own that is gone afterwards.
 
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { freePort } from "../harness.mjs";
-import { ORIGINAL, REPO, preparedBuild } from "../live/build.mjs";
+import { BENCH, ORIGINAL, REPO, prepare, preparedBuild } from "../live/build.mjs";
+import { CLOSED, FixtureWindows } from "../live/fixture-window.mjs";
+import { putAway } from "../live/guard.mjs";
+import { installedStudio } from "../live/passes.mjs";
 import { Refused, Studio } from "../live/studio.mjs";
 import { EFFORT, MAX_TURNS, MODEL, Stopped, runAgent } from "./agent.mjs";
+import { keepAwake } from "./awake.mjs";
+import { answerIn } from "./judge.mjs";
 import { Place, difference } from "./place.mjs";
+import { Chrrxs, RobloxServer, codeMode } from "./products.mjs";
 import { printReport } from "./report.mjs";
 import { openWindow } from "./sim/window.mjs";
 import { Sink } from "./sink.mjs";
-import { answerIn, tasks } from "./tasks.mjs";
+import { tasks } from "./tasks.mjs";
+
+const PRODUCTS = ["this", "original", "roblox", "chrrxs"];
+const JUDGE = "this";
 
 const USAGE = `node server/scripts/agent-bench/run.mjs [options]
   --repeats N     runs of each task with each product (3)
   --tasks a,b     only these (${tasks.map((task) => task.id).join(", ")})
-  --products a,b  only these (original, this)
+  --products a,b  only these (${PRODUCTS.join(", ")}): this repo, Gizmo in ${ORIGINAL}, Studio's own server and Chrrxs'
+  --limit N       stop once the runs in DIR have cost this many dollars (10)
   --out DIR       where results and transcripts go; runs already in it are kept, so a stopped run goes on
-  --scripted      no model: a scripted agent that is right, then one that is wrong, for each task
-  --sim           a simulated Studio, in edit only
+  --scripted      no model: a scripted agent that is right, then one that is wrong, for each task, through this repo's build
+  --sim           a simulated Studio, in edit only, without the two that have no simulated plugin
   --report DIR    the tables for results that exist
   --wait N        seconds to wait for Studio to connect (60)`;
 
@@ -29,7 +40,8 @@ const { values: options } = parseArgs({
 	options: {
 		repeats: { type: "string", default: "3" },
 		tasks: { type: "string" },
-		products: { type: "string", default: "original,this" },
+		products: { type: "string", default: PRODUCTS.join() },
+		limit: { type: "string", default: "10" },
 		out: { type: "string" },
 		scripted: { type: "boolean" },
 		sim: { type: "boolean" },
@@ -47,7 +59,7 @@ function chosenTasks() {
 	const wanted = options.tasks?.split(",");
 	const unknown = wanted?.filter((id) => !tasks.some((task) => task.id === id)) ?? [];
 	if (unknown.length > 0) throw new Refused(`no task called ${unknown.join(", ")}`);
-	return tasks.filter((task) => (wanted ? wanted.includes(task.id) : true) && !(options.sim && task.game));
+	return tasks.filter((task) => (wanted ? wanted.includes(task.id) : true) && !(options.sim && (task.game || task.setup)));
 }
 
 async function buildFor(label) {
@@ -84,6 +96,67 @@ class Bridges {
 	}
 }
 
+/** Studio's own server and Chrrxs', each with one process that stays, as in a person's setup. */
+class Others {
+	#open = new Map();
+
+	/** Makes sure that an agent finds the fixture through it, and no other place. */
+	async ready(label) {
+		// It is the one that lists every window, whichever server may reach them.
+		await (await this.#get("roblox")).ready();
+		const product = await this.#get(label);
+		await product.ready();
+		return product;
+	}
+
+	async #get(label) {
+		if (!this.#open.has(label)) {
+			const product = label === "roblox" ? new RobloxServer() : new Chrrxs();
+			this.#open.set(label, product);
+			await product.open();
+		}
+		return this.#open.get(label);
+	}
+
+	async close() {
+		for (const product of this.#open.values()) await product.close();
+	}
+}
+
+/** A window with the benchmark's place and every product's plugin. `job` gets a promise that fails when it closes. */
+async function inOwnWindow(labels, job) {
+	const windows = new FixtureWindows();
+	await windows.claim();
+	windows.guard();
+	const letSleep = keepAwake();
+	try {
+		prepare(ORIGINAL);
+		if (labels.includes("chrrxs")) Chrrxs.preparePlugin();
+		await windows.ready([...new Set([JUDGE, ...labels.filter((label) => label !== "roblox")])], 1, [BENCH]);
+		const [window] = windows.all;
+		const studio = new Studio(preparedBuild(JUDGE, BENCH));
+		try {
+			await window.arrive(() => studio.connect(Infinity), { withinMs: Number(options.wait) * 1000, say });
+		} finally {
+			await studio.close();
+		}
+		return await job(window.lost.then(() => Promise.reject(new Refused(`${CLOSED}; run again with the same --out to go on`))));
+	} finally {
+		letSleep();
+		if (windows.all.length === 0) windows.release();
+		else await putAway(windows, say);
+	}
+}
+
+/** What was compared, and with what. */
+function noteVersions(out, products) {
+	const file = join(out, "versions.json");
+	const known = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+	const claude = execFileSync("claude", ["--version"], { encoding: "utf8", shell: process.platform === "win32" }).trim();
+	const now = { at: new Date().toISOString(), model: MODEL, effort: EFFORT, maxTurns: MAX_TURNS, claude, studio: options.sim ? "simulated" : installedStudio(), products: { ...known.products, ...Object.fromEntries(products.map(({ label, builtFrom }) => [label, builtFrom])) } };
+	writeFileSync(file, `${JSON.stringify(now, null, "\t")}\n`);
+}
+
 async function judge(task, run) {
 	try {
 		return task.check(run);
@@ -94,13 +167,13 @@ async function judge(task, run) {
 
 /** Prepares the place, lets `attempt` work in it, and judges what it left behind. */
 async function trial({ task, product, place, sink, attempt }) {
-	const before = await place.reset(product);
+	const before = await place.reset(product, task.setup);
 	const outcome = await attempt();
 	const { left, clean, detail } = await place.endTests();
 	if (!clean) throw new Refused(`a playtest wouldn't end: ${detail}`);
 	const after = await place.read();
 	// The game posts as it runs, so nothing is still on its way by now.
-	const run = { answer: answerIn(outcome.text ?? ""), before, after, events: [...sink.events] };
+	const run = { answer: answerIn(outcome.text ?? ""), before, after, difference: difference(before, after), events: [...sink.events] };
 	const { ok, why, broken } = await judge(task, run);
 	const infra = outcome.infra ?? (broken ? why : undefined);
 	return {
@@ -108,7 +181,7 @@ async function trial({ task, product, place, sink, attempt }) {
 		why: infra ?? (ok ? "" : outcome.ranOut ? `out of turns; ${why}` : why),
 		answer: run.answer,
 		leftPlaytest: left,
-		leftBehind: difference(before, after).added,
+		leftBehind: run.difference.added,
 		reports: run.events.length,
 		...outcome,
 		infra: undefined,
@@ -117,7 +190,7 @@ async function trial({ task, product, place, sink, attempt }) {
 
 const line = (record) => {
 	const cost = record.inputTotal === undefined ? "" : `  ${(record.inputTotal / 1000).toFixed(1)}k in, ${record.output} out, ${record.calls} calls, ${(record.wallMs / 1000).toFixed(1)} s`;
-	return `${record.verdict.padEnd(5)} ${record.task.padEnd(17)} ${record.product.padEnd(9)} ${String(record.repeat).padEnd(5)}${cost}${record.why ? `  ${record.why}` : ""}`;
+	return `${record.verdict.padEnd(5)} ${record.task.padEnd(16)} ${record.product.padEnd(8)} ${String(record.repeat).padEnd(5)}${cost}${record.why ? `  ${record.why}` : ""}`;
 };
 
 async function main() {
@@ -125,35 +198,45 @@ async function main() {
 	if (options.report) return printReport(readResults(options.report), say);
 
 	const chosen = chosenTasks();
-	const labels = options.products.split(",");
-	const judgeLabel = "this";
-	const builds = await Promise.all([...new Set([judgeLabel, ...labels])].map(buildFor));
-	const tried = labels.map((label) => builds.find((build) => build.label === label));
+	const labels = options.scripted ? [JUDGE] : options.products.split(",").filter((label) => !options.sim || preparedBuild(label));
+	const unknown = labels.filter((label) => !PRODUCTS.includes(label));
+	if (unknown.length > 0) throw new Refused(`no product called ${unknown.join(", ")}`);
 	const out = options.out ?? join(REPO, ".local", "agent-bench", new Date().toISOString().slice(0, 16).replace(/[-:]/g, ""));
 	mkdirSync(join(out, "transcripts"), { recursive: true });
+	if (options.sim) return runAll(chosen, labels, out);
+	return inOwnWindow(labels, (closed) => Promise.race([runAll(chosen, labels, out), closed]));
+}
+
+async function runAll(chosen, labels, out) {
+	const builds = new Map();
+	for (const label of new Set([JUDGE, ...labels])) if (label === "this" || label === "original") builds.set(label, await buildFor(label));
 	const done = new Set(readResults(out).filter((record) => record.verdict !== "infra").map(({ task, product, repeat }) => `${task} ${product} ${repeat}`));
 
 	const sink = await Sink.open();
-	const window = options.sim ? await openWindow(builds) : undefined;
+	const window = options.sim ? await openWindow([...builds.values()]) : undefined;
 	const bridges = new Bridges();
+	const others = new Others();
 	let place;
 	const cleanUp = async () => {
 		await place?.endTests().catch(() => {});
 		await bridges.close();
+		await others.close();
 		window?.close();
 		sink.close();
-		if (options.sim) for (const build of builds) rmSync(build.home, { recursive: true, force: true, maxRetries: 5 });
+		if (options.sim) for (const build of builds.values()) rmSync(build.home, { recursive: true, force: true, maxRetries: 5 });
 	};
 	process.once("SIGINT", () => void cleanUp().then(() => process.exit(130)));
 
-	const attemptOne = async (task, build, repeat, attempt) => {
-		if (done.has(`${task.id} ${build.label} ${repeat}`)) return;
-		const studios = new Map();
-		for (const each of builds) studios.set(each.label, await bridges.fresh(each));
-		place = new Place(studios.get(judgeLabel), sink);
-		const outcome = await trial({ task, product: build.label, place, sink, attempt: () => attempt(studios.get(build.label), build) });
+	const attemptOne = async (task, label, repeat, attempt) => {
+		if (done.has(`${task.id} ${label} ${repeat}`)) return;
+		const judge = await bridges.fresh(builds.get(JUDGE));
+		const own = label === JUDGE ? judge : builds.has(label) ? await bridges.fresh(builds.get(label)) : undefined;
+		const product = own ? codeMode(builds.get(label)) : await others.ready(label);
+		noteVersions(out, [product]);
+		place = new Place(judge, sink);
+		const outcome = await trial({ task, product: label, place, sink, attempt: () => attempt(own, product) });
 		const { text, ...rest } = outcome;
-		const record = { task: task.id, area: task.area, game: task.game, product: build.label, builtFrom: build.builtFrom, repeat, at: new Date().toISOString(), ...rest, said: text };
+		const record = { task: task.id, group: task.group, area: task.area, game: task.game, product: label, builtFrom: product.builtFrom, repeat, at: new Date().toISOString(), ...rest, said: text };
 		appendFileSync(join(out, RESULTS), `${JSON.stringify(record)}\n`);
 		say(line(record));
 		return record;
@@ -163,30 +246,31 @@ async function main() {
 		if (options.scripted) {
 			let surprises = 0;
 			for (const task of chosen) {
-				for (const build of tried) {
-					for (const [which, wanted] of [["good", "pass"], ["bad", "fail"]]) {
-						const record = await attemptOne(task, build, which, async (studio) => {
-							try {
-								return { text: await task[which](studio) };
-							} catch (err) {
-								return { infra: err.message.split("\n").slice(0, 2).join(" ") };
-							}
-						});
-						if (record && record.verdict !== wanted) surprises += 1;
-					}
+				for (const [which, wanted] of [["good", "pass"], ["bad", "fail"]]) {
+					const record = await attemptOne(task, JUDGE, which, async (studio) => {
+						try {
+							return { text: await task[which](studio) };
+						} catch (err) {
+							return { infra: err.message.split("\n").slice(0, 2).join(" ") };
+						}
+					});
+					if (record && record.verdict !== wanted) surprises += 1;
 				}
 			}
 			say(surprises === 0 ? "\nevery right answer passed and every wrong one failed" : `\n${surprises} came out the other way round`);
 			process.exitCode = surprises === 0 ? 0 : 1;
 			return;
 		}
-		say(`${chosen.length} tasks x ${options.repeats} x ${tried.length} products, ${MODEL} at ${EFFORT} effort, at most ${MAX_TURNS} turns; results in ${out}`);
+		say(`${chosen.length} tasks x ${options.repeats} x ${labels.length} products, ${MODEL} at ${EFFORT} effort, at most ${MAX_TURNS} turns and $${options.limit}; results in ${out}`);
 		for (let repeat = 1; repeat <= Number(options.repeats); repeat++) {
 			for (const [index, task] of chosen.entries()) {
-				// Each goes first as often as the other, so a warm cache or a tired Studio favours neither.
-				for (const build of (repeat + index) % 2 ? tried : tried.toReversed()) {
-					const transcript = join(out, "transcripts", `${task.id}.${build.label}.${repeat}.jsonl`);
-					await attemptOne(task, build, repeat, () => runAgent(build, task.prompt, transcript));
+				// Each goes first as often as any other, so a warm cache or a tired Studio favours none.
+				const first = (repeat + index) % labels.length;
+				for (const label of [...labels.slice(first), ...labels.slice(0, first)]) {
+					const spent = readResults(out).reduce((sum, record) => sum + (record.costUsd ?? 0), 0);
+					if (spent >= Number(options.limit)) throw new Refused(`the runs so far cost $${spent.toFixed(2)}, and the limit is $${options.limit}; raise it and use the same --out to go on`);
+					const transcript = join(out, "transcripts", `${task.id}.${label}.${repeat}.jsonl`);
+					await attemptOne(task, label, repeat, (_, product) => runAgent(product, task.prompt, transcript));
 				}
 			}
 		}

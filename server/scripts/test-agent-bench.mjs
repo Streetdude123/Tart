@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { digest, Stopped } from "./agent-bench/agent.mjs";
 import { difference } from "./agent-bench/place.mjs";
-import { printReport } from "./agent-bench/report.mjs";
-import { answerIn, tasks } from "./agent-bench/tasks.mjs";
+import { answerIn } from "./agent-bench/judge.mjs";
+import { printReport, ratio } from "./agent-bench/report.mjs";
+import { tasks } from "./agent-bench/tasks.mjs";
 
 const task = (id) => tasks.find((each) => each.id === id);
 const report = (event, fields) => ({ session: "s", event, fields });
@@ -74,6 +75,15 @@ describe("reading a transcript", () => {
 		assert.deepEqual([got.inputTotal, got.cacheRead, got.cacheWrite, got.toolMs, got.calls, got.toolErrors, got.replyChars, got.upFront], [432, 30, 400, 250, 1, 1, 4, 432]);
 	});
 
+	it("keeps looking for tools apart from using them, and takes what an earlier run cached out of the cold cost", () => {
+		const init = { type: "system", subtype: "init", tools: ["ToolSearch", "mcp__studio__run", "mcp__studio__stop"] };
+		const search = { at: 50, type: "assistant", message: { usage, content: [{ type: "tool_use", id: "s", name: "ToolSearch" }] } };
+		const found = { at: 90, type: "user", message: { content: [{ type: "tool_result", tool_use_id: "s", content: "a long description" }] } };
+		const got = digest([init, search, found, ...lines.slice(1), { ...result, total_cost_usd: 1 }]);
+		assert.deepEqual([got.infra, got.searches, got.calls, got.toolMs, got.replyChars], [undefined, 1, 1, 250, 4]);
+		assert.ok(Math.abs(got.coldCostUsd - (1 + (30 * 3.9) / 1e6)) < 1e-9);
+	});
+
 	it("stops everything at a usage limit, and doesn't count a run without the product", () => {
 		assert.throws(() => digest([init, { ...result, is_error: true, result: "You've hit your limit" }]), Stopped);
 		assert.throws(() => digest([init, { ...result, is_error: true, api_error_status: 401 }]), Stopped);
@@ -82,13 +92,21 @@ describe("reading a transcript", () => {
 	});
 });
 
-it("reports the change between rounds, and keeps broken runs out of it", () => {
-	const run = (product, repeat, inputTotal, verdict = "pass") => ({ task: "t", game: false, product, repeat, verdict, why: "", inputTotal, output: 1, wallMs: 1000, toolMs: 1, calls: 1 });
+const run = (product, repeat, inputTotal, verdict = "pass") => ({ task: "t", game: false, product, repeat, verdict, why: "", inputTotal, output: 1, wallMs: 1000, toolMs: 1, calls: 1 });
+
+it("reports the spread between rounds, and keeps broken runs out of it", () => {
 	const said = [];
 	printReport([run("original", 1, 100), run("original", 2, 300), run("this", 1, 100), run("this", 2, 100), run("this", 3, 9999, "infra")], (line) => said.push(line));
 	const row = said.find((line) => line.startsWith("input tokens"));
-	assert.match(row, /200 \(100 to 300\) +100 \(100 to 100\) +-50%/);
+	assert.match(row, /100 \(100 to 100\) +200 \(100 to 300\)$/);
 	assert.ok(said.some((line) => line.includes("1 broken runs")));
+});
+
+it("compares products task by task, so a dear task counts no more than a cheap one", () => {
+	const own = [run("this", 1, 100), { ...run("this", 1, 10_000), task: "dear" }];
+	const same = ratio([...own, run("roblox", 1, 400), { ...run("roblox", 1, 10_000), task: "dear" }], "roblox", "inputTotal");
+	assert.ok(Math.abs(same.middle - 2) < 1e-9 && same.low === 1 && Math.abs(same.high - 4) < 1e-9 && same.tasks === 2);
+	assert.equal(ratio(own, "roblox", "inputTotal"), undefined);
 });
 
 const has = (command) => spawnSync(command, ["--version"], { shell: true }).status === 0;
@@ -131,10 +149,10 @@ describe("the place, simulated", { skip }, () => {
 		assert.deepEqual(difference(first, await place.reset()), { changed: [], added: [] });
 	});
 
-	for (const each of tasks.filter((one) => !one.game)) {
+	for (const each of tasks.filter((one) => !one.game && !one.needsStudio)) {
 		it(`${each.id}: the right agent passes, the wrong one and an idle one don't`, async () => {
 			for (const [agent, ok] of [[each.good, true], [each.bad, false], [async () => "Done.", false]]) {
-				const fresh = await place.reset();
+				const fresh = await place.reset(undefined, each.setup);
 				const text = await agent(studio);
 				const verdict = each.check({ answer: answerIn(text), before: fresh, after: await place.read(), events: [] });
 				assert.equal(verdict.ok, ok, verdict.why);

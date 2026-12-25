@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { COMPARING } from "../live/build.mjs";
+import { TRYING } from "./products.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GAME = join(HERE, "game");
@@ -47,11 +48,12 @@ export class Place {
 		this.#sink = sink;
 	}
 
-	/** Builds the place anew for `product` and gives back what it then holds. */
-	async reset(product) {
+	/** Builds the place anew for `product`, with what the task adds to it, and gives back what it then holds. */
+	async reset(product, setup) {
 		await this.#studio.luau(`${asLuau("SCRIPTS", gameScripts(this.#sink.url))}${file("reset.luau")}`, { timeoutSeconds: LUAU_SECONDS });
 		// The original's plugin runs in playtests only while the place says so.
-		await this.#studio.luau(`workspace:SetAttribute("${COMPARING}", ${product === "original" ? "true" : "nil"})`);
+		await this.#studio.luau(`workspace:SetAttribute("${COMPARING}", ${product === "original" ? "true" : "nil"}) workspace:SetAttribute("${TRYING}", "${product}")`);
+		if (setup) await this.#studio.luau(`${asLuau("ARGS", setup[1])}${file(join("setups", `${setup[0]}.luau`))}`, { timeoutSeconds: LUAU_SECONDS });
 		this.#sink.events.length = 0;
 		return this.read();
 	}

@@ -4,41 +4,13 @@
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { difference } from "./place.mjs";
+import { answerIn, leafOf, matchesReport, nothingElse, right, wrong } from "./judge.mjs";
+import { fromGizmo } from "./tasks-gizmo.mjs";
+import { fromRivals } from "./tasks-rivals.mjs";
+
+export { answerIn };
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-
-const right = { ok: true, why: "" };
-const wrong = (why) => ({ ok: false, why });
-
-/** The last JSON object in the reply, whole. */
-export function answerIn(text) {
-	for (let to = text.lastIndexOf("}"); to >= 0; to = to === 0 ? -1 : text.lastIndexOf("}", to - 1)) {
-		for (let from = text.indexOf("{"); from >= 0 && from < to; from = text.indexOf("{", from + 1)) {
-			try {
-				return JSON.parse(text.slice(from, to + 1));
-			} catch {}
-		}
-	}
-	return undefined;
-}
-
-const leafOf = (name) => String(name ?? "").replace(/\(.*$/, "").split(/[./:]/).at(-1).trim();
-
-/** Right when it equals what one of the game's own reports says. */
-function matchesReport({ answer, events }, event, expected) {
-	const reports = events.filter((entry) => entry.event === event).map((entry) => expected(entry.fields)).filter(Boolean);
-	if (reports.length === 0) return wrong(`the game never reported such a ${event}`);
-	if (!answer) return wrong("no JSON in the reply");
-	const fits = reports.some((report) => Object.entries(report).every(([name, value]) => answer[name] === value));
-	return fits ? right : wrong(`said ${JSON.stringify(answer)}, the game said ${JSON.stringify(reports)}`);
-}
-
-/** Right when only `allowed` differs from the fresh place. New instances are counted elsewhere. */
-function nothingElse(before, after, allowed) {
-	const extra = difference(before, after).changed.filter((path) => !allowed.some((pattern) => pattern.test(path)));
-	return extra.length === 0 ? right : wrong(`also changed ${extra.slice(0, 5).join(", ")}`);
-}
 
 const PRICES = { Herring: 10, Mackerel: 20, Snapper: 50, Halibut: 120, Marlin: 400 };
 const PRICING_CASES = Object.keys(PRICES).flatMap((name) => [1, 9, 10, 11, 25, 50].flatMap((count) => [false, true].map((pass) => [name, count, pass])));
@@ -51,7 +23,8 @@ const START_X = "local r = game.ReplicatedStorage.Remotes; local p = game.Player
 /** What a scripted agent waits for, since each call has its own time limit. */
 const within = { timeoutSeconds: 30 };
 
-export const tasks = [
+/** Tart was improved on these, so its results in them flatter it. */
+const harbor = [
 	{
 		id: "count-harbor",
 		area: "inspect",
@@ -269,3 +242,6 @@ End your reply with this JSON filled in: {"script": "name", "function": "name"}`
 		},
 	},
 ];
+
+const inGroup = (group, some) => some.map((task) => ({ group, ...task }));
+export const tasks = [...inGroup("harbor", harbor), ...inGroup("gizmo", fromGizmo), ...inGroup("rivals", fromRivals)];

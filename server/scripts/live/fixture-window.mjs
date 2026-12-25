@@ -187,8 +187,8 @@ export class FixtureWindows {
 	}
 
 	/** Makes `count` windows ready to be opened with these plugins and no others of ours. Says what it found, if anything. */
-	async ready(labels, count) {
-		this.all = Array.from({ length: count }, (_, index) => this.#window(index + 1));
+	async ready(labels, count, numbers = Array.from({ length: count }, (_, index) => index + 1)) {
+		this.all = numbers.map((number) => this.#window(number));
 		const files = Object.fromEntries([...this.all.map(({ file }) => file), ...labels.map(pluginFile)].map((path) => [path, hashOf(path)]));
 		const left = (this.#record = this.#read());
 		await this.#guard;

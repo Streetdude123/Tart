@@ -24,9 +24,11 @@ export const OPENS = MOST_WINDOWS + 1;
 /** Another one, for the check that opens a window while a test starts: it can run at the same time as the others. */
 export const OPENS_BESIDE = OPENS + 1;
 /** A place of its own for each window of a run, as Studio locks one it has open and names what it saves after it. */
-export const fixtureFile = (window = 1) => join(OUT, `${FIXTURE}${window > 1 ? window : ""}.rbxl`);
+export const fixtureFile = (window = 1) => join(OUT, `${FIXTURE}${window === 1 ? "" : window}.rbxl`);
+/** The window of the agent benchmark, which has the first one's servers. */
+export const BENCH = "Bench";
 /** The same with LibMP in it, for the agent benchmark: both products profile better with it, and neither may have to fetch it. */
-export const BENCH_FILE = join(OUT, `${FIXTURE}Bench.rbxl`);
+export const BENCH_FILE = fixtureFile(BENCH);
 const LIBMP = join(REPO, ".claude", "skills", "tart-optimization", "LibMP.luau");
 /** A wally Packages folder with the real React, for the check that mounts its stories. Not in git. */
 const REACT = join(REPO, ".local", "React");
@@ -37,7 +39,7 @@ const PORTS = { this: 8801, original: 8802 };
 const PORTS_APART = 10;
 /** Every window loads the same plugin file, so the place says which servers are its own. */
 const portAttribute = (label) => `TartLivePort_${label}`;
-const portOf = (label, window) => PORTS[label] + (window - 1) * PORTS_APART;
+const portOf = (label, window) => PORTS[label] + (window === BENCH ? 0 : window - 1) * PORTS_APART;
 /** What a server notes there is about its window alone. */
 export const homeOf = (label, window = 1) => join(OUT, label, window > 1 ? `home${window}` : "home");
 

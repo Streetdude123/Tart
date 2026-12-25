@@ -13,6 +13,8 @@ local READ = {
 	ScreenGui = { "Enabled", "ZIndexBehavior", "ResetOnSpawn" },
 	UISizeConstraint = { "MinSize", "MaxSize" },
 	LuaSourceContainer = { "Source" },
+	WeldConstraint = { "Part0", "Part1" },
+	PointLight = { "Range", "Brightness" },
 }
 
 local function plain(value: any): any
@@ -23,6 +25,8 @@ local function plain(value: any): any
 	if kind == "UDim2" then return { value.X.Scale, value.X.Offset, value.Y.Scale, value.Y.Offset } end
 	if kind == "Color3" then return { value.R, value.G, value.B } end
 	if kind == "EnumItem" then return value.Name end
+	-- Where a part is tells it from another of the same name.
+	if kind == "Instance" then return if value:IsA("BasePart") then { value.CFrame:GetComponents() } else value:GetFullName() end
 	return value
 end
 

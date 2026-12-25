@@ -5,15 +5,18 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { serverEnv } from "../live/studio.mjs";
 
 export const MODEL = "claude-sonnet-5-6";
 export const EFFORT = "medium";
 export const MAX_TURNS = 30;
 const MAX_MINUTES = 12;
-// The same for both, so neither name hints at anything.
+// The same for all, so no name hints at anything.
 const SERVER = "studio";
-const TOOL = `mcp__${SERVER}__execute`;
+const PREFIX = `mcp__${SERVER}__`;
+// Claude Code gives an agent the descriptions of most tools only when it looks for them, and it needs this one for that.
+const SEARCH = "ToolSearch";
+// Dollars per million tokens, to say what a run would have cost had nothing of its first request been cached by an earlier one.
+const PRICE = { read: 0.1, write: 4 };
 
 const FLAGS = [
 	"--model", MODEL,
@@ -21,8 +24,8 @@ const FLAGS = [
 	"--max-turns", String(MAX_TURNS),
 	"--output-format", "stream-json", "--verbose",
 	"--strict-mcp-config",
-	"--tools", "",
-	"--allowedTools", TOOL,
+	"--tools", SEARCH,
+	"--allowedTools", `mcp__${SERVER}`,
 	"--permission-mode", "dontAsk",
 	"--setting-sources", "",
 	"--disable-slash-commands",
@@ -39,21 +42,15 @@ function cleanEnv() {
 	return { ...Object.fromEntries(kept), CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
 }
 
-function mcpConfig(build) {
-	const prefix = `${build.product.toUpperCase()}_`;
-	const env = Object.fromEntries(Object.entries(serverEnv(build)).filter(([name]) => name.startsWith(prefix)));
-	return { mcpServers: { [SERVER]: { command: process.execPath, args: [join(build.dist, "index.js")], env } } };
-}
-
 /** Runs one prompt and gives back what it cost and said. Throws Stopped when Claude can't be used at all. */
-export async function runAgent(build, prompt, transcript) {
+export async function runAgent({ server, blocked }, prompt, transcript) {
 	const scratch = mkdtempSync(join(tmpdir(), "agent-bench-"));
 	const cwd = join(scratch, "empty");
 	mkdirSync(cwd);
 	const config = join(scratch, "mcp.json");
-	writeFileSync(config, JSON.stringify(mcpConfig(build)));
+	writeFileSync(config, JSON.stringify({ mcpServers: { [SERVER]: server } }));
 	const startedAt = performance.now();
-	const child = spawn("claude", ["-p", ...FLAGS, "--mcp-config", config], { cwd, env: cleanEnv(), stdio: ["pipe", "pipe", "pipe"] });
+	const child = spawn("claude", ["-p", ...FLAGS, ...(blocked.length > 0 ? ["--disallowedTools", blocked.map((name) => PREFIX + name).join(",")] : []), "--mcp-config", config], { cwd, env: cleanEnv(), stdio: ["pipe", "pipe", "pipe"] });
 	child.stdin.end(prompt);
 	const lines = [];
 	let errors = "";
@@ -96,8 +93,9 @@ export function digest(lines, { timedOut = false, errors = "" } = {}) {
 	const text = result.result ?? "";
 	if ([401, 403, 429].includes(result.api_error_status) || (result.is_error && LIMITED.test(text))) throw new Stopped(text.slice(0, 300) || `the API answered ${result.api_error_status}`);
 	const offered = init?.tools ?? [];
-	const infra = offered.length !== 1 || offered[0] !== TOOL
-		? `Claude had the tools [${offered.join(", ")}] and not just ${TOOL}`
+	const isAsMeant = offered.some((name) => name.startsWith(PREFIX)) && offered.every((name) => name === SEARCH || name.startsWith(PREFIX));
+	const infra = !isAsMeant
+		? `Claude had the tools [${offered.join(", ")}] and not just the product's`
 		: result.is_error && result.subtype !== "error_max_turns" ? `Claude failed: ${text.slice(0, 200) || result.subtype}` : undefined;
 	return { infra, ranOut: result.subtype === "error_max_turns", text, ...costs(lines, result) };
 }
@@ -107,12 +105,16 @@ function costs(lines, result) {
 	const first = lines.find((line) => line.type === "assistant")?.message.usage;
 	let toolMs = 0;
 	let toolErrors = 0;
+	let searches = 0;
+	let pictures = 0;
 	let replyChars = 0;
 	for (const line of lines) {
 		for (const block of Array.isArray(line.message?.content) ? line.message.content : []) {
-			if (block.type === "tool_use") uses.set(block.id, line.at);
-			if (block.type !== "tool_result") continue;
-			toolMs += line.at - (uses.get(block.tool_use_id) ?? line.at);
+			if (block.type === "tool_use" && block.name === SEARCH) searches += 1;
+			else if (block.type === "tool_use") uses.set(block.id, line.at);
+			if (block.type !== "tool_result" || !uses.has(block.tool_use_id)) continue;
+			toolMs += line.at - uses.get(block.tool_use_id);
+			if (Array.isArray(block.content)) pictures += block.content.filter((item) => item.type === "image").length;
 			if (block.is_error) toolErrors += 1;
 			replyChars += typeof block.content === "string" ? block.content.length : (block.content ?? []).reduce((sum, item) => sum + (item.text?.length ?? 0), 0);
 		}
@@ -127,6 +129,8 @@ function costs(lines, result) {
 		toolMs,
 		turns: result?.num_turns,
 		calls: uses.size,
+		searches,
+		pictures,
 		toolErrors,
 		replyChars,
 		inputTotal: input + cacheRead + cacheWrite,
@@ -136,5 +140,6 @@ function costs(lines, result) {
 		output: usage.output_tokens,
 		upFront: first && first.input_tokens + first.cache_read_input_tokens + first.cache_creation_input_tokens,
 		costUsd: result?.total_cost_usd,
+		coldCostUsd: result && result.total_cost_usd + ((first?.cache_read_input_tokens ?? 0) * (PRICE.write - PRICE.read)) / 1e6,
 	};
 }

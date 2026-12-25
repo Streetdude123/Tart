@@ -8,7 +8,7 @@ import { findTartPlugins, pluginsFolder } from "../plugin-update.js";
 import { borrowed } from "../studio-settings.js";
 import { NotConnectedError, arrive, machine } from "./arrival.js";
 import { clearBuild, hashOf, putInPlace, type PlaceFile } from "./place-files.js";
-import { endAll, isSame, isStudio, isTestOf, isTitleOf, isWindowOf, lockedBy, processesConnectedTo, removeLock, sleep, type Started, type StudioProcess } from "./processes.js";
+import { endAll, isSame, isStudio, isTestOf, isTitleOf, isWindowOf, lockedBy, processOf, processesConnectedTo, removeLock, sleep, type Started, type StudioProcess } from "./processes.js";
 import { oneStart } from "./starts.js";
 
 /** A window that Tart opened. */
@@ -211,11 +211,8 @@ export class OpenedWindows {
 		});
 	}
 
-	/** Which process has the other end of this window's connection, by Windows' own word. It keeps it for as long as the connection lasts. */
-	private async processOf({ from }: { from?: Connection }): Promise<number | undefined> {
-		if (!from) return undefined;
-		from.process ??= (await this.on.connectedTo(from.to)).get(from.port);
-		return from.process;
+	private processOf({ from }: { from?: Connection }): Promise<number | undefined> {
+		return processOf(from, this.on.connectedTo);
 	}
 
 	private async sessionOf({ id }: Started): Promise<Session | undefined> {

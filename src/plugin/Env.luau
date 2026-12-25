@@ -4,7 +4,6 @@
 -- so they all have the same vocabulary whichever DataModel and VM they happen to be running in.
 
 local Bridge = require(script.Parent.Bridge)
-local Deadline = require(script.Parent.Exec.Deadline)
 local Drawn = require(script.Parent.Exec.Drawn)
 local Host = require(script.Parent.Exec.Host)
 local Libs = require(script.Parent.Exec.Libs)
@@ -111,10 +110,6 @@ Env.Proxy = setmetatable({}, {
 	end,
 })
 Libs.Env = Env.Proxy
-Runner.Begin = Pictures.Begin
-Runner.Rest = function(deadline: Deadline.Deadline, hasFailed: boolean)
-	Pictures.Rest(Deadline.Send(deadline), hasFailed)
-end
 if Steps.CanRecord then Runner.Record = Steps.Begin end
 
 return Env

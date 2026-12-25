@@ -14,7 +14,6 @@ local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Device = require(script.Parent.Parent.Capture.Device)
 local DeviceLoan = require(script.Parent.Parent.Capture.DeviceLoan)
 local Filing = require(script.Parent.Parent.Capture.Filing)
-local Pictures = require(script.Parent.Parent.Lib.Pictures)
 local Path = require(script.Parent.Parent.Path)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 local Drawn = require(script.Parent.Parent.Exec.Drawn)
@@ -274,9 +273,10 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 	end
 
 	local asSeen = shots[1].pos == nil
-	local batchId = Pictures.NewId()
 	local exposures: { Shutter.Exposure } = {}
-	local letGo = Scope.Owe(function()
+	local problems: { [number]: string? } = {}
+	local filing: number = 0
+	Scope.Cleanup(function()
 		for _, exposure in exposures do
 			Shutter.Drop(exposure)
 		end
@@ -300,6 +300,12 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 			end
 			local exposure = Shutter.Ask(asSeen)
 			table.insert(exposures, exposure)
+			local index: number = #exposures
+			filing += 1
+			Scope.Task.spawn(function()
+				problems[index] = Filing.File(exposure, { name = shot.name })
+				filing -= 1
+			end)
 			-- From then on it no longer matters what the view shows. What went wrong is said below.
 			if Shutter.UntilDrawn(exposure, Scope.Deadline()) then return end
 		end
@@ -311,16 +317,9 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 		end)
 	end)
 
-	local problems: { [number]: string? } = {}
-	local frames: { Filing.Frame } = {}
-	for index, exposure in exposures do
-		problems[index] = Shutter.UntilReady(exposure, Scope.Deadline())
-		if problems[index] then continue end
-		table.insert(frames, { name = shots[index].name, asked = exposure.asked :: number, ready = exposure.ready :: number })
+	while filing > 0 do
+		RunService.Heartbeat:Wait()
 	end
-	local unfiled = if #frames > 0 then Filing.File({ batchId = batchId }, frames) else nil
-	letGo()
-	if unfiled then return problem(`capture_view captured nothing. {unfiled}`) end
 
 	local captured: { string } = {}
 	local errors: { string } = {}
@@ -346,7 +345,6 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 	return {
 		content = { { type = "text", text = summary } },
 	}, {
-		batchId = batchId,
 		maxSide = arguments.maxSide,
 		name = arguments.name,
 		plain = asSeen,

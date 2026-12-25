@@ -29,7 +29,7 @@ export interface Connection {
 	/** Its other end's own, which no other connection to us has meanwhile. */
 	port: number;
 	to: number;
-	process?: number;
+	process?: Promise<number | undefined>;
 }
 
 /** One connected Studio window. */
@@ -94,6 +94,16 @@ export class Session {
 		return this.pending.get(String(call))?.origin ?? this.cancelled.get(String(call)) ?? {};
 	}
 
+	/** The agent's own call that this one is part of. */
+	outermost(call: unknown): string {
+		return this.originOf(call).outer ?? String(call);
+	}
+
+	/** The connection that is this DataModel's alone, if it has one. */
+	get own(): Connection | undefined {
+		return this.link ? this.link.from : this.from;
+	}
+
 	/** Whether that call was told not to wait until its playtest can be played. */
 	skipsReady(call: unknown): boolean {
 		return (this.pending.get(String(call))?.args as { ready?: unknown } | undefined)?.ready === false;
@@ -121,7 +131,7 @@ export class Session {
 		const timeoutMs = tool?.timeoutMs ?? config.callTimeoutMs;
 		const within = withinOwnTime(limits ?? { signal: new AbortController().signal, deadline: Date.now() + config.maxCallMs }, tool, args);
 		return new Promise<ToolResult>((resolve, reject) => {
-			const call = new OpenCall(asked?.id ?? nextCallId(), name, args, timeoutMs, within, this.pending, resolve, reject, onProgress, asked && { project: asked.project, ready: asked.ready });
+			const call = new OpenCall(asked?.id ?? nextCallId(), name, args, timeoutMs, within, this.pending, resolve, reject, onProgress, asked);
 			call.sent = asked?.again === true;
 			if (call.sent) settleCall(this, call, asked?.here === true);
 			else this.sendCall(call);

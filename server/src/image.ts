@@ -27,13 +27,15 @@ export interface Recording {
 const MAX_SIZE = 1024;
 
 export class Surface {
-	readonly pixels: Uint8ClampedArray;
+	readonly pixels: Uint8ClampedArray<ArrayBufferLike>;
 
+	/** `memory` holds the pixels, for one that threads share. */
 	constructor(
 		readonly width: number,
 		readonly height: number,
+		memory: ArrayBufferLike = new ArrayBuffer(width * height * 4),
 	) {
-		this.pixels = new Uint8ClampedArray(width * height * 4);
+		this.pixels = new Uint8ClampedArray(memory);
 	}
 
 	blend(x: number, y: number, r: number, g: number, b: number, alpha: number): void {
@@ -252,6 +254,35 @@ export function pngSize(png: Buffer): { width: number; height: number } | undefi
 
 const PNG_COLOR_CHANNELS: Record<number, number> = { 0: 1, 2: 3, 4: 2, 6: 4 };
 
+/** Undoes the filter of the row at `at` in place, whose bytes come after the one that names the filter. */
+function unfilter(raw: Uint8Array, at: number, stride: number, channels: number): void {
+	const filter = raw[at];
+	const end = at + 1 + stride;
+	// Above the first row counts as empty.
+	const up = at > 0 ? stride + 1 : Infinity;
+	// Each channel is on its own, which keeps the bytes before the next one at hand.
+	for (let first = at + 1; first < at + 1 + channels; first++) {
+		let a = 0;
+		let c = 0;
+		if (filter === 1) {
+			for (let i = first; i < end; i += channels) raw[i] = a = (raw[i]! + a) & 255;
+		} else if (filter === 2) {
+			for (let i = first; i < end; i += channels) raw[i] = raw[i]! + (raw[i - up] ?? 0);
+		} else if (filter === 3) {
+			for (let i = first; i < end; i += channels) raw[i] = a = (raw[i]! + ((a + (raw[i - up] ?? 0)) >> 1)) & 255;
+		} else if (filter === 4) {
+			for (let i = first; i < end; i += channels) {
+				const b = raw[i - up] ?? 0;
+				const pa = Math.abs(b - c);
+				const pb = Math.abs(a - c);
+				const pc = Math.abs(a + b - 2 * c);
+				raw[i] = a = (raw[i]! + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255;
+				c = b;
+			}
+		}
+	}
+}
+
 /**
  * Decodes an 8-bit non-interlaced PNG into a Surface. Covers what encodePng and OpenPencil
  * write; palette, 16-bit and interlaced files return undefined rather than a wrong picture.
@@ -277,39 +308,16 @@ export function decodePng(png: Buffer): Surface | undefined {
 	const stride = width * channels;
 	const surface = new Surface(width, height);
 	const out = surface.pixels;
-	const previous = Buffer.alloc(stride);
-	const line = Buffer.alloc(stride);
-	for (let row = 0; row < height; row++) {
+	const grey = channels < 3;
+	for (let row = 0, to = 0; row < height; row++) {
 		const at = row * (stride + 1);
-		const filter = raw[at];
-		raw.copy(line, 0, at + 1, at + 1 + stride);
-		for (let i = 0; i < stride; i++) {
-			const a = i >= channels ? (line[i - channels] ?? 0) : 0;
-			const b = previous[i] ?? 0;
-			const c = i >= channels ? (previous[i - channels] ?? 0) : 0;
-			let predictor = 0;
-			if (filter === 1) predictor = a;
-			else if (filter === 2) predictor = b;
-			else if (filter === 3) predictor = (a + b) >> 1;
-			else if (filter === 4) {
-				const p = a + b - c;
-				const pa = Math.abs(p - a);
-				const pb = Math.abs(p - b);
-				const pc = Math.abs(p - c);
-				predictor = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
-			}
-			line[i] = ((line[i] ?? 0) + predictor) & 0xff;
+		unfilter(raw, at, stride, channels);
+		for (let from = at + 1; from < at + 1 + stride; from += channels, to += 4) {
+			out[to] = raw[from]!;
+			out[to + 1] = raw[grey ? from : from + 1]!;
+			out[to + 2] = raw[grey ? from : from + 2]!;
+			out[to + 3] = channels === 4 ? raw[from + 3]! : channels === 2 ? raw[from + 1]! : 255;
 		}
-		for (let x = 0; x < width; x++) {
-			const src = x * channels;
-			const dst = (row * width + x) * 4;
-			const grey = channels < 3;
-			out[dst] = line[src] ?? 0;
-			out[dst + 1] = grey ? (line[src] ?? 0) : (line[src + 1] ?? 0);
-			out[dst + 2] = grey ? (line[src] ?? 0) : (line[src + 2] ?? 0);
-			out[dst + 3] = channels === 4 ? (line[src + 3] ?? 0) : channels === 2 ? (line[src + 1] ?? 0) : 255;
-		}
-		line.copy(previous);
 	}
 	return surface;
 }

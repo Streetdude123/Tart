@@ -218,6 +218,8 @@ async function runTests() {
 		const res = await svc.call("execute", { code: `await tart.screenshot_ui({ path: "a" }); await tart.run_luau({ code: "tart.Shot() error('x')" });` });
 		assert.equal(res.isError, true);
 		assert.deepEqual(res.content.map(({ type }) => type), ["text", "image"]);
+		const other = await svc.call("execute", { code: `await tart.run_luau({ code: "tart.Shot() error('x')" }).catch(() => {}); throw new Error("something else");` });
+		assert.deepEqual(other.content.map(({ type }) => type), ["text"], "a caught failure's pictures came with another error");
 	});
 
 	await test("disabled tools cannot be invoked inside execute", async () => {

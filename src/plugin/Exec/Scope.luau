@@ -23,6 +23,10 @@ export type Scope = {
 	children: { [Scope]: boolean },
 	threads: { [thread]: boolean },
 	cleanups: { { item: any } },
+	-- When the agent's code in it began, on os.clock.
+	began: number?,
+	-- What it waits for before it cleans up, each told whether its code failed.
+	lingers: { (hasFailed: boolean) -> () },
 	stopped: boolean,
 	ended: boolean,
 	breathedAt: number,
@@ -39,6 +43,8 @@ local Scope = {}
 local byThread: { [thread]: Scope } = setmetatable({}, { __mode = "k" }) :: any
 -- Every run with something still to undo, for a plugin that is unloaded before they end.
 local owing: { [Scope]: boolean } = {}
+-- The runs of an agent's code that haven't ended, the newest last.
+local going: { Scope } = {}
 
 local function create(deadline: Deadline, depth: number, call: string?): Scope
 	return {
@@ -49,6 +55,7 @@ local function create(deadline: Deadline, depth: number, call: string?): Scope
 		-- Weak, or a thread that never ends would keep itself alive through byThread.
 		threads = setmetatable({}, { __mode = "k" }) :: any,
 		cleanups = {},
+		lingers = {},
 		stopped = false,
 		ended = false,
 		breathedAt = os.clock(),
@@ -109,6 +116,55 @@ end
 
 function Scope.Adopt(scope: Scope)
 	byThread[coroutine.running()] = scope
+end
+
+-- Calls `fn` as a part of `scope`. Raises what it raised.
+function Scope.Within(scope: Scope, fn: (...any) -> ...any, ...: any)
+	local thread = coroutine.running()
+	local before: Scope? = byThread[thread]
+	byThread[thread] = scope
+	local ok: boolean, problem: any = pcall(fn, ...)
+	byThread[thread] = before :: any
+	if not ok then error(problem, 0) end
+end
+
+-- What this is called from is an agent's code, and it starts now.
+function Scope.Begin()
+	local scope = Scope.Current() :: Scope
+	scope.began = os.clock()
+	table.insert(going, scope)
+end
+
+-- The outermost run of an agent's code that this is part of. A handler of a signal runs on a thread that is part of
+-- none, so it counts for the newest one.
+function Scope.Code(): Scope?
+	local found: Scope? = nil
+	local scope = Scope.Current()
+	while scope do
+		if scope.began then found = scope end
+		scope = scope.parent
+	end
+	return found or going[#going]
+end
+
+function Scope.Outermost(): Scope?
+	local scope = Scope.Current()
+	while scope and scope.parent do
+		scope = scope.parent
+	end
+	return scope
+end
+
+-- Has whoever runs `scope` wait for `wait`, once its code is through and before anything of it is undone.
+function Scope.Linger(scope: Scope, wait: (hasFailed: boolean) -> ())
+	table.insert(scope.lingers, wait)
+end
+
+function Scope.Rest(scope: Scope, hasFailed: boolean)
+	for _, wait in scope.lingers do
+		local ok: boolean, problem: any = pcall(wait, hasFailed)
+		if not ok then warn(`[Tart] {problem}`) end
+	end
 end
 
 local function isGoing(scope: Scope): boolean
@@ -244,6 +300,8 @@ function Scope.Clean(scope: Scope)
 	end
 	if scope.parent then scope.parent.children[scope] = nil end
 	scope.ended = true
+	local index = table.find(going, scope)
+	if index then table.remove(going, index) end
 	if not scope.stopped then scope.deadline = Deadline.In(nil) end
 	local cleanups = scope.cleanups
 	scope.cleanups = {}

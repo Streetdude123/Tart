@@ -3,6 +3,7 @@
 import { execFile } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { promisify } from "node:util";
+import type { Connection } from "../bridge/session.js";
 
 const run = promisify(execFile);
 const STUDIO = "RobloxStudioBeta.exe";
@@ -164,6 +165,16 @@ async function listConnected(port: number): Promise<Map<number, number>> {
 		if (Number(id) > 0) found.set(Number(own), Number(id));
 	}
 	return found;
+}
+
+/** Which process has the other end of a connection, by Windows' own word. It is remembered for as long as the connection is. */
+export async function processOf(from: Connection | undefined, connectedTo: typeof processesConnectedTo = processesConnectedTo): Promise<number | undefined> {
+	if (!from) return undefined;
+	const asked = (from.process ??= connectedTo(from.to).then((processes) => processes.get(from.port), () => undefined));
+	const process = await asked;
+	// It may not have been listed yet.
+	if (process === undefined && from.process === asked) from.process = undefined;
+	return process;
 }
 
 /** The process that says in the lock file Studio keeps beside a place that it has it open. */

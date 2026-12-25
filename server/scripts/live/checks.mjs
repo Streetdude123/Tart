@@ -10,7 +10,7 @@ import { withSink } from "./facts.mjs";
 import { filmChecks, filmInRun, filmTwo } from "./film.mjs";
 import { input } from "./input.mjs";
 import { otherTart, STREAMS } from "./neighbour.mjs";
-import { measurePicture } from "./pictures.mjs";
+import { measurePicture, savePicture } from "./pictures.mjs";
 import { IN_PLUGIN_VM, SERVER, client, firstLine, median, ms, sleep } from "./studio.mjs";
 import { isAlive, processesConnectedTo } from "../../dist/studio/processes.js";
 import { runErrors } from "./run-errors.mjs";
@@ -324,11 +324,7 @@ solo.push(
 
 /** Takes one picture as an agent would, and saves it. */
 async function shoot(run, name, args) {
-	const { text, images } = await run.studio.raw("return await studio.capture_view(" + JSON.stringify({ ...PLAYER, ...args }) + ");");
-	if (images.length !== 1) throw new Error(`${images.length} pictures came back: ${text}`);
-	const path = join(run.out, `${name}.jpg`);
-	writeFileSync(path, images[0]);
-	return path;
+	return savePicture(run.out, name, await run.studio.raw("return await studio.capture_view(" + JSON.stringify({ ...PLAYER, ...args }) + ");"));
 }
 
 /** Measures the fixture's marker colours in one. */

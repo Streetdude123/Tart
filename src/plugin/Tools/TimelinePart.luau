@@ -10,7 +10,6 @@ local Bridge = require(script.Parent.Parent.Bridge)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local GameVm = require(script.Parent.Parent.Exec.GameVm)
 local Libs = require(script.Parent.Parent.Exec.Libs)
-local Pictures = require(script.Parent.Parent.Lib.Pictures)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 local Settle = require(script.Parent.Parent.Log.Settle)
@@ -36,7 +35,6 @@ Tool.Definition = {
 			origin = { type = "string" },
 			context = { type = "string", enum = { "plugin", "server", "client" } },
 			player = { type = "integer", minimum = 1 },
-			sheet = { type = "string" },
 		},
 		required = { "events" },
 	},
@@ -68,7 +66,7 @@ local function runInGame(request: Part.Request, prepare: Deadline.Deadline): (bo
 	return succeeded, report
 end
 
-type Arguments = { events: any, duration: number?, origin: string?, sheet: string? }
+type Arguments = { events: any, duration: number?, origin: string? }
 
 local function runEvents(arguments: Arguments): Result
 	local events = arguments.events
@@ -110,12 +108,9 @@ local function runEvents(arguments: Arguments): Result
 end
 
 function Tool.Run(arguments: Arguments & Libs.Shipped): Result
-	local roll = Pictures.Open(arguments.sheet)
-	local result = Libs.Answer(arguments, function()
+	return Libs.Answer(arguments, function()
 		return runEvents(arguments)
 	end)
-	Pictures.Close(roll)
-	return result
 end
 
 return Tool

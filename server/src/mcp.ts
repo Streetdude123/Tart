@@ -15,7 +15,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { config, log } from "./config.js";
 import { callWithLibs } from "./lib-ship.js";
-import { unsure, type AskedCall } from "./bridge/calls.js";
+import { nextCallId, unsure, type AskedCall } from "./bridge/calls.js";
 import { RequestLimits, type CallLimits } from "./limits.js";
 import { luauFiles } from "./luau-files.js";
 import { LIB_NAME_RE, defaultLibStore, hashSource } from "./libs.js";
@@ -476,20 +476,23 @@ async function callLocal(
 
 	const withErrors = errorsDuring(session, target);
 	const withReady = readyDuring(session);
+	const call: AskedCall = asked ? { ...asked, here: registry.windowNamed(name.split("__")[0]!) === target } : { id: nextCallId(), again: false };
 	try {
 		const { apiKey, ...withoutKey } = args;
 		// Stored here: it's the caller's secret, which Studio has no use for.
 		const stored = exposed.tool.name === "upload_image" && typeof apiKey === "string" && apiKey.trim() !== "" ? `[remembered the API key in ${storeApiKey(apiKey)}]` : undefined;
 		if (stored && !args.file && !args.root) return { content: [{ type: "text", text: stored }] };
-		const reply = await callWithLibs(session, target, exposed.tool.name, stored ? withoutKey : conditional ? readArgs : args, onProgress, limits, asked && { ...asked, here: registry.windowNamed(name.split("__")[0]!) === target });
-		const settled = withErrors(exposed.tool.name, target !== session, withReady(await settle(exposed.tool.name, reply)));
+		const reply = await callWithLibs(session, target, exposed.tool.name, stored ? withoutKey : conditional ? readArgs : args, onProgress, limits, call);
+		const settled = withErrors(exposed.tool.name, target !== session, withReady(await settle(exposed.tool.name, reply, call.id)));
 		if (stored) settled.content.push({ type: "text", text: stored });
 		const result = conditional ? validateRead(exposed, readArgs, ifRevision, settled) : settled;
 		// Only a real reply is cached: a timeout is exactly what's worth retrying.
 		if (cacheKey) retries.set(cacheKey, result);
 		return result;
 	} catch (err) {
-		return errorResult((err as Error).message);
+		const failure = errorResult((err as Error).message);
+		// What it had taken by then may show why.
+		return limits?.signal.aborted ? failure : ((await settle(exposed.tool.name, failure as ToolResult, call.id)) as CallToolResult);
 	}
 }
 

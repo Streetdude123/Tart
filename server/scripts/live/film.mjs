@@ -1,8 +1,6 @@
 // Whether tart.Shot and tart.Film show the very state their code saw, from every call that runs code in a client.
 
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { sampleTiles } from "./pictures.mjs";
+import { sampleTiles, savePicture } from "./pictures.mjs";
 import { client, ms } from "./studio.mjs";
 
 const PLAYER = client(1);
@@ -39,16 +37,9 @@ end
 
 const off = (seen, wanted) => (seen ? Math.max(...seen.map((value) => Math.abs(value - wanted))) : Infinity);
 
-async function save(out, name, { text, images }) {
-	if (images.length !== 1) throw new Error(`${name}: ${images.length} pictures came back: ${text}`);
-	const path = join(out, `${name}.jpg`);
-	writeFileSync(path, images[0]);
-	return path;
-}
-
 /** How each of the six shots differs from the state it was asked in. */
 async function judge(out, name, reply) {
-	const path = await save(out, name, reply);
+	const path = savePicture(out, name, reply);
 	const tiles = await sampleTiles(path, LEVELS.length);
 	if (!tiles) return undefined;
 	const isOff = (by) => LEVELS.filter((level, index) => off(tiles[index], level * LEVEL + by) > 5);
@@ -65,7 +56,7 @@ export const filmChecks = [
 	{
 		name: "shots",
 		seconds: 10,
-		proves: "tart.Shot shows the frame its code asked for, from both VMs through run_luau and from run_timeline, on one sheet a call, also when the code then fails",
+		proves: "tart.Shot shows the frame its code asked for, from both VMs through run_luau and from run_timeline and in a call that code makes in turn, on one sheet a call, also when the code then fails",
 		async run({ studio, out }) {
 			const ask = (args, end = "") => studio.raw(`return await studio.run_luau({ code: luau, ...${JSON.stringify({ ...PLAYER, timeoutSeconds: 20, ...args })} });`, SHOTS + end, true);
 			const game = await judge(out, "shots-game", await ask({}));
@@ -75,7 +66,10 @@ export const filmChecks = [
 			if (failed && !failing.text.includes("on purpose")) Object.assign(failed, { ok: false, value: `the failing code said ${failing.text}` });
 			const events = [{ at: 0, context: "server", code: "ctx.server = true" }, { at: 0.2, context: "client", code: SHOTS }];
 			const timeline = await judge(out, "shots-timeline", await studio.raw(`return await studio.run_timeline(${JSON.stringify({ events, duration: 5 })});`));
-			return both([game, plugin, failed, timeline]);
+			// As apply_fix runs its check, and an event another context.
+			const inner = `local ok, said = tart.Tool("run_luau", { context = "client", player = 1, timeoutSeconds = 20, code = ${JSON.stringify(SHOTS).replaceAll("\\t", " ")} }) return said`;
+			const nested = await judge(out, "shots-nested", await studio.raw(`return await studio.run_luau({ code: luau, timeoutSeconds: 40 });`, inner));
+			return both([game, plugin, failed, timeline, nested]);
 		},
 	},
 	{
@@ -91,14 +85,14 @@ task.spawn(function() while true do show(math.min((os.clock() - started) / 2, 1)
 			const startedAt = performance.now();
 			const reply = await filmed("tart.Film(2, 6) return 'at once'", {});
 			const took = performance.now() - startedAt;
-			const tiles = await sampleTiles(await save(out, "film", reply), 6);
+			const tiles = await sampleTiles(savePicture(out, "film", reply), 6);
 			if (!tiles) return { skip: NO_POWERSHELL };
 			const levels = tiles.map(([red]) => red);
 			// A sixth of a second is one picture's spacing in a window that draws 15 times a second.
 			const isSpread = levels.every((level, index) => Math.abs(level - index * 48) < 30);
 
 			const cut = await filmed("tart.Film(9, 10) task.wait(60)", { timeoutSeconds: 4 });
-			await save(out, "film-cut", cut);
+			savePicture(out, "film-cut", cut);
 			const next = await judge(out, "film-next", await studio.raw(`return await studio.run_luau({ code: luau, ...${JSON.stringify({ ...PLAYER, timeoutSeconds: 20 })} });`, SHOTS));
 			return { ok: isSpread && took > 2000 && next.ok, value: `6 pictures over 2s show ${levels.join(", ")} of 240, in ${ms(took)}; the cut one said ${JSON.stringify(cut.text.slice(-260))}; after it ${next.value}` };
 		},
@@ -123,7 +117,7 @@ export const filmTwo = {
 	async run({ studio, out }) {
 		const event = (player, at, level) => ({ at, context: "client", player, code: `${COVER} show(${level}) tart.Shot("now") task.wait(0.5)` });
 		const reply = await studio.raw(`return await studio.run_timeline(${JSON.stringify({ events: [event(2, 0, 80), event(1, 1, 200)], duration: 2 })});`);
-		const tiles = await sampleTiles(await save(out, "two-shots", reply), 2);
+		const tiles = await sampleTiles(savePicture(out, "two-shots", reply), 2);
 		if (!tiles) return { skip: NO_POWERSHELL };
 		return { ok: off(tiles[0], 80) < 12 && off(tiles[1], 200) < 12, value: `client 2 at 0.3s shows ${tiles[0]}, 80 wanted; client 1 at 1.3s ${tiles[1]}, 200 wanted` };
 	},

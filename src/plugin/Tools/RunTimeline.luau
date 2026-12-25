@@ -7,7 +7,6 @@ local Dispatch = require(script.Parent.Parent.Bridge.Dispatch)
 local Failure = require(script.Parent.Parent.Exec.Failure)
 local Inject = require(script.Parent.Parent.Exec.Inject)
 local Libs = require(script.Parent.Parent.Exec.Libs)
-local Pictures = require(script.Parent.Parent.Lib.Pictures)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 local Runner = require(script.Parent.Parent.Exec.Runner)
 local Runtime = require(script.Parent.Parent.Timeline.Runtime)
@@ -182,7 +181,7 @@ function Tool.Run(arguments: {
 	players: number?,
 	assertion: string?,
 	keepOpen: boolean?,
-}, call: Dispatch.Call): (Result, { [string]: any }?)
+}, call: Dispatch.Call): Result
 	local longest, problem = validate(arguments.events)
 	if problem then
 		return Reply.Fail(problem)
@@ -241,7 +240,6 @@ function Tool.Run(arguments: {
 		default = player or 1
 	end
 	local parts = split(arguments.events, default)
-	local pictures = { batchId = Pictures.NewId() }
 
 	if not Bridge.CtxClear() then return finish(Reply.Fail("could not reset timeline context")) end
 	-- The tail runs past the last event, so the two add up rather than the payload having to state
@@ -260,7 +258,6 @@ function Tool.Run(arguments: {
 				origin = part.origin,
 				events = part.events,
 				duration = duration,
-				sheet = pictures.batchId,
 			}, duration + 60)
 
 			if not reached then
@@ -280,7 +277,7 @@ function Tool.Run(arguments: {
 	-- Each invoke has its own limit, so this always ends.
 	while running > 0 do
 		if Deadline.Passed(call.deadline) then
-			return finish(Reply.Fail("the timeline was cancelled, or out of time, before every context finished")), pictures
+			return finish(Reply.Fail("the timeline was cancelled, or out of time, before every context finished"))
 		end
 		task.wait()
 	end
@@ -298,7 +295,7 @@ function Tool.Run(arguments: {
 		passed, verdict = runAssertion(arguments.assertion, snapshot.values)
 	end
 
-	return finish(Reply.Text(Report.Render(passed, verdict, snapshot, reused, Serialize.Render), not passed)), pictures
+	return finish(Reply.Text(Report.Render(passed, verdict, snapshot, reused, Serialize.Render), not passed))
 end
 
 return Tool

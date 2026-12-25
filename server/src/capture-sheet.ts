@@ -1,5 +1,5 @@
 import { GLYPH_HEIGHT, label, textWidth } from "./font.js";
-import { Surface } from "./image.js";
+import { decodePng, Surface } from "./image.js";
 
 type Size = { width: number; height: number };
 type Color = [number, number, number];
@@ -19,8 +19,9 @@ const BACKGROUND: Color = [24, 26, 30];
 const BORDER: Color = [70, 76, 88];
 const PLATE: Color = [15, 17, 22];
 const WHITE: Color = [255, 255, 255];
-const GAP = 8;
-const LABEL_HEIGHT = 22;
+/** Between the pictures of a grid with labels above. */
+export const GAP = 8;
+export const LABEL_HEIGHT = 22;
 
 /** Averages every source pixel under each output pixel, so thin detail survives the shrink. */
 function drawScaled(sheet: Surface, source: Surface, { x: left, y: top, width, height }: Place): void {
@@ -59,9 +60,10 @@ function fill(sheet: Surface, left: number, top: number, width: number, height: 
 	}
 }
 
+/** Its memory can be shared, so that several threads draw on it. */
 export function blankSheet({ width, height }: Size): Surface {
-	const sheet = new Surface(width, height);
-	fill(sheet, 0, 0, width, height, BACKGROUND, 1);
+	const sheet = new Surface(width, height, new SharedArrayBuffer(width * height * 4));
+	new Uint32Array(sheet.pixels.buffer).fill(new Uint32Array(Uint8Array.of(...BACKGROUND, 255).buffer)[0]!);
 	return sheet;
 }
 
@@ -81,6 +83,23 @@ export function drawPicture(sheet: Surface, picture: Surface, place: Place, text
 	}
 }
 
+/** A picture as Studio wrote it, and where on the sheet it goes. */
+export interface Drawing {
+	png: Uint8Array;
+	place: Place;
+	text: string;
+}
+
+export function drawAll(sheet: Surface, drawings: readonly Drawing[]): void {
+	for (const { png, place, text } of drawings) {
+		const picture = decodePng(Buffer.from(png.buffer, png.byteOffset, png.length));
+		if (!picture) throw new Error("Studio's picture isn't a PNG this can read");
+		drawPicture(sheet, picture, place, text);
+	}
+}
+
+export const columnsFor = (count: number) => Math.ceil(Math.sqrt(count));
+
 /**
  * As many columns as rows, or one more, so a sheet has the shape of the view and fits any side it's given: 24 pictures are
  * about 400 px wide each at 2048. Never larger than the first picture, whose shape every place has; one of another shape keeps
@@ -88,7 +107,7 @@ export function drawPicture(sheet: Surface, picture: Surface, place: Place, text
  */
 export function gridOf(pictures: readonly Size[], maxSide: number, label: Place["label"]): Layout {
 	const first = pictures[0]!;
-	const columns = Math.ceil(Math.sqrt(pictures.length));
+	const columns = columnsFor(pictures.length);
 	const [gap, above] = label === "above" ? [GAP, LABEL_HEIGHT] : [0, 0];
 	const width = Math.max(1, Math.min(first.width, Math.floor(maxSide / columns) - gap));
 	const height = Math.max(1, Math.round((width * first.height) / first.width));

@@ -35,6 +35,7 @@ import { Session, type Connection, type ProgressUpdate } from "./session.js";
 import type { Playtest } from "./playtest.js";
 import type { SessionRegistry } from "./registry.js";
 import type { ToolService } from "../mcp.js";
+import { processOf } from "../studio/processes.js";
 import { runsLatestSource } from "../build-stamp.js";
 import { applyPluginUpdate, pendingPluginUpdate } from "../plugin-update.js";
 import { applyServerUpdate, gitProblem, headCommit, pendingServerUpdate, runningCommit } from "../server-update.js";
@@ -65,7 +66,7 @@ export function startBridge(registry: SessionRegistry, service: ToolService): Pr
 
 		wss.on("connection", (socket, request) => {
 			const link = openedAt(request.url);
-			if (link) attachOwn(socket, link);
+			if (link) attachOwn(socket, link, connectionOf(request));
 			else attach(socket, request, registry, service, dropped);
 		});
 		wss.once("error", reject);
@@ -79,12 +80,14 @@ export function startBridge(registry: SessionRegistry, service: ToolService): Pr
 }
 
 /** A socket that a playtest DataModel opened at its address. The link says who it is, so all this may start with is `carry`. */
-function attachOwn(socket: WebSocket, link: LinkedSocket): void {
+function attachOwn(socket: WebSocket, link: LinkedSocket, from: Connection): void {
 	const timer = setTimeout(() => reject(socket, `no ${CARRY} within the handshake window`), HANDSHAKE_TIMEOUT_MS);
 	socket.once("message", (raw) => {
 		clearTimeout(timer);
-		if (raw.toString() === CARRY) link.carry(socket);
-		else reject(socket, `a playtest's own socket starts with ${CARRY}`);
+		if (raw.toString() === CARRY) {
+			link.from = from;
+			link.carry(socket);
+		} else reject(socket, `a playtest's own socket starts with ${CARRY}`);
 	});
 	socket.on("error", (err) => log(`a playtest's socket errored: ${err.message}`));
 	socket.on("close", () => clearTimeout(timer));
@@ -234,7 +237,7 @@ function attach(socket: WebSocket, origin: HttpRequest | LinkedSocket, registry:
 			}
 			const refused = refusal(directive, session.role === "plugin");
 			if (refused) replyError(socket, msg, TartErrorCode.InvalidRequest, refused);
-			else replyOk(socket, msg, { outcome: await runPostProcess(directive) });
+			else replyOk(socket, msg, { outcome: await runPostProcess(directive, { call: session.outermost((msg as JsonRpcRequest).call), player: session.player, process: () => processOf(session.own) }) });
 			return;
 		}
 
@@ -753,7 +756,7 @@ async function invokeTool(
 	}
 	// What runs inside a playtest means that one, and a call of the edit session says which it is about.
 	const about = caller.link?.test.id ?? (typeof params.test === "string" ? params.test : undefined);
-	const from: AskedCall = { ...caller.originOf(msg.call), id: nextCallId(), again: false };
+	const from: AskedCall = { ...caller.originOf(msg.call), id: nextCallId(), again: false, outer: msg.call === undefined ? undefined : caller.outermost(msg.call) };
 	try {
 		// Through the same finishing pass as a direct MCP call, so a snippet that draws a Canvas
 		// gets the PNG written whichever side asked for the tool.
@@ -763,7 +766,7 @@ async function invokeTool(
 			const tell = (update: ProgressUpdate) => caller.handleProgress({ id: String(msg.call), ...update });
 			return callWithLibs(owner, target, name, { ...args, __depth: depth + 1, __test: about }, tell, limits, from);
 		});
-		replyOk(socket, msg, { result: await settle(name, reply) });
+		replyOk(socket, msg, { result: await settle(name, reply, from.id) });
 	} catch (err) {
 		// A call that ends without an answer is ordinary, unlike what the connection's own catch is for.
 		replyError(socket, msg, TartErrorCode.InternalError, (err as Error).message);

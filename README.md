@@ -136,14 +136,19 @@ Tart grew out of [Gizmo](https://github.com/V4IN-GLORY/Gizmo), which was already
 
 Tart is ahead where a job needs a running game. For editing alone the two are level, and over all seven jobs Tart wasn't faster. Two earlier versions, measured the same day, used 9% and 5% fewer tokens. The jobs that cost those versions most guided the changes, so expect less on other work. [How it was measured](server/scripts/agent-bench/EVIDENCE.md).
 
-Single calls, timed in Studio:
+The same jobs in one Studio window, also through Roblox's own Studio MCP server. Medians of 30 rounds, or 10 for playtests:
 
-| | Gizmo | Tart |
-|---|---:|---:|
-| `run_luau` | 50 ms | **17 ms** |
-| `capture_view`, four views | 2,037 ms | **696 ms** |
-| Stopping a playtest | 1,535 ms | **1,094 ms** |
-| Starting a playtest | 2,217 ms | 2,073 ms |
+| | Roblox | Gizmo | Tart |
+|---|---:|---:|---:|
+| Text an agent gets before any work, tokens | 27,000, or 2,800 where tools load on demand | 1,013 | **642** |
+| `run_luau` | 83 ms | 50 ms | **17 ms** |
+| Find, change and verify parts | 83 ms | 49 ms | **17 ms** |
+| `capture_view`, two views | | 2,093 ms | **557 ms** |
+| Starting a playtest, until both sides answer | 3,348 ms | 2,620 ms | 2,670 ms |
+| Stopping a playtest | | 1,446 ms | **996 ms** |
+| Start, ask server and client, stop | 4,430 ms, 4 calls | 3,798 ms, 1 call | 3,770 ms, 1 call |
+
+Tart's replies about playtests are up to 130 bytes longer than Gizmo's, because they say which errors the game threw. `mise run live -- --compare` measures it again.
 
 Some Studio sessions refuse plugins the faster way of taking pictures. Four views then take about 1,800 ms with Studio in the background, or 1,000 ms in front.
 

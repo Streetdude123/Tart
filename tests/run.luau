@@ -2,6 +2,7 @@
 
 -- Runs the plugin's pure-logic specs offline: `lune run tests/run`. Prints failures and one summary line.
 -- `lune run tests/run Links` runs the cases whose name, like `Links: messages cross both ways`, contains that.
+-- `lune run tests/run "" Links Wire` runs only those specs.
 
 local fs = require("@lune/fs")
 local process = require("@lune/process")
@@ -12,11 +13,12 @@ local Virtual = require("./virtual")
 local CASE_SECONDS: number = 20
 
 local wanted: string = string.lower(process.args[1] or "")
+local specs: { string } = table.move(process.args :: any, 2, #process.args, 1, {})
 local names: { string } = {}
 local cases: { [string]: () -> () } = {}
 for _, file: string in fs.readDir("tests") do
 	local specName: string? = string.match(file, "^(.+)%.spec%.luau$")
-	if not specName then continue end
+	if not specName or #specs > 0 and not table.find(specs, specName) then continue end
 	for caseName: string, case: () -> () in Virtual.Load(`tests/{specName}.spec`) do
 		local name: string = `{specName}: {caseName}`
 		if not string.find(string.lower(name), wanted, 1, true) then continue end

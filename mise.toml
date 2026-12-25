@@ -7,11 +7,17 @@ task.source_freshness_hash_contents = true
 description = "Builds and tests what changed since it last passed"
 depends = ["plugin", "test:*"]
 
+[tasks.quick]
+description = "The tests that your uncommitted change can break, or those named like the text you add"
+depends = ["build"]
+quiet = true
+run = "node server/scripts/quick.mjs"
+
 [tasks.build]
 description = "The server, into server/dist"
 sources = ["server/src/**/*.ts", "server/tsconfig.json", "package-lock.json"]
 outputs = ["server/dist/index.js"]
-run = ["npx tsc -p server", "node server/scripts/prune-dist.mjs"]
+run = ["cd server && node --run build", "node server/scripts/prune-dist.mjs"]
 
 [tasks.plugin]
 description = "The Studio plugin, Tart.rbxmx"

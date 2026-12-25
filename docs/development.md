@@ -3,16 +3,18 @@
 Once per clone: `rokit install`, `npm ci` and `mise trust`. After that:
 
 ```bash
-mise run check       # builds and tests what your change affects, and skips the rest
-mise run -f check    # everything; add -c to go on after a failure
+mise run quick           # while you edit: what your change can break, against the last commit, or main when all is committed
+mise run quick Links     # tests by name or file: plugin, server and simulator
+mise run check           # before you commit: builds and tests what changed since it last passed
+mise run -f check        # everything; add -c to go on after a failure
 ```
 
-Quicker still while you work on one thing:
+`quick` leaves out tests that start a whole server or Studio when quicker ones load what you changed, and names them;
+`--all` adds them. It finds what a test uses from the paths written in the code (`server/scripts/uses.mjs`), so write
+them as literals. When nothing names a changed file, it runs everything.
 
-```bash
-lune run tests/run Links                                  # plugin cases whose name contains "Links"
-cd server && node --test scripts/test-windows.mjs         # one server test file, after `mise run build`
-```
+The full check is bound by the processor: 120 seconds of its time, a third of it Node servers starting. Another order,
+one shared runner or limit, and Node's compile cache made no difference that could be measured.
 
 ## Rules
 

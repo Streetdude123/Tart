@@ -46,7 +46,7 @@ test("a sheet wider than the API takes comes back smaller, and says so", async (
 	const asked = Date.now();
 	writeFileSync(join(folder, "wob-7000001"), encodePng(new Surface(4000, 100)));
 	await receivePicture({ name: "front", asked, written: Date.now() }, { call: "wide", process: async () => 7 });
-	const { content } = await settle("capture_view", { content: [], job: { maxSide: 8000, name: "wide" } }, "wide");
+	const { content } = await settle("capture_view", { content: [], job: { maxSide: 8000 } }, "wide");
 	assert.match(JSON.stringify(content[0]), /4000x100.*shown here at 3000x75/);
 	assert.equal(content[1]!.type, "image");
 });

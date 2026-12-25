@@ -154,7 +154,7 @@ local function newWorld(links: boolean): any
 				return result
 			end }
 		end },
-		modules = { Original = Original, Session = Session },
+		modules = { Edits = loadPlugin("Exec/Edits"), Original = Original, Session = Session },
 		globals = {
 			game = {
 				GetService = function(_: any, name: string): any

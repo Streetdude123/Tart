@@ -239,7 +239,7 @@ function Tool.Run(arguments: {
 		default = player or 1
 	elseif needsGame then
 		local launched = Session.Launch({
-			players = math.clamp(math.max(arguments.players or 1, table.unpack(named)), 1, MAX_PLAYERS),
+			players = math.max(arguments.players or 1, table.unpack(named)),
 			ready = arguments.ready,
 		})
 		weStarted = launched.open

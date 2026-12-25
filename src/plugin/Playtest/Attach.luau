@@ -31,7 +31,7 @@ local function numbered(given: number?)
 	Errors.Tell(Bridge.ReportErrors)
 end
 
--- Names the playtest this DataModel is part of. A test that Tart started was given its name by Session.Start; for one that a
+-- Names the playtest this DataModel is part of. A test that Tart started was given its name by Session.Launch; for one that a
 -- person started, its server makes one up. Its clients read it from an attribute, which they have from their first frame.
 local function testName(isServer: boolean): string
 	if not isServer then

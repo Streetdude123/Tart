@@ -321,6 +321,7 @@ describe("tart.open", { skip: !isWindows }, () => {
 		const open = () => run(`return tart.open(${js(folder)})`);
 		write("return 1");
 		await open();
+		assert.equal(JSON.parse(readFileSync(RECORD, "utf8"))[0].tools, process.env.PATH, "the next build finds rojo where this chat does");
 		const { window } = fake.processes[0];
 		const refresh = async (call) => (await window.request("test/refresh", {}, call)).error?.message;
 		const startAs = async (call) => {

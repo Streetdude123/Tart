@@ -32,10 +32,10 @@ const sizeOf = async (call: string) => /\((\d+x\d+)/.exec((await stitchContactSh
 test("pictures become one JPEG, on disk and in the reply, and one that left no file says so", async () => {
 	assert.equal(await receivePicture({ name: "front", ...studioWrites(811, 500_000) }, by("b1", 811)), "");
 	assert.match(await receivePicture({ name: "back", asked: 1, written: 2 }, by("b1", 811)), /left no file/);
-	const { text, png, mimeType, surface } = (await stitchContactSheet("b1", { name: "shot" }))!;
+	const { text, png, mimeType, surface } = (await stitchContactSheet("b1"))!;
 	assert.equal(mimeType, "image/jpeg");
 	assert.match(text, /64x36/);
-	assert.deepEqual(readFileSync(join(home, "views", "shot.jpg")), png);
+	assert.deepEqual(readFileSync(join(home, "views", "view-b1.jpg")), png);
 	assert.deepEqual(png, encodeJpeg(surface!));
 	assert.equal(await stitchContactSheet("b1"), undefined, "it is made once");
 });

@@ -6,10 +6,10 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { basename, join } from "node:path";
 import { OPENED } from "../../dist/studio/opened.js";
 import { PLACES } from "../../dist/studio/place-files.js";
-import { isAlive, isTestOf, listProcesses } from "../../dist/studio/processes.js";
+import { isAlive, isStudio, isTestOf, listProcesses } from "../../dist/studio/processes.js";
 import { startClient, textOf } from "../harness.mjs";
 import { FIXTURE, OPENS, OPENS_BESIDE, preparedBuild, projectFor } from "./build.mjs";
-import { ms, serverEnv, sleep } from "./studio.mjs";
+import { ms, serverEnv } from "./studio.mjs";
 
 const NAME = `${FIXTURE}Open`;
 
@@ -63,7 +63,12 @@ export const oneAtATime = {
 		};
 		/** Both are over before either's failure is told, or one would go on into the next check. */
 		const both = async (first, second) => {
-			const settled = await Promise.allSettled([first, sleep(500).then(second)]);
+			const before = (await listProcesses()).map(({ id }) => id);
+			const begun = async () => {
+				for (const until = Date.now() + 40_000; Date.now() < until; ) if ((await listProcesses()).some((each) => isStudio(each) && !before.includes(each.id))) return second();
+				throw new Error("the first of the two started no Studio");
+			};
+			const settled = await Promise.allSettled([first(), begun()]);
 			for (const { status, reason } of settled) if (status === "rejected") throw reason;
 			return settled.map(({ value }) => value);
 		};
@@ -74,12 +79,12 @@ export const oneAtATime = {
 		};
 		try {
 			write("one");
-			const [first, opened] = await both(play(), open);
+			const [first, opened] = await both(play, open);
 			after("the window started after the test was up by", opened.started, first.upAt);
 			await studio.stop();
 			await ask("return tart.place((await tart.places())[0]).close()");
 
-			const [again, test] = await both(open(), play);
+			const [again, test] = await both(open, play);
 			after("the test started after the window was up by", test.started, again.doneAt);
 			await studio.stop();
 			await ask("return tart.place((await tart.places())[0]).close()");

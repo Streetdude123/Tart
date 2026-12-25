@@ -1,6 +1,6 @@
 // Whether the game has seen an input call's work by the time the call returns.
 
-import { client, ms, problem } from "./studio.mjs";
+import { client, ms } from "./studio.mjs";
 
 const ROUNDS = 3;
 
@@ -21,7 +21,7 @@ export const input = {
 export const timelineEnd = {
 	name: "timeline-ends",
 	seconds: 8,
-	proves: "a timeline without duration ends a second after the last event of any context, gives back what an event and the assertion returned, and code that forgets tart. is told so",
+	proves: "a timeline without duration ends a second after the last event of any context, gives back what an event and the assertion returned, and tart's names work without tart.",
 	async run({ studio }) {
 		const events = [
 			{ at: 0, context: "server", code: "ctx.first = true" },
@@ -30,8 +30,8 @@ export const timelineEnd = {
 		const startedAt = performance.now();
 		const { data } = await studio.tool("run_timeline", { players: 1, keepOpen: true, events, assertion: "return ctx.late" });
 		const took = performance.now() - startedAt;
-		const lost = await studio.luau("task.wait()\nShot('x')", client(1)).then(() => "nothing", problem);
-		const ok = data.value === 7 && data.returned["client 1 at 0s"] === "back" && data.passed === undefined && data.ctx.trailing === true && data.notes.some((note) => note.includes("dot")) && took < 6_000 && lost.includes("Shot is tart.Shot");
-		return { ok, value: `${ms(took)}, ${JSON.stringify(data)}; without tart.: ${lost}` };
+		const bare = await studio.luau("return Shot == tart.Shot and Find == tart.Find", client(1));
+		const ok = data.value === 7 && data.returned["client 1 at 0s"] === "back" && data.passed === undefined && data.ctx.trailing === true && data.notes.some((note) => note.includes("dot")) && took < 6_000 && bare === true;
+		return { ok, value: `${ms(took)}, ${JSON.stringify(data)}; without tart.: ${bare}` };
 	},
 };

@@ -177,14 +177,14 @@ local function problem(text: string): { [string]: any }
 	return { content = { { type = "text", text = text } }, isError = true }
 end
 
-type Arguments = { target: string?, angles: { string }?, cameras: { CameraSpec }?, devices: { string }?, maxSide: number?, name: string? }
+type Arguments = { target: string?, angles: { string }?, cameras: { CameraSpec }?, devices: { string }?, maxSide: number? }
 
 -- The views asked for and a line about their subject, or what is wrong with the request.
 local function planShots(arguments: Arguments, camera: Camera): ({ ShotPlan }?, string)
 	local shots: { ShotPlan } = {}
 	local names: { [string]: number } = {}
 	local function add(name: string, pos: Vector3?, lookAt: Vector3?, fov: number?)
-		-- Frames are filed by name, so a repeated one would replace the first.
+		-- So that each can be told by its label.
 		local count = (names[name] or 0) + 1
 		names[name] = count
 		table.insert(shots, { name = if count > 1 then `{name} {count}` else name, pos = pos, lookAt = lookAt, fov = fov })
@@ -346,7 +346,6 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 		content = { { type = "text", text = summary } },
 	}, {
 		maxSide = arguments.maxSide,
-		name = arguments.name,
 		plain = asSeen,
 		devices = devices ~= nil,
 	}

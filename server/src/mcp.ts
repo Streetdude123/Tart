@@ -165,8 +165,8 @@ const CLOSE_TOOL: Tool = {
 	annotations: { title: "Close a Studio window", destructiveHint: true },
 };
 
-async function handleOpen(opened: OpenedWindows, { file, built, project, discard }: Record<string, unknown>, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits, asked?: AskedCall): Promise<CallToolResult> {
-	const place = { file: file as string, built: built as string | undefined, project: project as string | undefined };
+async function handleOpen(opened: OpenedWindows, { file, built, project, tools, discard }: Record<string, unknown>, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits, asked?: AskedCall): Promise<CallToolResult> {
+	const place = { file: file as string, built: built as string | undefined, project: project as string | undefined, tools: tools as string | undefined };
 	try {
 		return dataResult({ ...await whileTelling(onProgress, WAITING_FOR_ITS_TURN, (say) => opened.open(place, { discard: discard === true, by: asked?.process }, say, limits)) });
 	} catch (err) {

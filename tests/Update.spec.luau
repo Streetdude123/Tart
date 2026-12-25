@@ -18,7 +18,7 @@ local function window(): (any, any, any)
 	module.Name, module.Source, module.Parent = "Prices", "return 1", folder
 	local typed: { [any]: boolean } = {}
 	local Update = loadPlugin("Playtest/Update", {
-		modules = { Swap = { HasUnsavedEdits = function(instance: any): boolean return typed[instance] == true end } },
+		modules = { Edits = loadPlugin("Exec/Edits"), Swap = { HasUnsavedEdits = function(instance: any): boolean return typed[instance] == true end } },
 		globals = { game = place, Instance = Instance, Enum = { RunContext = { FromValue = function(_: any, value: number): any
 			return if value == 2 then Roblox.Enum.RunContext.Client else Roblox.Enum.RunContext.Legacy
 		end } } },

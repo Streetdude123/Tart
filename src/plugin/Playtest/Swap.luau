@@ -9,6 +9,7 @@
 
 local CollectionService = game:GetService("CollectionService")
 
+local Edits = require(script.Parent.Parent.Exec.Edits)
 local Original = require(script.Parent.Original)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 local Session = require(script.Parent.Session)
@@ -80,7 +81,7 @@ function Swap.HasUnsavedEdits(instance: Instance, source: string): boolean
 	local readable, shown = pcall(function(): string
 		return (game:GetService("ScriptEditorService") :: any):GetEditorSource(instance)
 	end)
-	return readable and string.gsub(shown, "\r\n", "\n") ~= string.gsub(source, "\r\n", "\n")
+	return readable and Edits.LineEnds(shown, false) ~= Edits.LineEnds(source, false)
 end
 
 -- What to write into each script, or why one can't be replaced. Writes nothing.

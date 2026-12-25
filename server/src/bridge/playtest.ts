@@ -2,6 +2,7 @@ import { GameErrors } from "./game-errors.js";
 import type { LinkedSocket } from "./links.js";
 import type { FilesNow, Ready } from "./ready.js";
 import { Session } from "./session.js";
+import { textOf } from "../results.js";
 
 export interface PeerWait {
 	connected: boolean;
@@ -285,7 +286,7 @@ export class Playtest {
 			// A call that fails is what ending the test looks like from here; only an answer can refuse.
 			server.call("peer", { action: "stop" }).then(
 				(reply) => {
-					if (reply.isError) resolve(reply.content.map((block) => (block.type === "text" ? block.text : "")).join("\n"));
+					if (reply.isError) resolve(textOf(reply.content));
 				},
 				() => {},
 			);

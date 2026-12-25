@@ -28,7 +28,7 @@ local function count(source: string, text: string): (number, number)
 	end
 end
 
-local function lineEnds(text: string, isWindows: boolean): string
+function Edits.LineEnds(text: string, isWindows: boolean): string
 	local plain = string.gsub(text, "\r\n", "\n")
 	return if isWindows then (string.gsub(plain, "\n", "\r\n")) else plain
 end
@@ -45,13 +45,13 @@ function Edits.Apply(source: string, edits: any): (string?, string?)
 	-- An agent sees one kind of line end and sends it, whichever the script has.
 	local isWindows = string.find(source, "\r\n", 1, true) ~= nil
 	for index, edit in edits :: { Edit } do
-		local old = lineEnds(edit.old, isWindows)
+		local old = Edits.LineEnds(edit.old, isWindows)
 		local matches, at = count(source, old)
 		if matches ~= 1 then
 			local problem = if matches == 0 then "was not found" else `matches {matches} places, so add surrounding text to make it unique`
 			return nil, `edits[{index - 1}]: old {quoted(edit.old)} {problem}. Nothing ran and no edit was kept.`
 		end
-		source = string.sub(source, 1, at - 1) .. lineEnds(edit.new, isWindows) .. string.sub(source, at + #old)
+		source = string.sub(source, 1, at - 1) .. Edits.LineEnds(edit.new, isWindows) .. string.sub(source, at + #old)
 	end
 	return source, nil
 end

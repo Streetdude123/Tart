@@ -5,6 +5,7 @@
 --
 -- A script is touched only while it holds what Tart may have left there. Anything else is somebody's work, and stays.
 
+local Edits = require(script.Parent.Parent.Exec.Edits)
 local Steps = require(script.Parent.Parent.Exec.Steps)
 local Swap = require(script.Parent.Swap)
 
@@ -35,13 +36,9 @@ local function find(path: { { string } }, steps: number): (Instance?, string?)
 	return at, nil
 end
 
-local function lines(source: string): string
-	return (string.gsub(source, "\r\n", "\n"))
-end
-
 local function holds(instance: any, state: State): boolean
 	if not state.source then return true end
-	if lines(instance.Source) ~= lines(state.source) then return false end
+	if Edits.LineEnds(instance.Source, false) ~= Edits.LineEnds(state.source, false) then return false end
 	if not instance:IsA("BaseScript") then return true end
 	return instance.RunContext.Value == (state.runContext or 0) and instance.Disabled == (state.disabled or false)
 end

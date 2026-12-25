@@ -355,7 +355,7 @@ local function orchestrate(arguments: any): Result
 	local started = not Session.IsRunning()
 	local reachable: number? = nil
 	if started then
-		local launched = Session.Launch({ players = math.clamp(arguments.players or 1, player or 1, 8), ready = arguments.ready })
+		local launched = Session.Launch({ players = math.max(arguments.players or 1, player or 1), ready = arguments.ready })
 		if launched.problem then return Reply.Fail(launched.problem) end
 		reachable = launched.player
 		table.insert(notes, 'the playtest is still open: playtest { action = "stop" } ends it')

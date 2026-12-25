@@ -28,8 +28,6 @@ export const pluginTools: readonly Tool[] = withServerTools(
 		.map(({ name, description, inputSchema, example }) => ({ name, description, inputSchema, ...(example ? { example } : {}) }) as Tool),
 ).sort((a, b) => a.name.localeCompare(b.name));
 
-const names: ReadonlySet<string> = new Set(pluginTools.map((tool) => tool.name));
-
 const limits = new Map(definitions.map(({ name, timeoutMs }) => [name, timeoutMs]));
 /** These run as run_luau calls. */
 const RUNS_LUAU = new Set(["query", "define"]);
@@ -37,8 +35,4 @@ const RUNS_LUAU = new Set(["query", "define"]);
 /** How long the bridge gives a call to this tool, starting over when it reports progress. */
 export function limitOf(tool: string): number {
 	return limits.get(RUNS_LUAU.has(tool) ? "run_luau" : tool) ?? config.callTimeoutMs;
-}
-
-export function isPluginTool(name: string): boolean {
-	return names.has(name);
 }

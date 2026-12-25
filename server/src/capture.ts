@@ -127,7 +127,7 @@ export async function stitchContactSheet(call: string, directive: Record<string,
 		const jpeg = encodeJpeg(surface);
 		const views = resolve(config.stateDir, "views");
 		mkdirSync(views, { recursive: true });
-		const path = join(views, `${safeSegment(directive.name, `view-${safeSegment(call, String(Date.now()))}`)}.jpg`);
+		const path = join(views, `view-${safeSegment(call, String(Date.now()))}.jpg`);
 		writeFileSync(path, jpeg);
 		log(`wrote ${path}`);
 		const size = `${surface.width}x${surface.height}, ${Math.round(jpeg.length / 1024)} KB`;

@@ -197,7 +197,6 @@ claude mcp add tart -e TART_PROJECT="D:/MyGame/default.project.json" -- node "<p
 | `TART_QUERY_MODE` | `query` | How `classic` mode offers queries: `query`, `baseline`, `helpers` or `defer`. |
 | `TART_PLUGINS_DIR` | Studio's plugins folder | Where plugin updates are written. |
 | `TART_GIT` | `git` | The path to git, if your agent's `PATH` doesn't have it. `off` turns update checks off. |
-| `RUR_NATIVE_BIN` | `rur-native` in `~/.tart/bin` or `~/.rokit/bin` | An optional, more exact UI renderer for `screenshot_ui`. |
 
 </details>
 

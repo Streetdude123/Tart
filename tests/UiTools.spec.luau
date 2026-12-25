@@ -250,22 +250,17 @@ Spec["audit_ui names each kind of offender once, and says how many it leaves out
 end
 
 -- What screenshot_ui sends for `root`, and how many styled reads it made.
-local function shoot(root: any, drawsModels: boolean, canSerialize: boolean, drawn: any?): (any, string)
+local function shoot(root: any, drawn: any?): (any, string)
 	local services: any = {
 		AssetService = {},
-		SerializationService = { SerializeInstancesAsync = function(): buffer
-			assert(canSerialize, "not here")
-			return buffer.create(4)
-		end },
 		EncodingService = { Base64Encode = function(_: any, bytes: buffer): buffer
-			return if buffer.len(bytes) == 4 then buffer.fromstring("AAAA") else buffer.fromstring(`{buffer.len(bytes)} bytes`)
+			return buffer.fromstring(`{buffer.len(bytes)} bytes`)
 		end },
 	}
 	local globals: any = { Enum = Enum, Vector2 = Vector2, game = { GetService = function(_: any, name: string): any return services[name] or {} end } }
 	local reply, job = answered(loadPlugin("Tools/ScreenshotUi", {
 		drawn = drawn,
 		modules = {
-			Bridge = { Request = function(): (boolean, any) return true, { drawsModels = drawsModels } end },
 			Canvas = loadPlugin("Lib/Canvas", { globals = globals }),
 			Path = { Resolve = function(): any return root end }, Style = loadPlugin("Lib/Style", { globals = globals }),
 		},
@@ -275,19 +270,15 @@ local function shoot(root: any, drawsModels: boolean, canSerialize: boolean, dra
 	return job, textOf(reply)
 end
 
-Spec["screenshot_ui sends the model or the elements, never both"] = function()
+Spec["screenshot_ui sends the corner a style rule gives an element"] = function()
 	local gui = screen()
 	local place = { AbsolutePosition = Vector2.new(0, 0), AbsoluteRotation = 0, ZIndex = 1, ClipsDescendants = false }
 	local fields: { [string]: any } = table.clone(place)
 	fields.phantoms = { ["::UICorner"] = { CornerRadius = UDim.new(0, 6) } }
 	node("Frame", "Card", gui, fields)
 	local hud = setmetatable({ AbsolutePosition = Vector2.new(0, 0), ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, { __index = gui })
-	local model = shoot(hud, true, true)
-	assert(model.rbxm == "AAAA" and model.nodes == nil)
-	for _, case in { { false, true }, { true, false } } do
-		local described = shoot(hud, case[1], case[2])
-		assert(described.rbxm == nil and #described.nodes == 1 and described.nodes[1].corner == 6)
-	end
+	local nodes = shoot(hud).nodes
+	assert(#nodes == 1 and nodes[1].corner == 6)
 end
 
 Spec["screenshot_ui sends an EditableImage's pixels, read once however many labels show it, unless it is big or can't be read"] = function()
@@ -310,7 +301,7 @@ Spec["screenshot_ui sends an EditableImage's pixels, read once however many labe
 		})
 	end
 	local got: { string } = {}
-	for index, drawn in shoot(hud, false, false).nodes do
+	for index, drawn in shoot(hud).nodes do
 		got[index] = `{drawn.image.px} {drawn.image.pw}x{drawn.image.ph}`
 	end
 	local pixels = `{64 * 64 * 4} bytes 64x64`
@@ -329,7 +320,7 @@ Spec["ScreenGuis that share a DisplayOrder are drawn in the order they were adde
 		fields.AbsolutePosition = Vector2.new(index, 0)
 		node("Frame", "Card", gui, fields)
 	end
-	for index, drawn in shoot(container, false, false).nodes do
+	for index, drawn in shoot(container).nodes do
 		assert(drawn.x == index, `{drawn.x} came {index}`)
 	end
 end
@@ -359,7 +350,7 @@ Spec["styles set just before the call are in what the UI tools answer"] = functi
 	local text = run("InspectStyle", card, { root = "x", properties = { "BackgroundTransparency" } }, drawn)
 	contains(text, "BackgroundTransparency 1, from a rule")
 	hud, card, drawn = lateCard(true)
-	local job, said = shoot(hud, false, false, drawn)
+	local job, said = shoot(hud, drawn)
 	assert(job.nodes[1].a == 0, "drawn without its styles")
 	for _, answer in { text, said } do
 		assert(not string.find(answer, "isn't drawing", 1, true), answer)
@@ -368,7 +359,7 @@ end
 
 Spec["with the display off the UI tools answer soon, and say what may be missing"] = function()
 	local hud, card, drawn = lateCard(false)
-	local _, said = shoot(hud, false, false, drawn)
+	local _, said = shoot(hud, drawn)
 	for _, text in { run("AuditUi", hud, {}, drawn), run("InspectStyle", card, { root = "x" }, drawn), said } do
 		contains(text, "\nStudio isn't drawing")
 	end

@@ -1,14 +1,12 @@
 --!strict
 
--- Draws a GUI tree as a picture. Studio has no screenshot a plugin can take, so the Tart server draws it: from the
--- instances themselves where it has a renderer for them (rur-native), and otherwise from a flat list this makes by
--- walking the GuiObjects in render order and reading every visual property through GetStyled.
+-- Draws a GUI tree as a picture. Studio has no screenshot a plugin can take, so the Tart server draws it from a flat list
+-- this makes by walking the GuiObjects in render order and reading every visual property through GetStyled.
 --
--- The second is a layout check, not a render: boxes, strokes, gradients, corner radii and rotation are exact; text is a
+-- It is a layout check, not a render: boxes, strokes, gradients, corner radii and rotation are exact; text is a
 -- bitmap font; EditableImage pixels are real, asset images are real when this server uploaded them
 -- (~/.tart/images/assets.json) and a placeholder otherwise, and a ViewportFrame is a box naming what's inside it.
 
-local Bridge = require(script.Parent.Parent.Bridge)
 local Canvas = require(script.Parent.Parent.Lib.Canvas)
 local Styled = require(script.Parent.Parent.Capture.Styled)
 local Reply = require(script.Parent.Parent.Exec.Reply)
@@ -272,17 +270,6 @@ local function screenGuisUnder(container: Instance): { ScreenGui }
 	return guis
 end
 
--- The instances as a file, when that is what the server draws from and Studio can write one here.
-local function modelOf(root: Instance): string?
-	local asked, renderer = Bridge.Request("ui/renderer", {}, 5)
-	if not asked or not renderer.drawsModels then return nil end
-	local ok, encoded = pcall(function(): string
-		local model = (game:GetService("SerializationService") :: any):SerializeInstancesAsync({ root })
-		return buffer.tostring((game:GetService("EncodingService") :: any):Base64Encode(model))
-	end)
-	return if ok then encoded else nil
-end
-
 Tool.Before = Styled.Await
 
 function Tool.Run(arguments: { root: string?, scale: number?, name: string? }): (Result, { [string]: any }?)
@@ -341,10 +328,6 @@ function Tool.Run(arguments: { root: string?, scale: number?, name: string? }): 
 	local scale = arguments.scale or math.min(1, DEFAULT_MAX_SIDE / math.max(size.X, size.Y))
 	local described = `{root:GetFullName()}, {math.round(size.X)}x{math.round(size.Y)} at {string.format("%.2f", scale)}x`
 	local job: { [string]: any } = { name = arguments.name, width = size.X, height = size.Y, scale = scale }
-	job.rbxm = modelOf(root)
-	if job.rbxm then
-		return Reply.Text(described), job
-	end
 
 	table.clear(pixelCache)
 	local state: Walk = { nodes = {}, origin = origin, count = 0, skipped = 0, global = false, named = Style.NamedPhantoms(root) }

@@ -608,9 +608,7 @@ What is done with it depends on the tool the server called, not on the message (
 structured data), and
 the picture if there is one.
 
-`screenshot_ui` and `mount_story` leave a GUI as `rbxm`, which `rur-native` draws, or as `nodes` for the built-in
-rasterizer, never both. The plugin asks `ui/renderer {}` first: `{ drawsModels }` is false without `rur-native`, and once
-it has failed.
+`screenshot_ui` and `mount_story` leave a GUI as `nodes`, a flat list of elements that the server draws.
 
 ### `post/process`
 

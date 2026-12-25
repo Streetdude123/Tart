@@ -107,15 +107,7 @@ test("what lies far outside the picture costs nothing to draw", { timeout: 5_000
 	assert.equal(drawn.pixels[1], 255);
 });
 
-test("a model rur-native can't draw is an error, and the plugin is then asked to describe the elements", async () => {
-	const { drawsModels } = await import("./rur.js");
-	// Not a renderer: node refuses its arguments.
-	process.env.RUR_NATIVE_BIN = process.execPath;
-	assert.equal(drawsModels(), true);
-	const reply = await settle("screenshot_ui", { content: [], job: { rbxm: "AAAA", width: 10, height: 10 } });
+test("a screen that couldn't be drawn is an error", async () => {
+	const reply = await settle("screenshot_ui", { content: [], job: { name: "broken", nodes: [null], width: 10, height: 10 } });
 	assert.equal(reply.isError, true);
-	assert.match(JSON.stringify(reply.content), /run this again and Tart draws it itself/);
-	assert.equal(drawsModels(), false);
-	const drawn = await settle("screenshot_ui", { content: [], job: { name: "own", nodes: [], width: 10, height: 10 } });
-	assert.equal(drawn.isError, undefined);
 });

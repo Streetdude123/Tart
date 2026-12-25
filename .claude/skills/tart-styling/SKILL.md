@@ -55,7 +55,7 @@ Live patching causes the bake-in trap and half-applied states. Beyond a one-prop
 
 ## Looking at it
 
-`screenshot_ui` and `mount_story` draw the tree themselves, so they work in edit and need no playtest. Unless the reply says `rendered via rur-native`:
+`screenshot_ui` and `mount_story` draw the tree themselves, so they work in edit and need no playtest. In their pictures:
 - Boxes, strokes, gradients, corners, rotation and clipping are exact.
 - Text is a bitmap font. Check overflow with `TextFits`, and judge fonts and baselines in `capture_view`.
 - **9-slice is not drawn.** A plate you uploaded is stretched over its box, so its corners look wrong here and right in the game.

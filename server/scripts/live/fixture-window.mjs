@@ -13,7 +13,7 @@ import { PLACES, hashOf } from "../../dist/studio/place-files.js";
 import { CREATE, NotOpenedError, endAll, isAlive, isOfPlace, isStudio, listProcesses, powershell, quoted } from "../../dist/studio/processes.js";
 import { oneStart } from "../../dist/studio/starts.js";
 import { BORROWED } from "../../dist/studio-settings.js";
-import { OPENS, REPO, fixtureFile, homeOf, pluginFile } from "./build.mjs";
+import { OPENS, OPENS_BESIDE, REPO, fixtureFile, homeOf, pluginFile } from "./build.mjs";
 import { Refused, sleep } from "./studio.mjs";
 
 /** What everything a run installs, and every copy Studio saves of the fixture, is called. */
@@ -60,7 +60,7 @@ export async function untilPutBack(home) {
 	for (const deadline = Date.now() + PUT_BACK_WITHIN_MS; isAnythingBorrowed(home) && Date.now() < deadline; ) await sleep(50);
 }
 
-/** Those that the server for tart.open has open, by its own record. */
+/** Those that a server for tart.open has open, by its own record. */
 function openedIn(home) {
 	const file = join(home, OPENED);
 	return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
@@ -205,7 +205,7 @@ export class FixtureWindows {
 		this.#clear();
 		mkdirSync(pluginsFolder(), { recursive: true });
 		for (const label of labels) copyFileSync(pluginFile(label), join(pluginsFolder(), `${OURS}-${label}.rbxmx`));
-		this.#record = { files, opens: homeOf("this", OPENS) };
+		this.#record = { files, openers: [OPENS, OPENS_BESIDE].map((number) => homeOf("this", number)) };
 		this.#save({ run: this.#run, kept: false });
 		return left || ended > 0 ? "cleared away what an earlier run left" : undefined;
 	}
@@ -218,7 +218,7 @@ export class FixtureWindows {
 
 	/** Also those an earlier run of another worktree left. */
 	#left() {
-		return [...(this.#record?.windows ?? []), ...(this.#record?.opens ? openedIn(this.#record.opens) : [])];
+		return [...(this.#record?.windows ?? []), ...(this.#record?.openers ?? []).flatMap(openedIn)];
 	}
 
 	#isOurs = (process) => [...this.all.map(({ file, opened }) => ({ file, ...opened })), ...this.#left()].some((window) => isOfPlace(process, window.file, window));
@@ -256,7 +256,7 @@ export class FixtureWindows {
 		removeOurs(autosavesFolder());
 		// It names a process that is gone, and Studio takes whoever has that number next for another editor.
 		for (const { file } of [...this.all, ...this.#left()]) rmSync(`${file}.lock`, { force: true });
-		if (this.#record?.opens) for (const name of [OPENED, PLACES]) rmSync(join(this.#record.opens, name), { recursive: true, force: true });
+		for (const home of this.#record?.openers ?? []) for (const name of [OPENED, PLACES]) rmSync(join(home, name), { recursive: true, force: true });
 		rmSync(this.#recordFile, { force: true });
 	}
 }

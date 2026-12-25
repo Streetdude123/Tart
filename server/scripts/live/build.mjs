@@ -21,6 +21,8 @@ export const MOST_WINDOWS = 3;
 const WINDOWS = Array.from({ length: MOST_WINDOWS }, (_, index) => index + 1);
 /** The number of the server that opens windows by itself, for the checks of tart.open. None of a run's own windows has it. */
 export const OPENS = MOST_WINDOWS + 1;
+/** Another one, for the check that opens a window while a test starts: it can run at the same time as the others. */
+export const OPENS_BESIDE = OPENS + 1;
 /** A place of its own for each window of a run, as Studio locks one it has open and names what it saves after it. */
 export const fixtureFile = (window = 1) => join(OUT, `${FIXTURE}${window > 1 ? window : ""}.rbxl`);
 /** The same with LibMP in it, for the agent benchmark: both products profile better with it, and neither may have to fetch it. */
@@ -138,7 +140,7 @@ function buildRepo(label, repo) {
 
 	const tokenPath = join(homeOf(label), "token");
 	const token = existsSync(tokenPath) ? readFileSync(tokenPath, "utf8").trim() : randomBytes(32).toString("hex");
-	for (const window of [...WINDOWS, OPENS]) {
+	for (const window of [...WINDOWS, OPENS, OPENS_BESIDE]) {
 		mkdirSync(homeOf(label, window), { recursive: true });
 		writeFileSync(join(homeOf(label, window), "token"), token);
 	}

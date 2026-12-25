@@ -8,14 +8,14 @@ import { OPENED } from "../../dist/studio/opened.js";
 import { PLACES } from "../../dist/studio/place-files.js";
 import { isAlive, isTestOf, listProcesses } from "../../dist/studio/processes.js";
 import { startClient, textOf } from "../harness.mjs";
-import { FIXTURE, OPENS, preparedBuild, projectFor } from "./build.mjs";
+import { FIXTURE, OPENS, OPENS_BESIDE, preparedBuild, projectFor } from "./build.mjs";
 import { ms, serverEnv, sleep } from "./studio.mjs";
 
 const NAME = `${FIXTURE}Open`;
 
 /** A project of the check's own, and agents that work in its folder with a bridge to themselves. */
-function ownProject() {
-	const build = preparedBuild("this", OPENS);
+function ownProject(number = OPENS, name = NAME) {
+	const build = preparedBuild("this", number);
 	const folder = join(build.home, "project");
 	const recordFile = join(build.home, OPENED);
 	mkdirSync(folder, { recursive: true });
@@ -24,7 +24,7 @@ function ownProject() {
 		folder,
 		recordFile,
 		record: () => JSON.parse(readFileSync(recordFile, "utf8")),
-		write: (version) => writeFileSync(join(folder, "default.project.json"), JSON.stringify(projectFor(NAME, OPENS, version))),
+		write: (version) => writeFileSync(join(folder, "default.project.json"), JSON.stringify(projectFor(name, number, version))),
 		async agent() {
 			// The real plugins folder, as it's asked whether Tart is in it.
 			const agent = startClient({ env: { ...serverEnv(build), TART_PLUGINS_DIR: undefined } }, { dist: build.dist, cwd: folder });
@@ -40,7 +40,8 @@ export const oneAtATime = {
 	seconds: 90,
 	proves: "a window that tart.open opens waits until all of a starting two-player test has connected, and the test's Studios wait until the window has",
 	async run({ studio, tap, window }) {
-		const { write, record, agent: begin } = ownProject();
+		const name = `${FIXTURE}Beside`;
+		const { write, record, agent: begin } = ownProject(OPENS_BESIDE, name);
 		const wrong = [];
 		const took = [];
 		const agent = await begin();
@@ -48,7 +49,7 @@ export const oneAtATime = {
 		const open = async () => {
 			const at = Date.now();
 			const said = await ask('return tart.open(".")');
-			if (!said.includes(`tart.place("${NAME}_`)) throw new Error(`open: ${said.slice(0, 300)}`);
+			if (!said.includes(`tart.place("${name}_`)) throw new Error(`open: ${said.slice(0, 300)}`);
 			took.push(`open ${ms(Date.now() - at)}`);
 			return { doneAt: Date.now(), started: record()[0].started };
 		};
@@ -60,6 +61,12 @@ export const oneAtATime = {
 			if (processes.length !== 3) wrong.push(`the test has ${processes.length} processes`);
 			return { upAt, started: Math.min(...processes.map(({ started }) => started)) };
 		};
+		/** Both are over before either's failure is told, or one would go on into the next check. */
+		const both = async (first, second) => {
+			const settled = await Promise.allSettled([first, sleep(500).then(second)]);
+			for (const { status, reason } of settled) if (status === "rejected") throw reason;
+			return settled.map(({ value }) => value);
+		};
 		const after = (what, late, early) => {
 			took.push(`${what} ${ms(late - early)}`);
 			// The clocks of a process's start and of what it told us differ a little.
@@ -67,17 +74,13 @@ export const oneAtATime = {
 		};
 		try {
 			write("one");
-			const first = play();
-			await sleep(500);
-			const opened = await open();
-			after("the window started after the test was up by", opened.started, (await first).upAt);
+			const [first, opened] = await both(play(), open);
+			after("the window started after the test was up by", opened.started, first.upAt);
 			await studio.stop();
 			await ask("return tart.place((await tart.places())[0]).close()");
 
-			const again = open();
-			await sleep(500);
-			const test = await play();
-			after("the test started after the window was up by", test.started, (await again).doneAt);
+			const [again, test] = await both(open(), play);
+			after("the test started after the window was up by", test.started, again.doneAt);
 			await studio.stop();
 			await ask("return tart.place((await tart.places())[0]).close()");
 		} finally {

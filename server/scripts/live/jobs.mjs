@@ -20,14 +20,16 @@ const luau = (source) => (call) => call("execute", { luau: source });
 const tool = (name, args) => (call, { global }) => call("execute", { code: `return await ${global}.${name}(${JSON.stringify(args)})` });
 const inEdit = (code) => (call) => call("execute_luau", { code, datamodel_type: "Edit" });
 
+const IN_ROBLOX_TEST = [
+	["execute_luau", { code: ON_SERVER, datamodel_type: "Server" }],
+	["execute_luau", { code: ON_CLIENT, datamodel_type: "Client" }],
+];
+
 async function robloxPlaytest(call) {
 	const answers = [];
 	try {
 		await call("start_stop_play", { is_start: true });
-		answers.push(...await call.together([
-			["execute_luau", { code: ON_SERVER, datamodel_type: "Server" }],
-			["execute_luau", { code: ON_CLIENT, datamodel_type: "Client" }],
-		]));
+		answers.push(...await call.together(IN_ROBLOX_TEST));
 	} finally {
 		await call("start_stop_play", { is_start: false });
 	}
@@ -140,7 +142,29 @@ export const JOBS = [
 			roblox: [robloxPlaytest],
 		},
 	},
-	{ name: "playtest start", playtest: true, rounds: 3, ways: { code: [tool("playtest", { action: "start" })] }, after: (product) => product.stop() },
+	{
+		// Each says "started" at another moment, so it counts until both sides answer.
+		name: "playtest start, both answer",
+		playtest: true,
+		rounds: 5,
+		right: has("server ", "client "),
+		ways: {
+			code: [
+				async (call, product) => {
+					await tool("playtest", { action: "start" })(call, product);
+					const run = (code, where) => ["execute", { code: `return (await ${product.global}.run_luau({code:luau,...${JSON.stringify(where)}})).data.value`, luau: code }];
+					return (await call.together([run(ON_SERVER, SERVER), run(ON_CLIENT, client(1))])).join("\n");
+				},
+			],
+			roblox: [
+				async (call) => {
+					await call("start_stop_play", { is_start: true });
+					return (await call.together(IN_ROBLOX_TEST)).join("\n");
+				},
+			],
+		},
+		after: (product) => product.stop(),
+	},
 	{ name: "playtest stop", playtest: true, rounds: 3, before: (product) => product.start(), ways: { code: [tool("playtest", { action: "stop" })] } },
 ];
 

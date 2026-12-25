@@ -123,6 +123,11 @@ export class Roblox {
 		return this.call("execute_luau", { code: source, datamodel_type: "Edit" });
 	}
 
+	async stop() {
+		await this.guard();
+		return this.call("start_stop_play", { is_start: false });
+	}
+
 	close() {
 		return this.client.stop();
 	}

@@ -548,6 +548,7 @@ async function startTest(socket: WebSocket, window: Session, asked: unknown, { p
 		refuseBeside();
 		const test = tests.start(undefined, String(call));
 		test.expect(count, variables === true);
+		test.files = window.originOf(call).files;
 		return test;
 	};
 	if (count < 2) return begin();
@@ -588,7 +589,7 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 			try {
 				const files = await whileAsked(socket, asked, params?.remainingMs, ({ signal }) =>
 					whileTelling(toCall(window, call), "bringing the window up to date with its files", () => untilAborted(registry.refresh(window), signal)));
-				if (files) tests.refreshed.set(String(call), files);
+				window.originOf(call).files = files;
 				replyOk(socket, msg);
 			} catch (err) {
 				replyError(socket, msg, TartErrorCode.InternalError, (err as Error).message);

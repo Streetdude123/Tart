@@ -3,6 +3,7 @@ import { config } from "../config.js";
 import type { ProgressUpdate, Session } from "./session.js";
 import type { CallLimits } from "../limits.js";
 import type { ReadyChecks } from "../luau-files.js";
+import type { FilesNow } from "./ready.js";
 import { TartErrorCode, type ToolResult } from "../protocol.js";
 
 export class TartError extends Error {
@@ -29,6 +30,8 @@ export interface Origin {
 	project?: string;
 	/** What the agent's folder says about when its game can be played. */
 	ready?: ReadyChecks;
+	/** What became of the window's files, for the test that it starts. */
+	files?: FilesNow;
 	/** The agent's own call, when it is one that a tool made. */
 	outer?: string;
 }

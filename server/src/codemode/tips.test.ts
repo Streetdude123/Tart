@@ -11,8 +11,8 @@ import { Tips, type Step } from "./tips.js";
 const steps = (...given: Partial<Step>[]): Step[] => given.map((step, at) => ({ tool: "run_luau", args: {}, startedAt: at * 10, endedAt: at * 10, ...step }));
 const runs = (code: string, args: Record<string, unknown> = {}): Partial<Step> => ({ args: { code, ...args } });
 const plays = (args: Record<string, unknown> = {}): Partial<Step> => ({ tool: "playtest", args: { action: "start", ...args } });
-const places = (...answer: string[]): Partial<Step> => ({ tool: "tart_places", answer });
-const status = (...names: string[]): Partial<Step> => ({ tool: "tart_status", answer: { text: names.map((name) => `connected: ${name}, playtest [${Math.random()}]`).join("\n") } });
+const places = (...windows: string[]): Partial<Step> => ({ tool: "tart_places", windows });
+const status = (...names: string[]): Partial<Step> => ({ tool: "tart_status", windows: names });
 
 const tipFor = (...given: Partial<Step>[]) => new Tips(new Set()).next(steps(...given));
 

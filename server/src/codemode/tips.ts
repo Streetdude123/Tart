@@ -7,8 +7,8 @@ export interface Step {
 	startedAt: number;
 	/** Absent when it failed. */
 	endedAt?: number;
-	/** Only what `listsWindows` answered: the rest can be large. */
-	answer?: unknown;
+	/** The windows that were open, for a call that `listsWindows`. */
+	windows?: readonly string[];
 }
 
 interface Tip {
@@ -50,13 +50,6 @@ function beginsWaiting(luau: string): boolean {
 
 export const listsWindows = (tool: string): boolean => tool === "tart_places" || tool === "tart_status";
 
-/** The windows a call found, for one that lists them. */
-function windowsIn({ tool, answer }: Step): readonly string[] | undefined {
-	if (tool === "tart_places") return answer as readonly string[] | undefined;
-	const text = tool === "tart_status" ? (answer as { text?: string } | undefined)?.text : undefined;
-	return text?.match(/^connected: \w+/gm) ?? (text === undefined ? undefined : []);
-}
-
 const TIPS: readonly Tip[] = [
 	{
 		tool: "get_logs",
@@ -79,8 +72,8 @@ const TIPS: readonly Tip[] = [
 		fits: (steps) =>
 			steps.some((step, at) => {
 				const last = steps[at - 1];
-				const before = last?.tool === step.tool ? windowsIn(last) : undefined;
-				return before !== undefined && (windowsIn(step)?.some((window) => !before.includes(window)) ?? false);
+				const before = last?.tool === step.tool ? last.windows : undefined;
+				return before !== undefined && (step.windows?.some((window) => !before.includes(window)) ?? false);
 			}),
 	},
 	{

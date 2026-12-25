@@ -96,9 +96,6 @@ function tryParseJson(text: string): unknown {
 	}
 }
 
-/** `luau` as a variable the script never makes itself: not a file's ending, a key or something's field. */
-const USES_LUAU = /^(?![^]*\b(?:const|let|var)\s+luau\b)[^]*(?<![.\w$/])luau\b(?!\s*:)/;
-
 /** Enough of it for an agent to see whether it is the one it meant. */
 function gistOf(luau: LuauPayload): string {
 	const starts = (text: string) => JSON.stringify(text.trim().slice(0, 60));
@@ -264,7 +261,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		code: string,
 		luau: LuauPayload | undefined,
 		maxReturnChars: number,
-		lent: string | undefined,
+		lent: LuauPayload | undefined,
 		limits: CallLimits,
 		onProgress?: (update: ProgressUpdate) => void,
 	): Promise<CallToolResult> => {
@@ -276,7 +273,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		let answered = 0;
 		const steps: Step[] = [];
 		const mine = new Set<string>();
-		const notes = new Set(lent === undefined ? [] : [lent]);
+		const notes = new Set<string>();
 		const deadline = new Deadline(timeoutMs, limits);
 
 		const route = async (base: string, args: Record<string, unknown>, limits: CallLimits, place?: string): Promise<InvokeResult> => {
@@ -397,6 +394,11 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		const execResult = await executor.execute(code, {
 			deadline,
 			luau,
+			lent,
+			onLent: () => {
+				notes.add(`no \`luau\` was sent, so this used the last one: ${gistOf(lent!)}`);
+				history.record({ luau: lent!, code });
+			},
 			limit: maxReturnChars,
 			tools: placeTools,
 			invoke: async (base, args, limits, place) => {
@@ -404,7 +406,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 				steps.push(step);
 				const reply = await route(base, args, limits, place);
 				step.endedAt = Date.now();
-				if (listsWindows(base)) step.answer = reply.value;
+				if (listsWindows(base)) step.windows = (await readLive()).windows.open.map(({ handle }) => handle);
 				answered += 1;
 				if (given.push({ tool: base.replace(/^tart_/, ""), reply }) > MAX_UNRETURNED) given.shift();
 				return reply;
@@ -485,11 +487,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 					}
 				}
 
-				let lent: string | undefined;
-				if (luau === undefined && USES_LUAU.test(code) && !isShared) {
-					luau = history.last;
-					if (luau !== undefined) lent = `no \`luau\` was sent, so this used the last one: ${gistOf(luau)}`;
-				}
+				const lent = luau === undefined && !isShared ? history.last : undefined;
 				if (luau !== undefined) history.record({ luau, code });
 
 				const maxReturnChars =

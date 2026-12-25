@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { LinkedSocket } from "./links.js";
 import { Playtest } from "./playtest.js";
-import type { FilesNow } from "./ready.js";
 import type { Session } from "./session.js";
 
 /**
@@ -12,8 +11,6 @@ export class Playtests {
 	private open: Playtest[] = [];
 	/** The last that Tart started, running or over. */
 	started?: Playtest;
-	/** What became of the window's files, for the test that the same call starts. */
-	readonly refreshed = new Map<string, FilesNow>();
 	/** The last that was more than a guess, running or over. */
 	private latest?: Playtest;
 
@@ -44,10 +41,6 @@ export class Playtests {
 	start(id: string = randomUUID(), by?: string): Playtest {
 		this.started = this.begin(true, id);
 		this.started.by = by;
-		if (by !== undefined) {
-			this.started.files = this.refreshed.get(by);
-			this.refreshed.delete(by);
-		}
 		return this.started;
 	}
 

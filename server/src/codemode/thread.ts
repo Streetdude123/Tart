@@ -5,6 +5,8 @@ export interface Script {
 	code: string;
 	/** Raw Luau source (string or map of name -> source) exposed as frozen `globalThis.luau`. */
 	luau?: string | Record<string, string>;
+	/** What `luau` is to a script that was sent without one, which is told once it is looked at. */
+	lent?: string | Record<string, string>;
 	/** How many characters its value may print as. */
 	limit: number;
 	/** What a place can do, joined with commas. */
@@ -44,7 +46,7 @@ export interface Outcome {
 }
 
 export type ToSandbox = { run: Script } | { answer: Reply; to: number } | { ended: true };
-export type FromSandbox = { call: ToolCall } | { log: string } | { done: Outcome };
+export type FromSandbox = { call: ToolCall } | { log: string } | { usesLent: true } | { done: Outcome };
 
 const REASON_BYTES = 512;
 

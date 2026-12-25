@@ -50,7 +50,7 @@ function sheetOf(call: string): Sheet {
 	const sheet: Sheet = { pictures: [], notes: [] };
 	sheets.set(call, sheet);
 	// For a call that ended without anybody asking for its sheet.
-	setTimeout(() => sheets.get(call) === sheet && sheets.delete(call), config.maxCallMs).unref();
+	setTimeout(() => sheets.delete(call), config.maxCallMs).unref();
 	return sheet;
 }
 

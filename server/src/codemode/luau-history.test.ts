@@ -86,7 +86,7 @@ describe("execute without `luau`", () => {
 		const { ran, execute } = makeService();
 		assert.match((await execute({ code: RUN })).text, /^hint: `luau` is/);
 		await execute({ luau: "return 1", code: RUN });
-		for (const code of ["const luau = 'x'; return 1", "return 'src/a.luau'", "return { luau: 1 }"]) assert.doesNotMatch((await execute({ code })).text, /was sent/);
+		for (const code of ["const luau = 'x'; return 1", "return 'src/a.luau'", "return { luau: 1 }", "return 'luau' // luau", "return ((luau) => luau)(1)"]) assert.doesNotMatch((await execute({ code })).text, /was sent/);
 		assert.deepEqual(ran, ["return 1"]);
 	});
 

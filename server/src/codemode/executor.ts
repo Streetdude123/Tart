@@ -15,7 +15,9 @@ export interface InvokeResult {
 	text?: string;
 }
 
-export interface ExecutionOptions extends Pick<Script, "luau"> {
+export interface ExecutionOptions extends Pick<Script, "luau" | "lent"> {
+	/** The script looked at what `lent` gave it. */
+	onLent?: () => void;
 	/** How many characters the returned value may print as. */
 	limit?: number;
 	/** The names of what a place can do. A script has no others. */
@@ -93,7 +95,7 @@ class SandboxThread {
 		this.onDeath(why);
 	}
 
-	async run(code: string, { deadline, invoke, luau, limit = Number.POSITIVE_INFINITY, tools = PLUGIN_TOOLS }: ExecutionOptions): Promise<ExecutionResult> {
+	async run(code: string, { deadline, invoke, luau, lent, onLent, limit = Number.POSITIVE_INFINITY, tools = PLUGIN_TOOLS }: ExecutionOptions): Promise<ExecutionResult> {
 		const { limits, cleanup } = deadline;
 		const state = new RunState();
 		const logs: string[] = [];
@@ -137,6 +139,7 @@ class SandboxThread {
 			this.onMessage = (message) => {
 				if ("done" in message) return resolve(message.done);
 				if ("log" in message) return void logs.push(message.log);
+				if ("usesLent" in message) return onLent?.();
 				const work = answer(message.call);
 				running.add(work);
 				void work.then(() => running.delete(work));
@@ -152,7 +155,7 @@ class SandboxThread {
 			if (limits.signal.aborted) return { value: undefined, images: [], logs, error: deadline.reason };
 			limits.signal.addEventListener("abort", end, { once: true });
 			cleanup.signal.addEventListener("abort", giveUp, { once: true });
-			this.post({ run: { code, luau, limit, tools: tools.join(), state: state.buffer } });
+			this.post({ run: { code, luau, lent, limit, tools: tools.join(), state: state.buffer } });
 			const { error, cut, returned, images } = await finished;
 			const reason = deadline.reason;
 			if (running.size > 0) {

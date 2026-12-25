@@ -42,6 +42,12 @@ function renderLogArg(arg: unknown): string {
 /** What `tart` has besides its tools. The names are the keys of `builtins` below. */
 export const TART_BUILTINS = ["status", "help", "search", "out", "places", "place", "open", "close"] as const;
 
+/** Gives a script `luau`, says when it is first looked at, and gets out of the way of one that sets its own. */
+const LEND_JS = `(json, told) => {
+	const set = (value) => Object.defineProperty(globalThis, "luau", { value, writable: true, configurable: true });
+	Object.defineProperty(globalThis, "luau", { configurable: true, set, get: () => (told(), set(Object.freeze(JSON.parse(json))), luau) });
+}`;
+
 /** Gives back what starts a script and what hands it an answer. Everything a script must not reach or imitate stays inside the closure. */
 const BOOTSTRAP_JS = `
 ((callHost, readHost, toolsHost, logHost, sleepHost, cleanupHost, doneHost) => {
@@ -280,7 +286,7 @@ export class Sandbox {
 		this.resume = this.vm.getProp(entries, 1);
 	}
 
-	async run({ code, luau, limit, tools, state }: Script): Promise<Outcome> {
+	async run({ code, luau, lent, limit, tools, state }: Script): Promise<Outcome> {
 		const { vm } = this;
 		this.state = new RunState(state);
 		this.tools = tools;
@@ -288,6 +294,7 @@ export class Sandbox {
 		try {
 			this.state.enter();
 			if (luau !== undefined) this.setGlobal("luau", `Object.freeze(${JSON.stringify(luau)})`);
+			else if (lent !== undefined) this.lend(lent);
 
 			const main = this.compile(code);
 			if (typeof main === "string") return fail(main);
@@ -377,6 +384,12 @@ export class Sandbox {
 
 	private setGlobal(name: string, source: string): void {
 		this.vm.unwrapResult(this.vm.evalCode(source)).consume((handle) => this.vm.setProp(this.vm.global, name, handle));
+	}
+
+	private lend(luau: NonNullable<Script["lent"]>): void {
+		const told = this.vm.newFunction("told", () => void this.send({ usesLent: true }));
+		const define = this.vm.unwrapResult(this.vm.evalCode(LEND_JS));
+		this.vm.unwrapResult(this.vm.callFunction(define, this.vm.undefined, this.vm.newString(JSON.stringify(luau)), told));
 	}
 
 	/** Sent at once, so what a script said before it got stuck is not lost with it. */

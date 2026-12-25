@@ -122,7 +122,8 @@ function Tool.Run(arguments: { script: string?, source: string?, edits: { any }?
 	end
 
 	-- A window that Tart opened has no Rojo to bring the change over.
-	Session.Refresh()
+	stale = Session.Refresh()
+	if stale then return revert(stale) end
 	local synced = waitForSync(instance, source)
 	if Deadline.Cancelled(Scope.Deadline()) then return revert("the call was cancelled") end
 	if not synced then
@@ -132,7 +133,7 @@ function Tool.Run(arguments: { script: string?, source: string?, edits: { any }?
 	end
 
 	restartedAt = os.clock()
-	local failure = Swap.Launch({}, { players = arguments.players, ready = arguments.ready }).problem
+	local failure = Swap.Launch({}, { players = arguments.players, ready = arguments.ready, refreshed = true }).problem
 	if failure then
 		return revert(failure)
 	end

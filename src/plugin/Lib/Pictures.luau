@@ -40,7 +40,7 @@ type Roll = {
 
 local Pictures = {}
 
-local rolls: { [Scope.Scope]: Roll } = setmetatable({}, { __mode = "k" }) :: any
+local rolls: { [Scope.Scope]: Roll } = {}
 local tended: { [Scope.Scope]: boolean } = setmetatable({}, { __mode = "k" }) :: any
 
 local function hold(roll: Roll)
@@ -98,6 +98,7 @@ local function rollOf(call: Scope.Scope, elapsed: number): Roll
 	end)
 	Scope.Within(call, function()
 		Scope.Cleanup(function()
+			rolls[call] = nil
 			for _, shot in roll.shots do
 				Shutter.Drop(shot.exposure)
 			end

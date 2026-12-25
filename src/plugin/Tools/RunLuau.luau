@@ -13,6 +13,7 @@ local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local excerpt = require(script.Parent.Parent.Log.Excerpt)
 local GameVm = require(script.Parent.Parent.Exec.GameVm)
 local Libs = require(script.Parent.Parent.Exec.Libs)
+local Pictures = require(script.Parent.Parent.Lib.Pictures)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 local Settle = require(script.Parent.Parent.Log.Settle)
@@ -190,10 +191,12 @@ local function run(arguments: Arguments): Result
 	}
 end
 
-function Tool.Run(arguments: Arguments): Result
-	return Libs.Answer(arguments, function()
+function Tool.Run(arguments: Arguments): (Result, { [string]: any }?)
+	local roll = Pictures.Open()
+	local result = Libs.Answer(arguments, function()
 		return run(arguments)
 	end)
+	return result, Pictures.Close(roll)
 end
 
 return Tool

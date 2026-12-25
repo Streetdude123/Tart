@@ -76,10 +76,10 @@ const CORE: { name: string; note: string; omit?: string[] }[] = [
 	{
 		name: "run_luau",
 		omit: ["format"],
-		note: 'data:{ok,value,logs}. In Luau: tart.Find(roots?,class) Rows(list,{"Name","path"}) Count(list) Grep(script,pattern) Make(class,props,parent) state lib',
+		note: 'data:{ok,value,logs}. In Luau: tart.Find(roots?,class) Rows(list,{"Name","path"}) Count(list) Grep(script,pattern) Make(class,props,parent) state lib; Shot(label?) Film(seconds,count?) put the player\'s view in images',
 	},
 	{ name: "query", note: "reads without Luau. data:{total,rows|counts}" },
-	{ name: "playtest", omit: ["variables", "lag", "device", "format"], note: "run: start, server then client Luau, logs, stop. data:{server:{value,logs},client}" },
+	{ name: "playtest", omit: ["variables", "lag", "device", "format", "ready"], note: "run: start, server then client Luau, logs, stop. data:{server:{value,logs},client}" },
 	{ name: "capture_view", omit: ["devices"], note: "camera {name,pos,lookAt,fov?}; client default: player view" },
 ];
 
@@ -100,9 +100,9 @@ export function buildDeclaration(isHidden: (tool: string) => boolean): string {
 	return [
 		"Await every tart.* call: it gives {data?,text?,images?} and throws on failure. Return an `images` entry to see it.",
 		...lines,
-		...(isHidden("define") ? [] : ["define({name,source}) // keep a Luau module for this place as tart.lib.<name>; libs() lists them"]),
-		"place(name).<tool>() // needed when several places are open; places() lists them",
-		...(isHidden("open") ? [] : ["open(file) // a .rbxl or Rojo project in a Studio window of its own; gives its place(), which has close()"]),
+		...(isHidden("define") ? [] : ["define({name,source}) // keep a Luau module as tart.lib.<name>; libs() lists them"]),
+		"place(name).<tool>() // when several are open; places() lists them",
+		...(isHidden("open") ? [] : ["open(file) // a .rbxl or Rojo project in a new window; gives its place(), with close()"]),
 		"out(id,{offset?,limit?,grep?}) // rest of a clipped reply",
 		"status()",
 		`help(name) // arguments of any tool: ${others.join(", ")}`,

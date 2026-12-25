@@ -4,8 +4,7 @@ import { config, log } from "./config.js";
 import type { ToolResult, ToolResultContent } from "./protocol.js";
 import { decodePng, encodePng, pngSize, rasterize, type Recording, type Surface } from "./image.js";
 import { encodeJpeg } from "./jpeg.js";
-import { TILE_FORMATS } from "./capture-pixels.js";
-import { captureStudioFrame, stitchContactSheet } from "./capture.js";
+import { receivePictures, receiveReady, stitchContactSheet } from "./capture.js";
 import { renderUiScene, type UiScene } from "./ui.js";
 import { rememberAsset, uploadImage } from "./upload.js";
 
@@ -128,7 +127,8 @@ async function uploadDirective(directive: Directive): Promise<Outcome> {
 	}
 }
 
-type Finish = (directive: Directive) => Outcome | Promise<Outcome>;
+/** Undefined when it turned out there was nothing to do. */
+type Finish = (directive: Directive) => Outcome | Promise<Outcome | undefined>;
 
 const drawUi: Finish = (directive) => draw(directive, "ui");
 
@@ -136,13 +136,15 @@ const TOOL_JOBS = new Map<string, Finish>([
 	["capture_view", stitchContactSheet],
 	["export_rbxm", writeFile],
 	["mount_story", drawUi],
+	["run_luau", stitchContactSheet],
+	["run_timeline", stitchContactSheet],
 	["screenshot_ui", drawUi],
 	["upload_image", uploadDirective],
 ]);
 
 const REQUESTS = new Map<unknown, Finish>([
-	["capture_frame", (directive) => ({ text: captureStudioFrame(directive) })],
-	["capture_method", () => ({ text: TILE_FORMATS })],
+	["capture_ready", (directive) => ({ text: receiveReady(directive) })],
+	["capture_frames", (directive) => ({ text: receivePictures(directive) })],
 	["file", writeFile],
 	["gprx", writeCapture],
 	["png", (directive) => draw(directive, "png")],
@@ -188,7 +190,7 @@ async function draw(directive: Directive, kind: "ui" | "png"): Promise<Outcome> 
 
 /** Does what a `post/process` request that `refusal` let through asks for, and says how it went. */
 export async function runPostProcess(directive: Directive): Promise<string> {
-	return (await REQUESTS.get(directive.kind)!(directive)).text;
+	return (await REQUESTS.get(directive.kind)!(directive))?.text ?? "";
 }
 
 /** The picture as it can go in a reply: itself, or a smaller copy of it when the API would refuse it. */
@@ -220,6 +222,7 @@ export async function settle(tool: string, result: ToolResult): Promise<ToolResu
 	if (!job || !finish) return rest;
 
 	const outcome = await finish(job);
+	if (!outcome) return rest;
 	const picture = outcome.png && inlinePicture(outcome.png, outcome);
 	const text = outcome.text + (picture?.note ?? "");
 	const content: ToolResultContent[] = [...rest.content, { type: "text", text }];

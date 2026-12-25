@@ -611,6 +611,17 @@ What is done with it depends on the tool the server called, not on the message (
 structured data), and
 the picture if there is one.
 
+Pictures of the 3D view go another way, since Studio gives a plugin no pixels: `CaptureService` writes each as a PNG in a
+folder of its own. The plugin posts `capture_ready` (below) the moment one is there, with when it was asked for and ready, and the server
+takes the file's bytes at once: any Studio that starts empties that folder. At the end of the call it posts
+`capture_frames` with a `batchId` it made up and those two times of every picture. The server finds the pictures by them. The job then
+names only the `batchId`, and the server draws everything it holds for it on one sheet. So several DataModels can add to
+one sheet: each client of a timeline posts its own pictures, and `run_timeline`'s job names them all.
+
+The post answers `ok:<process>`, the Studio process whose files they are, which the plugin sends along from then on. It
+answers `again` when two Studio processes took pictures at the same moments and nothing tells whose are whose; the plugin
+then takes a picture at another moment to find out.
+
 `screenshot_ui` and `mount_story` leave a GUI as `nodes`, a flat list of elements that the server draws.
 
 ### `post/process`

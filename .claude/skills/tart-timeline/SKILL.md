@@ -11,6 +11,9 @@ One `run_timeline` call starts a playtest, runs code everywhere, collects into a
 
 - A window to test in: `const game = await tart.open("default.project.json")` in `execute` builds and opens it, then `game.run_timeline({...})` and `game.close()`. Leave the user's own window alone.
 - Waiting for the game to load and build before the first event: starting a playtest already does. For more, such as "the round has begun", write it once in the project's `.tart/ready.server.luau` or `.tart/ready.client.luau`, a body that returns true.
+- A picture at a moment, or a film of an effect: `tart.Shot("hit")` and `tart.Film(1.5, 12)` in any client event, or in plain `run_luau`. They come back on one sheet timed from the start.
+- A run that starts when something in the game comes true: `waitUntil` in `run_luau` and `playtest`.
+- A changed script to test: `try_scripts` with `edits` plants it in the playtest and leaves the file alone.
 
 ## Shape
 

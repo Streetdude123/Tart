@@ -199,6 +199,7 @@ function DataModel.new(options: Options): (path: string) -> any
 			RenderStepped = signal(1 / 15, options.isClient),
 		},
 		GuiService = {},
+		CaptureService = {},
 		PluginGuiService = {},
 		Stats = {},
 		UserInputService = {},
@@ -238,8 +239,10 @@ function DataModel.new(options: Options): (path: string) -> any
 		warn = options.warn or function() end,
 		Instance = history and history.Instance,
 		Enum = setmetatable({}, {
-			__index = function()
-				return setmetatable({}, { __index = function(_: any, key: string) return key end })
+			__index = function(_: any, enum: string): any
+				return setmetatable({}, { __index = function(_: any, key: string): any
+					return if enum == "RenderPriority" then { Name = key, Value = 0 } else key
+				end })
 			end,
 		}),
 		Vector2 = (roblox :: any).Vector2,

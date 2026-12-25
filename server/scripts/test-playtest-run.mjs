@@ -65,6 +65,16 @@ test("runPlaytestOnce starts, runs server/client + logs, and stops in one call",
 	assert.doesNotMatch(text, /Playtest stopped/);
 });
 
+test("a run gives the pictures its client took, also when that code failed", async () => {
+	const image = { type: "image", data: "AA==", mimeType: "image/jpeg" };
+	for (const isError of [undefined, true]) {
+		const service = { call: async (name) => ({ content: [{ type: "text", text: "ok" }, ...(name.endsWith("run_luau") ? [image] : [])], ...(name.endsWith("run_luau") && isError ? { isError } : {}) }) };
+		const result = await runPlaytestOnce(service, "a__playtest", { action: "run", client: "tart.Shot()" });
+		assert.deepEqual(result.content[1], image);
+		assert.equal(result.isError, isError);
+	}
+});
+
 test("a run ends with the game's errors, once, and is no failure", async () => {
 	const line = "game errors: 2 on the server: ServerScriptService.Shop:12: boom";
 	const text = (...texts) => ({ content: texts.map((text) => ({ type: "text", text })) });

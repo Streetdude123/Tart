@@ -1080,6 +1080,9 @@
         "player": {
           "minimum": 1,
           "type": "integer"
+        },
+        "sheet": {
+          "type": "string"
         }
       },
       "required": [

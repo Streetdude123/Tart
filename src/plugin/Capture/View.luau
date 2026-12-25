@@ -8,7 +8,9 @@ local Selection = game:GetService("Selection")
 
 local CameraHold = require(script.Parent.CameraHold)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
+local Drawn = require(script.Parent.Parent.Exec.Drawn)
 local Scope = require(script.Parent.Parent.Exec.Scope)
+local Session = require(script.Parent.Parent.Playtest.Session)
 
 export type Aim = (position: Vector3, lookAt: Vector3, fov: number?) -> ()
 
@@ -18,6 +20,18 @@ local TAKE = "TartViewTake"
 local View = {}
 
 local busy = false
+local isPosed = false
+
+-- Whether the view shows a pose rather than what the player sees.
+function View.IsPosed(): boolean
+	return isPosed
+end
+
+-- Why no frame was drawn. Asks the server, so it yields.
+function View.WhyFrozen(): string
+	if RunService:IsRunning() or not Session.IsRunning() then return Drawn.FROZEN end
+	return "a playtest is running, so Studio isn't drawing the edit view; use context client"
+end
 
 -- Errors from `job` come back as the second value once everything is restored.
 function View.With(camera: Camera, job: (aim: Aim) -> ()): (boolean, any)
@@ -42,6 +56,7 @@ function View.With(camera: Camera, job: (aim: Aim) -> ()): (boolean, any)
 		pcall(RunService.UnbindFromRenderStep, RunService, LEND)
 		pcall(RunService.UnbindFromRenderStep, RunService, TAKE)
 		pcall(hold.Release)
+		isPosed = false
 		pcall(Selection.Set, Selection, selection)
 		busy = false
 	end)
@@ -57,6 +72,7 @@ function View.With(camera: Camera, job: (aim: Aim) -> ()): (boolean, any)
 			end))
 		end
 		job(function(position, lookAt, fov)
+			isPosed = true
 			hold.Aim({
 				CameraType = still,
 				FieldOfView = fov,

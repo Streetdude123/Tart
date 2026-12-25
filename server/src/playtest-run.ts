@@ -123,9 +123,11 @@ export async function runPlaytestOnce(
 	const reportStep = (message: string) => onProgress?.({ progress: ++finishedSteps, message });
 	let hadError = false;
 	let hint: string | undefined;
+	const pictures: CallToolResult["content"] = [];
 	const add = (label: string, result: CallToolResult) => {
 		if (result.isError) hadError = true;
 		hint ??= hintIn(result.content);
+		pictures.push(...result.content.filter(({ type }) => type === "image"));
 		sections.push(`${label}:\n${snippetText(result)}`);
 		data[label] = snippetData(result);
 	};
@@ -168,7 +170,7 @@ export async function runPlaytestOnce(
 	if (hint && !hintIn(stopResult.content)) ending.push(hint);
 	const notes = noVariables ? [noVariables, ...ending] : ending;
 	return {
-		content: [{ type: "text", text: [...sections, ...ending].join("\n\n") }],
+		content: [{ type: "text", text: [...sections, ...ending].join("\n\n") }, ...pictures],
 		...(format === "json" && !hadError ? { structuredContent: notes.length > 0 ? { ...data, notes } : data } : {}),
 		...(hadError ? { isError: true } : {}),
 	};

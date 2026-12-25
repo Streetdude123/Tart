@@ -82,6 +82,9 @@ async function runTests() {
 
 	let callLog = [];
 	const mock = makeMockService(baseTools, async (name, args, onProgress) => {
+		if (name === "run_luau" && args.code === "tart.Shot() error('x')") {
+			return { content: [{ type: "text", text: "error: x" }, { type: "image", data: FAKE_PNG_B64, mimeType: "image/png" }], isError: true };
+		}
 		callLog.push({ name, args });
 		if (name === "tart_status") {
 			return { content: [{ type: "text", text: "connected: Place1" }] };
@@ -209,6 +212,12 @@ async function runTests() {
 		assert.equal(res.content[1].type, "image");
 		assert.equal(res.content[1].data, FAKE_PNG_B64);
 		assert.equal(res.content[1].mimeType, "image/png");
+	});
+
+	await test("pictures of the call that failed the script are shown, and those of calls that worked aren't", async () => {
+		const res = await svc.call("execute", { code: `await tart.screenshot_ui({ path: "a" }); await tart.run_luau({ code: "tart.Shot() error('x')" });` });
+		assert.equal(res.isError, true);
+		assert.deepEqual(res.content.map(({ type }) => type), ["text", "image"]);
 	});
 
 	await test("disabled tools cannot be invoked inside execute", async () => {

@@ -3,14 +3,9 @@
 -- Takes 1-6 pictures of the 3D view, or one on each of 1-6 devices, in edit or in a running test client, and
 -- has the Tart server stitch them into one contact sheet: far fewer vision tokens than separate screenshots.
 --
--- StudioCaptureService hands over the pixels of whichever view is being drawn, so edit and every test
--- client go through the same steps: aim, shoot, scale to the size on the sheet, send. The last two
--- happen while the next view renders. Where Studio can't do that yet, CaptureService takes the picture
--- and the Tart server reads the file Studio wrote.
+-- Edit and every test client go through the same steps: aim, wait until Studio has drawn that view, aim the next. The
+-- pictures come out some frames later, and the server reads them from where Studio wrote them.
 
-local CaptureService = game:GetService("CaptureService")
-local EncodingService = game:GetService("EncodingService")
-local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
@@ -18,10 +13,12 @@ local Bridge = require(script.Parent.Parent.Bridge)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Device = require(script.Parent.Parent.Capture.Device)
 local DeviceLoan = require(script.Parent.Parent.Capture.DeviceLoan)
+local Filing = require(script.Parent.Parent.Capture.Filing)
+local Pictures = require(script.Parent.Parent.Lib.Pictures)
 local Path = require(script.Parent.Parent.Path)
 local Scope = require(script.Parent.Parent.Exec.Scope)
-local Session = require(script.Parent.Parent.Playtest.Session)
 local Drawn = require(script.Parent.Parent.Exec.Drawn)
+local Shutter = require(script.Parent.Parent.Capture.Shutter)
 local View = require(script.Parent.Parent.Capture.View)
 
 local DEFAULT_ANGLES: { string } = { "iso", "front", "left", "back" }
@@ -42,17 +39,9 @@ for angle in ANGLE_DIRS do
 end
 table.sort(ANGLES)
 
-local FRAME_TIMEOUT = 5
-local PERMISSION_TIMEOUT = 25
 -- For a UI that never holds still.
 local UI_TIMEOUT = 0.5
-local FILE_TRIES = 6
--- 1568 px is 56 vision patches of 28 px: two columns stay readable for 42% fewer tokens than 2048.
-local DEFAULT_MAX_SIDE = 1568
-local DEFAULT_MAX_SIDE_THREE_COLUMNS = 2048
 local AS_SEEN = "player"
-local ALLOW_FIRST = "Studio needs the user's OK before Tart may take screenshots. Ask them to allow it in Studio, then call again."
-local PLAYTEST_HAS_VIEW = "A playtest is running, so Studio isn't drawing the edit view; use context client."
 
 local Tool = {}
 
@@ -154,163 +143,6 @@ local function awaitStillUi(seconds: number): boolean
 		before, now = now, sum
 	until now == before or Deadline.Passed(deadline)
 	return now == before
-end
-
-local function waitUntil(seconds: number, ready: () -> boolean): boolean
-	local deadline = Deadline.Within(Scope.Deadline(), seconds)
-	while not ready() and not Deadline.Passed(deadline) do
-		RunService.Heartbeat:Wait()
-	end
-	return ready()
-end
-
--- Looked up per call, so a Studio without it still loads the plugin.
-local function pixelService(): any
-	local found, service = pcall(game.GetService, game, "StudioCaptureService")
-	return if found then service else nil
-end
-
--- Whether StudioCaptureService can be used, or why nothing may be captured. Studio remembers the user's answer, so only
--- the first capture ever asks. A refusal is final: only a Studio that can't ask at all leaves it to CaptureService.
-local function permission(): (boolean, string?)
-	local service = pixelService()
-	if not service then
-		return false, nil
-	elseif service:CanCaptureScreenshot() then
-		return true, nil
-	end
-	local answered, granted, failure = false, false, nil :: any
-	task.spawn(function()
-		local ok, result = pcall(service.RequestScreenshotPermissionAsync, service)
-		answered, granted = true, ok and result
-		failure = if ok then nil else tostring(result)
-	end)
-	waitUntil(PERMISSION_TIMEOUT, function()
-		return answered
-	end)
-	if failure and string.find(failure, "not supported", 1, true) then
-		return false, nil
-	elseif failure then
-		return false, `This Studio won't take screenshots for a plugin: {failure}`
-	end
-	return granted, if granted then nil else ALLOW_FIRST
-end
-
-local function finished(capture: any): any
-	local status = Enum.StudioCaptureBufferStatus :: any
-	waitUntil(FRAME_TIMEOUT, function()
-		return capture.BufferStatus == status.Ready or capture.BufferStatus == status.Error
-	end)
-	if capture.BufferStatus == status.Error then
-		error(table.concat(capture:GetErrors(), "; "), 0)
-	elseif capture.BufferStatus ~= status.Ready then
-		error(Drawn.FROZEN, 0)
-	end
-	return capture
-end
-
-local function uiMode(withUi: boolean): Enum.UICaptureMode
-	return if withUi then Enum.UICaptureMode.All else Enum.UICaptureMode.None
-end
-
-local function shoot(withUi: boolean): any
-	return finished(pixelService():CaptureScreenshot({
-		Format = (Enum :: any).StudioCaptureScreenshotFormat.RGBA8,
-		UICaptureMode = uiMode(withUi),
-	}))
-end
-
-local studioProcess: string? = nil
-
--- When a picture CaptureService took was asked for and was ready, by which the server knows its file.
-type Taken = { asked: number, ready: number }
-
-local function takeToFile(withUi: boolean): (Taken?, string?)
-	local result: any, ready = nil, 0
-	local asked = DateTime.now().UnixTimestampMillis
-	CaptureService:TakeScreenshotCaptureAsync(function(outcome)
-		result, ready = outcome, DateTime.now().UnixTimestampMillis
-	end, { UICaptureMode = uiMode(withUi) })
-	waitUntil(FRAME_TIMEOUT, function()
-		return result ~= nil
-	end)
-	if not result then
-		error(Drawn.FROZEN, 0)
-	elseif result ~= Enum.ScreenshotCaptureResult.Success then
-		return nil, `Studio couldn't take the picture: {result.Name}`
-	end
-	return { asked = asked, ready = ready }, nil
-end
-
--- Has the server file a picture. Returns what went wrong, if anything did.
-local function fileAway(batchId: string, name: string, taken: Taken): string?
-	local ok, reply = Bridge.Post({
-		kind = "capture_frame", batchId = batchId, angle = name, asked = taken.asked, ready = taken.ready, process = studioProcess,
-	})
-	local process = if ok then string.match(reply, "^ok:(%d+)$") else nil
-	studioProcess = process or studioProcess
-	return if process then nil else reply
-end
-
--- Takes the picture that tells which Studio process this is, so it's taken again while that isn't clear.
-local function takeFirstToFile(batchId: string, name: string, withUi: boolean): string?
-	for try = 1, FILE_TRIES do
-		-- Two Studio processes shooting in step would stay in step.
-		if try > 1 then task.wait(math.random() * 0.3) end
-		local taken, why = takeToFile(withUi)
-		if not taken then return why end
-		local wrong = fileAway(batchId, name, taken)
-		if wrong ~= "again" then return wrong end
-	end
-	return "other Studio windows kept taking pictures at the same moment; try again"
-end
-
--- The size one view has on the sheet, by the same rule as the server's grid.
-local function tileSize(native: Vector2, views: number, maxSide: number): (number, number)
-	local columns = if views == 1 then 1 elseif views <= 4 then 2 else 3
-	local width = math.min(native.X, maxSide // columns)
-	return width, math.max(1, math.round(width * native.Y / native.X))
-end
-
--- Every device gets as many pixels as a 16:9 tile, by the same rule as the server's packTiles.
-local function deviceTileSize(native: Vector2, views: number, maxSide: number): (number, number)
-	local side = if views == 1 then maxSide else maxSide // 2
-	local scale = math.min(1, maxSide / math.max(native.X, native.Y), side * 0.75 / math.sqrt(native.X * native.Y))
-	return math.max(1, math.floor(native.X * scale)), math.max(1, math.floor(native.Y * scale))
-end
-
--- Bilinear reads four pixels, so past a halving it would skip some. Halving down to the last step
--- averages them all.
-local function scaled(capture: any, width: number, height: number): any
-	local times = 1
-	while width * times * 2 < capture.Resolution.X do
-		times *= 2
-	end
-	while times >= 1 do
-		if width * times < capture.Resolution.X then
-			capture = finished(capture:ScaleAsync(Enum.ResamplerMode.Default, Vector2.new(width * times, height * times)))
-		end
-		times //= 2
-	end
-	return capture
-end
-
--- Returns what went wrong, if anything did.
-local function send(batchId: string, name: string, capture: any, zstd: boolean): string?
-	local pixels: buffer = capture:GetBuffer()
-	if zstd then
-		pixels = EncodingService:CompressBuffer(pixels, Enum.CompressionAlgorithm.Zstd, 1)
-	end
-	local ok, reply = Bridge.Post({
-		kind = "capture_frame",
-		batchId = batchId,
-		angle = name,
-		width = capture.Resolution.X,
-		height = capture.Resolution.Y,
-		zstd = zstd,
-		pixels = buffer.tostring(EncodingService:Base64Encode(pixels)),
-	})
-	return if ok and string.sub(reply, 1, 3) == "ok:" then nil else reply
 end
 
 type CameraSpec = {
@@ -438,53 +270,22 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 		return problem(subject)
 	end
 	if not Drawn.Frames(1) then
-		return problem(if not RunService:IsRunning() and Session.IsRunning() then PLAYTEST_HAS_VIEW else Drawn.FROZEN)
+		return problem(View.WhyFrozen())
 	end
-
-	local okMethod, method: string = Bridge.Post({ kind = "capture_method" })
-	if not okMethod then return problem(method) end
-	local handsOver, refused = permission()
-	if refused then return problem(refused) end
-	local zstd = string.find(method, "zstd", 1, true) ~= nil
 
 	local asSeen = shots[1].pos == nil
-	local maxSide = math.clamp(
-		math.floor(arguments.maxSide or if #shots > 4 and not devices then DEFAULT_MAX_SIDE_THREE_COLUMNS else DEFAULT_MAX_SIDE), 384, 8000)
-	local batchId = string.gsub(HttpService:GenerateGUID(false), "-", ""):sub(1, 12)
-	local problems: { [number]: string? } = {}
-	local taken = 0
-	local sending = 0
-
-	-- Only taking a picture holds up the next view.
-	local function deliver(index: number, job: () -> string?)
-		sending += 1
-		Scope.Task.spawn(function()
-			local ok, outcome = pcall(job)
-			problems[index] = if ok then outcome else tostring(outcome)
-			sending -= 1
-		end)
-	end
-
-	local function capture(index: number, shot: ShotPlan)
-		if handsOver then
-			local picture = shoot(asSeen)
-			deliver(index, function()
-				local width, height = (if devices then deviceTileSize else tileSize)(picture.Resolution, #shots, maxSide)
-				return send(batchId, shot.name, scaled(picture, width, height), zstd)
-			end)
-		elseif not studioProcess then
-			problems[index] = takeFirstToFile(batchId, shot.name, asSeen)
-		else
-			local picture, why = takeToFile(asSeen)
-			problems[index] = why
-			if picture then deliver(index, function() return fileAway(batchId, shot.name, picture) end) end
+	local batchId = Pictures.NewId()
+	local exposures: { Shutter.Exposure } = {}
+	local letGo = Scope.Owe(function()
+		for _, exposure in exposures do
+			Shutter.Drop(exposure)
 		end
-	end
+	end)
 
 	-- UI that never rests costs that time once, not on every device.
 	local patience = UI_TIMEOUT
 	local function takeAll(aim: View.Aim, use: ((chosen: Device.Chosen) -> ())?)
-		for index, shot: ShotPlan in shots do
+		for _, shot: ShotPlan in shots do
 			if use and shot.device then
 				use(shot.device)
 				shot.name ..= ` {math.round(camera.ViewportSize.X)}x{math.round(camera.ViewportSize.Y)}`
@@ -492,16 +293,15 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 			end
 			if shot.pos and shot.lookAt then
 				aim(shot.pos, shot.lookAt, shot.fov)
-				-- CaptureService shoots a frame after it's asked, so it needs one fewer here.
-				if not Drawn.Frames(if handsOver then 2 else 1) then
-					error(Drawn.FROZEN, 0)
-				end
+				if not Drawn.Frames(1) then error(Drawn.FROZEN, 0) end
 			end
 			if workspace.CurrentCamera ~= camera then
 				error("the game switched to another camera mid-capture; try again", 0)
 			end
-			capture(index, shot)
-			taken = index
+			local exposure = Shutter.Ask(asSeen)
+			table.insert(exposures, exposure)
+			-- From then on it no longer matters what the view shows. What went wrong is said below.
+			if Shutter.UntilDrawn(exposure, Scope.Deadline()) then return end
 		end
 	end
 	local okRun, runErr = View.With(camera, function(aim)
@@ -510,21 +310,29 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 			takeAll(aim, use)
 		end)
 	end)
-	while sending > 0 and not Deadline.Passed(Scope.Deadline()) do
-		RunService.Heartbeat:Wait()
+
+	local problems: { [number]: string? } = {}
+	local frames: { Filing.Frame } = {}
+	for index, exposure in exposures do
+		problems[index] = Shutter.UntilReady(exposure, Scope.Deadline())
+		if problems[index] then continue end
+		table.insert(frames, { name = shots[index].name, asked = exposure.asked :: number, ready = exposure.ready :: number })
 	end
+	local unfiled = if #frames > 0 then Filing.File({ batchId = batchId }, frames) else nil
+	letGo()
+	if unfiled then return problem(`capture_view captured nothing. {unfiled}`) end
 
 	local captured: { string } = {}
 	local errors: { string } = {}
 	for index, shot: ShotPlan in shots do
 		if problems[index] then
 			table.insert(errors, `{shot.name}: {problems[index]}`)
-		elseif index <= taken then
+		elseif exposures[index] then
 			table.insert(captured, shot.name)
 		end
 	end
 	if not okRun then
-		local failed = shots[taken + 1]
+		local failed = shots[#exposures + 1]
 		table.insert(errors, if failed then `{failed.name}: {runErr}` else tostring(runErr))
 	end
 	if #captured == 0 then
@@ -539,8 +347,7 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 		content = { { type = "text", text = summary } },
 	}, {
 		batchId = batchId,
-		angles = captured,
-		maxSide = maxSide,
+		maxSide = arguments.maxSide,
 		name = arguments.name,
 		plain = asSeen,
 		devices = devices ~= nil,

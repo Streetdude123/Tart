@@ -26,6 +26,8 @@ export interface ReadyChecks {
 	problem?: string;
 }
 
+export const readyFile = (side: "server" | "client"): string => `.tart/ready.${side}.luau`;
+
 /** Reads Luau from the MCP client's folder, for whoever names a file as "@path". Each client's own process has one. */
 export class LuauFiles {
 	/** What was read, to what errors call it. */
@@ -99,7 +101,7 @@ export class LuauFiles {
 	readyChecks(): ReadyChecks {
 		const checks: ReadyChecks = {};
 		for (const side of ["server", "client"] as const) {
-			const path = `.tart/ready.${side}.luau`;
+			const path = readyFile(side);
 			if (!existsSync(resolve(this.folder, path))) continue;
 			try {
 				checks[side] = this.marked(this.read(`@${path}`));

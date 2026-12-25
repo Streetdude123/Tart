@@ -69,13 +69,9 @@ function Conditions.Before(players: number, wanted: Wanted): string?
 	return Conditions.Set({ device = wanted.device })
 end
 
--- Whether `After` has anything to do.
-function Conditions.HasAfter(players: number, wanted: Wanted): boolean
-	return wanted.lag ~= nil or players > 1 and wanted.device ~= nil
-end
-
 -- Once everyone is in: joining over a slow network would only take longer.
 function Conditions.After(players: number, wanted: Wanted): string?
+	if not wanted.lag and (players <= 1 or not wanted.device) then return nil end
 	if wanted.lag then
 		local service = network()
 		local was = { inbound = service.InboundNetworkMinDelayMs, outbound = service.OutboundNetworkMinDelayMs }

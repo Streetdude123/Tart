@@ -37,9 +37,10 @@ export class Playtests {
 		return this.get(id) ?? [this.started, this.latest].find((test) => test?.id === id);
 	}
 
-	/** Tart starts one, or the window says it is still inside one that Tart started. */
-	start(id: string = randomUUID()): Playtest {
+	/** Tart starts one, or the window says it is still inside one that Tart started. `by` is the call that wants it. */
+	start(id: string = randomUUID(), by?: string): Playtest {
 		this.started = this.begin(true, id);
+		this.started.by = by;
 		return this.started;
 	}
 

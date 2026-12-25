@@ -48,10 +48,10 @@ Tool.Definition = {
 		required = { "scripts" },
 	},
 	tags = { title = "Try Scripts", destructive = true },
-	timeoutMs = 180000,
+	timeoutMs = 150000,
 }
 
-function Tool.Run(arguments: { scripts: { any }?, players: number? }): Result
+function Tool.Run(arguments: { scripts: { any }?, players: number?, ready: boolean? }): Result
 	local scripts = arguments.scripts
 	if type(scripts) ~= "table" or #scripts == 0 then
 		return Reply.Fail("scripts must be a non-empty array of { script, source } or { script, edits }")
@@ -67,7 +67,7 @@ function Tool.Run(arguments: { scripts: { any }?, players: number? }): Result
 		table.insert(replacements, replacement)
 	end
 
-	local failure, restarted = Swap.Start(replacements, arguments.players or 1)
+	local failure, restarted = Swap.Start(replacements, { players = arguments.players, ready = arguments.ready })
 	if failure then
 		return Reply.Fail(failure)
 	end

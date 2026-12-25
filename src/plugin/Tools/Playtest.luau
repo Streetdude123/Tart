@@ -53,10 +53,10 @@ Tool.Definition = {
 	},
 	tags = { title = "Playtest", destructive = true },
 	-- Launching a server plus clients is slow enough that the default would trip on a cold start.
-	timeoutMs = 150000,
+	timeoutMs = 120000,
 }
 
-function Tool.Run(arguments: { action: string?, players: number?, variables: boolean?, lag: number?, device: string? }): Result
+function Tool.Run(arguments: { action: string?, players: number?, variables: boolean?, lag: number?, device: string?, ready: boolean? }): Result
 	local action = arguments.action
 
 	if action == "status" then
@@ -79,18 +79,20 @@ function Tool.Run(arguments: { action: string?, players: number?, variables: boo
 	end
 
 	local players = math.clamp(arguments.players or 1, 1, MAX_PLAYERS)
-	local failure = Session.Start(players, nil, arguments.variables, { lag = arguments.lag, device = arguments.device })
-	if failure then
-		return Reply.Fail(failure)
-	end
-
-	local noVariables = if arguments.variables then Session.ReadVariables(players) else nil
-	local missing = Session.Await(players)
-	if missing then
-		Session.EndIfCancelled()
-		return Reply.Fail(`Playtest started, but {missing}. {if Session.IsRunning() then "It stays open; " else ""}Studio's Output has any [Tart] warnings.`)
-	end
-	return Reply.Text(`Playtest started. Server and {players} client(s) are connected.{if noVariables then ` No variables: {noVariables}.` else ""}`)
+	local launched = Session.Launch({
+		players = players,
+		wanted = { lag = arguments.lag, device = arguments.device },
+		variables = arguments.variables,
+		ready = arguments.ready,
+	})
+	local problem = launched.problem
+	local result = if not problem
+		then Reply.Text(`Playtest started. Server and {players} client(s) are connected.`)
+		elseif launched.open then Reply.Fail(`{problem}. It stays open; Studio's Output has any [Tart] warnings.`)
+		else Reply.Fail(problem)
+	-- The server adds how long it took to be ready, and says it all in words: see bridge/ready.ts.
+	result.structuredContent = { open = launched.open, players = players, noVariables = launched.noVariables }
+	return result
 end
 
 return Tool

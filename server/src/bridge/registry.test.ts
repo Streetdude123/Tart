@@ -102,18 +102,18 @@ it("everyone waiting on a playtest shares its deadline, which one that is linked
 	join(link(1), "server");
 	join(link(2, 1), "client");
 
-	assert.deepEqual(await test.ready(3), { ready: false, reason: "it was started with 2 client(s)" });
+	assert.deepEqual(await test.connected(3), { connected: false, reason: "it was started with 2 client(s)" });
 	mock.timers.tick(89_000);
-	const last = test.ready(2);
+	const last = test.connected(2);
 	mock.timers.tick(1_000);
-	assert.deepEqual(await last, { ready: false, reason: "1 of 2 client(s) hasn't connected" });
-	assert.equal((await test.ready(2)).ready, false);
+	assert.deepEqual(await last, { connected: false, reason: "1 of 2 client(s) hasn't connected" });
+	assert.equal((await test.connected(2)).connected, false);
 
 	const again = link(2, 1);
-	const back = test.ready(1);
+	const back = test.connected(1);
 	mock.timers.tick(5_000);
 	join(again, "client");
-	assert.deepEqual(await back, { ready: true, player: 1 });
+	assert.deepEqual(await back, { connected: true, player: 1 });
 });
 
 it("a launch is over once each of its DataModels was here, or it ended, or it had its time, however its connections come and go", async (t) => {

@@ -182,6 +182,7 @@ function Tool.Run(arguments: {
 	players: number?,
 	assertion: string?,
 	keepOpen: boolean?,
+	ready: boolean?,
 }, call: Dispatch.Call): (Result, { [string]: any }?)
 	local longest, problem = validate(arguments.events)
 	if problem then
@@ -198,23 +199,8 @@ function Tool.Run(arguments: {
 		if event.player and not table.find(named, event.player) then table.insert(named, event.player) end
 	end
 
-	-- Started only if the payload actually needs a running game, and stopped again only if this
-	-- call is what started it. A playtest someone else opened stays open.
+	-- Stopped again only if this call is what started it. A playtest someone else opened stays open.
 	local weStarted = false
-	local reused: string? = nil
-	if needsGame then
-		reused = Session.Running()
-		if reused then
-			clients = math.max(clients, arguments.players or 0)
-		else
-			local failure = Session.Start(math.clamp(math.max(arguments.players or 1, table.unpack(named)), 1, MAX_PLAYERS))
-			if failure then
-				return Reply.Fail(failure)
-			end
-			weStarted = true
-		end
-	end
-
 	local function finish(result: Result): Result
 		if weStarted and not arguments.keepOpen then
 			local stopFailure: string? = Session.Stop()
@@ -227,18 +213,24 @@ function Tool.Run(arguments: {
 	end
 
 	local default = 1
-	if needsGame then
-		local shortfall, player = Session.Await(clients, named)
-		if shortfall and reused then
-			return Reply.Text(
+	local reused = if needsGame then Session.Running() else nil
+	if reused then
+		local shortfall, player = Session.Await(math.max(clients, arguments.players or 0), named)
+		if shortfall then
+			return Reply.Fail(
 				`the open playtest hasn't got what this timeline needs: {shortfall}. `
-					.. `It is {reused}. Stop it and run this again to get a fresh one.`,
-				true
+					.. `It is {reused}. Stop it and run this again to get a fresh one.`
 			)
-		elseif shortfall then
-			return finish(Reply.Fail(`the playtest started, but {shortfall}`))
 		end
 		default = player or 1
+	elseif needsGame then
+		local launched = Session.Launch({
+			players = math.clamp(math.max(arguments.players or 1, table.unpack(named)), 1, MAX_PLAYERS),
+			ready = arguments.ready,
+		})
+		weStarted = launched.open
+		if launched.problem then return finish(Reply.Fail(launched.problem)) end
+		default = launched.player or 1
 	end
 	local parts = split(arguments.events, default)
 	local pictures = { batchId = Pictures.NewId() }

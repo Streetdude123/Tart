@@ -644,7 +644,7 @@ export const phases = [
 		prepare: (run) => startWith(run, 1),
 		checks: [
 			...solo, ...screenshots, ...filmChecks.map(needsView), needsDrawing(touch), needsDrawing(clicks), needsDrawing(input), ...soloConnections,
-			factsSolo, oneProcess,
+			oneProcess, factsSolo,
 			leavesNothing("solo-leaves-nothing"),
 		],
 	},

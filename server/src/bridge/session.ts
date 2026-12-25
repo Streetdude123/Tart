@@ -7,6 +7,7 @@ import type { LinkedPeers, LinkedSocket } from "./links.js";
 import { sendInFrames } from "./parts.js";
 import type { Playtest } from "./playtest.js";
 import { Playtests } from "./playtests.js";
+import { withLaunch } from "./ready.js";
 import {
 	TartCloseCode,
 	TartErrorCode,
@@ -31,6 +32,9 @@ export interface Connection {
 	to: number;
 	process?: number;
 }
+
+/** What replies call a playtest's DataModel. */
+export const sideOf = ({ role, player }: Pick<Session, "role" | "player">): string => (role === "server" ? "the server" : `client ${player}`);
 
 /** One connected Studio window. */
 export class Session {
@@ -94,11 +98,6 @@ export class Session {
 		return this.pending.get(String(call))?.origin ?? this.cancelled.get(String(call)) ?? {};
 	}
 
-	/** Whether that call was told not to wait until its playtest can be played. */
-	skipsReady(call: unknown): boolean {
-		return (this.pending.get(String(call))?.args as { ready?: unknown } | undefined)?.ready === false;
-	}
-
 	notify(message: string): void {
 		if (this.isOpen && this.socket.readyState === this.socket.OPEN) sendInFrames(this.socket, message);
 	}
@@ -121,7 +120,7 @@ export class Session {
 		const timeoutMs = tool?.timeoutMs ?? config.callTimeoutMs;
 		const within = withinOwnTime(limits ?? { signal: new AbortController().signal, deadline: Date.now() + config.maxCallMs }, tool, args);
 		return new Promise<ToolResult>((resolve, reject) => {
-			const call = new OpenCall(asked?.id ?? nextCallId(), name, args, timeoutMs, within, this.pending, resolve, reject, onProgress, asked && { project: asked.project, ready: asked.ready });
+			const call = new OpenCall(asked?.id ?? nextCallId(), name, args, timeoutMs, within, this.pending, resolve, reject, onProgress, asked);
 			call.sent = asked?.again === true;
 			if (call.sent) settleCall(this, call, asked?.here === true);
 			else this.sendCall(call);
@@ -182,7 +181,7 @@ export class Session {
 
 		const result = coerceToolResult(response.result);
 		if (typeof response.job === "object" && response.job !== null) result.job = response.job as Record<string, unknown>;
-		call.succeed(result);
+		call.succeed(withLaunch(this.tests.started, call.id, result));
 	}
 
 	/** Rejects in-flight calls immediately rather than letting them ride out their timeouts. */

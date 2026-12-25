@@ -372,7 +372,7 @@ local SCRIPT = "r.OnServerInvoke = function(player, x)\n\tprint(x)\nend"
 
 -- InvokeWatch in an edit window: `refuse` is the line Studio won't take, `failure` what the start says.
 local function edit(scripts: { any }, options: { refuse: number?, failure: string?, crashes: boolean?, moves: boolean?, hangs: boolean? }): (any, any)
-	local studio: any = { set = {}, atStart = 0, awaited = {} }
+	local studio: any = { set = {}, atStart = 0 }
 	local function count(): number
 		local total = 0
 		for _ in studio.set do
@@ -411,18 +411,14 @@ local function edit(scripts: { any }, options: { refuse: number?, failure: strin
 			Session = {
 				Conditions = function() end,
 				Stop = function() end,
-				EndIfCancelled = function()
-					studio.limit = loadPlugin("Exec/Scope").Deadline().limit
-				end,
-				Start = function(_: number, over: () -> ()): string?
+				Launch = function(launch: any): any
+					studio.launch = launch
 					studio.atStart = count()
-					studio.over = over
 					if options.crashes then error("Studio is closing") end
-					return options.failure
-				end,
-				Await = function(clients: number)
+					if options.failure then return { open = false, problem = options.failure } end
 					if options.hangs then coroutine.yield() end
-					table.insert(studio.awaited, `{clients} with {count()}`)
+					studio.limit = loadPlugin("Exec/Scope").Deadline().limit
+					return { open = true }
 				end,
 			},
 		},
@@ -460,9 +456,9 @@ Spec["a watched start sets its logpoints first and takes them back when the test
 		container("Plain", "print(1)"),
 	}, {})
 	studio.set["Shop:2"] = true
-	local answer = watch.Playtest(2)
-	assert(studio.atStart == 2 and studio.awaited[1] == "2 with 2" and studio.count() == 2)
-	local first = studio.over
+	local answer = watch.Playtest(2, { ready = false })
+	assert(studio.launch.ready == false and studio.atStart == 2 and studio.launch.players == 2 and studio.count() == 2)
+	local first = studio.launch.over
 	first()
 	assert(studio.count() == 0)
 	for _, expected in { "1 OnServerInvoke", "The user's breakpoint(s) at Shop:2 are gone", "Gui: ", "Spare: ", "Act: ", "asset 123456" } do
@@ -494,7 +490,7 @@ Spec["a caller that gives up doesn't leave logpoints behind"] = function()
 	end)
 	pcall(task.cancel, caller)
 	task.wait(0.05)
-	studio.over()
+	studio.launch.over()
 	assert(studio.atStart == 2 and studio.count() == 0)
 	assert(studio.limit == 9, "a cancel of the call wouldn't end its wait")
 end
@@ -531,7 +527,7 @@ Spec["both ends of a stop take every breakpoint of ours out before the test ends
 		end }
 	end } } }).Run({ action = "stop" })
 	assert(before[1] == 1 and before[2] == 1, "the person's own stays and ours go")
-	studio.over()
+	studio.launch.over()
 end
 
 Spec["a unicode escape in an interpolated string isn't a hole"] = function()
@@ -591,7 +587,7 @@ Spec["a start that raises takes its logpoints back too, and a finished one never
 
 	watch, studio = edit({ container("Shop", SCRIPT) }, {})
 	watch.Playtest()
-	studio.over()
+	studio.launch.over()
 	studio.set["Shop:2"] = true
 	watch.Remove()
 	assert(studio.count() == 1, "a breakpoint the user set afterwards was taken away")

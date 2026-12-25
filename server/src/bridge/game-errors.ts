@@ -1,6 +1,7 @@
 import type { ToolResult } from "../protocol.js";
 import type { Playtest } from "./playtest.js";
-import type { Session } from "./session.js";
+import { textOf } from "../results.js";
+import { sideOf, type Session } from "./session.js";
 
 /** One text a DataModel's scripts threw, how often, and where when the text itself doesn't say. */
 interface Thrown {
@@ -45,7 +46,7 @@ export class GameErrors {
 
 	/** Each report counts from the start of the test, so a repeated or late one does no harm. */
 	report(from: Session, sent: unknown): void {
-		if (isReport(sent)) this.reports.set(from.role === "server" ? "the server" : `client ${from.player}`, sent);
+		if (isReport(sent)) this.reports.set(sideOf(from), sent);
 	}
 
 	sawText(reply: string): void {
@@ -103,7 +104,7 @@ export function errorsDuring(window: Session, target: Session = window): (tool: 
 		if (!test) return reply;
 		const { errors } = test;
 		const data = reply.structuredContent;
-		const text = data ? [data.logs, data.value].flat().filter((line) => typeof line === "string").join("\n") : reply.content.map((block) => (block.type === "text" ? block.text : "")).join("\n");
+		const text = data ? [data.logs, data.value].flat().filter((line) => typeof line === "string").join("\n") : textOf(reply.content);
 		// A script may drop the data it got, and then nobody saw them.
 		if (!data) errors.sawText(text);
 		const line = SUMS_UP.has(tool) ? errors.line(text) : inGame && tool === "run_luau" ? errors.news(text) : undefined;

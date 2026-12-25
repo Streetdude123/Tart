@@ -33,7 +33,7 @@ const USAGE = `node server/scripts/agent-bench/run.mjs [options]
   --out DIR       where results and transcripts go; runs already in it are kept, so a stopped run goes on
   --scripted      no model: a scripted agent that is right, then one that is wrong, for each task, through this repo's build
   --sim           a simulated Studio, in edit only, without the two that have no simulated plugin
-  --report DIR    the tables for results that exist
+  --report A,B    the tables for results that exist; a run that is in both counts as it is in the last
   --wait N        seconds to wait for Studio to connect (60)`;
 
 const { values: options } = parseArgs({
@@ -213,7 +213,7 @@ const line = (record) => {
 
 async function main() {
 	if (options.help) return say(USAGE);
-	if (options.report) return printReport(readResults(options.report), say);
+	if (options.report) return printReport(options.report.split(",").flatMap(readResults), say);
 
 	const chosen = chosenTasks();
 	const labels = options.scripted ? [JUDGE] : options.products.split(",").filter((label) => !options.sim || preparedBuild(label));

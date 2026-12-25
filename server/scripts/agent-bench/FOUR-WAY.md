@@ -1,16 +1,40 @@
 # Four products: evidence
 
-Tart, Gizmo, Roblox's own Studio server and Chrrxs' on the same jobs. `node server/scripts/agent-bench/run.mjs` opens a Studio window of its own, runs them, and leaves nothing behind. It needs Gizmo in `~/Gizmo`, "Enable Studio as MCP server" on, and `npm install --ignore-scripts @chrrxs/robloxstudio-mcp@3.7.0` in `.local/chrrxs`. [EVIDENCE.md](EVIDENCE.md) has the earlier comparison of Tart with Gizmo alone.
+Tart, Gizmo, Roblox's own Studio server and Chrrxs' on the same jobs. `node server/scripts/agent-bench/run.mjs` opens a Studio for each run, and leaves nothing behind. It needs Gizmo in `~/Gizmo`, "Enable Studio as MCP server" on, and `npm install --ignore-scripts @chrrxs/robloxstudio-mcp@3.7.0` in `.local/chrrxs`. [EVIDENCE.md](EVIDENCE.md) has the earlier comparison of Tart with Gizmo alone.
+
+## Result
+
+Twenty tasks, five times each, 400 runs in five rounds by Claude Sonnet 5.6 at medium effort, December 2026. Times as much as Tart, the middle over tasks and the 95% range over tasks:
+
+| | Gizmo | Roblox | Chrrxs |
+|---|---|---|---|
+| right answers (Tart: 100 of 100) | 99 of 100 | 100 of 100 | 99 of 100 |
+| cost | 1.32 (1.09 to 1.62) | **3.21 (2.61 to 3.90)** | **1.87 (1.49 to 2.32)** |
+| cost from cold | 1.27 (1.09 to 1.49) | **2.71 (2.35 to 3.08)** | **1.48 (1.26 to 1.70)** |
+| time | 1.25 (1.05 to 1.55) | **1.41 (1.22 to 1.66)** | 1.19 (1.08 to 1.31) |
+| cost, 9 tasks with a running game | **1.86 (1.42 to 2.57)** | **4.09 (3.26 to 5.35)** | **2.26 (1.72 to 3.01)** |
+| time, 9 tasks with a running game | **1.59 (1.18 to 2.29)** | **1.57 (1.18 to 2.07)** | 1.24 (1.03 to 1.41) |
+| cost, 11 tasks in edit only | 0.99 (0.88 to 1.11) | **2.63 (2.02 to 3.28)** | **1.61 (1.18 to 2.07)** |
+| cost, the 12 tasks Tart was never improved on | 1.34 (1.05 to 1.79) | **3.23 (2.40 to 4.24)** | **1.92 (1.37 to 2.64)** |
+
+Bold is what the claim below allows to be said:
+
+- Tart is cheaper and quicker than Roblox's server, and cheaper than Chrrxs'.
+- Against Gizmo it is cheaper and quicker where the game has to run, and no different in edit. Over all tasks together the lead isn't sure enough to claim.
+- Quicker than Gizmo or Chrrxs overall is likely, and not shown.
+- No product gets more right than another: these tasks are too easy for this model to tell them apart by that.
+
+What these numbers don't cover: one model, one small game, one computer, Studio of one week, and agents without the skills that come with Tart and Gizmo.
 
 | Step | State | Evidence |
 |---|---|---|
 | 1 Claim | done | Tart may be called cheaper or quicker than one of the others if it gets at least as many answers right, and the 95% range over tasks of what the other takes is above 1.15 times as much. Smallest difference that matters: 15%. |
 | 2 Axes | done | Those of EVIDENCE.md, and who the job comes from: `harbor` (Tart was improved on these), `gizmo` (rebuilt from Gizmo's README), `rivals` (what Roblox's and Chrrxs' servers say they are good at). |
 | 3 Cases | done | Below. Prompts and checks were committed before any product was tried on them. |
-| 4 Measure | open | |
-| 5 Red | open | |
-| 6 Noise floor | open | |
-| 7 Read | open | |
+| 4 Measure | done | `run.mjs --repeats 5 --out DIR`. Raw records: [four-way-full](records/four-way-full), and [four-way-fresh](records/four-way-fresh) for the tasks that were run again (below). The numbers against Gizmo and Roblox are `run.mjs --report records/four-way-full`, those against Chrrxs `--report records/four-way-full,records/four-way-fresh`. The row of 12 tasks is the same sum without `harbor`. Everything together cost $37.48. |
+| 5 Red | done | `run.mjs --scripted`: on each of the twenty tasks a scripted agent that is right passes and one that is wrong fails, in the real Studio. |
+| 6 Noise floor | done | From round to round, what each product costs beside Tart moves by at most 11% either way (Gizmo 1.15 to 1.40, Roblox 2.83 to 3.33, Chrrxs 1.75 to 2.00), which is under the 15%. Tart on seven tasks run twice over, unchanged: 6% apart. The ranges over tasks are wider, since products differ by task far more than by chance. |
+| 7 Read | done | Below. |
 
 ## The twelve new cases
 
@@ -39,5 +63,28 @@ Tart, Gizmo, Roblox's own Studio server and Chrrxs' on the same jobs. `node serv
 
 - Claude Code loads tools the way it does for anyone: most descriptions only once an agent looks for them. Loading all of them up front instead takes 44,102 tokens for Roblox's server rather than 8,261, and 22,208 for Chrrxs' rather than 4,843.
 - Before each run the place is rebuilt by Tart's own build, whose time isn't counted, and an agent's transcript says what it had.
-- Gizmo's and Chrrxs' plugins stay out of playtests that aren't theirs. Tart's runs in all of them, as it does the judging.
+- A run's Studio has the plugin of the product that is tried, and Tart's, which does the judging. In the five rounds one Studio had all of them, and Gizmo's and Chrrxs' stayed out of playtests that weren't theirs.
 - An agent that gets an answer in fewer requests pays less for what earlier runs cached. "Cost from cold" takes that out: it is what the run would have cost had nothing been cached before it.
+
+## What reading the runs showed
+
+**An error of the benchmark, corrected.** Studio keeps its output while it is open, and all 400 runs shared one window. 26 of Chrrxs' runs, over seven tasks, read lines that earlier runs of any product had written; its `startup-error` rose from $0.03 to $0.12 round by round. Five runs of Gizmo's and five of Tart's got a few such lines, and one of Roblox's 9,000 characters of Tart's. Now each run has a Studio opened for it, with only its own product's plugin and the judge's. All five runs of those seven tasks were done again for Chrrxs, a rule set before any of them ran, and for Tart to see what the change does by itself. None of the 70 read anything older than itself. Chrrxs' cost over all tasks went from 2.02 to 1.87 times Tart's. The few of Gizmo's and Roblox's, and Tart's beside them, were left as they were.
+
+**A limit that stayed.** Claude Code saves a reply that is too long to a file, and these agents had nothing to open one with. That took place in all `slow-script` runs of Roblox's and Chrrxs', and in 11 others over three tasks. Without `slow-script`, Chrrxs' cost with a running game goes from 2.26 to 2.14, and no other number above moves by more than 5%.
+
+| Run | What happened | Class |
+|---|---|---|
+| startup-error, Chrrxs 5 (18 times Tart) | read 50,000 characters of old output | the benchmark's error, run again |
+| click-order, Gizmo 1, 2, 3 and 5 (up to 5 times) | `input:Click(button)` clicks at 0, 0 without an error, since it takes a position; only a skill of Gizmo's says so | real |
+| click-order, Gizmo 4 (wrong) | the same, and the agent gave up and said so | real |
+| count-harbor, Chrrxs 4 (wrong) | the agent listed all parts, then miscounted a boat by one | real, the model's |
+| live-round, Roblox 2 (7 times) | 14 turns: a skill of 17,000 characters, then a breakpoint that logs | real |
+| live-round, Gizmo 1 (162 s) | `vm = "game"` fails with "payload must be a ModuleScript", and a call then hung for two minutes | real; it fails with Gizmo alone in Studio, too |
+| unused-tokens, Chrrxs 5 (half of Tart) | short, exact reads, where Tart's agent printed whole scripts | real |
+| speed-on-client, Tart 5 (cheapest) | one call that set the speed and read the label | real |
+
+No run broke. Gizmo's playtest was still running after `gift-two-players` in all five rounds, and Chrrxs' after `live-round` in three of ten.
+
+**Where Tart is worst:** `unused-tokens`, where Chrrxs takes half as much, `fix-shop-ui`, where Gizmo is twice as quick, and `rename-function`, where Gizmo takes a fifth less.
+
+An earlier round of 80 runs was set aside whole: restarts of Gizmo's bridge had written errors into the output that others read.

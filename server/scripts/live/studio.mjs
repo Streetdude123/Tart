@@ -175,8 +175,9 @@ export class Studio {
 		const leftOver = await this.links();
 		const gone = leftOver === 0 ? answered : await this.#untilGone(startedAt);
 		if (gone !== undefined) this.mayBeRunning = false;
-		this.stops.push({ answered, leftOver, gone });
-		return this.stops.at(-1);
+		const stop = { answered, leftOver, gone };
+		this.stops.push(stop);
+		return stop;
 	}
 
 	async #untilGone(since = performance.now()) {

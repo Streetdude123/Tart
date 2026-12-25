@@ -235,6 +235,11 @@ export class FixtureWindow {
 		return ended;
 	}
 
+	/** For a run that has nothing to do in a window: one that was kept stays as it is. */
+	release() {
+		this.#lock.close();
+	}
+
 	/** Leaves it open for the next run. */
 	keep() {
 		clearInterval(this.#watch);

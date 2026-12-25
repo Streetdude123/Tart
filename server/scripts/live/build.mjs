@@ -95,6 +95,15 @@ export function pluginFile(label) {
 	return join(OUT, "plugins", `TartLive-${label}.rbxmx`);
 }
 
+/** Compiles a repo's server into `dist`, and gives that back. */
+export function compileServer(repo, dist) {
+	rmSync(dist, { recursive: true, force: true });
+	// A git worktree has its node_modules in the checkout it came from.
+	const tsc = join(dirname(createRequire(import.meta.url).resolve("typescript/package.json")), "bin", "tsc");
+	execFileSync(process.execPath, [tsc, "-p", join(repo, "server", "tsconfig.json"), "--outDir", dist], { stdio: "inherit" });
+	return dist;
+}
+
 function buildRepo(label, repo) {
 	const dir = join(OUT, label);
 	const server = join(dir, "server");
@@ -102,9 +111,7 @@ function buildRepo(label, repo) {
 	rmSync(join(dir, "plugin"), { recursive: true, force: true });
 	mkdirSync(join(dir, "home"), { recursive: true });
 
-	// A git worktree has its node_modules in the checkout it came from.
-	const tsc = join(dirname(createRequire(import.meta.url).resolve("typescript/package.json")), "bin", "tsc");
-	execFileSync(process.execPath, [tsc, "-p", join(repo, "server", "tsconfig.json"), "--outDir", join(server, "dist")], { stdio: "inherit" });
+	compileServer(repo, join(server, "dist"));
 	for (const name of ["package.json", "plugin-tools.json"]) {
 		if (existsSync(join(repo, "server", name))) cpSync(join(repo, "server", name), join(server, name));
 	}

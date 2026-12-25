@@ -3,8 +3,8 @@
 
 import { Session } from "node:inspector";
 import { connect, createServer } from "node:net";
-import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isMainThread } from "node:worker_threads";
 
 const PORT = "TART_LIVE_COVER";
 const HERE = import.meta.url;
@@ -40,6 +40,8 @@ export class Cover {
 	#servers = new Set();
 	/** Files of a server that ended before it could say what ran in them; `true` stands for all it could have. */
 	#lost = [];
+	/** What the servers' own threads were seen to load: they all load the same. */
+	#threadFiles = new Set();
 	#listener;
 	#optionsBefore = process.env.NODE_OPTIONS;
 
@@ -54,12 +56,21 @@ export class Cover {
 	}
 
 	#meet(socket) {
-		const server = { socket, files: undefined, waiting: [] };
+		const server = { socket, files: undefined, isThread: false, waiting: [] };
+		server.waiting.push(({ isThread }) => (server.isThread = isThread));
 		this.#servers.add(server);
-		createInterface({ input: socket }).on("line", (line) => server.waiting.shift()?.(JSON.parse(line)));
+		let said = "";
+		socket.setEncoding("utf8").on("data", (chunk) => {
+			said += chunk;
+			for (let end = said.indexOf("\n"); end >= 0; end = said.indexOf("\n")) {
+				server.waiting.shift()?.(JSON.parse(said.slice(0, end)));
+				said = said.slice(end + 1);
+			}
+		});
 		socket.on("error", () => {}).on("close", () => {
 			this.#servers.delete(server);
-			this.#lost.push(...(server.files ?? [true]));
+			const isKnownThread = server.isThread && this.#threadFiles.size > 0;
+			this.#lost.push(...(server.files ?? (isKnownThread ? this.#threadFiles : [true])));
 			for (const give of server.waiting) give([]);
 		});
 	}
@@ -73,6 +84,7 @@ export class Cover {
 				server.socket.write("take\n");
 			});
 			server.files = [...new Set([...(server.files ?? []), ...counted.map(([url]) => url)])];
+			if (server.isThread) for (const file of server.files) this.#threadFiles.add(file);
 			return counted;
 		}));
 		return { counted: [...own, ...theirs.flat()], lost: this.#lost.splice(0) };
@@ -91,6 +103,7 @@ export class Cover {
 if (process.env[PORT]) {
 	const counter = new Counter();
 	const socket = connect(Number(process.env[PORT]), "127.0.0.1").on("error", () => {}).unref();
+	socket.write(`${JSON.stringify({ isThread: !isMainThread })}\n`);
 	socket.on("data", (asked) => {
 		for (const _ of asked.toString().matchAll(/take/g)) socket.write(`${JSON.stringify(counter.take())}\n`);
 	});

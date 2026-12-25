@@ -41,6 +41,7 @@ async function ownSockets(tap, wanted) {
 export const editConnections = [
 	{
 		name: "refused-stream",
+		asksStudio: true,
 		seconds: 2,
 		proves: "a stream that can't connect doesn't repeat its URL in its Error text, which Tart prints and which can hold a playtest's address",
 		async run({ studio }) {
@@ -69,6 +70,7 @@ export const editConnections = [
 	},
 	{
 		name: "big-frame",
+		asksStudio: true,
 		seconds: 1,
 		proves: "Studio reads one 4 MB frame, the most the server puts in one",
 		async run({ tap }) {

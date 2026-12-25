@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { REPO, renameShared, rewireEntry } from "./build.mjs";
 import { Cover } from "./cover.mjs";
 import { PluginGraph, readPlugin } from "./plugin-graph.mjs";
-import { effects, entryOf, isThere, parse, slice } from "./slices.mjs";
+import { effects, entryOf, holds, parse, slice } from "./slices.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = join(HERE, "..");
@@ -23,12 +23,15 @@ const SERVER = "server/";
 const CHECKS = "checks/";
 
 const hash = (text) => createHash("sha256").update(text).digest("hex").slice(0, 20);
-const read = (path) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
+const plain = (text) => text.replaceAll("\r\n", "\n");
+const read = (path) => plain(readFileSync(path, "utf8"));
+/** With the line ends it has on disk, which V8 counts too. */
+const readAsRun = (path) => readFileSync(path, "utf8");
 const filesIn = (root, isWanted) => readdirSync(root, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && isWanted(entry.name)).map((entry) => join(entry.parentPath, entry.name)).sort();
 const slashed = (path) => path.replaceAll("\\", "/");
 
 // Read as they are loaded: a run takes minutes, and they may be edited meanwhile.
-const loadedScripts = new Map([...filesIn(HERE, (name) => name.endsWith(".mjs")), join(SCRIPTS, "harness.mjs")].filter((path) => !OWN.includes(path) && path !== DRIVES).map((path) => [slashed(relative(SCRIPTS, path)), read(path)]));
+const loadedScripts = new Map([...filesIn(HERE, (name) => name.endsWith(".mjs")), join(SCRIPTS, "harness.mjs")].filter((path) => !OWN.includes(path) && path !== DRIVES).map((path) => [slashed(relative(SCRIPTS, path)), readAsRun(path)]));
 const format = hash(OWN.map(read).join("\n"));
 
 /** Which Studio would open, without opening it. Undefined where this can't tell, and then nothing is remembered. */
@@ -48,7 +51,7 @@ function dependencies() {
 /** Everything a check can use, as it is now. */
 export function readNow({ dist = join(REPO, "server", "dist"), plugin = join(REPO, "src", "plugin"), scripts = loadedScripts, findStudio = installedStudio } = {}) {
 	const js = new Map([...scripts].map(([file, text]) => [CHECKS + file, text]));
-	for (const path of filesIn(dist, (name) => name.endsWith(".js") && !/\.test(ing)?\.js$/.test(name))) js.set(SERVER + slashed(relative(dist, path)), read(path));
+	for (const path of filesIn(dist, (name) => name.endsWith(".js") && !/\.test(ing)?\.js$/.test(name))) js.set(SERVER + slashed(relative(dist, path)), readAsRun(path));
 	const modules = readPlugin(plugin);
 	modules.set("init.server.luau", rewireEntry(modules.get("init.server.luau"), 0, ""));
 	const fixture = filesIn(join(HERE, "fixture"), () => true);
@@ -166,12 +169,12 @@ export class Passes {
 		for (const [what, before] of Object.entries(pass.shared)) if (this.#now.shared.get(what) !== before) return `${what} changed`;
 		for (const [file, before] of Object.entries(pass.modules)) if (hash(this.#now.modules.get(file) ?? "") !== before) return `src/plugin/${file} changed`;
 		for (const [path, before] of Object.entries(pass.data)) if (this.#dataHash(path, pass.tools) !== before) return `${path} changed`;
-		for (const [file, { text, pieces, all }] of Object.entries(pass.js)) {
+		for (const [file, { text, all, ...cut }] of Object.entries(pass.js)) {
 			const after = this.#now.js.get(file);
 			if (after === undefined) return `${file} is gone`;
-			if (hash(after) === text) continue;
+			if (hash(plain(after)) === text) continue;
 			const [old, current] = [parseOnce(this.#texts[text]), parseOnce(after)];
-			if (all || effects(old) !== effects(current) || !pieces.every((spans) => isThere(old, spans, current))) return `${file} changed`;
+			if (all || !holds(old, current, cut)) return `${file} changed`;
 		}
 		return undefined;
 	}
@@ -200,9 +203,9 @@ export class Passes {
 	}
 
 	/** Watches from here on. Before any server is started. */
-	async watch(names) {
+	async watch(checks) {
 		this.#cover = await Cover.open();
-		for (const name of names) delete this.#passes[name];
+		for (const { name } of checks) delete this.#passes[name];
 		this.#save();
 		await this.#take();
 	}
@@ -289,18 +292,18 @@ export class Passes {
 			const at = entryOf(each, check.name);
 			return at ? [[file, [at]]] : [];
 		}));
-		const pieces = slice(files, functions, entries);
+		const cuts = slice(files, functions, entries);
 		const js = {};
 		let said = "";
 		for (const [file, { lines }] of files) {
-			const found = pieces.get(file) ?? [];
+			const cut = cuts.get(file) ?? { pieces: [], imports: [] };
 			// Where it isn't written down under its name, any of the checks' files may hold it.
-			const all = (file.startsWith(SERVER) && (lost.has(true) || lost.has(file))) || (entries.size === 0 && file.startsWith(CHECKS) && found.length > 0);
-			const text = this.#now.js.get(file);
-			if (!all && found.length === 0 && !effects(files.get(file))) continue;
-			js[file] = { text: hash(text), pieces: found, all };
+			const all = (file.startsWith(SERVER) && (lost.has(true) || lost.has(file))) || (entries.size === 0 && file.startsWith(CHECKS) && cut.pieces.length > 0);
+			const text = plain(this.#now.js.get(file));
+			if (!all && cut.pieces.length === 0 && !effects(files.get(file))) continue;
+			js[file] = { text: hash(text), all, ...cut };
 			this.#texts[hash(text)] = text;
-			if (file.startsWith(CHECKS)) for (const [from, to] of found.flat()) said += `${lines.slice(from, to + 1).join("\n")}\n`;
+			if (file.startsWith(CHECKS)) for (const [from, to] of cut.pieces.flat()) said += `${lines.slice(from, to + 1).join("\n")}\n`;
 		}
 		const tools = this.#graph.tools.filter((tool) => words.has(tool));
 		const modules = [...(check.asksStudio ? [] : this.#graph.used(words)), ...this.#graph.named(said)];

@@ -16,6 +16,9 @@ import { styles } from "./live/styles.mjs";
 import { encodePng, Surface } from "../dist/image.js";
 import { Facts, NOT_RECORDED, readFacts } from "./live/facts.mjs";
 import { canReuse, ofFixture, removeOurs } from "./live/fixture-window.mjs";
+import { Passes, readNow } from "./live/passes.mjs";
+import { PluginGraph, readPlugin } from "./live/plugin-graph.mjs";
+import { entryOf, holds, parse, slice } from "./live/slices.mjs";
 import { Trace } from "./live/trace.mjs";
 import { sandbox } from "./harness.mjs";
 
@@ -100,6 +103,76 @@ test("a working Studio passes with one client and with two", { skip }, async (t)
 	// The simulated Studio is one process, so nothing was seen to close.
 	assert.deepEqual(failed(results).filter((name) => name !== "facts-solo"), ["two-stop"], output);
 	matchesStudio(saved, IN_TEST, output);
+});
+
+test("a check is left out until something it used changes, and one that failed never is", { skip }, async (t) => {
+	const file = join(mkdtempSync(join(tmpdir(), "tart-passes-")), "passes.json");
+	const passing = ["list-5000", "big-frame", "own-sockets", "swap-one", "stop-is-true"];
+	const args = ["--passes", file];
+	const { output } = await live(t, [...args, "--only", [...passing, "query-descendants"].join(",")]);
+	const now = readNow({ findStudio: () => "a window of your own" });
+	const due = (other = {}) => new Passes(file, { ...now, ...other }).choose(phases);
+	const again = (other) => passing.filter((name) => due(other).why.has(name));
+	const edited = (map, key, change = (text) => `${text}\n-- edited`) => {
+		assert.ok(map.has(key), key);
+		assert.notEqual(change(map.get(key)), map.get(key), key);
+		return new Map(map).set(key, change(map.get(key)));
+	};
+	assert.deepEqual(again(), [], output);
+	assert.equal(due().why.get("query-descendants"), "hasn't passed here");
+	assert.deepEqual(again({ studio: "a newer one" }), passing);
+
+	const ofTart = passing.filter((name) => name !== "big-frame");
+	assert.deepEqual(again({ modules: edited(now.modules, "Bridge/init.luau") }), ofTart);
+	assert.deepEqual(again({ modules: edited(now.modules, "Tools/TryScripts.luau") }), ["swap-one"]);
+	assert.deepEqual(again({ data: edited(now.data, "server/scripts/check-swap.luau") }), ["swap-one"]);
+	assert.deepEqual(again({ js: edited(now.js, "checks/live/connections.mjs", (text) => text.replace("await tap.frame(", "await tap.frame (")) }), ["big-frame"]);
+	assert.deepEqual(again({ js: edited(now.js, "server/bridge/registry.js", (text) => text.replaceAll("this.", "this .")) }), ofTart);
+	assert.deepEqual(again({ js: edited(now.js, "server/ui.js", (text) => text.replaceAll("    return", "    void 0;\n    return")) }), []);
+	// Nothing here uses it, but the plugin has to load with it.
+	const unused = due({ modules: edited(now.modules, "Tools/UploadImage.luau") });
+	assert.deepEqual(passing.filter((name) => unused.why.has(name)), ["own-sockets"]);
+
+	const listed = (await live(t, [...args, "--list"])).output;
+	for (const name of passing) assert.match(listed, new RegExp(`^ {8}${name} `, "m"));
+	assert.match(listed, /^  runs {2}query-descendants .*\[hasn't passed here\]/m);
+});
+
+test("what a check used is found again wherever it moved, and not once it's different", () => {
+	const text = `import { sleep } from "./a.mjs";
+const USED = 1;
+const OTHER = 2;
+function ran() {
+	return USED + sleep();
+}
+function idle() {
+	return OTHER;
+}
+`;
+	const old = parse(text);
+	const files = new Map([["b.mjs", old], ["a.mjs", parse("export const sleep = () => 1;\n")]]);
+	const cuts = slice(files, new Map([["b.mjs", [{ from: 3, to: 5, ran: true }, { from: 6, to: 8, ran: false }]]]));
+	assert.deepEqual([...cuts.keys()].sort(), ["a.mjs", "b.mjs"]);
+	const still = (from, to) => holds(old, parse(text.replace(from, to)), cuts.get("b.mjs"));
+	assert.ok(still("return OTHER", "return -OTHER"));
+	assert.ok(still("const OTHER = 2;", "// Why.\nconst OTHER = 3;\nconst MORE = 4;"));
+	assert.ok(!still("const USED = 1;", "const USED = 2;"));
+	assert.ok(!still("return USED", "return -USED"));
+	assert.ok(!still('"./a.mjs"', '"./c.mjs"'));
+	assert.ok(!still("const OTHER", "sideEffect();\nconst OTHER"));
+});
+
+test("every check is written down where its own text can be found, and every module of the plugin is accounted for", () => {
+	const texts = [...readNow({ findStudio: () => undefined }).js].filter(([file]) => file.startsWith("checks/")).map(([, text]) => parse(text));
+	const lost = phases.flatMap((phase) => phase.checks).filter(({ name }) => !texts.some((text) => entryOf(text, name))).map(({ name }) => name);
+	assert.deepEqual(lost, []);
+	const graph = new PluginGraph(readPlugin(join(root, "src/plugin")));
+	assert.deepEqual(graph.unread, []);
+	// What takes a module's place in the game is named only as it's put there.
+	assert.deepEqual(graph.loose, ["BridgeInGame.luau", "Exec/GameVmInGame.luau", "Exec/HostInGame.luau"]);
+	assert.ok(graph.used(new Set(["run_timeline"])).has("Timeline/Runtime.luau"));
+	assert.ok(!graph.used(new Set(["run_luau"])).has("Timeline/Runtime.luau"));
+	assert.ok(graph.used(new Set(["run_luau", "Remotes"])).has("Lib/Remotes.luau"));
 });
 
 // Each check meets a Studio broken in the way it is there to notice.

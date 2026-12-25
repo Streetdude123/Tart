@@ -90,7 +90,7 @@ Must be your **first** message, within 5 seconds of connecting, or the socket cl
   "method": "session/hello",
   "params": {
     "token": "…the token you pasted…",
-    "protocolVersion": 4,
+    "protocolVersion": 5,
     "sessionId": "b1e7…",
     "placeId": "1234567890",
     "placeName": "My Game",
@@ -102,14 +102,14 @@ Must be your **first** message, within 5 seconds of connecting, or the socket cl
 The server replies:
 
 ```json
-{ "jsonrpc": "2.0", "id": 1, "result": { "ok": true, "protocolVersion": 4, "maxMessageBytes": 67108864 } }
+{ "jsonrpc": "2.0", "id": 1, "result": { "ok": true, "protocolVersion": 5, "maxMessageBytes": 67108864 } }
 ```
 
 `maxMessageBytes` is the largest message this server takes. Past 8 MB it must be sent in pieces. Send the pieces in order, each as its own
 frame: `part <name> <index> <count> <text>`, with a `name` of up to 32 letters and digits that no other unfinished message
 uses, and `index` counting from 1. The texts joined are the message. The server sends messages past 4 MB the same way.
 
-**`protocolVersion` is required and must be `4`.** The plugin and the server ship together, so any other version is
+**`protocolVersion` is required and must be `5`.** The plugin and the server ship together, so any other version is
 refused at the handshake, with an error that names both and says to update both from the same clone.
 
 **`sessionId` identifies this Studio window**, and it's what the server keys sessions on.
@@ -391,7 +391,8 @@ So a `test/stop` that succeeds has left nothing of that test behind.
 
 Studio links every playtest DataModel to the window that spawned it, over
 [`PluginConnectionService`](https://create.roblox.com/docs/reference/engine/classes/PluginConnectionService). That link
-says which window the DataModel belongs to and when it's gone, but not which playtest. Over its own socket, the edit session passes on what crosses it, unread:
+says which window the DataModel belongs to and when it's gone, but not which playtest. Over its own socket, the edit session passes on what crosses it, unread
+(`bridge/peer-frames.ts`, and `Bridge/PeerFrames.luau` in the plugin):
 
 | frame | direction | meaning |
 |---|---|---|
@@ -420,8 +421,8 @@ A client's number is its own for the whole test, and each playtest counts its ow
 the server: the number Studio gave its player, or, when another client has had that one, one above the highest ever used.
 It goes with `ready`. The address goes out before that, at `peer <number> +`, so a hello there waits for the number, and its reply passes it on as `player`.
 The window's own hello has every number given, by playtest id (`players`, `{ "<test>": [1, 2] }`), so a server that is new
-can still tell a client that left from one that never was. Luau sends an empty table as `[]`, and an older plugin sends one
-plain list, so the server takes any list as "DataModels are linked, their playtests not known yet". A call for a number reaches that client or nobody: it waits while the client may still
+can still tell a client that left from one that never was. It is there whenever
+DataModels are linked, and empty while none has named its playtest, which Luau sends as `[]`. A call for a number reaches that client or nobody: it waits while the client may still
 come, then says that it left and which ones are open. A call that names none reaches the lowest open number.
 
 The conversation starts over the link, hello included, and moves to the DataModel's own socket once that is open. That

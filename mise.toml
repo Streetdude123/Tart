@@ -36,7 +36,7 @@ run = "lune run tests/run"
 description = "The server's own tests"
 depends = ["build"]
 sources = ["server/src/**/*", "server/scripts/*", "server/plugin-tools.json", "package-lock.json"]
-run = 'cd server && node --import ./scripts/temp-folder.mjs --test --test-timeout=120000 --test-force-exit --test-reporter=dot "dist/**/*.test.js" "scripts/test-!(live-runner|docs|studio-sim|agent-bench).mjs"'
+run = 'cd server && node --import ./scripts/temp-folder.mjs --test --test-timeout=120000 --test-force-exit --test-reporter=dot "dist/**/*.test.js" "scripts/test-!(live-runner|docs|studio-sim|agent-bench|compare).mjs"'
 
 [tasks."test:docs"]
 description = "Every name and example in the docs works"
@@ -48,4 +48,10 @@ run = "cd server && node --import ./scripts/temp-folder.mjs --test --test-timeou
 description = "Server and plugin together, against a simulated Studio"
 depends = ["build"]
 sources = ["server/src/**/*", "server/scripts/*", "server/scripts/agent-bench/**/*", "server/scripts/live/**/*", "server/plugin-tools.json", "src/plugin/**/*", "tests/**/*", "package-lock.json", "rokit.toml"]
-run = "cd server && node --import ./scripts/temp-folder.mjs --test --test-timeout=120000 --test-force-exit --test-reporter=dot scripts/test-studio-sim.mjs scripts/test-agent-bench.mjs scripts/test-live-runner.mjs"
+run = "cd server && node --import ./scripts/temp-folder.mjs --test --test-timeout=120000 --test-force-exit --test-reporter=dot scripts/test-studio-sim.mjs scripts/test-agent-bench.mjs scripts/test-live-runner.mjs scripts/test-compare.mjs"
+
+[tasks.live]
+description = "The checks in a real Studio, which it opens and closes: mise run live -- --only undo"
+depends = ["build"]
+raw = true
+run = "node server/scripts/live/run.mjs"

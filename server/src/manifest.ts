@@ -47,7 +47,7 @@ export class Manifest {
 		return this.entries;
 	}
 
-	private save(): void {
+	protected save(): void {
 		try {
 			mkdirSync(dirname(config.manifestPath), { recursive: true });
 			writeFileSync(config.manifestPath, JSON.stringify(Object.fromEntries(this.entries), null, 2));

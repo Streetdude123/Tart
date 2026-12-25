@@ -1,4 +1,4 @@
-// Everything a live run needs, built once into .local/live: the fixture place, and for each repo its server and a
+// Everything a live run needs, built into .local/live: the fixture place, and for each repo its server and a
 // plugin that only wakes up in the fixture, so neither the person's own Tart nor their open places are involved.
 
 import { execFileSync } from "node:child_process";
@@ -14,12 +14,14 @@ export const REPO = join(HERE, "..", "..", "..");
 // Inside the repo and ignored by git, so a server copied here still finds this repo's node_modules.
 export const OUT = join(REPO, ".local", "live");
 export const FIXTURE = "TartLiveFixture";
+/** The whole name of a window that may be touched, with what Studio adds for a saved file. */
+export const IS_FIXTURE = new RegExp(`^${FIXTURE}(Bench)?(\\.rbxlx?)?$`);
 export const FIXTURE_FILE = join(OUT, `${FIXTURE}.rbxl`);
 /** The same with LibMP in it, for the agent benchmark: both products profile better with it, and neither may have to fetch it. */
 export const BENCH_FILE = join(OUT, `${FIXTURE}Bench.rbxl`);
 const LIBMP = join(REPO, ".claude", "skills", "tart-optimization", "LibMP.luau");
 export const ORIGINAL = join(homedir(), "Gizmo");
-/** On the place while --bench runs, which is the only time the build to compare with has a server to reach. */
+/** On the place while compare.mjs runs, which is the only time the build to compare with has a server to reach. */
 export const COMPARING = "TartLiveComparing";
 const PORTS = { this: 8801, original: 8802 };
 
@@ -91,7 +93,7 @@ function productOf(repo) {
 	return readFileSync(join(repo, "package.json"), "utf8").includes("/gizmo\"") ? "Gizmo" : "Tart";
 }
 
-function pluginFile(label) {
+export function pluginFile(label) {
 	return join(OUT, "plugins", `TartLive-${label}.rbxmx`);
 }
 
@@ -138,17 +140,26 @@ function buildBenchPlace() {
 	execFileSync("rojo", ["build", project, "-o", BENCH_FILE], { stdio: "ignore" });
 }
 
-export function prepare(original) {
-	mkdirSync(OUT, { recursive: true });
-	execFileSync("rojo", ["build", join(HERE, "fixture", "default.project.json"), "-o", FIXTURE_FILE], { stdio: "ignore" });
-	buildBenchPlace();
-	buildRepo("this", REPO);
-	execFileSync("rojo", ["build", join(HERE, "person", "default.project.json"), "-o", pluginFile("person")], { stdio: "ignore" });
-	if (existsSync(join(original, "src", "plugin"))) buildRepo("original", original);
-	return ["this", "original", "person"].filter((label) => existsSync(pluginFile(label))).map(pluginFile);
+export const PLUGINS = ["this", "original", "person"];
+const hasPlugin = (repo) => existsSync(join(repo, "src", "plugin"));
+
+function buildPlugin(label, original) {
+	if (label === "person") execFileSync("rojo", ["build", join(HERE, "person", "default.project.json"), "-o", pluginFile("person")], { stdio: "ignore" });
+	else buildRepo(label, label === "this" ? REPO : original);
 }
 
-/** How to reach a prepared build, or undefined before `--prepare`. */
+/** The place and the plugins for these labels, or everything, the benchmark's place too, without the original where there's none. */
+export function prepare(original, labels) {
+	mkdirSync(join(OUT, "plugins"), { recursive: true });
+	execFileSync("rojo", ["build", join(HERE, "fixture", "default.project.json"), "-o", FIXTURE_FILE], { stdio: "ignore" });
+	if (!labels) buildBenchPlace();
+	else if (labels.includes("original") && !hasPlugin(original)) throw new Error(`there's no repo to compare with in ${original}; name one with --original`);
+	const wanted = labels ?? PLUGINS.filter((label) => label !== "original" || hasPlugin(original));
+	for (const label of wanted) buildPlugin(label, original);
+	return wanted.map(pluginFile);
+}
+
+/** How to reach a build, or undefined before `prepare` made one. */
 export function preparedBuild(label) {
 	const dir = join(OUT, label);
 	if (!existsSync(join(dir, "built-from"))) return undefined;

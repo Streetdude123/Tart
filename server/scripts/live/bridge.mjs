@@ -7,20 +7,15 @@ import { Wiretap } from "./wiretap.mjs";
 export class Bridge {
 	#process;
 
-	static async open({ home, port, dist }) {
+	static async open({ home, port, dist }, trace) {
 		const bridge = new Bridge();
-		bridge.tap = await Wiretap.open(port);
+		bridge.tap = await Wiretap.open(port, trace);
 		bridge.port = bridge.tap.serverPort;
 		bridge.#process = startClient({ env: serverEnv({ home, port: bridge.port }) }, { dist });
 		await bridge.#process.initialize();
-		// It listens once it has answered this, so the agent's own server finds it.
-		await bridge.#process.request("tools/list");
+		// Its tool list doesn't wait for the port, and the agent's own server must not get there first.
+		await bridge.#process.execute({ code: "return tart.status();" });
 		return bridge;
-	}
-
-	/** The agent's server has to start the next one itself. */
-	kill() {
-		return this.#process.stop();
 	}
 
 	async close() {

@@ -19,14 +19,14 @@ export const killedServer = {
 	seconds: 105,
 	proves: `HTTP requests still finish after each of ${ROUNDS} playtests that lost Tart's server for good while their client was starting`,
 	/** `studio` goes through the original's server, which has to outlive the one that is killed. */
-	async run({ studio }) {
+	async run({ studio, trace }) {
 		const build = preparedBuild("this");
 		const answers = [];
 		const value = () => `HTTP after each of ${answers.length} tests: ${answers.join(", ")}`;
 		await studio.luau(`workspace:SetAttribute("${COMPARING}", true)`);
 		try {
 			for (let round = 0; round < ROUNDS; round += 1) {
-				const bridge = await Bridge.open(build);
+				const bridge = await Bridge.open(build, trace);
 				let starting;
 				try {
 					if (!(await bridge.tap.until(() => bridge.tap.window(), RETURN_MS))) return { ok: false, value: `${value()}; then the window never came back` };

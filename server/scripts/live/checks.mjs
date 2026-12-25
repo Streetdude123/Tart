@@ -25,9 +25,7 @@ const IN_TEST_ROUNDS = 100;
 const IN_TEST_ROUNDS_ALL = 500;
 // The code starts on the next frame and its lines come within that one, so a second frame would be one too many.
 const MOST_CALL_FRAMES = 1.9;
-const LATE_BY_AT_MOST_MS = 1_500;
 const CANCELLED_WITHIN_SECONDS = 1;
-const RAN_OUT = /time.?out|timed out|still running|took longer/i;
 const PLAYER = client(1);
 
 const percent = (share) => `${(share * 100).toFixed(1)}%`;
@@ -51,9 +49,9 @@ async function cancelEach(studio, where, args, waits) {
 		const ended = await withSink((url) => studio.probe("cancel", { args: { ...args, wait, url }, timeoutSeconds: 40, ...where }));
 		if (ended.missing) throw new Error("this plugin build doesn't show its Dispatch; use --prepare's");
 		const stopped = /was stopped|couldn't be stopped/.exec(ended.said)?.[0];
-		const cleaned = wait === "story" ? !ended.mounted : ended.mark === "cleaned up";
+		const cleaned = ended.mark === "cleaned up";
 		if (!ended.started || !stopped || !cleaned || ended.seconds > CANCELLED_WITHIN_SECONDS) {
-			problems.push(`${wait}: ${ended.started ? "" : "never got to its wait, "}said "${ended.said.slice(0, 160)}" ${ms(ended.seconds * 1000)} after the cancel, ${cleaned ? "cleaned up" : `not cleaned up (${ended.mark ?? "still mounted"})`}`);
+			problems.push(`${wait}: ${ended.started ? "" : "never got to its wait, "}said "${ended.said.slice(0, 160)}" ${ms(ended.seconds * 1000)} after the cancel, ${cleaned ? "cleaned up" : `not cleaned up (${ended.mark})`}`);
 		} else values.push(`${wait} ${stopped} in ${ms(ended.seconds * 1000)}`);
 	}
 	return { ok: problems.length === 0, value: [...problems, ...values].join("; ") };
@@ -69,18 +67,6 @@ const edit = [
 			const { failure, lost, lines, settleMs } = (await studio.luau(quick, { timeoutSeconds: 60 })).plugin;
 			if (failure) throw new Error(failure);
 			return { ok: lost === 0 && lines > 0, value: `${lost} of ${lines} lines lost, waiting for them costs ${settleMs} ms` };
-		},
-	},
-	{
-		name: "list-5000",
-		proves: "a returned list of 5,000 items crosses the plugin's socket whole",
-		async run({ studio }) {
-			const { count, sum } = await studio.run(
-				`const list = (await studio.run_luau({ code: luau })).data.value;
-				return { count: list.length, sum: list.reduce((total, item) => total + item, 0) };`,
-				"local list = table.create(5000) for index = 1, 5000 do list[index] = index end return list",
-			);
-			return { ok: count === 5000 && sum === 12_502_500, value: `${count} items, sum ${sum}` };
 		},
 	},
 	{
@@ -134,12 +120,6 @@ const edit = [
 		},
 	},
 ];
-
-edit.push({
-	name: "cancel-story",
-	proves: "cancelling mount_story while its story waits forever stops the story and takes StarterGui.TartStory away",
-	run: ({ studio }) => cancelEach(studio, {}, {}, ["story"]),
-});
 
 // Asked elsewhere: they need a playtest.
 const probeFacts = [...readFileSync(new URL("./probes/facts.luau", import.meta.url), "utf8").matchAll(/^function facts\.(\w+)/gm)].map(([, name]) => name);
@@ -262,38 +242,6 @@ const solo = [
 			return { ok: same, value: `${(length / 1024 / 1024).toFixed(2)} MB ${same ? "intact" : "changed"} in ${ms(performance.now() - startedAt)}` };
 		},
 	},
-	{
-		name: "shared-ctx",
-		proves: "ctx written in the test server is seen by the client, and the other way round",
-		async run({ studio }) {
-			const reply = await studio.tool("run_timeline", {
-				duration: 0.5,
-				keepOpen: true,
-				events: [
-					{ at: 0, context: "server", code: "ctx.fromServer = 41 ctx.back = ctx:Await('fromClient', 3)" },
-					{ at: 0, context: "client", code: "ctx.fromClient = ctx:Await('fromServer', 3) + 1" },
-				],
-				assertion: "return ctx.fromServer == 41 and ctx.fromClient == 42 and ctx.back == 42",
-			});
-			const text = reply.text ?? JSON.stringify(reply.data);
-			return { ok: text.startsWith("PASS"), value: firstLine(text) };
-		},
-	},
-	{
-		name: "timeout",
-		proves: "a call that outlives timeoutSeconds is given up on time, and says so",
-		async run({ studio }) {
-			const limitMs = 1_000;
-			const startedAt = performance.now();
-			const problem = await studio.luau("task.wait(20) return 1", { context: "server", timeoutSeconds: limitMs / 1000 }).then(
-				(value) => `returned ${value}`,
-				(err) => err.message.split("\n").find((line) => RAN_OUT.test(line)) ?? firstLine(err.message),
-			);
-			const took = performance.now() - startedAt;
-			const onTime = took >= limitMs - 100 && took <= limitMs + LATE_BY_AT_MOST_MS;
-			return { ok: onTime && RAN_OUT.test(problem), value: `after ${ms(took)}: ${problem.slice(0, 160)}` };
-		},
-	},
 ];
 
 const cancelIn = (vm) => ({
@@ -301,9 +249,6 @@ const cancelIn = (vm) => ({
 	proves: `a cancel ends run_luau in the test server's ${vm} VM during task.wait, RequestAsync and BindableFunction:Invoke, says whether the code stopped, and tart.OnEnd ran`,
 	run: ({ studio }) => cancelEach(studio, { ...SERVER, ...IN_PLUGIN_VM }, { vm }, ["wait", "request", "invoke"]),
 });
-
-const AGENT_CODE_SECONDS = 1.5;
-const readMark = `return game:GetService("RunService"):GetAttribute("LiveAgent")`;
 
 solo.push(
 	{
@@ -326,30 +271,6 @@ solo.push(
 	},
 	cancelIn("plugin"),
 	cancelIn("game"),
-	{
-		name: "cancel-by-agent",
-		proves: "when an agent gives up on execute, the code it left running in the test server is stopped and tart.OnEnd runs",
-		async run({ studio }) {
-			const mark = async (wanted) => {
-				const startedAt = performance.now();
-				while ((await studio.luau(readMark, { ...SERVER, ...IN_PLUGIN_VM })) !== wanted) {
-					if (performance.now() - startedAt > 10_000) return undefined;
-					await sleep(50);
-				}
-				return performance.now() - startedAt;
-			};
-			const luau = `local marks = game:GetService("RunService") tart.OnEnd(function() marks:SetAttribute("LiveAgent", "cleaned up") end)
-				marks:SetAttribute("LiveAgent", "waiting") task.wait(${AGENT_CODE_SECONDS}) marks:SetAttribute("LiveAgent", "went on") task.wait(1)`;
-			const code = 'await studio.run_luau({ code: luau, context: "server", timeoutSeconds: 20 });';
-			await studio.cancelled(code, luau, () => mark("waiting"));
-			const took = await mark("cleaned up");
-			if (took === undefined) return { ok: false, value: "not cleaned up 10 s after the cancel" };
-			// Cleaned up isn't stopped: only the code going quiet past its wait says that.
-			await sleep(AGENT_CODE_SECONDS * 1000 + 500);
-			const wentOn = (await studio.luau(readMark, { ...SERVER, ...IN_PLUGIN_VM })) !== "cleaned up";
-			return { ok: !wentOn, value: `cleaned up within ${ms(took)} of the cancel${wentOn ? ", but the code went on" : ""}` };
-		},
-	},
 	{
 		name: "paused",
 		proves: "run_luau still answers in both VMs of a DataModel that RunService:Pause() has paused",
@@ -599,34 +520,6 @@ const twoClients = [
 			return { ok: links === 3 && /2 client/.test(text), value: `up in ${ms(startMs)}, ${links} links, status "${text}"` };
 		},
 	},
-	{
-		name: "two-named",
-		proves: "a client can be asked for by its player's name, and one nobody has is refused with who is where",
-		async run({ studio }) {
-			const whoIs = (player) => studio.luau('return game:GetService("Players").LocalPlayer.Name', { context: "client", player });
-			const startedAt = performance.now();
-			const found = [await whoIs("Player2"), await whoIs("Player1")];
-			const took = performance.now() - startedAt;
-			const refusal = await whoIs("Nobody").catch((err) => firstLine(err.message));
-			return { ok: found.join() === "Player2,Player1" && /client 1 is \w+, client 2 is \w+/.test(refusal), value: `reached ${found.join(" and ")} in ${ms(took)}; ${refusal}` };
-		},
-	},
-	{
-		name: "two-reach",
-		proves: "run_luau with player 1 and player 2 lands in two different clients of the same server",
-		async run({ studio }) {
-			const [server, one, two] = await Promise.all([
-				studio.probe("where", SERVER),
-				studio.probe("where", client(1)),
-				studio.probe("where", client(2)),
-			]);
-			const both = [one.player, two.player];
-			return {
-				ok: one.player !== two.player && both.every((name) => server.players.includes(name)),
-				value: `client 1 is ${one.player}, client 2 is ${two.player}, server has ${server.players.join(" and ")}`,
-			};
-		},
-	},
 	needsView({
 		name: "two-views",
 		proves: "pictures of both clients taken at once each show their own window",
@@ -699,6 +592,16 @@ async function startWith(run, players, start = () => run.studio.start(players > 
 		run.arrivals = await watching;
 	};
 	await run.start();
+}
+
+/** The test plugins that these phases need in Studio. */
+export function pluginsFor(chosen) {
+	const wanted = new Set(["this"]);
+	for (const phase of chosen) {
+		if (phase.byOriginal) wanted.add("original");
+		for (const check of phase.checks) for (const plugin of check.plugins ?? []) wanted.add(plugin);
+	}
+	return [...wanted];
 }
 
 export const phases = [

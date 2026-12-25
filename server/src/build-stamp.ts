@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const DIST = dirname(fileURLToPath(import.meta.url));
 const SOURCE = join(DIST, "..", "src");
+const TESTS = /\.test(ing)?\.[jt]s$/;
 const UNREADABLE = "unknown";
 
 interface ReadFile {
@@ -15,7 +16,7 @@ interface ReadFile {
 
 function listFiles(root: string, extension: string): string[] {
 	return readdirSync(root, { withFileTypes: true, recursive: true })
-		.filter((entry) => entry.isFile() && entry.name.endsWith(extension) && !entry.name.endsWith(`.test${extension}`))
+		.filter((entry) => entry.isFile() && entry.name.endsWith(extension) && !TESTS.test(entry.name))
 		.map((entry) => join(entry.parentPath, entry.name))
 		.sort();
 }

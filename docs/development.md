@@ -31,12 +31,14 @@ Node's compile cache made no difference that could be measured.
 Most changes need no Studio. For what only Studio can answer:
 
 ```bash
-node server/scripts/live/run.mjs --prepare        # once: builds a test place and plugins, and says what to install
-node server/scripts/live/run.mjs --only undo      # one phase or check; --list names them
-node server/scripts/live/run.mjs                  # the default run, before a release
+mise run live -- --only undo    # one phase or check; --list names them
+mise run live                   # the default run, before a release
+mise run live -- --compare      # the same jobs on Tart, the original and Roblox's own server
 ```
 
-Use only the test window it asks for. The plugin connects to every open window, someone's real game included.
+It builds, opens a test place in a Studio window of its own, and leaves nothing behind, also after Ctrl+C. Your own windows and
+plugins stay as they are. `--keep` leaves the window open, which saves the next run some 6 s. `--trace` writes down every
+message between Studio and the server. On a Mac it says what to install and open.
 
 A built server is picked up by itself: the background process restarts once no call is running. Open chats keep the old
 one until a new session. Copy `Tart.rbxmx` to Studio's plugins folder, and Studio reloads it.

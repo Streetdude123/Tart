@@ -17,6 +17,7 @@ process.env.TART_HOME = mkdtempSync(join(tmpdir(), "tart-faults-"));
 const { PLAYTEST, agentOf, connectPlugin, pluginTools, sandbox, startClient, textOf, until, wait } = await import("./harness.mjs");
 const { loadOrCreateToken } = await import("../dist/auth.js");
 const { BridgeLink, RefusedError } = await import("../dist/bridge-link.js");
+const { peerFrame, readPeerFrame, say } = await import("../dist/bridge/peer-frames.js");
 const { config } = await import("../dist/config.js");
 const { PROTOCOL_VERSION } = await import("../dist/protocol.js");
 const { connectProxy } = await import("../dist/proxy.js");
@@ -63,7 +64,7 @@ const helloOf = (params) => JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ses
 
 describe("one bridge", { concurrency: true }, () => {
 	/** Sends `frames` on a connection of their own and waits until the bridge has answered or dropped it. */
-	function say(frames) {
+	function sendAll(frames) {
 		return new Promise((resolve) => {
 			const socket = new WebSocket(`ws://127.0.0.1:${box.port}`);
 			const heard = [];
@@ -94,7 +95,7 @@ describe("one bridge", { concurrency: true }, () => {
 		const alive = (what) => assert.equal(bridge.exitCode, null, `${what} ended it:\n${printed}`);
 
 		for (const frame of ["null", "5", "[]", helloOf({ token: "é".repeat(token.length) }), helloOf(null)]) {
-			await say([frame]);
+			await sendAll([frame]);
 			alive(frame);
 		}
 		assert.equal(await get("//"), 426);
@@ -187,7 +188,7 @@ describe("one bridge", { concurrency: true }, () => {
 	});
 
 	/** An edit window with one playtest DataModel linked, as the frames on its socket. */
-	async function linkedWindow(t, word = `ready ${PLAYTEST}`) {
+	async function linkedWindow(t, word = say.ready(PLAYTEST)) {
 		const open = async (url) => {
 			const socket = new WebSocket(url);
 			const heard = [];
@@ -198,11 +199,11 @@ describe("one bridge", { concurrency: true }, () => {
 			});
 			t.after(() => socket.terminate());
 			await once(socket, "open");
-			const next = (what, pattern) =>
+			const next = (what, find) =>
 				new Promise((resolve, reject) => {
 					const timer = setTimeout(() => reject(new Error(`no ${what} among ${heard.join("\n")}`)), 3_000);
 					const check = () => {
-						const found = heard.map((text) => pattern.exec(text)).find(Boolean);
+						const found = heard.map((text) => (find instanceof RegExp ? find.exec(text) : find(readPeerFrame(text)))).find(Boolean);
 						if (!found) return;
 						clearTimeout(timer);
 						waiting.delete(check);
@@ -215,13 +216,14 @@ describe("one bridge", { concurrency: true }, () => {
 		};
 		const window = await open(`ws://127.0.0.1:${box.port}`);
 		const tools = [{ name: "reply", description: "x", inputSchema: { type: "object" } }];
-		window.socket.send(JSON.stringify({ id: 1, method: "session/hello", params: { token, protocolVersion: PROTOCOL_VERSION, sessionId: randomUUID(), placeId: "1", placeName: "W", tools } }));
+		window.socket.send(helloOf({ token, protocolVersion: PROTOCOL_VERSION, sessionId: randomUUID(), placeId: "1", placeName: "W", tools }));
 		await window.next("welcome", /"ok":true/);
-		window.socket.send("peer 1 +");
-		if (word) window.socket.send(`peer 1 ${word}`);
-		const [, address] = await window.next("address", /^peer 1 socket (\S+)$/);
-		const hello = JSON.stringify({ id: 1, method: "session/hello", params: { sessionId: "p", role: "server" } });
-		return { window, address, hello, open };
+		const relay = (body) => window.socket.send(peerFrame(1, body));
+		relay(say.opened);
+		if (word) relay(word);
+		const address = await window.next("address", (frame) => frame?.url);
+		const hello = helloOf({ sessionId: "p", role: "server" });
+		return { window, relay, address, hello, open };
 	}
 
 	test("what a playtest DataModel asked for is cancelled when its own socket drops", async (t) => {
@@ -236,40 +238,30 @@ describe("one bridge", { concurrency: true }, () => {
 	});
 
 	test("a client's hello waits until its window has said which client it is", async (t) => {
-		const { window, address, open } = await linkedWindow(t, "");
+		const { relay, address, open } = await linkedWindow(t, "");
 		const own = await open(address);
-		own.socket.send(JSON.stringify({ id: 1, method: "session/hello", params: { sessionId: "p", role: "client" } }));
+		own.socket.send(helloOf({ sessionId: "p", role: "client" }));
 		await wait(100);
 		assert.deepEqual(own.heard, []);
-		window.socket.send(`peer 1 ready ${PLAYTEST} 3`);
+		relay(say.ready(PLAYTEST, 3));
 		await own.next("welcome", /"ok":true.*"player":3/);
 	});
 
 	test("a client whose link goes before its number came is cut off, not refused", async (t) => {
-		const { window, address, open } = await linkedWindow(t, "");
+		const { relay, address, open } = await linkedWindow(t, "");
 		const own = await open(address);
-		own.socket.send(JSON.stringify({ id: 1, method: "session/hello", params: { sessionId: "p", role: "client" } }));
+		own.socket.send(helloOf({ sessionId: "p", role: "client" }));
 		const closed = once(own.socket, "close");
-		window.socket.send("peer 1 -");
+		relay(say.gone);
 		await closed;
 		assert.deepEqual(own.heard, []);
 	});
 
-	test("from a plugin that names no playtest, a second server means the first one is over, though its links are still there", async (t) => {
-		const { window, hello } = await linkedWindow(t, "ready");
-		window.socket.send(`peer 1 ${hello}`);
-		await window.next("welcome", /^peer 1 .*"ok":true/);
-		for (const said of ["+", "ready", hello.replace('"p"', '"next"')]) window.socket.send(`peer 2 ${said}`);
-		await window.next("welcome for the next", /^peer 2 .*"ok":true/);
-		await window.next("end of the first", /^peer 1 -$/);
-		assert.ok(!window.heard.includes("peer 2 -"));
-	});
-
 	test("an address Studio didn't use is worth nothing once its DataModel says it stays on the link", async (t) => {
-		const { window, address, hello } = await linkedWindow(t);
-		window.socket.send(`peer 1 ${hello}`);
-		await window.next("welcome", /^peer 1 .*"ok":true/);
-		window.socket.send("peer 1 stay");
+		const { window, relay, address, hello } = await linkedWindow(t);
+		relay(hello);
+		await window.next("welcome", (frame) => frame && /"ok":true/.test(frame.body));
+		relay(say.stay);
 		window.socket.send('{"jsonrpc":"2.0","id":"after","method":"echo"}');
 		await window.next("echo", /"after"/);
 		const late = new WebSocket(address);

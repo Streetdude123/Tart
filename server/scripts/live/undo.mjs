@@ -51,9 +51,10 @@ function explain(name, answer) {
 }
 
 /** Runs `job` with an empty folder for its parts, and lists what isn't as it must be. */
-function check(name, proves, job, seconds) {
+function check(name, proves, job, seconds, plugins) {
 	return {
 		name,
+		plugins,
 		seconds,
 		proves,
 		async run({ studio, tell }) {
@@ -234,7 +235,7 @@ export const undoEngine = [
 			tell(`${how === "records" ? "recording" : "not recording"}, it got ${person}; undoing: ${trail.join(" -> ")}`);
 			if (how === "records") want(/recorded\W+true/.test(person), "the second plugin couldn't record while a call waited");
 		}
-	}),
+	}, undefined, ["person"]),
 	{
 		name: "undo-cost",
 		seconds: 18,

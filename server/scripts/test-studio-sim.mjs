@@ -15,11 +15,11 @@ process.env.TART_GIT = "off";
 
 const { config } = await import("../dist/config.js");
 const { loadOrCreateToken } = await import("../dist/auth.js");
-const { Manifest } = await import("../dist/manifest.js");
-const { SessionRegistry } = await import("../dist/bridge/registry.js");
+const { openRegistry } = await import("../dist/bridge/stand-ins.testing.js");
 const { localService } = await import("../dist/mcp.js");
+const { CARRY, peerFrame, readPeerFrame, say } = await import("../dist/bridge/peer-frames.js");
 const { startBridge } = await import("../dist/bridge/server.js");
-const { until, wait } = await import("./harness.mjs");
+const { PLAYTEST, agentOf, ownerAndSession, textOf, until, wait } = await import("./harness.mjs");
 const { breakModeNote, studioSettings } = await import("../dist/studio-settings.js");
 
 studioSettings.breakMode = async () => "never";
@@ -29,32 +29,41 @@ const HINT = process.platform === "win32" ? "\nplaytest's variables: true shows 
 const root = fileURLToPath(new URL("../..", import.meta.url)).replace(/\\/g, "/").replace(/\/$/, "");
 const skip = spawnSync("lune", ["--version"]).status === 0 ? false : "lune isn't installed";
 
-async function openStudio(t, windows, { sockets: ownSockets = true } = {}) {
-	config.port = 0;
-	const registry = new SessionRegistry(new Manifest());
-	const service = localService(registry);
-	const bridge = await startBridge(registry, service);
-	const setup = { root, port: String(bridge.address().port), token: loadOrCreateToken(), broken: ownSockets ? undefined : ["no own sockets"], windows };
-	const studio = spawn("lune", ["run", "tests/sim/Studio", JSON.stringify(setup)], { cwd: root });
-	const warnings = [];
-	const sockets = new Map();
-	bridge.on("connection", (socket, { url }) => sockets.set(url, socket));
+/** Starts simulated windows that dial `port`. `onEvent` gets what they tell this driver. */
+function simulate(setup, onEvent = () => {}) {
+	const studio = spawn("lune", ["run", "tests/sim/Studio", JSON.stringify({ root, ...setup })], { cwd: root });
 	let errors = "";
 	createInterface({ input: studio.stdout }).on("line", (line) => {
 		try {
-			const event = JSON.parse(line);
-			if (event.event === "warn") warnings.push(event);
-			else sockets.get(event.socket)?.terminate();
+			onEvent(JSON.parse(line));
 		} catch {
 			errors += `${line}\n`;
 		}
 	});
 	studio.stderr.on("data", (chunk) => (errors += chunk));
-	t.after(async () => {
+	return () => {
 		studio.kill();
+		if (errors) console.error(errors);
+	};
+}
+
+async function openStudio(t, windows, { sockets: ownSockets = true } = {}) {
+	config.port = 0;
+	const registry = openRegistry();
+	const service = localService(registry);
+	const bridge = await startBridge(registry, service);
+	const warnings = [];
+	const sockets = new Map();
+	bridge.on("connection", (socket, { url }) => sockets.set(url, socket));
+	const setup = { port: String(bridge.address().port), token: loadOrCreateToken(), broken: ownSockets ? undefined : ["no own sockets"], windows };
+	const close = simulate(setup, (event) => {
+		if (event.event === "warn") warnings.push(event);
+		else sockets.get(event.socket)?.terminate();
+	});
+	t.after(() => {
+		close();
 		for (const client of bridge.clients) client.terminate();
 		bridge.close();
-		if (errors) console.error(errors);
 	});
 	await until(() => new Set(registry.list().map((tool) => tool.session)).size === windows.length, "the windows to connect");
 	const sessions = windows.map(({ name }) =>
@@ -64,7 +73,12 @@ async function openStudio(t, windows, { sockets: ownSockets = true } = {}) {
 		const result = await service.call(exposedName, args);
 		return { text: result.content.map((block) => block.text).join("\n"), isError: result.isError === true };
 	};
-	return { registry, service, sessions, call, warnings, bridge, own: () => new Map([...sockets].filter(([path]) => path.startsWith("/playtest/"))), dropEdit: () => sockets.get("/?socket=1").terminate() };
+	/** What Luau returned in the first window or a DataModel of its playtest. */
+	const luau = async (code, where = { context: "server" }) => {
+		const { exposedName } = registry.list().find((entry) => entry.session === sessions[0] && entry.tool.name === "run_luau");
+		return (await service.call(exposedName, { ...where, code: `${MARKS} ${code}` })).structuredContent.value;
+	};
+	return { registry, service, sessions, call, luau, warnings, bridge, own: () => new Map([...sockets].filter(([path]) => path.startsWith("/playtest/"))), dropEdit: () => sockets.get("/?socket=1").terminate() };
 }
 
 const attached = (session) => (session.peers.server ? 1 : 0) + session.peers.clients.length;
@@ -72,8 +86,33 @@ const openLinks = async (call, at = 0) => Number((await call(at, "hands", { pres
 /** Each test is its own Studio and server, and most of its time is spent waiting. */
 const together = { skip, concurrency: 12 };
 
+/** Luau whose `marks` last as long as its DataModel, and whose `say` adds to one of them. */
+const MARKS = `local marks = game:GetService("RunService")
+	local function say(what) marks:SetAttribute("Said", (marks:GetAttribute("Said") or "") .. what .. ";") end`;
+
 const server = (code, at = 0) => ({ at, context: "server", code });
 const client = (code, player = 1, at = 0) => ({ at, context: "client", player, code });
+
+test("the plugin and the server write and read the same peer frames", { skip }, () => {
+	const payload = '{"text":"two\\nlines"}\n';
+	const url = "ws://127.0.0.1:1/playtest/x";
+	const frames = [say.gone, say.moved, say.socket(url), payload].map((body) => peerFrame(12, body)).concat(payload);
+	const { stdout, stderr } = spawnSync("lune", ["run", "tests/sim/PeerFrames", JSON.stringify({ test: PLAYTEST, payload, frames })], { cwd: root, encoding: "utf8" });
+	assert.equal(stderr, "");
+	const { written, read } = JSON.parse(stdout);
+	const { carry, ...relayed } = written;
+	assert.equal(carry, CARRY);
+	assert.deepEqual(Object.fromEntries(Object.entries(relayed).map(([name, frame]) => {
+		const { number, kind, test, player, body } = readPeerFrame(frame);
+		return [name, kind === "payload" ? [number, kind, String(body)] : kind === "ready" ? [number, kind, test, player] : [number, kind]];
+	})), {
+		opened: [1, "opened"], gone: [1, "gone"], moved: [1, "moved"], stay: [1, "stay"],
+		server: [1, "ready", PLAYTEST, undefined], client: [12, "ready", PLAYTEST, 3], payload: [1, "payload", payload],
+	});
+	assert.deepEqual(read, [
+		{ number: 12, body: say.gone }, { number: 12, body: say.moved }, { number: 12, body: say.socket(url), url }, { number: 12, body: payload }, { body: "" },
+	]);
+});
 
 describe("simulated Studios", { concurrency: 3 }, () => {
 	for (const sockets of [true, false]) {
@@ -86,7 +125,7 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 
 				await call(0, "playtest", { action: "start" });
 				await logs("server", [["print", "hello"], ["error", "Failed to load sound"], ["error", "user_Other.rbxmx.Main:3: noise"],
-					["error", "oops"], ...stack("cloud_12.Main"), ["error", "ServerScriptService.Old:1: before this test", 3600]]);
+					["error", "oops"], ...stack("cloud_12.Main")]);
 				assert.deepEqual(await stop(), { text: "Playtest stopped. Studio is back in Edit mode.", isError: false });
 
 				await call(0, "playtest", { action: "start" });
@@ -100,7 +139,8 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 				assert.match(lines.join("\n").replace(HINT.slice(1), "").trimEnd(), /^game errors: (3 on the server, 1 on client 1; first: ServerScriptService\.Shop:12: boom|1 on client 1, 3 on the server; first: Players\.P\.PlayerScripts\.Hud:4: late)$/);
 
 				await call(0, "playtest", { action: "start" });
-				await logs("server", [["error", "bare"], ...stack("ServerScriptService.Bare")]);
+				// A DataModel's clock starts seconds after its first scripts, so its own first error looks older than it is.
+				await logs("server", [["error", "bare", 60], ...stack("ServerScriptService.Bare")]);
 				await wait(150);
 				assert.match((await call(0, "playtest", { action: "status" })).text.replace(HINT, ""), /clients?\.\ngame errors: 1 on the server: bare \(at ServerScriptService\.Bare:9\)$/);
 				await stop();
@@ -131,14 +171,14 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 				const run = await call(0, "run_timeline", {
 					duration: 0.5,
 					events: [
-						server("ctx.got = ctx:Await('hit', 3)"),
+						server("ctx.asked = 6 ctx.got = ctx:Await('hit', 3)"),
 						server("for i = 1, 60 do ctx:Note('line ' .. i) end"),
-						client("task.wait(0.2) ctx.hit = 7", 2),
+						client("local asked = ctx:Await('asked', 3) task.wait(0.2) ctx.hit = asked + 1", 2),
 					],
 					assertion: "return ctx.got == 7",
 				});
 				assert.match(run.text, /^PASS -- assertion passed\nreused the open playtest \(\d+s old, 2 clients\)/);
-				assert.match(run.text, /ctx:\n  got = 7\n  hit = 7\nnotes and output:\n  \[server\] line 1\n/);
+				assert.match(run.text, /ctx:\n  asked = 6\n  got = 7\n  hit = 7\nnotes and output:\n  \[server\] line 1\n/);
 				assert.doesNotMatch(run.text, /writes/);
 
 				const cut = await call(0, "run_timeline", { duration: 0, events: [server("task.wait(1)")] });
@@ -276,6 +316,8 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 			const players = [1, 2, 3, 4, 5, 6, 7, 8];
 			const replies = await Promise.all(players.map((player) => call(0, "reply", { context: "client", player })));
 			assert.deepEqual(replies.map((reply) => reply.text), players.map((player) => `player ${player}`));
+			assert.equal((await call(0, "reply", { context: "client", player: "Player2" })).text, "player 2");
+			assert.match((await call(0, "reply", { context: "client", player: "Nobody" })).text, /no player here is called "Nobody"; client 1 is Player1, client 2 is Player2,/);
 		});
 
 		it("a test is over when its last link is lost, not before", async (t) => {
@@ -335,9 +377,39 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 			assert.equal(answered, false);
 		});
 
+		it("a list of 5,000 items reaches an agent's script whole", async (t) => {
+			const { service } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
+			const reply = await (await agentOf(service)).execute({
+				luau: "local list = table.create(5000) for index = 1, 5000 do list[index] = index end return list",
+				code: "const list = (await tart.run_luau({ code: luau })).data.value; return `${list.length} items, sum ${list.reduce((total, item) => total + item, 0)}`;",
+			});
+			assert.equal(textOf(reply), "5000 items, sum 12502500");
+		});
+
+		it("an agent that gives up ends the code it left running, and the tool that code waits for in another DataModel", async (t) => {
+			const { service, call, luau } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
+			await call(0, "playtest", { action: "start" });
+			const both = (code) => Promise.all(["server", "client"].map((context) => luau(code, { context })));
+			const untilBoth = (wanted) => until(async () => (await both('return marks:GetAttribute("Said")')).every((said) => said === wanted), wanted);
+			const waits = `${MARKS} tart.OnEnd(function() say("cleaned up") end) say("waiting") repeat task.wait() until marks:GetAttribute("Go") say("went on")`;
+			const nested = `tart.Tool("run_luau", { context = "client", timeoutSeconds = 20, code = [[${waits}]] })`;
+			const agent = await agentOf(service);
+			const caller = new AbortController();
+			const code = 'await tart.run_luau({ code: luau, context: "server", timeoutSeconds: 20 });';
+			const given = [waits, nested].map((luau) => agent.execute({ code, luau }, caller.signal));
+			await untilBoth("waiting;");
+			caller.abort();
+			await untilBoth("waiting;cleaned up;");
+			// Cleaned up isn't stopped: code that still ran would go on now.
+			const after = await both('marks:SetAttribute("Go", true) task.wait(0.05) return marks:GetAttribute("Said")');
+			assert.deepEqual(after, ["waiting;cleaned up;", "waiting;cleaned up;"]);
+			await Promise.allSettled(given);
+		});
+
 		it("a DataModel whose own socket drops goes on over its link, with the calls it was running", async (t) => {
-			const { bridge, sessions, call, own } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
+			const { bridge, sessions, call, luau, own } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
 			await call(0, "playtest", { action: "start", players: 2 });
+			const counted = luau('say("ran") repeat task.wait() until marks:GetAttribute("Go") return "done"');
 			const answers = [0, 1, 2].map((player) => call(0, "reply", { context: player ? "client" : "server", player, wait: 0.5 }));
 			await until(() => [...sessions[0].test.links].filter((link) => link.isCarried).length === 3, "their moves");
 			await wait(200);
@@ -348,6 +420,8 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 			// Nothing has said hello over a link yet, and the playtest is still there.
 			answers.push(call(0, "reply", { context: "client", player: 2 }));
 			assert.deepEqual((await Promise.all(answers)).map(({ text }) => text), ["player 0", "player 1", "player 2", "player 0", "player 2"]);
+			await luau('marks:SetAttribute("Go", true)');
+			assert.deepEqual([await counted, await luau('return marks:GetAttribute("Said")')], ["done", "ran;"]);
 			assert.equal(attached(sessions[0]), 3);
 			assert.deepEqual([bridge.clients.size, own().size], [1, 3]);
 			assert.match((await call(0, "playtest", { action: "stop" })).text, /^Playtest stopped/);
@@ -384,6 +458,23 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 			assert.equal((await window.peers.clients[0].call("reply", {})).content[0].text, "player 1");
 			assert.equal((await window.call("playtest", { action: "stop" })).isError, undefined);
 			assert.equal(window.test.live, false);
+		});
+
+		it("a bridge killed during a call to a playtest gives one run and its answer, through the one the agent's server starts instead", async (t) => {
+			const { box, owner, session } = await ownerAndSession(t);
+			let askedAgain = false;
+			const close = simulate({ port: String(box.port), token: readFileSync(join(box.home, "token"), "utf8").trim(), patience: 20, windows: [{ name: "a.rbxl", placeId: 0 }] }, ({ event }) => (askedAgain ||= event === "asked again"));
+			t.after(close);
+			const luau = async (code) => textOf(await session.execute({ luau: `${MARKS} ${code}`, code: 'return (await tart.run_luau({ code: luau, context: "server", timeoutSeconds: 20 })).data.value;' }));
+			assert.match(textOf(await session.execute({ code: 'return tart.playtest({ action: "start" });' })), /^Playtest started/);
+			const said = 'return marks:GetAttribute("Said")';
+			const running = luau('say("ran") repeat task.wait() until marks:GetAttribute("Go") return "done"');
+			await until(async () => (await luau(said)) === "ran;", "it to run");
+			await owner.stop();
+			// One that ended before the next bridge asked after it could never have run twice.
+			await until(() => askedAgain, "the next bridge to ask after it");
+			await luau('marks:SetAttribute("Go", true)');
+			assert.deepEqual([await running, await luau(said)], ["done", "ran;"]);
 		});
 
 		it("a call made while a window comes back goes to the player it names, and isn't told there is no playtest", async (t) => {

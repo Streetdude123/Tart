@@ -15,25 +15,13 @@ local WAITS = {
 	invoke = `local f = Instance.new("BindableFunction") f.OnInvoke = function() task.wait({WAIT_SECONDS}) end f:Invoke()`,
 }
 
-local name, arguments = "mount_story", { story = "ReplicatedStorage.Stories", screenshot = false }
-if ARGS.wait ~= "story" then
-	name = "run_luau"
-	arguments = {
-		vm = ARGS.vm,
-		timeoutSeconds = 60,
-		code = `local marks = game:GetService("RunService") `
-			.. `tart.OnEnd(function() marks:SetAttribute("{MARK}", "cleaned up") end) `
-			.. `marks:SetAttribute("{MARK}", "waiting") {WAITS[ARGS.wait]} marks:SetAttribute("{MARK}", "went on")`,
-	}
-end
-
-local function isStoryMounted(): boolean
-	return game:GetService("StarterGui"):FindFirstChild("TartStory") ~= nil
-end
-
-local function isWaiting(): boolean
-	return if name == "mount_story" then isStoryMounted() else marks:GetAttribute(MARK) == "waiting"
-end
+local arguments = {
+	vm = ARGS.vm,
+	timeoutSeconds = 60,
+	code = `local marks = game:GetService("RunService") `
+		.. `tart.OnEnd(function() marks:SetAttribute("{MARK}", "cleaned up") end) `
+		.. `marks:SetAttribute("{MARK}", "waiting") {WAITS[ARGS.wait]} marks:SetAttribute("{MARK}", "went on")`,
+}
 
 local reply: any = nil
 local function send(message: any): (boolean, string?, number?)
@@ -52,9 +40,9 @@ end
 
 marks:SetAttribute(MARK, nil)
 local id = `live-{game:GetService("HttpService"):GenerateGUID(false)}`
-live.Dispatch.Handle(send, { id = id, method = "tool/call", params = { name = name, arguments = arguments, remainingMs = 60000 } })
+live.Dispatch.Handle(send, { id = id, method = "tool/call", params = { name = "run_luau", arguments = arguments, remainingMs = 60000 } })
 local started = untilTrue(START_SECONDS, function()
-	return reply ~= nil or isWaiting()
+	return reply ~= nil or marks:GetAttribute(MARK) == "waiting"
 end)
 -- Past the line that said so, and into the wait.
 task.wait(0.1)
@@ -77,5 +65,4 @@ return {
 	said = said,
 	seconds = seconds,
 	mark = mark,
-	mounted = isStoryMounted(),
 }

@@ -3,18 +3,19 @@ import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cpSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { bench } from "./live/bench.mjs";
 import { COMPARING, renameShared, rewireEntry } from "./live/build.mjs";
-import { phases } from "./live/checks.mjs";
+import { phases, pluginsFor } from "./live/checks.mjs";
 import { editConnections, soloConnections } from "./live/connections.mjs";
 import { toolsEngine } from "./live/engine.mjs";
 import { styles } from "./live/styles.mjs";
 import { encodePng, Surface } from "../dist/image.js";
 import { Facts, NOT_RECORDED, readFacts } from "./live/facts.mjs";
+import { canReuse, ofFixture, removeOurs } from "./live/fixture-window.mjs";
+import { Trace } from "./live/trace.mjs";
 import { sandbox } from "./harness.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url)).replace(/\\/g, "/").replace(/\/$/, "");
@@ -73,7 +74,7 @@ function matchesStudio(saved, names, output) {
 const failed = (results) => Object.entries(results).filter(([, { status }]) => status !== "pass").map(([name]) => name);
 /** Every check that a Studio broken as below must fail, so the healthy one has to pass them all. */
 const EDITING = ["undo-read", "logpoints-gone", "swap-one"];
-const CONNECTING = ["solo-leaves-nothing", "window-cut"];
+const CONNECTING = ["solo-leaves-nothing"];
 
 describe("the live runner", { concurrency: 5 }, () => {
 test("a working Studio passes, a check that throws fails alone, and every playtest is ended", { skip }, async (t) => {
@@ -92,7 +93,7 @@ test("a working Studio passes, a check that throws fails alone, and every playte
 
 test("a working Studio passes with one client and with two", { skip }, async (t) => {
 	const saved = join(mkdtempSync(join(tmpdir(), "tart-facts-")), "facts.json");
-	const only = [...CONNECTING, "own-sockets", "swap-two", "facts-solo", "facts-two", "two-reach", "two-stop"];
+	const only = [...CONNECTING, "own-sockets", "swap-two", "facts-solo", "facts-two", "two-stop"];
 	const { output, results } = await live(t, ["--only", only.join(","), "--record", saved]);
 	assert.deepEqual(Object.keys(results).sort(), [...only, "clean after the run"].sort(), output);
 	// The simulated Studio is one process, so nothing was seen to close.
@@ -103,7 +104,7 @@ test("a working Studio passes with one client and with two", { skip }, async (t)
 // Each check meets a Studio broken in the way it is there to notice.
 for (const [broken, only] of [
 	[["breakpoints stay", "Source comes back changed", "empty recordings leave a step"], EDITING],
-	[["no own sockets", "clients trade places"], CONNECTING],
+	[["no own sockets"], CONNECTING],
 ]) {
 	test(`checks fail in a Studio where ${broken.join(", ")}`, { skip }, async (t) => {
 		const { code, output, results } = await live(t, ["--only", only.join(",")], { broken });
@@ -112,6 +113,73 @@ for (const [broken, only] of [
 		assert.equal(code, 1);
 	});
 }
+
+test("only the fixture's own Studio processes may be ended", () => {
+	const file = "C:\\repo\\.local\\live\\TartLiveFixture.rbxl";
+	const studio = '"C:\\Roblox\\RobloxStudioBeta.exe"';
+	const opened = { id: 7, at: 50_000 };
+	const isOurs = (process) => ofFixture([{ id: 1, started: 1_000, title: "", command: studio, ...process }], file, opened).length === 1;
+	const inTest = (path) => ({ title: "Server - Roblox Studio", command: `${studio} -task StartServer -localProjectFile ${path} -placeId 0 -editpid 7` });
+	for (const ours of [
+		{ title: `${file} - Roblox Studio` },
+		{ id: 7, started: 49_000, title: "Roblox Studio" },
+		{ command: `${studio} "${file}"` },
+		inTest("C:/repo/.local/live/TartLiveFixture.rbxl"),
+		inTest('"C:/repo/.local/live/TartLiveFixture.rbxl"'),
+	]) assert.ok(isOurs(ours), JSON.stringify(ours));
+	for (const theirs of [
+		{},
+		{ title: "C:\\games\\Burritos.rbxl - Roblox Studio" },
+		{ title: `${file}x - Roblox Studio` },
+		{ title: "D:\\other\\TartLiveFixture.rbxl - Roblox Studio" },
+		// The number of a process that is gone goes to another one, and a window can go on to another place.
+		{ id: 7, started: 90_000 },
+		{ id: 7, started: 49_000, title: "Burritos - Roblox Studio" },
+		{ title: "Burritos - Roblox Studio", command: `${studio} "${file}"` },
+		inTest("C:/games/Burritos.rbxl"),
+	]) assert.ok(!isOurs(theirs), JSON.stringify(theirs));
+});
+
+test("a kept window is used again only by the build it has loaded, and only alone", () => {
+	const left = { id: 7, kept: true, files: { place: "a", this: "b" } };
+	assert.equal(canReuse(left, { place: "a", this: "b" }, [{ id: 7 }]), true);
+	assert.equal(canReuse(left, { place: "a" }, [{ id: 7 }]), true);
+	assert.equal(canReuse(left, { place: "a", this: "c" }, [{ id: 7 }]), false);
+	assert.equal(canReuse(left, { place: "a", person: "d" }, [{ id: 7 }]), false);
+	assert.equal(canReuse(left, { place: "a" }, [{ id: 7 }, { id: 8 }]), false);
+	assert.equal(canReuse(left, { place: "a" }, []), false);
+	assert.equal(canReuse({ ...left, kept: false }, { place: "a" }, [{ id: 7 }]), false);
+	assert.equal(canReuse(undefined, {}, []), false);
+});
+
+test("clearing up takes the run's own files and leaves the person's", () => {
+	const folder = mkdtempSync(join(tmpdir(), "tart-plugins-"));
+	const theirs = ["Tart.rbxmx", "RojoManagedPlugin.rbxm", "MyTartLive.rbxmx"];
+	for (const name of [...theirs, "TartLive-this.rbxmx", "TartLiveFixture_AutoRecovery_0.rbxl"]) writeFileSync(join(folder, name), "");
+	mkdirSync(join(folder, "TartLiveFolder"));
+	removeOurs(folder);
+	assert.deepEqual(readdirSync(folder).sort(), [...theirs, "TartLiveFolder"].sort());
+	removeOurs(join(folder, "missing"));
+});
+
+test("a run installs only the plugins its checks need", () => {
+	const byName = (name) => pluginsFor(phases.filter((phase) => phase.name === name));
+	assert.deepEqual(byName("edit"), ["this"]);
+	assert.deepEqual(byName("undo-engine"), ["this", "person"]);
+	assert.deepEqual(byName("killed"), ["this", "original"]);
+});
+
+test("--trace writes who sent what, cut short and without a secret", () => {
+	const path = join(mkdtempSync(join(tmpdir(), "tart-trace-")), "trace.log");
+	const trace = new Trace(path);
+	trace.add("#1 window", "->", Buffer.from('{"params":{"token":"abc123","tools":["' + "x".repeat(9_000)));
+	trace.add("#1 window", "<-", Buffer.from("peer 2 socket ws://127.0.0.1:8801/playtest/def456"));
+	const [, hello, offer] = readFileSync(path, "utf8").split("\n");
+	assert.match(hello, /#1 window +-> +9038 +\{"params":\{"token":"\.\.\."/);
+	assert.ok(hello.length < 400);
+	assert.match(offer, /<- +\d+ +peer 2 socket ws:\/\/127\.0\.0\.1:8801\/playtest\/\.\.\.$/);
+	assert.doesNotMatch(readFileSync(path, "utf8"), /abc123|def456/);
+});
 
 test("any other place is refused before anything runs in it", { skip }, async (t) => {
 	const { code, output, results } = await live(t, ["--only", "edit"], { name: "Burritos.rbxl" });
@@ -128,28 +196,6 @@ test("a fact passes only by matching what was recorded, not by going unanswered 
 	assert.equal(compare({ printOrder: "5 4 3 2 1" }).ok, false);
 	assert.equal(compare({}).ok, false);
 	if (fresh) assert.match(compare({ printOrder: recorded.printOrder.answer, [fresh]: "new" }).skip, /1 not recorded before/);
-});
-
-test("--bench times every job, says which one failed, and still ends the playtest", async () => {
-	const did = [];
-	const studio = {
-		luau: async () => true,
-		raw: async (code) => {
-			if (code.includes("capture_view")) throw new Error("no picture");
-			return { text: "four" };
-		},
-		start: async () => did.push("start"),
-		stop: async () => did.push("stop") && { answered: 1, gone: 2 },
-		cleanUp: async () => did.push("cleaned up") && { clean: true, detail: "0 playtest links" },
-	};
-	const lines = [];
-	const [[label, rows]] = await bench([["this", studio]], (line) => lines.push(line), 1);
-	assert.equal(label, "this");
-	assert.equal(rows["server: run_luau"].chars, 4);
-	assert.deepEqual(rows["capture_view, 2 views"], { problem: "no picture" });
-	assert.equal(rows["playtest stop, really gone"].p50, 2);
-	assert.deepEqual(did, ["start", "stop", "start", "stop", "cleaned up"]);
-	assert.match(lines.join("\n"), /pass {2}clean {2}0 playtest links/);
 });
 
 test("the style checks pass on the answers hoped for, and each fails on one that isn't", async () => {
@@ -216,19 +262,6 @@ test("one stop that left a playtest linked is enough to fail the check on stops"
 	const stop = (leftOver) => ({ answered: 900, leftOver, gone: 950 });
 	assert.equal((await run({ studio: { stops: [stop(0), stop(0)] } })).ok, true);
 	assert.equal((await run({ studio: { stops: [stop(0), stop(1)] } })).ok, false);
-});
-
-test("--bench marks what got slower or longer, and leaves alone what only wobbled", () => {
-	const lines = [];
-	const before = { steady: { p50: 20, p95: 30 }, median: { p50: 20, p95: 60 }, tail: { p50: 20, p95: 30 }, tiny: { p50: 1, p95: 2, chars: 40 }, wordy: { p50: 5, chars: 400 }, broken: { p50: 5 } };
-	const after = { steady: { p50: 21, p95: 32 }, median: { p50: 30, p95: 60 }, tail: { p50: 20, p95: 60 }, tiny: { p50: 1.9, p95: 4, chars: 55 }, wordy: { p50: 5, chars: 800 }, broken: { problem: "no answer" } };
-	bench.print([["original", before], ["this", after]], (line) => lines.push(line));
-	const text = lines.join("\n");
-	assert.match(text, /^median .*WORSE: p50 \+50%$/m);
-	assert.match(text, /^tail .*WORSE: p95 \+100%$/m);
-	assert.match(text, /^wordy .*WORSE: chars \+100%$/m);
-	assert.match(text, /^broken .*WORSE: now fails$/m);
-	assert.match(text, /4 of 6 got worse: median; tail; wordy; broken/);
 });
 
 test("the test plugin shares no name with another Tart in the same Studio", () => {

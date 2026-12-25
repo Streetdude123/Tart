@@ -91,11 +91,7 @@ function Snippets.Tools(window: any, role: string, life: any, load: (path: strin
 			Pause = function() paused = true end,
 			Run = function() paused = false end,
 		},
-		Players = setmetatable({ GetPlayers = players }, { __index = function(_: any, key: string): any
-			local own = world.player
-			if key ~= "LocalPlayer" or not own or window.life.opens < 2 or not broken("clients trade places") then return own end
-			return window.test.players[3 - table.find(window.test.players, own) :: number]
-		end }),
+		Players = { GetPlayers = players, LocalPlayer = world.player },
 		LogService = {
 			MessageOut = {
 				Connect = function(_: any, fn: (...any) -> ()): any
@@ -241,7 +237,7 @@ function Snippets.Tools(window: any, role: string, life: any, load: (path: strin
 		for index = cursor + 1, #logs do
 			table.insert(lines, `  [{logs[index].severity}] {logs[index].text}`)
 		end
-		return { structuredContent = { ok = true, value = value, logs = lines } }
+		return { structuredContent = { ok = true, value = load("Exec/Serialize").ToJsonValue(value), logs = lines } }
 	end
 
 	local function readLogs(arguments: any): any

@@ -10,6 +10,7 @@
 -- server/src/bridge/links.ts is the other half.
 
 local Links = require(script.Parent.Parent.Links)
+local PeerFrames = require(script.Parent.Parent.PeerFrames)
 local Transport = require(script.Parent)
 local WebSocket = require(script.Parent.WebSocket)
 
@@ -51,13 +52,13 @@ local function dial(whoIs: () -> string, handlers: Transport.Handlers): (Transpo
 			if socket ~= own or carrying ~= "link" then return end
 			socket = nil
 			if own then own.close() end
-			if link then pcall(link.SendMessage, link, "stay") end
+			if link then pcall(link.SendMessage, link, PeerFrames.STAY) end
 		end
 		own = WebSocket.Dial(url, {
 			opened = function()
 				if socket ~= own or not own or not link then return end
-				if not pcall(link.SendMessage, link, "moved") then return end
-				own.send({ "carry" })
+				if not pcall(link.SendMessage, link, PeerFrames.MOVED) then return end
+				own.send({ PeerFrames.CARRY })
 				carrying = "socket"
 				early = {}
 			end,
@@ -111,7 +112,7 @@ local function dial(whoIs: () -> string, handlers: Transport.Handlers): (Transpo
 	Links.Each("Edit", function(found: Links.Link): () -> ()
 		link = found
 		binding = found:BindToMessage(function(text: any)
-			local url: string? = string.match(text, "^socket (%S+)$")
+			local url: string? = PeerFrames.Address(text)
 			if url then
 				offered = url
 				-- After what else is waiting, since the server can be gone by the time this starts up. Studio takes 2 s to
@@ -125,7 +126,7 @@ local function dial(whoIs: () -> string, handlers: Transport.Handlers): (Transpo
 				begin()
 			elseif text == "down" then
 				leave()
-			elseif text == "moved" then
+			elseif text == PeerFrames.MOVED then
 				local waiting: { string } = early or {}
 				early = nil
 				for _, raw in waiting do

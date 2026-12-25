@@ -7,24 +7,22 @@ import { join } from "node:path";
 import WebSocket from "ws";
 import { config } from "../dist/config.js";
 import { loadOrCreateToken } from "../dist/auth.js";
-import { Session } from "../dist/bridge/session.js";
-import { SessionRegistry } from "../dist/bridge/registry.js";
+import { peerFrame, say } from "../dist/bridge/peer-frames.js";
 import { startBridge } from "../dist/bridge/server.js";
+import { fakeSocket, openRegistry, openSession } from "../dist/bridge/stand-ins.testing.js";
 import { classicTools, localService } from "../dist/mcp.js";
 import { PLAYTEST, openAsPeer, until } from "./harness.mjs";
 import { PROTOCOL_VERSION } from "../dist/protocol.js";
 
 function editSession(id, messages) {
-	const socket = { readyState: 1, OPEN: 1, send: raw => messages.push(JSON.parse(raw)) };
 	const tools = ["run_luau", "playtest", "get_logs", "run_timeline", "search_scripts", "profile_scripts"].map(name => ({
 		name, description: name, inputSchema: { type: "object", properties: { code: { type: "string" } } },
 	}));
-	return new Session(socket, id, id, id, tools);
+	return openSession(id, fakeSocket(raw => messages.push(JSON.parse(raw))), tools);
 }
 
 test("loading hints preserve tool schemas and place routing", async () => {
-	const registry = new SessionRegistry({ record() {}, all: () => new Map() });
-	for (const id of ["first", "second"]) registry.add(editSession(id, []));
+	const registry = openRegistry(editSession("first", []), editSession("second", []));
 	const list = await localService(registry).list();
 	for (const id of ["first", "second"]) {
 		const eager = list.find(tool => tool.name === id + "__run_luau");
@@ -43,16 +41,10 @@ test("the listing keeps its bytes while a remembered place disconnects and retur
 	const previous = config.listOfflineTools;
 	config.listOfflineTools = true;
 	t.after(() => { config.listOfflineTools = previous; });
-	const entries = new Map();
-	const manifest = {
-		record: (placeId, placeName, tools) => entries.set(placeId, { placeName, tools, updatedAt: "" }),
-		all: () => entries,
-	};
-	const registry = new SessionRegistry(manifest);
+	const first = editSession("place", []);
+	const registry = openRegistry(first);
 	const service = localService(registry);
 	const listing = async () => JSON.stringify(classicTools(await service.list()));
-	const first = editSession("place", []);
-	registry.add(first);
 	const online = await listing();
 
 	registry.remove(first);
@@ -72,8 +64,7 @@ async function openBridge(t, sessions) {
 		rmSync(folder, { recursive: true, force: true });
 	});
 	loadOrCreateToken();
-	const registry = new SessionRegistry({ record() {}, all: () => new Map() });
-	for (const [id, messages] of Object.entries(sessions)) registry.add(editSession(id, messages));
+	const registry = openRegistry(...Object.entries(sessions).map(([id, messages]) => editSession(id, messages)));
 	const server = await startBridge(registry, localService(registry));
 	t.after(() => server.close());
 	return { registry, port: server.address().port, connect: async () => {
@@ -145,7 +136,7 @@ test("a window that is back before its old connection has gone keeps its playtes
 		const params = { token, protocolVersion: PROTOCOL_VERSION, sessionId: "window", placeId: "1", placeName: "W", tools: [], players };
 		socket.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "session/hello", params }));
 		await until(() => ![undefined, before].includes(registry.get("window")), "its hello");
-		for (const said of ["+", `ready ${PLAYTEST}`]) socket.send(`peer 1 ${said}`);
+		for (const said of [say.opened, say.ready(PLAYTEST)]) socket.send(peerFrame(1, said));
 		await until(() => registry.get("window").tests.get(PLAYTEST), "its playtest");
 		return socket;
 	};

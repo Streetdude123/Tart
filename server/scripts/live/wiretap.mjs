@@ -1,13 +1,11 @@
 // Stands between Studio and the server, so a run can see which sockets are open and cut any of them, as a bad network would.
 
 import WebSocket, { WebSocketServer } from "ws";
+import { peerFrame, readPeerFrame, say } from "../../dist/bridge/peer-frames.js";
 import { freePort } from "../harness.mjs";
 import { sleep } from "./studio.mjs";
 
-const OFFER = /^peer (\d+) socket (ws:\/\/127\.0\.0\.1):\d+(\/playtest\/\S+)$/;
-/** No offer is longer. */
-const HEAD_BYTES = 200;
-/** Nor any playtest DataModel's hello. */
+/** No playtest DataModel's hello is longer. */
 const HELLO_BYTES = 2_000;
 const ANSWER_BYTES = 5_000;
 
@@ -19,8 +17,12 @@ class Tapped {
 	/** The DataModels a window relays for, by its number for each. */
 	#peers = {};
 
-	constructor(own, down, up) {
-		Object.assign(this, { own, down, up });
+	constructor(number, own, down, up) {
+		Object.assign(this, { number, own, down, up });
+	}
+
+	get name() {
+		return `#${this.number} ${this.role ?? "?"}${this.player ? ` ${this.player}` : ""}`;
 	}
 
 	peer(number) {
@@ -49,12 +51,14 @@ export class Wiretap {
 	/** The DataModels each window connection relays for, by the address they were offered. */
 	#offered = new Map();
 	#listener;
+	#trace;
 	/** The playtest DataModels, with when each came and went. */
 	linked = [];
 
 	/** Listens where Studio expects the server, which then listens on `serverPort` instead. */
-	static async open(port) {
+	static async open(port, trace) {
 		const tap = new Wiretap();
+		tap.#trace = trace;
 		tap.port = port;
 		tap.serverPort = await freePort();
 		await tap.listen();
@@ -78,33 +82,40 @@ export class Wiretap {
 	}
 
 	#join(down, { url, up }) {
-		const tapped = new Tapped(url.startsWith("/playtest/"), down, up);
+		const tapped = new Tapped(this.#all.length + 1, url.startsWith("/playtest/"), down, up);
 		this.#all.push(tapped);
+		this.#trace?.add(tapped.name, "opened");
+		down.once("close", () => this.#trace?.add(tapped.name, "closed"));
 		const over = () => tapped.cut();
 		for (const side of [down, up]) side.on("close", over).on("error", over);
 		down.on("message", (data, isBinary) => {
 			if (!tapped.role) this.#meet(tapped, data, url);
-			if (!tapped.own && !isBinary && data.length < HELLO_BYTES) this.#introduce(tapped, data.toString());
+			if (!tapped.own && !isBinary && data.length < HELLO_BYTES) this.#introduce(tapped, data);
+			this.#trace?.add(tapped.name, "->", data, isBinary);
 			up.send(data, { binary: isBinary });
 		});
 		up.on("message", (data, isBinary) => {
-			const offer = data.length < HEAD_BYTES && OFFER.exec(data.toString());
-			if (offer && !tapped.own) this.#offered.set(offer[3], tapped.peer(offer[1]));
+			this.#trace?.add(tapped.name, "<-", data, isBinary);
+			const offer = tapped.own ? undefined : readPeerFrame(data);
+			if (offer?.kind !== "socket") return down.send(data, { binary: isBinary });
+			const url = new URL(offer.url);
+			this.#offered.set(url.pathname, tapped.peer(offer.number));
 			// Studio must come back through here with it.
-			down.send(offer ? `peer ${offer[1]} socket ${offer[2]}:${this.port}${offer[3]}` : data, { binary: isBinary });
+			url.port = this.port;
+			down.send(peerFrame(offer.number, say.socket(url.href)));
 		});
 	}
 
 	/** A DataModel says over its window which client it is, and mostly its hello. */
-	#introduce(window, text) {
-		const [, number, body] = /^peer (\d+) (.*)$/s.exec(text) ?? [];
-		if (!number) return;
-		const peer = window.peer(number);
-		if (body === "+") this.linked.push(Object.assign(peer, { cameAt: performance.now() }));
-		if (body === "-") peer.wentAt = performance.now();
-		const player = /^ready(?: \S+)? (\d+)$/.exec(body)?.[1];
-		if (player) peer.player = Number(player);
-		if (!peer.role && body.startsWith("{")) peer.role = JSON.parse(body).params?.role;
+	#introduce(window, data) {
+		const frame = readPeerFrame(data);
+		if (!frame) return;
+		const { kind, body } = frame;
+		const peer = window.peer(frame.number);
+		if (kind === "opened") this.linked.push(Object.assign(peer, { cameAt: performance.now() }));
+		if (kind === "gone") peer.wentAt = performance.now();
+		if (frame.player) peer.player = frame.player;
+		if (!peer.role && kind === "payload" && body.toString().startsWith("{")) peer.role = JSON.parse(body.toString()).params?.role;
 	}
 
 	/** One's hello comes over its socket when that opened before the hello was ready. */

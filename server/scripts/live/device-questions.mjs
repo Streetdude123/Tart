@@ -11,8 +11,7 @@ const HUD_PIXELS = 240 * 120;
 const TILE_PIXELS = (1568 * 1568 * 9) / 64;
 const RESTORED_WITHIN_MS = 5_000;
 
-const deviceNow = (studio) =>
-	studio.luau('local s = game:GetService("StudioDeviceSimulatorService") return `{s:GetDeviceAsync()} {s:GetOrientationAsync().Name}`', IN_PLUGIN_VM);
+const deviceNow = (studio) => studio.luau('return game:GetService("StudioDeviceSimulatorService"):GetDeviceAsync()', IN_PLUGIN_VM);
 const viewNow = (studio) => studio.luau("local v = workspace.CurrentCamera.ViewportSize return `{v.X}x{v.Y}`", { ...PLAYER, ...IN_PLUGIN_VM });
 
 /** For run.mjs. */

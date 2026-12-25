@@ -186,7 +186,7 @@ Spec["playtest and profile_scripts end a playtest whose caller has gone"] = func
 		Await = function(): string return "the call was cancelled" end,
 		EndIfCancelled = function() state.ended = true end,
 	}
-	local modules: any = { Session = Session, Bridge = {}, Env = {}, Marker = {}, Profile = {} }
+	local modules: any = { Session = Session, Bridge = {}, Conditions = {}, Env = {}, Marker = {}, Memory = {}, Profile = {} }
 	local globals = { game = { GetService = function(): any return { IsEdit = function(): boolean return true end } end } }
 	for name, arguments in { Playtest = { action = "start" }, ProfileScripts = { observe = {} } } :: any do
 		state = {}
@@ -198,7 +198,7 @@ end
 Spec["only a cancelled call ends the playtest it started"] = function()
 	local asked: { string } = {}
 	local Session = loadPlugin("Playtest/Session", {
-		modules = { Crashes = {}, Breakpoints = { ClearAll = function() end }, Bridge = { Test = function(action: string): any
+		modules = { Conditions = {}, Crashes = {}, Loans = {}, Breakpoints = { ClearAll = function() end }, Bridge = { Test = function(action: string): any
 			table.insert(asked, action)
 			return {}
 		end } },

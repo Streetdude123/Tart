@@ -90,6 +90,7 @@ function PanelWindow.open(options: Options): any
 	local overrides: { [string]: any } = {
 		["Exec/Steps"] = { IsUndoNoise = function(): boolean return false end },
 		["Playtest/Crashes"] = { Stop = function() end },
+		["Playtest/Loans"] = { ReturnAll = function() end },
 		["Playtest/Swap"] = { Recover = function(): any return {}, nil end },
 	}
 	for name, tool in options.tools or {} do

@@ -1,5 +1,4 @@
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -17,20 +16,42 @@ $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 (Get-ItemProperty 'HKCU:\\${KEY}').${NAME}
 (Invoke-CimMethod -Namespace root/default -ClassName StdRegProv -MethodName GetDWORDValue -Arguments @{ hDefKey = [uint32]2147483651; sSubKeyName = "$user\\${KEY}"; sValueName = '${NAME}' }).uValue`;
 
-export const BREAK_MODE_NOTE = "break-mode-is-ours";
-const notePath = join(config.stateDir, BREAK_MODE_NOTE);
+/** What playtests borrowed of the person's Studio settings, by name, with what each was. Gone when there is nothing. */
+export const BORROWED = "borrowed-settings.json";
+const path = join(config.stateDir, BORROWED);
+const returning = new Map<string, NodeJS.Timeout>();
 
-/** Which of Tart's changes to the break mode may still be saved as the person's choice. */
-export const breakModeNote = {
-	read(): string | undefined {
-		try {
-			return readFileSync(notePath, "utf8");
-		} catch {
-			return undefined;
-		}
+function readBorrowed(): Record<string, unknown> {
+	try {
+		return JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+	} catch {
+		return {};
+	}
+}
+
+function writeBorrowed(all: Record<string, unknown>): void {
+	if (Object.keys(all).length > 0) writeFileSync(path, JSON.stringify(all));
+	else rmSync(path, { force: true });
+}
+
+export const borrowed = {
+	/** Studio saves a change a second after it, and only then is what was put back safe. */
+	savedWithinMs: 3_000,
+	read: readBorrowed,
+	take(name: string, was: unknown): void {
+		clearTimeout(returning.get(name));
+		const all = readBorrowed();
+		// One that wasn't put back yet is still what the person had.
+		writeBorrowed({ ...all, [name]: all[name] ?? was });
 	},
-	write: (): void => writeFileSync(notePath, randomUUID()),
-	clear: (): void => rmSync(notePath, { force: true }),
+	giveBack(name: string): void {
+		clearTimeout(returning.get(name));
+		const saved = setTimeout(() => {
+			const { [name]: _, ...rest } = readBorrowed();
+			writeBorrowed(rest);
+		}, borrowed.savedWithinMs);
+		returning.set(name, saved.unref());
+	},
 };
 
 /** What the person last chose under "break on errors" in Studio, which has no API to ask. */

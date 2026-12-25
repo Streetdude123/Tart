@@ -99,6 +99,10 @@ export class SessionRegistry extends EventEmitter {
 		return [...this.exposed.values()];
 	}
 
+	isTesting(): boolean {
+		return [...this.sessions.values()].some(({ tests }) => tests.live.length > 0);
+	}
+
 	hasSessions(): boolean {
 		return this.sessions.size > 0;
 	}

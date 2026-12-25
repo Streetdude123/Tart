@@ -52,6 +52,8 @@ export function extendPlaytestTool(tool: Tool): Tool {
 	};
 }
 
+const definedOf = (args: Record<string, unknown>) => Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined));
+
 function textOf(result: CallToolResult): string {
 	return result.content
 		.filter((block): block is { type: "text"; text: string } => block.type === "text")
@@ -80,7 +82,7 @@ export async function runPlaytestOnce(
 	onProgress?: (update: ProgressUpdate) => void,
 	limits: CallLimits = new RequestLimits(),
 ): Promise<CallToolResult> {
-	const { server, client, waitUntil, logs, players, variables, format, timeoutSeconds = DEFAULT_RUN_TIMEOUT_SECONDS } = args;
+	const { server, client, waitUntil, logs, players, variables, lag, device, format, timeoutSeconds = DEFAULT_RUN_TIMEOUT_SECONDS } = args;
 	if (server !== undefined && (typeof server !== "string" || !server)) {
 		return errorResult("server must be a non-empty string");
 	}
@@ -99,9 +101,7 @@ export async function runPlaytestOnce(
 	}
 
 	const prefix = playtestName.replace(/playtest$/, "");
-	const startArgs: Record<string, unknown> = { action: "start" };
-	if (players !== undefined) startArgs.players = players;
-	if (variables !== undefined) startArgs.variables = variables;
+	const startArgs = { action: "start", ...definedOf({ players, variables, lag, device }) };
 
 	const cleanup = cleanupLimits(limits);
 	const startResult = await service.call(playtestName, startArgs, onProgress, limits);

@@ -531,6 +531,7 @@
             "stop",
             "watch",
             "break",
+            "conditions",
             "put back",
             "watch device",
             "device is back"
@@ -544,6 +545,15 @@
             "client"
           ],
           "type": "string"
+        },
+        "device": {
+          "type": "string"
+        },
+        "lag": {
+          "type": "number"
+        },
+        "noted": {
+          "type": "object"
         },
         "player": {
           "minimum": 1,
@@ -574,6 +584,16 @@
           ],
           "type": "string"
         },
+        "device": {
+          "description": "To play on: \"phone\", \"tablet portrait\", \"console\" or a device's id.",
+          "type": "string"
+        },
+        "lag": {
+          "description": "ms added to each round trip once all are in. Mobile data: 100, bad: 330.",
+          "maximum": 2000,
+          "minimum": 0,
+          "type": "number"
+        },
         "players": {
           "description": "How many test clients to launch. Defaults to 1, max 8.",
           "maximum": 8,
@@ -598,7 +618,7 @@
     "timeoutMs": 120000
   },
   {
-    "description": "Says where the running game's time goes. Two modes, usable together: `observe` watches the game run on its own for N seconds (the real-load baseline -- what actually costs frame time while someone plays), and `targets` hammer specific functions thousands of times with fake data, reporting per-call, allocation-per-call and worst-frame numbers. Both list the Luau functions that took the most time, named and with their line, whether or not you asked about them. With LibMP in the place (installLibMP inserts it) they add the top scopes by self time across every thread, the slowest frames and what filled them, the Luau heap delta, and a .gprx dump for LibMP under Lute. Each target is a `setup` Luau body that runs once in the game's own VM (so require() returns the live module with its real state) and returns the function to hammer. `autoSections` adds an exact call count for every function in a script; `sections` times line ranges inside a function. Both use breakpoints that never stop, so scripts aren't changed and a running playtest isn't restarted; one is started if there's none. Batch: put every function you want numbers for in one call's targets, and for old-vs-new comparisons or anything that also needs setup, output checks or state reads, call tart.Profile.Hammer from a run_timeline server event instead so the whole pass is one call. Load the tart-optimization skill before using this.",
+    "description": "Says where the running game's time goes. Two modes, usable together: `observe` watches the game run on its own for N seconds (the real-load baseline -- what actually costs frame time while someone plays), and `targets` hammer specific functions thousands of times with fake data, reporting per-call, allocation-per-call and worst-frame numbers. Both list the Luau functions that took the most time, named and with their line, whether or not you asked about them. With LibMP in the place (installLibMP inserts it) they add the top scopes by self time across every thread, the slowest frames and what filled them, the Luau heap delta, and a .gprx dump for LibMP under Lute. Each target is a `setup` Luau body that runs once in the game's own VM (so require() returns the live module with its real state) and returns the function to hammer. `autoSections` adds an exact call count for every function in a script; `sections` times line ranges inside a function. Both use breakpoints that never stop, so scripts aren't changed and a running playtest isn't restarted; one is started if there's none. Batch: put every function you want numbers for in one call's targets, and for old-vs-new comparisons or anything that also needs setup, output checks or state reads, call tart.Profile.Hammer from a run_timeline server event instead so the whole pass is one call. `memory` says which script leaks, with or without the rest. Load the tart-optimization skill before using this.",
     "inputSchema": {
       "properties": {
         "autoSections": {
@@ -622,6 +642,12 @@
         "installLibMP": {
           "description": "Insert LibMP from the Creator Store into ReplicatedStorage if it isn't there.",
           "type": "boolean"
+        },
+        "memory": {
+          "description": "Which scripts' memory, and removed instances they still hold, grow over this many seconds. 0 ranks them by size now. Runs before the rest.",
+          "maximum": 120,
+          "minimum": 0,
+          "type": "number"
         },
         "name": {
           "description": "Dump file prefix. Defaults to a timestamp.",

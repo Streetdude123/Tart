@@ -36,6 +36,8 @@ const REMEMBERED_SHOWN = 3;
  */
 export class SessionRegistry extends EventEmitter {
 	private readonly sessions = new Map<string, Session>();
+	/** Why each open connection of a plugin of another version was refused. */
+	readonly refused = new Map<object, string>();
 	private exposed = new Map<string, ExposedTool>();
 	/** By sessionId, and kept once given, so a window that reconnects is still called the same. */
 	private readonly handles = new Map<string, string>();

@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import type { WebSocket } from "ws";
 import { Manifest } from "../manifest.js";
-import type { ToolDefinition } from "../protocol.js";
+import type { ToolDefinition, ToolResult } from "../protocol.js";
 import { LinkedPeers, type LinkedSocket } from "./links.js";
 import { peerFrame } from "./peer-frames.js";
 import { SessionRegistry } from "./registry.js";
@@ -21,6 +21,18 @@ export function fakeSocket(hear: (text: string) => void = () => {}): FakeSocket 
 
 export function openSession(id: string, socket: WebSocket = fakeSocket(), tools: ToolDefinition[] = []): Session {
 	return new Session(socket, id, id, id, tools);
+}
+
+/** One with these tools that answers every call. */
+export function openAnswering(id: string, tools: string[], answer: (call: { name: string; arguments: Record<string, unknown> }) => ToolResult): Session {
+	const hear = (text: string) => {
+		const { id: call, method, params } = JSON.parse(text);
+		if (method !== "tool/call") return;
+		const { job, ...result } = answer(params);
+		queueMicrotask(() => session.handleReply({ jsonrpc: "2.0", id: call, result, job }));
+	};
+	const session = openSession(id, fakeSocket(hear), tools.map((name) => ({ name, description: name, inputSchema: { type: "object" } })));
+	return session;
 }
 
 class UnsavedManifest extends Manifest {

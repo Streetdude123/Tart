@@ -55,9 +55,8 @@ export class LinkedSocket extends EventEmitter {
 	private early: Buffer[] = [];
 	/** Which client of its playtest it is, as its window numbers them. */
 	player?: number;
-	private settle!: () => void;
-	/** Its window has said who it is, or the link is gone. A hello over its own socket can come first. */
-	readonly introduced = new Promise<void>((resolve) => (this.settle = resolve));
+	/** Its window has said who it is, which it does before it passes on a hello. */
+	isIntroduced = false;
 	/** Set once it has said hello. */
 	peer?: Session;
 	/** The DataModel itself is gone, not just the way to it. */
@@ -135,7 +134,7 @@ export class LinkedSocket extends EventEmitter {
 	introduce(test: string, player?: number): void {
 		this.window.tests.place(this, test);
 		this.player = player;
-		this.settle();
+		this.isIntroduced = true;
 	}
 
 	offerSocket(port: number): void {
@@ -167,7 +166,6 @@ export class LinkedSocket extends EventEmitter {
 		this.closed = true;
 		this.lost = lost;
 		this.withdrawSocket();
-		this.settle();
 		this.own?.close();
 		this.emit("close");
 		this.test.unlink(this);

@@ -167,7 +167,7 @@ Spec["a window that a server of another version refused can update that server, 
 	expect(window, "refused", false, true)
 
 	server.isUp, server.accepts = false, true
-	window.socket.drop()
+	window.socket.Close()
 	task.wait(LONG)
 	expect(window, "reconnecting", false, true)
 	server.isUp, server.state = true, { git = true, running = NEW, head = NEW }

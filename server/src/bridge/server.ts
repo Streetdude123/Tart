@@ -12,6 +12,7 @@ import {
 	validateToolDefinitions,
 	type HelloParams,
 	type IncomingMessage,
+	type JsonRpcNotification,
 	type JsonRpcRequest,
 	type ProgressParams,
 	type ToolDefinition,
@@ -59,7 +60,11 @@ export function startBridge(registry: SessionRegistry, service: ToolService): Pr
 			},
 		});
 
-		wss.on("connection", (socket, request) => attach(socket, openedAt(request.url) ?? request, registry, service, dropped));
+		wss.on("connection", (socket, request) => {
+			const link = openedAt(request.url);
+			if (link) attachOwn(socket, link);
+			else attach(socket, request, registry, service, dropped);
+		});
 		wss.once("error", reject);
 		wss.once("listening", () => {
 			log(`bridge listening on ws://${config.host}:${config.port}`);
@@ -70,35 +75,35 @@ export function startBridge(registry: SessionRegistry, service: ToolService): Pr
 	});
 }
 
-/** Where a connection comes from: a request to this server, or a playtest DataModel, over its link or a socket of its own. */
-type Origin = HttpRequest | LinkedSocket;
+/** A socket that a playtest DataModel opened at its address. The link says who it is, so all this may start with is `carry`. */
+function attachOwn(socket: WebSocket, link: LinkedSocket): void {
+	const timer = setTimeout(() => reject(socket, `no ${CARRY} within the handshake window`), HANDSHAKE_TIMEOUT_MS);
+	socket.once("message", (raw) => {
+		clearTimeout(timer);
+		if (raw.toString() === CARRY) link.carry(socket);
+		else reject(socket, `a playtest's own socket starts with ${CARRY}`);
+	});
+	socket.on("error", (err) => log(`a playtest's socket errored: ${err.message}`));
+	socket.on("close", () => clearTimeout(timer));
+}
 
-function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, service: ToolService, dropped: DroppedCalls): void {
-	let session: Session | undefined;
-	let proxied = false;
-	/** A window whose plugin is of another version, which can still update either side. */
-	let isOutdated = false;
+/** What a hello made of a connection. `updates` is a window whose plugin is of another version, which can still update either side. */
+type Greeted = Session | "proxy" | "updates";
+
+/** `origin` is a request to this server, or the link of a playtest DataModel, which is then the socket too. */
+function attach(socket: WebSocket, origin: HttpRequest | LinkedSocket, registry: SessionRegistry, service: ToolService, dropped: DroppedCalls): void {
+	let who: Greeted | "greeting" = "greeting";
 	let joiner = new PartJoiner(config.maxMessageBytes);
-	let greeted = false;
-	let carries = false;
 	const link = origin instanceof LinkedSocket ? origin : undefined;
-	const overLink = Object.is(link, socket);
 
 	// Studio links a DataModel seconds before the plugin in it runs, so that one isn't timed.
-	const handshakeTimer = overLink ? undefined : setTimeout(() => {
+	const handshakeTimer = link ? undefined : setTimeout(() => {
 		reject(socket, "no session/hello within the handshake window");
 	}, HANDSHAKE_TIMEOUT_MS);
 
 	socket.on("message", (raw) => {
-		if (carries) return;
-		if (link && !overLink && !greeted && raw.toString() === CARRY) {
-			carries = true;
-			clearTimeout(handshakeTimer);
-			link.carry(socket);
-			return;
-		}
-		if (session?.links?.take(raw as Buffer)) return;
-		const whole = session || proxied ? joiner.take(raw as Buffer) : raw;
+		if (typeof who === "object" && who.links?.take(raw as Buffer)) return;
+		const whole = who === "greeting" ? raw : joiner.take(raw as Buffer);
 		if (!whole) return;
 		let msg: IncomingMessage;
 		try {
@@ -117,41 +122,26 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 
 	/** Handles a message in the turn it arrives in, so messages keep their order. */
 	const receive = async (msg: IncomingMessage): Promise<void> => {
-		if (proxied) {
-			if (!isResponse(msg) && msg.method === "bridge/stop") handleStop(socket, msg, registry);
-			else await handleProxy(socket, msg, service);
-			return;
-		}
-
-		if (isOutdated) {
-			if (!isResponse(msg) && UPDATES.has(msg.method)) await handleUpdates(socket, msg);
-			else replyError(socket, msg, TartErrorCode.UnsupportedVersion, "a plugin of another version can only update");
-			return;
-		}
-
-		if (!session || !greeted) {
+		if (who === "greeting") {
+			// What a refused connection had already sent still arrives.
+			if (socket.readyState !== socket.OPEN) return;
 			clearTimeout(handshakeTimer);
-			if (greeted) {
-				reject(socket, "wait for the session/hello reply");
+			if (isResponse(msg) || msg.method !== "session/hello") {
+				reject(socket, "the first message must be session/hello");
 				return;
 			}
-			greeted = true;
+			if (origin instanceof LinkedSocket) {
+				handleLinkedHello(socket, origin, msg, dropped, (accepted) => (who = accepted));
+				return;
+			}
 			await handleHello(socket, msg, registry, dropped, origin, (accepted) => {
-				if (accepted === "proxy") {
-					proxied = true;
-					attachProxy(socket, service);
-					return;
-				}
-				if (accepted === "outdated") {
-					isOutdated = true;
-					return;
-				}
-				session = accepted;
-				if (accepted.role === "plugin") {
+				who = accepted;
+				if (accepted === "proxy") attachProxy(socket, service);
+				else if (accepted !== "updates") {
 					accepted.links = new LinkedPeers(
 						accepted,
 						socket,
-						(origin as HttpRequest).socket.localPort ?? config.port,
+						origin.socket.localPort ?? config.port,
 						(linked) => attach(linked as unknown as WebSocket, linked, registry, service, dropped),
 					);
 				}
@@ -159,6 +149,24 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 			return;
 		}
 
+		if (who === "proxy") {
+			if (!isResponse(msg) && msg.method === "bridge/stop") handleStop(socket, msg, registry);
+			else await handleProxy(socket, msg, service);
+			return;
+		}
+
+		if (!isResponse(msg) && UPDATES.has(msg.method)) {
+			if (link) replyError(socket, msg, TartErrorCode.InvalidParams, "only the edit session updates Tart");
+			else await handleUpdates(socket, msg);
+			return;
+		}
+
+		if (who === "updates") {
+			replyError(socket, msg, TartErrorCode.UnsupportedVersion, "a plugin of another version can only update");
+			return;
+		}
+
+		const session = who;
 		if (isResponse(msg)) {
 			session.handleReply(msg);
 			return;
@@ -212,12 +220,6 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 		// The plugin only wants a message to arrive. See Log/Settle.luau.
 		if (msg.method === "echo") {
 			replyOk(socket, msg);
-			return;
-		}
-
-		if (UPDATES.has(msg.method)) {
-			if (session.role === "plugin") await handleUpdates(socket, msg);
-			else replyError(socket, msg, TartErrorCode.InvalidParams, "only the edit session updates Tart");
 			return;
 		}
 
@@ -316,65 +318,46 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 	};
 
 	const teardown = (reason: string) => {
-		if (!session) return;
-		if (link) link.part(session, dropped, reason);
-		else dropped.hold(session, reason);
-		if (session.role !== "plugin") return;
+		if (link) {
+			if (link.peer) link.part(link.peer, dropped, reason);
+			return;
+		}
+		if (typeof who === "string") return;
+		dropped.hold(who, reason);
 		// An edit session going away takes its playtest with it -- those DataModels die with the
 		// Studio window they belong to.
-		session.tests.end("the Studio window closed");
-		registry.remove(session);
+		who.tests.end("the Studio window closed");
+		registry.remove(who);
 	};
 
-	socket.on("error", (err) => (link ? log(`a playtest's socket errored: ${err.message}`) : teardown(`the Studio connection errored: ${err.message}`)));
+	socket.on("error", (err) => teardown(`the Studio connection errored: ${err.message}`));
 	socket.on("close", () => {
 		clearTimeout(handshakeTimer);
 		// Its answers went to this connection, so whoever asked has been told it is lost.
 		cancelAllAsked(socket);
-	});
-	if (overLink) {
-		socket.on("dropped", () => cancelAllAsked(socket));
-		socket.on("again", () => {
-			cancelAllAsked(socket);
-			joiner = new PartJoiner(config.maxMessageBytes);
-			greeted = false;
-		});
-	}
-	// A DataModel whose own socket drops says hello again over its link, and until then its calls wait where they are.
-	(link ?? socket).on("close", () => {
 		teardown("the Studio connection closed");
-		if (link && !overLink) socket.close();
+	});
+	// A DataModel whose own socket drops says hello again over its link, and until then its calls wait where they are.
+	link?.on("dropped", () => cancelAllAsked(socket));
+	link?.on("again", () => {
+		cancelAllAsked(socket);
+		joiner = new PartJoiner(config.maxMessageBytes);
+		who = "greeting";
 	});
 }
 
 /** `accept` runs before the reply goes out, so the socket's owner is settled by the time anything follows it. */
 async function handleHello(
 	socket: WebSocket,
-	msg: IncomingMessage,
+	msg: JsonRpcRequest | JsonRpcNotification,
 	registry: SessionRegistry,
 	dropped: DroppedCalls,
-	origin: Origin,
-	accept: (as: Session | "proxy" | "outdated") => void,
+	request: HttpRequest,
+	accept: (as: Greeted) => void,
 ): Promise<void> {
-	if (isResponse(msg) || msg.method !== "session/hello") {
-		reject(socket, "the first message must be session/hello");
-		return;
-	}
-
 	const params = (msg.params ?? {}) as HelloParams;
-	if (origin instanceof LinkedSocket) {
-		await origin.introduced;
-		// Its window or its own socket went first. It says hello again, and an error would make the plugin give up.
-		if (origin.readyState !== origin.OPEN || socket.readyState !== socket.OPEN) {
-			// Over its link, closing would let go of a DataModel that is still there.
-			if (!Object.is(socket, origin)) socket.close();
-			return;
-		}
-		handleLinkedHello(socket, origin, msg, params as unknown as LinkedHello, registry, dropped, accept);
-		return;
-	}
 	if (!isValidToken(params.token)) {
-		log(`rejected a connection from ${origin.socket.remoteAddress} — bad token`);
+		log(`rejected a connection from ${request.socket.remoteAddress} — bad token`);
 		replyError(socket, msg, TartErrorCode.Unauthorized, "invalid token");
 		reject(socket, "invalid token");
 		return;
@@ -390,7 +373,9 @@ async function handleHello(
 			reject(socket, "version mismatch");
 			return;
 		}
-		accept("outdated");
+		accept("updates");
+		registry.refused.set(socket, detail);
+		socket.once("close", () => registry.refused.delete(socket));
 		await tellUpdates(socket);
 		return;
 	}
@@ -486,25 +471,23 @@ const welcome = () => ({ protocolVersion: PROTOCOL_VERSION, maxMessageBytes: con
 function handleLinkedHello(
 	socket: WebSocket,
 	link: LinkedSocket,
-	msg: IncomingMessage,
-	params: LinkedHello,
-	registry: SessionRegistry,
+	msg: JsonRpcRequest | JsonRpcNotification,
 	dropped: DroppedCalls,
 	accept: (as: Session) => void,
 ): void {
 	const { window } = link;
+	const params = (msg.params ?? {}) as LinkedHello;
 	if (typeof params.sessionId !== "string" || (params.role !== "server" && params.role !== "client")) {
 		replyError(socket, msg, TartErrorCode.InvalidParams, "a playtest DataModel's hello needs sessionId and role");
 		reject(socket, "malformed session/hello");
 		return;
 	}
 	const isClient = params.role === "client" || params.alsoClient === true;
-	if (isClient && link.player === undefined) {
-		replyError(socket, msg, TartErrorCode.InvalidRequest, "this playtest client's window hasn't said its number");
-		reject(socket, "a client without a number");
+	if (!link.isIntroduced || (isClient && link.player === undefined)) {
+		replyError(socket, msg, TartErrorCode.InvalidRequest, "this DataModel's window hasn't said which one of which playtest it is");
+		reject(socket, "a session/hello before ready");
 		return;
 	}
-	if (socket !== (link as unknown)) link.withdrawSocket();
 	const session = new Session(socket, params.sessionId, window.placeId, window.placeName, window.tools);
 	session.role = params.role;
 	session.alsoClient = params.alsoClient === true;

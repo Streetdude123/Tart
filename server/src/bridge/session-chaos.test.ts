@@ -127,8 +127,8 @@ class Memory {
 
 /**
  * A Studio window running a playtest, and a session that shares its bridge, over the server's own BridgeLink, Session,
- * LinkedPeers and DroppedCalls. Each test DataModel has a socket of its own beside its link, unless Studio refuses it one,
- * and goes on over the link when that drops. Everything between two sides takes time and keeps its order, and whatever
+ * LinkedPeers and DroppedCalls. Each test DataModel says hello over its link, moves to a socket of its own unless Studio
+ * refuses it one, and goes on over the link when that drops. Everything between two sides takes time and keeps its order, and whatever
  * is on the way when a connection drops is lost. The bridge can go too, with all it knew. A player can leave and another join.
  */
 class Studio {
@@ -148,8 +148,8 @@ class Studio {
 	private readonly used: number[] = [];
 	private linked = 0;
 	private relay = { readyState: 3 };
-	/** The test DataModels' own sockets, and how long one takes to cross. */
-	private readonly own = new Map<number, { readyState: number }>();
+	/** The test DataModels' own sockets, how long one takes to cross, and what came over one while the link may still have something older. */
+	private readonly own = new Map<number, { socket: FakeSocket; early?: string[] }>();
 	private readonly answered = new Set<number>();
 	private readonly offers = new Map<number, string>();
 	private readonly ownDelay: number;
@@ -220,7 +220,11 @@ class Studio {
 		if (this.memories.size > 1) test.resume(this.used);
 		const { dropped } = this;
 		this.tell = relayFor(window, relay, 1, (link) => {
-			link.once("message", () => this.greet(link, link as unknown as FakeSocket));
+			link.on("message", (frame) => {
+				const message = JSON.parse(String(frame));
+				if (message.method === "session/hello") this.greet(link);
+				else this.toServer(link.number, message);
+			});
 			link.on("close", () => {
 				if (link.peer) link.part(link.peer, dropped, "the Studio connection closed");
 			});
@@ -250,56 +254,58 @@ class Studio {
 				this.used.push(memory.player);
 			}
 			this.cross(() => this.tell(number, say.ready(TEST, memory.player)));
+			this.overLink(number, memory);
 			this.answered.add(number);
 			const path = this.offers.get(number);
 			if (path) this.dial(number, path);
 		}, this.roll() * 40);
 	}
 
-	private greet(link: LinkedSocket, over: FakeSocket): void {
-		// Closing the link closed that socket too, and a hello on a closed one is ignored.
-		if (link.readyState === link.CLOSED) return;
-		const session = Object.assign(this.open(link.number, over, `peer ${link.number}`), { role: "client", player: link.player });
+	private greet(link: LinkedSocket): void {
+		const session = Object.assign(this.open(link.number, link as unknown as FakeSocket, `peer ${link.number}`), { role: "client", player: link.player });
 		link.greet(session, this.dropped, () => session.notify(JSON.stringify({ id: "", method: "welcome", params: { player: session.player } })));
 	}
 
-	/** As Transport/Link.luau: a socket if Studio gives it one, else the link. */
+	/** As Transport/Link.luau: on to a socket if Studio gives it one. */
 	private dial(number: number, path: string): void {
 		const memory = this.memories.get(number);
 		if (!memory) return;
 		const link = openedAt(path);
 		assert.equal(openedAt(path), undefined, "an address worked twice");
 		// Studio refuses it one, or the bridge has already let go of the window it belongs to.
-		if (this.roll() < 0.2 || !link) return this.overLink(number, memory);
+		if (this.roll() < 0.2 || !link) return this.cross(() => this.tell(number, say.stay));
 
 		const { connection } = this;
 		const crossOwn = (arrive: () => void) => setTimeout(() => {
 			if (this.connection === connection && socket.readyState === 1) arrive();
 		}, this.ownDelay);
-		const socket = fakeSocket((text) => crossOwn(() => memory.receive(JSON.parse(text))));
-		this.own.set(number, socket);
-		memory.send = (message) => crossOwn(() => this.toServer(number, message));
-		crossOwn(() => void link.introduced.then(() => {
-			if (this.connection === connection && socket.readyState === 1) this.greet(link, socket);
+		const socket = fakeSocket((text) => crossOwn(() => {
+			if (own.early) own.early.push(text);
+			else memory.receive(JSON.parse(text));
 		}));
+		const own: { socket: FakeSocket; early?: string[] } = { socket, early: [] };
+		this.own.set(number, own);
+		this.cross(() => this.tell(number, say.moved));
+		crossOwn(() => link.carry(socket));
+		memory.send = (message) => crossOwn(() => socket.emit("message", Buffer.from(JSON.stringify(message))));
 	}
 
 	private overLink(number: number, memory: Memory): void {
 		const { connection } = this;
 		memory.send = (message) => {
-			if (this.connection === connection) this.cross(() => this.toServer(number, message));
+			if (this.connection === connection) this.cross(() => this.tell(number, JSON.stringify(message)));
 		};
-		this.cross(() => this.tell(number, "{}"));
+		this.cross(() => this.tell(number, '{"method":"session/hello"}'));
 	}
 
 	/** Its socket drops, which it hears of a little later, and only then does it go on over its link. */
 	dropOwn(number: number): void {
-		const socket = this.own.get(number);
-		if (!this.isUp || !socket) return;
+		const own = this.own.get(number);
+		if (!this.isUp || !own) return;
 		const { connection } = this;
 		this.own.delete(number);
 		this.upSince.delete(number);
-		socket.readyState = 2;
+		own.socket.readyState = 2;
 		setTimeout(() => {
 			const memory = this.memories.get(number);
 			if (this.connection === connection && memory) this.overLink(number, memory);
@@ -308,7 +314,6 @@ class Studio {
 
 	private toServer(number: number, message: object): void {
 		const session = this.sessions.get(number);
-		// The server had let go of its window before its hello came.
 		if (!session) return;
 		const { method, params } = message as Message;
 		if (method === "tool/ended") session.cancelled.delete(params.id);
@@ -332,6 +337,10 @@ class Studio {
 			// Its link keeps order, so it answers its window before it hears of the address.
 			if (this.answered.has(number)) this.dial(number, path);
 			else this.offers.set(number, path);
+		} else if (frame?.kind === "moved") {
+			const own = this.own.get(number);
+			for (const early of own?.early?.splice(0) ?? []) this.memories.get(number)?.receive(JSON.parse(early));
+			if (own) own.early = undefined;
 		} else if (frame?.kind !== "gone") this.memories.get(number)?.receive(JSON.parse(frame ? String(frame.body) : text));
 	}
 

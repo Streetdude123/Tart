@@ -72,13 +72,11 @@ function PanelWindow.open(options: Options): any
 			assert(isOpen, "the socket isn't open")
 			DataModel.task.defer(options.hears, serde.decode("json", raw), reply)
 		end
-		local function close()
+		function socket.Close()
 			if window.socket == socket then window.socket = nil end
 			isOpen = false
 			DataModel.task.defer(socket.Closed.Fire)
 		end
-		socket.Close = close
-		socket.drop = close
 		DataModel.task.defer(function()
 			if options.isUp and not options.isUp() then return socket.Closed.Fire() end
 			isOpen = true

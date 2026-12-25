@@ -9,7 +9,7 @@ process.env.TART_HOME = mkdtempSync(join(tmpdir(), "tart-postprocess-"));
 const { inlinePicture, settle } = await import("./postprocess.js");
 
 const { localService } = await import("./mcp.js");
-const { fakeSocket, openRegistry, openSession } = await import("./bridge/stand-ins.testing.js");
+const { openAnswering, openRegistry } = await import("./bridge/stand-ins.testing.js");
 const { renderUiScene } = await import("./ui.js");
 const { encodePng, pngSize, rasterize, Surface } = await import("./image.js");
 const { encodeJpeg } = await import("./jpeg.js");
@@ -59,10 +59,7 @@ test("the bridge is busy until the upload is over, or a restart then would publi
 	mkdirSync(images, { recursive: true });
 	writeFileSync(join(images, "coin.png"), encodePng(new Surface(1, 1)));
 	process.env.ROBLOX_API_KEY = "test";
-	const answer = { content: [], job: { ...upload, file: "coin", allowSmall: true } };
-	const send = (raw: string) => queueMicrotask(() => studio.handleReply({ jsonrpc: "2.0", id: JSON.parse(raw).id, result: answer, job: answer.job } as never));
-	const studio = openSession("s", fakeSocket(send), [{ name: "upload_image", description: "", inputSchema: {} }]);
-	const registry = openRegistry(studio);
+	const registry = openRegistry(openAnswering("s", ["upload_image"], () => ({ content: [], job: { ...upload, file: "coin", allowSmall: true } })));
 	const busy: boolean[] = [];
 	t.mock.method(globalThis, "fetch", async () => {
 		busy.push(registry.isBusy());

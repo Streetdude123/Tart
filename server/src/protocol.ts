@@ -4,7 +4,11 @@
  * docs/protocol.md is written from this file — keep them in step.
  */
 
-/** The plugin and the server ship together, so they only talk when this is the same in both. Bump it with any change to what crosses. */
+/**
+ * The plugin and the server ship together, so they only talk when this is the same in both. Bump it with any change to what crosses.
+ * Two that differ can still update each other, so what that takes must stay the same in every version: the hello's `token` and
+ * `protocolVersion`, the error code -32004, `updates/state`, `updates/check`, `server/update-apply` and `plugin/update-apply`.
+ */
 export const PROTOCOL_VERSION = 5;
 
 /**

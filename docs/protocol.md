@@ -111,7 +111,8 @@ uses, and `index` counting from 1. The texts joined are the message. The server 
 
 **`protocolVersion` is required and must be `5`.** The plugin and the server ship together, so any other version is
 refused at the handshake, with an error that names both and says to update both from the same clone. An edit window's
-connection stays open after that error, for `updates/check` and the two `update-apply` methods only.
+connection stays open after that error, for `updates/check` and the two `update-apply` methods only. The server refuses
+anything else it sends. What this takes stays the same across versions; `server/src/protocol.ts` lists it.
 
 **`sessionId` identifies this Studio window**, and it's what the server keys sessions on.
 Generate one when your plugin loads and reuse it for every reconnect in that window:
@@ -420,13 +421,14 @@ or closing, so that waiting calls know something is coming. `ready` moves it if 
 
 A client's number is its own for the whole test, and each playtest counts its own. The window gives it, because the window outlives every connection and
 the server: the number Studio gave its player, or, when another client has had that one, one above the highest ever used.
-It goes with `ready`. The address goes out before that, at `peer <number> +`, so a hello there waits for the number, and its reply passes it on as `player`.
+It goes with `ready`. The reply to the hello passes it on as `player`.
 The window's own hello has every number given, by playtest id (`players`, `{ "<test>": [1, 2] }`), so a server that is new
 can still tell a client that left from one that never was. It is there whenever
 DataModels are linked, and empty while none has named its playtest, which Luau sends as `[]`. A call for a number reaches that client or nobody: it waits while the client may still
 come, then says that it left and which ones are open. A call that names none reaches the lowest open number.
 
-The conversation starts over the link, hello included, and moves to the DataModel's own socket once that is open. That
+The conversation starts over the link, hello included, and moves to the DataModel's own socket once that is open. A hello
+before `ready` is refused, and so is a socket whose first frame isn't `carry`. The move
 saves the edit window's frame: 6–10 ms there and back instead of 13–14. The address stands in for a token, since only
 that link ever carries it. The DataModel sends `moved` over the link and `carry` as the socket's first frame, the server
 answers `moved` over the link, and what comes over the socket before the other side's `moved` waits, so nothing overtakes.

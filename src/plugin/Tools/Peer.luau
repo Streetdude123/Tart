@@ -7,7 +7,7 @@
 -- session isn't. "watch" and then "break" have the debugger read the variables of errors here, see
 -- Playtest/Crashes. "conditions" is Playtest/Conditions in a client, and "put back" undoes what a Studio that died
 -- left of either in the person's settings. "hold device" is for Capture/DeviceLoan, and "find lag" for ProfileScripts.
--- "others did" is asked before a window is closed, and "settle" is Playtest/Ready.
+-- "others did" is asked before a window is closed, "settle" is Playtest/Ready, and "update" Playtest/Update.
 
 local Conditions = require(script.Parent.Parent.Playtest.Conditions)
 local Crashes = require(script.Parent.Parent.Playtest.Crashes)
@@ -19,6 +19,7 @@ local Loans = require(script.Parent.Parent.Playtest.Loans)
 local Ready = require(script.Parent.Parent.Playtest.Ready)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 local Steps = require(script.Parent.Parent.Exec.Steps)
+local Update = require(script.Parent.Parent.Playtest.Update)
 
 type Result = Reply.Result
 
@@ -30,7 +31,7 @@ Tool.Definition = {
 	inputSchema = {
 		type = "object",
 		properties = {
-			action = { type = "string", enum = { "stop", "watch", "break", "conditions", "put back", "hold device", "find lag", "others did", "settle" } },
+			action = { type = "string", enum = { "stop", "watch", "break", "conditions", "put back", "hold device", "find lag", "others did", "settle", "update" } },
 			context = { type = "string", enum = { "plugin", "server", "client" } },
 			player = { type = "integer", minimum = 1 },
 			lag = { type = "number" },
@@ -39,13 +40,14 @@ Tool.Definition = {
 			way = { type = "array" },
 			seconds = { type = "number" },
 			startsAt = { type = "number" },
+			changes = { type = "array" },
 		},
 		required = { "action" },
 	},
 	tags = { title = "Peer", internal = true },
 }
 
-function Tool.Run(arguments: { action: string?, lag: number?, device: string?, noted: { [string]: any }?, way: { any }?, seconds: number?, startsAt: number? }): Result
+function Tool.Run(arguments: { action: string?, lag: number?, device: string?, noted: { [string]: any }?, way: { any }?, seconds: number?, startsAt: number?, changes: { Update.Change }? }): Result
 	if arguments.action == "watch" then
 		if not Crashes.Listen() then return Reply.Fail("this Studio's debugger can't be used") end
 		return Reply.Text("watching")
@@ -73,6 +75,10 @@ function Tool.Run(arguments: { action: string?, lag: number?, device: string?, n
 	if arguments.action == "settle" then
 		local waited, why = Ready.Settle(arguments.seconds or 0)
 		return { content = {}, structuredContent = { waited = waited, why = why } }
+	end
+	if arguments.action == "update" then
+		local updated, kept = Update.Make(arguments.changes or {})
+		return { content = {}, structuredContent = { updated = updated, kept = kept } }
 	end
 	Crashes.Stop()
 	Errors.Flush()

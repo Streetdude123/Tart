@@ -473,7 +473,7 @@ function Bridge.Test(action: string, params: { [string]: any }?): (any?, string?
 	local sent: { [string]: any } = table.clone(params or {})
 	sent.test = Scope.Test()
 	local left = Deadline.Send(Scope.Deadline())
-	local isLimited = action == "ready" or action == "start"
+	local isLimited = action == "ready" or action == "start" or action == "refresh"
 	if isLimited and left then sent.remainingMs = math.ceil(left.left * 1000) end
 	-- Only waits end with the call that asked for them: a cancelled call still has to stop what it started.
 	local ok, payload = request(`test/{action}`, sent, if action == "await" or isLimited then Scope.Deadline() else Deadline.In(nil))

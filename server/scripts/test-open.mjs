@@ -37,6 +37,9 @@ class FakeStudio {
 	ports = new Map();
 	/** What the plugin answers when it's asked for what others did. */
 	hands = false;
+	/** What it was given of the files, and what it says it kept of that. */
+	updates = [];
+	kept = [];
 	connects = true;
 
 	run(file, { title = titleOf(file), command = `"C:\\RobloxStudioBeta.exe" "${file}"` } = {}) {
@@ -47,7 +50,7 @@ class FakeStudio {
 	}
 
 	async plug(process, name = basename(process.file)) {
-		const onCall = ({ name: tool, arguments: args }) => (tool === "peer" && args.action === "others did" ? { structuredContent: { what: this.hands } } : { content: [{ type: "text", text: `from ${process.id}` }] });
+		const onCall = ({ name: tool, arguments: args }) => (args.action === "update" ? (this.updates.push(args.changes), { structuredContent: { updated: args.changes.length - this.kept.length, kept: this.kept } }) : tool === "peer" && args.action === "others did" ? { structuredContent: { what: this.hands } } : { content: [{ type: "text", text: `from ${process.id}` }] });
 		process.window = await connectPlugin(this.box, { placeName: name, placeId: name, onCall });
 		this.ports.set(process.window.localPort(), process.id);
 		return process;
@@ -279,7 +282,51 @@ describe("tart.open", { skip: !isWindows }, () => {
 		// What somebody saved over the build is theirs.
 		writeFileSync(file, "saved by hand");
 		assert.match(await run("return tart.place((await tart.places())[0]).close()"), /saved in it before: .*saved .*\.rbxl/);
-		assert.deepEqual(readdirSync(places).length, 1);
+		assert.deepEqual(readdirSync(places).filter((name) => name.startsWith("Burrito_Shop")).length, 1);
+	});
+
+	test("a window gets the scripts that changed in its files before a playtest, and for the next open, and says what it lacks", async (t) => {
+		const { fake, folder, run, place, registry } = await withStudio(t);
+		writeFileSync(join(folder, "rokit.toml"), readFileSync(new URL("../../rokit.toml", import.meta.url)));
+		const project = join(folder, "default.project.json");
+		const write = (source, door = "shut") => {
+			writeFileSync(join(folder, "Prices.luau"), source);
+			writeFileSync(project, js({ name: "Fresh Shop", tree: { $className: "DataModel", ServerStorage: { Prices: { $path: "Prices.luau" } }, Workspace: { Door: { $className: "StringValue", $properties: { Value: door } } } } }));
+		};
+		const open = () => run(`return tart.open(${js(folder)})`);
+		write("return 1");
+		await open();
+		const { window } = fake.processes[0];
+		const refresh = async (call) => (await window.request("test/refresh", {}, call)).error?.message;
+		const startAs = async (call) => {
+			assert.equal(await refresh(call), undefined);
+			return window.request("test/start", { players: 1 }, call);
+		};
+		await startAs("a");
+		assert.deepEqual(fake.updates, [], "nothing had changed");
+
+		write("return 2");
+		assert.equal(await refresh("b"), undefined);
+		const change = { path: [["ServerStorage", "ServerStorage"], ["Prices", "ModuleScript"]], from: [{ source: "return 1" }], to: { source: "return 2" } };
+		assert.deepEqual(fake.updates.pop(), [change]);
+		assert.match(await open(), /playtest is running/, "which still has the old files");
+		await window.request("test/ended", { id: (await window.request("test/status", {})).result.id });
+
+		write("return 3");
+		assert.match(await open(), /open already and got 1 change in the files/);
+		assert.deepEqual(fake.updates.pop(), [{ ...change, from: [{ source: "return 1" }, { source: "return 2" }], to: { source: "return 3" } }]);
+		assert.deepEqual([fake.opens.length, fake.ended.length], [1, 0]);
+
+		writeFileSync(project, "{ nonsense");
+		assert.match(await refresh("c"), /rojo couldn't build/);
+		fake.kept = ["ServerStorage.Prices (changed in the window)"];
+		write("return 4", "open");
+		assert.deepEqual(await registry.refresh(registry.all()[0]), { updated: 0, not: ["ServerStorage.Prices (changed in the window)", "Workspace.Door (Value)"] });
+
+		const theirs = place("Theirs.rbxl");
+		await fake.plug(fake.run(theirs));
+		writeFileSync(theirs, "newer");
+		assert.equal(await registry.refresh(registry.all()[1]), undefined, "nobody's but theirs");
 	});
 });
 
@@ -394,6 +441,18 @@ describe("the machine's own processes", { skip: !isWindows }, () => {
 		assert.ok(isAlive(child.pid), "its window shows something else by now");
 		await endUnchanged([{ id: child.pid, started: exact, title: "" }]);
 		await until(() => !isAlive(child.pid));
+	});
+
+	test("one that is ending by itself, or is gone, is as good as ended", async (t) => {
+		// Windows needs a moment to take this much back.
+		const child = spawn(process.execPath, ["-e", "globalThis.held = Buffer.alloc(6e8, 1); console.log(1); setInterval(() => {}, 1000)"], { windowsHide: true });
+		t.after(() => child.kill());
+		await once(child.stdout, "data");
+		const exact = Number(await powershell(`([DateTimeOffset](Get-Process -Id ${child.pid}).StartTime).ToUnixTimeMilliseconds()`));
+		const wanted = { id: child.pid, started: exact, title: "" };
+		await endUnchanged([wanted, wanted]);
+		await until(() => !isAlive(child.pid));
+		await endUnchanged([wanted]);
 	});
 
 	test("a connection's other end is known by its process", async (t) => {

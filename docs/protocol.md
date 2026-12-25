@@ -372,6 +372,7 @@ Stopping "the current one" at the end of a timeline could otherwise end a person
 
 | method | params | result |
 |---|---|---|
+| `test/refresh` | `remainingMs` | nothing, once a window that Tart opened holds the scripts as its files are now, see section 12, or an error when they can't be built. Asked before anyone reads a script for the test, by the call that starts it, whose reply then says what changed. Takes `tool/cancel` as `test/start` does |
 | `test/start` | `players`, `variables?`: errors are to come with their variables, `remainingMs?`: what is left of the call's own time | `id`, or an error describing the one Studio would refuse it for. A person's that is still closing after a few seconds isn't one: Studio is asked. With two or more players the answer comes once no other Studio is starting on the machine, see below |
 | `test/ended` | `id`, `reason?` | `ok`. The call that started that test has returned, whether or not it is the current one |
 | `test/status` | — | `running`: its age and clients as text, and how many other playtests are open. Absent when there isn't one. `id`: which one that is |
@@ -692,8 +693,14 @@ Studio can't be asked whether there is something to save: it says yes to every p
 plugin notes what others did (`Exec/Hands.luau`): steps in the undo history that it didn't make itself, and text typed in a script.
 The server asks for that with `peer`, action `others did`. A yes, or no answer, keeps the window open unless the agent passes `discard`.
 
-`open` swaps a window that Tart opened when its file, or its project's build, differs from what the window was opened with. The
-old one has to pass everything above, and `open` fails if it doesn't, so no agent tests old code unawares.
+A test there never plays old files unawares. Before `test/start` the plugin asks `test/refresh`: the bridge builds the project
+again (0.5 s for a real game) and compares the build with the one the window was opened with (`studio/place-changes.ts`, 0.1 s).
+Scripts and folders that changed go to the plugin with `peer`, action `update`, which touches one only while it holds what Tart may
+have left there. Properties of anything else aren't brought over: many can't be set by a plugin, and references between instances
+would break. The reply names those, and what somebody changed in the window. A project that can't be built starts no test.
+
+`open` does the same for a file that is open already. When that isn't enough, or with `discard`, it swaps the window for a new one.
+The old one has to pass everything above, and `open` fails if it doesn't.
 
 A window stays when the chat that asked for it ends, and `tart_status` says so. Tart doesn't close it by itself, because it
 can't know that nobody wants it: a chat may be picked up again by a new process, what the agent made there is unsaved, and

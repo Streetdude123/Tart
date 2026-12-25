@@ -558,9 +558,13 @@
             "hold device",
             "find lag",
             "others did",
-            "settle"
+            "settle",
+            "update"
           ],
           "type": "string"
+        },
+        "changes": {
+          "type": "array"
         },
         "context": {
           "enum": [

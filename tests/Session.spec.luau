@@ -83,7 +83,7 @@ local function window(answers: { [string]: any }): (any, { string })
 end
 
 Spec["a launch waits for every client, sets the conditions and then waits until the game can be played, unless told not to"] = function()
-	for ready, expected in { [true] = "start, await 3, conditions, ready", [false] = "start, await 3, conditions" } do
+	for ready, expected in { [true] = "refresh, start, await 3, conditions, ready", [false] = "refresh, start, await 3, conditions" } do
 		local Session, asked = window({})
 		local launched = Session.Launch({ players = 3, ready = ready })
 		assert(launched.open and launched.player == 2 and not launched.problem)

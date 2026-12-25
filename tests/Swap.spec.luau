@@ -84,6 +84,7 @@ local function newWorld(links: boolean): any
 	local ended: string? = nil
 	local isRunning = false
 	local answers: { [string]: () -> (any, string?) } = {
+		refresh = function(): any return {} end,
 		start = function(): any
 			state.whileQueued = fields.Source
 			if state.queued then task.wait(state.queued) end
@@ -331,7 +332,7 @@ local function fixer(syncs: boolean?, onInvoke: (() -> ())?, answers: { [string]
 					}
 				end,
 			},
-			Session = { Stop = function(): string?
+			Session = { Refresh = function() end, Stop = function(): string?
 				stops += 1
 				return nil
 			end },

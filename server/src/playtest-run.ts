@@ -1,6 +1,6 @@
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { hintIn, isErrorLine } from "./bridge/game-errors.js";
-import { launchNotes, type Ready } from "./bridge/ready.js";
+import { launchNotes, type Launch } from "./bridge/ready.js";
 import type { ProgressUpdate } from "./bridge/session.js";
 import { RequestLimits, cleanupLimits, type CallLimits } from "./limits.js";
 import { compact } from "./query.js";
@@ -55,11 +55,9 @@ export function extendPlaytestTool(tool: Tool): Tool {
 }
 
 /** What Tools/Playtest.luau says of a start, and bridge/ready.ts adds. */
-interface Launched {
+interface Launched extends Launch {
 	/** Also after a failure, which can leave the playtest open. */
 	open?: boolean;
-	noVariables?: string;
-	ready?: Ready;
 }
 
 /** Without the lines on the game's errors, which the reply to the stop has for the whole test. */
@@ -105,7 +103,7 @@ export async function runPlaytestOnce(
 
 	const cleanup = cleanupLimits(limits);
 	const startResult = await service.call(playtestName, startArgs, onProgress, limits);
-	const { open, noVariables, ready }: Launched = startResult.structuredContent ?? {};
+	const { open, noVariables, ready, files }: Launched = startResult.structuredContent ?? {};
 	if ((startResult.isError && open) || limits.signal.aborted) {
 		const stopAfterFail = await service.call(playtestName, { action: "stop" }, onProgress, cleanup);
 		return errorResult(`${textOf(startResult.content)}\n\n${textOf(stopAfterFail.content)}`);
@@ -113,7 +111,7 @@ export async function runPlaytestOnce(
 	if (startResult.isError) return startResult;
 
 	const sections: string[] = [];
-	const data: Record<string, unknown> = { ...(noVariables && { noVariables }), ...(ready && { ready }) };
+	const data: Record<string, unknown> = { ...(noVariables && { noVariables }), ...(ready && { ready }), ...(files && { files }) };
 	const asked = format === undefined ? { timeoutSeconds } : { timeoutSeconds, format };
 	let finishedSteps = 0;
 	// Progress restarts the sandbox deadline, so a slow run still reaches the stop below.
@@ -165,7 +163,7 @@ export async function runPlaytestOnce(
 			: stopResult.content.flatMap((block) => (block.type === "text" && isErrorLine(block.text) ? [block.text] : []));
 	if (hint && !hintIn(stopResult.content)) ending.push(hint);
 	return {
-		content: [{ type: "text", text: [...sections, ...launchNotes({ noVariables, ready }), ...ending].join("\n\n") }, ...pictures],
+		content: [{ type: "text", text: [...sections, ...launchNotes({ noVariables, ready, files }), ...ending].join("\n\n") }, ...pictures],
 		...(format === "json" && !hadError ? { structuredContent: ending.length > 0 ? { ...data, notes: ending } : data } : {}),
 		...(hadError ? { isError: true } : {}),
 	};

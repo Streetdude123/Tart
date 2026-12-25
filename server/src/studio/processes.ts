@@ -13,6 +13,7 @@ const SAME_MOMENT_MS = 2;
 /** One that has just started trades in the sign-in, at most 5 s on in 91 logs, and ended before it saved the new one it could leave none. */
 const SIGNED_IN_MS = 8_000;
 const ENDED_WITHIN_MS = 15_000;
+const GONE_WITHIN_MS = 5_000;
 
 /** A process by what no other ever shares: its number goes to another once it is gone, its start doesn't. */
 export interface Started {
@@ -41,7 +42,8 @@ export function isAlive(id: number): boolean {
 export const isSame = (a: Started, b: Started) => a.id === b.id && Math.abs(a.started - b.started) <= SAME_MOMENT_MS;
 
 export async function powershell(script: string): Promise<string> {
-	const whole = `$ErrorActionPreference = 'Stop'\n[Console]::OutputEncoding = [Text.Encoding]::UTF8\n${script}`;
+	// It would exit with 1, and not a word, when the last thing in it was an error that it caught.
+	const whole = `$ErrorActionPreference = 'Stop'\n[Console]::OutputEncoding = [Text.Encoding]::UTF8\n& {\n${script}\n}\nexit 0`;
 	return (await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", whole], { windowsHide: true, maxBuffer: 1 << 24 })).stdout;
 }
 
@@ -115,7 +117,7 @@ export function isWindowOf(studio: StudioProcess, file: string, opened?: Started
 /** The same, or the server or a client of its tests, which outlive the window. */
 export const isOfPlace = (studio: StudioProcess, file: string, opened?: Started) => isTestOf(studio.command, file) ?? isWindowOf(studio, file, opened);
 
-/** Ends one only while it is what it was when it was listed: held open, a process keeps its number. */
+/** Ends one only while it is what it was when it was listed: held open, a process keeps its number. One that is ending already denies access. */
 export const endUnchanged = (wanted: readonly (Started & { title: string })[]) => powershell(`Add-Type -AssemblyName System.Core
 foreach ($each in (ConvertFrom-Json ${quoted(JSON.stringify(wanted.map(({ id, started, title }) => ({ id, started, title }))))})) {
 	try {
@@ -123,7 +125,10 @@ foreach ($each in (ConvertFrom-Json ${quoted(JSON.stringify(wanted.map(({ id, st
 		$null = $process.Handle
 		$started = ([DateTimeOffset]$process.StartTime).ToUnixTimeMilliseconds()
 		if ([Math]::Abs($started - $each.started) -le ${SAME_MOMENT_MS} -and $process.MainWindowTitle -ceq $each.title) { $process.Kill() }
-	} catch [ArgumentException], [InvalidOperationException] {}
+	} catch [ArgumentException], [InvalidOperationException] {
+	} catch [ComponentModel.Win32Exception] {
+		if (-not $process.WaitForExit(${GONE_WITHIN_MS})) { throw }
+	}
 }`);
 
 /**

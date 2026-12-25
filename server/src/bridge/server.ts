@@ -584,6 +584,16 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 	const test = about();
 
 	switch (method) {
+		case "test/refresh":
+			try {
+				const files = await whileAsked(socket, asked, params?.remainingMs, ({ signal }) =>
+					whileTelling(toCall(window, call), "bringing the window up to date with its files", () => untilAborted(registry.refresh(window), signal)));
+				if (files) tests.refreshed.set(String(call), files);
+				replyOk(socket, msg);
+			} catch (err) {
+				replyError(socket, msg, TartErrorCode.InternalError, (err as Error).message);
+			}
+			return;
 		case "test/start":
 			try {
 				const { id } = await startTest(socket, window, asked, { ...params, call });

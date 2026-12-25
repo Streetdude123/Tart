@@ -411,6 +411,7 @@ local function edit(scripts: { any }, options: { refuse: number?, failure: strin
 			Session = {
 				Like = function(launch: any): any return launch end,
 				Stop = function() end,
+				Refresh = function() end,
 				Launch = function(launch: any): any
 					studio.launch = launch
 					studio.atStart = count()
@@ -521,7 +522,7 @@ Spec["both ends of a stop take every breakpoint of ours out before the test ends
 		end },
 	} }).Stop()
 	studio.Breakpoints.new().Set(container("Shop", SCRIPT), { Line = 1, LogMessage = "", ContinueExecution = true })
-	loadPlugin("Tools/Peer", { modules = { Conditions = {}, DeviceLoan = {}, Lag = {}, Loans = {}, Ready = {}, Steps = {}, Breakpoints = studio.Breakpoints, Errors = { Flush = function() end }, Crashes = { Stop = function() end } }, globals = { game = { GetService = function(): any
+	loadPlugin("Tools/Peer", { modules = { Conditions = {}, DeviceLoan = {}, Lag = {}, Loans = {}, Ready = {}, Steps = {}, Update = {}, Breakpoints = studio.Breakpoints, Errors = { Flush = function() end }, Crashes = { Stop = function() end } }, globals = { game = { GetService = function(): any
 		return { EndTest = function()
 			table.insert(before, studio.count())
 		end }

@@ -9,9 +9,11 @@ mise run check           # before you commit: builds and tests what changed sinc
 mise run -f check        # everything; add -c to go on after a failure
 ```
 
-`quick` leaves out tests that start a whole server or Studio when quicker ones load what you changed, and names them;
-`--all` adds them. It finds what a test uses from the paths written in the code (`server/scripts/uses.mjs`), so write
-them as literals. When nothing names a changed file, it runs everything.
+`quick` leaves out tests that start a whole server or Studio while quicker ones stand as close to the change, and names
+them; `--all` adds them. For a change in `server/src` it also looks whether the quick tests ran the changed lines, and
+adds the slow ones when they didn't. In Luau it goes only by which test names the module, so it can miss what a slow test
+alone checks. It finds what a test uses from the paths written in the code (`server/scripts/uses.mjs`), so write them as
+literals. When nothing names a changed file, it runs everything.
 
 The full check is bound by the processor, about 120 seconds of its time. Another order, one shared runner or limit, and
 Node's compile cache made no difference that could be measured.

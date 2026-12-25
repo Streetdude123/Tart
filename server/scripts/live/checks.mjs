@@ -16,6 +16,7 @@ import { IN_PLUGIN_VM, SERVER, client, firstLine, isAlive, median, ms, oneStart,
 import { runErrors } from "./run-errors.mjs";
 import { conditionChecks, conditionsTwo } from "./condition-questions.mjs";
 import { variableChecks } from "./crash-questions.mjs";
+import { deviceChecks } from "./device-questions.mjs";
 import { leakChecks } from "./leak-questions.mjs";
 import { recovery } from "./recovery.mjs";
 import { styles } from "./styles.mjs";
@@ -632,7 +633,7 @@ export const phases = [
 			leavesNothing("solo-leaves-nothing"),
 		],
 	},
-	{ name: "tools", alone: true, opens: "Play Solo six times, started by Remotes.Playtest, try_scripts, profile_scripts and playtest", checks: [...toolsEngine, ...byTools, ...variableChecks, ...conditionChecks, ...leakChecks, stopTruth] },
+	{ name: "tools", alone: true, opens: "Play Solo eight times, started by Remotes.Playtest, try_scripts, profile_scripts and playtest", checks: [...toolsEngine, ...byTools, ...variableChecks, ...conditionChecks, ...leakChecks, ...deviceChecks.map((check) => needsDrawing(check)), stopTruth] },
 	{
 		name: "two",
 		alone: true,

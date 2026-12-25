@@ -9,6 +9,8 @@ const PLAYER = client(1);
 const DEVICES = ["desktop", "phone", "phone portrait", "tablet"];
 const HUD_PIXELS = 240 * 120;
 const TILE_PIXELS = (1568 * 1568 * 9) / 64;
+// Studio draws a phone smaller than its view, which leaves 0.64 with all four and at most 0.52 with one missing.
+const SHOWN_ON_ALL = 0.57;
 const RESTORED_WITHIN_MS = 5_000;
 
 const deviceNow = (studio) => studio.luau('return game:GetService("StudioDeviceSimulatorService"):GetDeviceAsync()', IN_PLUGIN_VM);
@@ -36,7 +38,7 @@ export const deviceChecks = [
 			const share = shown && (shown.hud * shown.width * shown.height) / hud;
 			const isRight = sizes.length === DEVICES.length && sizes[1][0] > sizes[1][1] && sizes[2][0] < sizes[2][1];
 			return {
-				ok: isBack && isRight && (share === undefined || (share > 0.7 && share < 1.3)),
+				ok: isBack && isRight && (share === undefined || (share > SHOWN_ON_ALL && share < 1.1)),
 				value: `${text.split("\n")[0]} ${share === undefined ? "HUD not measured" : `${Math.round(share * 100)}% of the HUD expected`}, ${shown?.width}x${shown?.height} in ${ms(took)}, view ${isBack ? "back" : "NOT BACK"}: ${path}`,
 			};
 		},

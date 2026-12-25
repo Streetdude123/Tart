@@ -84,6 +84,8 @@ local function load(invokes: any?, onClient: boolean?, services: { any }?): any
 	place.GetService = function(): any
 		return { IsServer = function(): boolean
 			return not onClient
+		end, IsEdit = function(): boolean
+			return place.isEdit == true
 		end }
 	end
 	local handover = loadPlugin("Lib/Handover", { globals = { game = { GetService = function() end } } })
@@ -102,9 +104,20 @@ local function load(invokes: any?, onClient: boolean?, services: { any }?): any
 				return nil
 			end },
 			Serialize = Serialize,
+			InvokeWatch = { Playtest = function(players: number?): string return `started with {players}` end },
 		},
 		globals = { game = place },
 	})
+end
+
+Spec["a playtest that records RemoteFunction calls is started from edit, and refused elsewhere"] = function()
+	local Remotes = load()
+	local ok, problem = pcall(Remotes.Playtest, 2)
+	assert(not ok and string.find(problem, "call it from edit", 1, true), problem)
+	place.isEdit = true
+	local started = Remotes.Playtest(2)
+	place.isEdit = nil
+	assert(started == "started with 2", started)
 end
 
 local PLAYER = { Name = "Ada" }

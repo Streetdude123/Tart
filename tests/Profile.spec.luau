@@ -4,9 +4,9 @@ local loadPlugin = require("./loadPlugin")
 
 local Spec = {}
 
-local function load(given: any?): any
+local function load(given: any?, studio: any?): any
 	local signal = { Connect = function(): any return { Disconnect = function() end } end, Wait = function() end }
-	local service: any = setmetatable({ Heartbeat = signal }, { __index = function(): any return {} end })
+	local service: any = setmetatable(studio or {}, { __index = function(_: any, key: string): any return if key == "Heartbeat" then signal else {} end })
 	local modules: any = {}
 	for _, name in { "Bridge", "Failure", "GameVm", "Sampler", "Samples", "Snippet" } do
 		modules[name] = {}
@@ -14,7 +14,24 @@ local function load(given: any?): any
 	for name, module in given or {} do
 		modules[name] = module
 	end
-	return loadPlugin("Lib/Profile", { modules = modules, globals = { game = { GetService = function(): any return service end } } })
+	return loadPlugin("Lib/Profile", { modules = modules, globals = { game = {
+		GetService = function(): any return service end,
+		QueryDescendants = function(): any return {} end,
+	} } })
+end
+
+Spec["LibMP is put where the place finds it and count_lines doesn't, or it says why not"] = function()
+	local studio: any = { FindFirstChild = function() end, LoadAsset = function() error("Studio Access to APIs is off", 0) end }
+	local module, problem = load(nil, studio).Install()
+	assert(not module and string.find(problem, "Studio Access to APIs is off", 1, true), problem)
+	local asset: any = {}
+	local isGone, tag = false, nil
+	function studio.LoadAsset(): any
+		return { FindFirstChildWhichIsA = function(): any return asset end, Destroy = function() isGone = true end }
+	end
+	function studio.AddTag(_: any, _instance: any, given: string) tag = given end
+	assert(load(nil, studio).Install() == asset and asset.Name == "LibMP" and asset.Parent == studio)
+	assert(isGone and tag == "excludeLOC")
 end
 
 local function outcome(fields: any): any
@@ -40,6 +57,18 @@ Spec["code that failed isn't better for having done less"] = function()
 	local raising = Compare(old, outcome({ errors = 500, allocatedKbPerCall = 1, report = report(0.1) }))
 	assert(not raising.better and string.find(raising.text, "500 of 500 calls errored", 1, true), raising.text)
 	assert(Compare(old, outcome({ report = report(0.5) })).better)
+end
+
+Spec["a report names the labels, the heaviest scopes and what filled the slowest frames"] = function()
+	local row = { name = "Shop::update", group = "Script", count = 4, selfMs = 3, inclusiveMs = 8, maxMs = 5, worstFrameMs = 6, worstFrameId = 2, worstFrameAbsoluteId = 102 }
+	local text = load({ Samples = { Render = function(): string return "Buoys.sway 40%" end } }).Summarise({
+		frames = 3, spanMs = 50, frameMeanMs = 16.7, frameP95Ms = 20, frameMaxMs = 21, frameMaxId = 2, frameMaxAbsoluteId = 102,
+		heapStartMb = 10, heapEndMb = 12.5, labels = { row }, top = { row }, samples = {},
+		spikes = { { frameId = 2, absoluteId = 102, cpuMs = 21, top = { { name = "Physics", selfMs = 9 } } } },
+	})
+	for _, said in { "3 frames over 50ms", "max 21.00ms (frame 2 / abs 102)", "(+2.5)", "4 calls  total 8.00ms  avg 2.00ms", "top 1 scopes", "abs 102: 21.00ms -- Physics 9.00ms", "Buoys.sway 40%" } do
+		assert(string.find(text, said, 1, true), `no "{said}" in\n{text}`)
+	end
 end
 
 Spec["a comparison without captures says that time wasn't compared"] = function()

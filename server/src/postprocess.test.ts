@@ -72,6 +72,22 @@ test("the bridge is busy until the upload is over, or a restart then would publi
 	assert.deepEqual([busy, registry.isBusy()], [[true], false]);
 });
 
+test("a screenshot draws the picture this server uploaded as an asset", async (t) => {
+	const images = join(process.env.TART_HOME!, "images");
+	mkdirSync(images, { recursive: true });
+	const red = new Surface(1, 1);
+	red.pixels.set([255, 0, 0, 255]);
+	writeFileSync(join(images, "gem.png"), encodePng(red));
+	process.env.ROBLOX_API_KEY = "test";
+	t.mock.method(globalThis, "fetch", async () => Response.json({ done: true, response: { assetId: "777" } }));
+	const { content } = await settle("upload_image", { content: [], job: { ...upload, file: "gem", allowSmall: true } });
+	assert.match(JSON.stringify(content), /rbxassetid:\/\/777/);
+
+	const image = { color: [1, 1, 1], a: 1, asset: 777 };
+	const { surface } = renderUiScene({ width: 4, height: 4, nodes: [{ k: "image", x: 0, y: 0, w: 4, h: 4, image }] } as never);
+	assert.deepEqual([...surface.pixels.subarray(0, 4)], [255, 0, 0, 255]);
+});
+
 test("where a file went reaches a caller who only reads the data", async () => {
 	const reply = await settle("export_rbxm", { content: [], structuredContent: { roots: 1 }, job: { name: "map", ext: "rbxm", data: "AAAA" } });
 	assert.match(String(reply.structuredContent?.note), /map\.rbxm/);

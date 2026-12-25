@@ -154,6 +154,26 @@ Spec["inspect_style shows the rules that fit, counts the rest, and says who won"
 	contains(run("InspectStyle", card, { root = "Hud.Shop", properties = { "BackgroundColor3" } }), "1 rule(s) that don't fit: .Row")
 end
 
+Spec["tart.Style names what Studio would have ignored: a property the class lacks, a selector it can't read"] = function()
+	local destroyed = 0
+	local Style = loadPlugin("Lib/Style", { globals = { game = { GetService = function() end }, Instance = { new = function(class: string): any
+		assert(DEFAULTS[class], "Unable to create")
+		return node(class, class, nil, { Destroy = function() destroyed += 1 end })
+	end } } })
+	local set: any = nil
+	local made = { SelectorError = "unknown state", SetProperties = function(_: any, properties: any) set = properties end }
+	local missing = Style.Apply(made, "TextLabel", { TextSize = 18, Colour = "$Accent", Bold = true })
+	assert(table.concat(missing, " ") == "Bold Colour" and set.TextSize == 18 and set.Colour == nil and destroyed == 1)
+	set = nil
+	local _, problem = Style.Apply(made, "GuiObject", { TextSize = 18 })
+	assert(set == nil and string.find(problem, `can't check against "GuiObject"`, 1, true), problem)
+	assert(Style.Selector(made, "Frame:Hver") == "unknown state" and made.Selector == "Frame:Hver")
+	made.SelectorError = ""
+	assert(Style.Selector(made, "Frame:Hover") == nil)
+	local read = Style.Read(node("TextLabel", "A", nil, { styled = { TextSize = 20 } }), { "TextSize", "Colour" })
+	assert(read.TextSize == 20 and read.Colour == 'no property "Colour"')
+end
+
 Spec["inspect_style doesn't call a value direct when the class has no defaults to compare with"] = function()
 	local gui = screen()
 	local text = run("InspectStyle", node("CoreThing", "Bar", gui, { Visible = true }), { root = "x", properties = { "Visible" } })

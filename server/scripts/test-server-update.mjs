@@ -91,7 +91,7 @@ async function checkout() {
 
 	// Each clone has its own copy of the module, which updates the checkout it is in.
 	const url = pathToFileURL(join(clone, "server", "dist", "server-update.js")).href;
-	const { applyServerUpdate, pendingServerUpdate } = await import(url);
+	const { applyServerUpdate, isApplyingServerUpdate, pendingServerUpdate } = await import(url);
 	const read = (path) => readFileSync(join(clone, path), "utf8");
 	return {
 		clone, read, go,
@@ -105,6 +105,7 @@ async function checkout() {
 		installed: () => ["version.txt", "server/dist/index.js", "node_modules/version.txt", "Tart.rbxmx"].map(read),
 		builds: () => readFileSync(builds, "utf8").split("\n").slice(0, -1),
 		apply: (commit) => applyServerUpdate(commit).catch((err) => `failed: ${err.message}`),
+		isApplying: isApplyingServerUpdate,
 		offered: async (maxAgeMs) => (await pendingServerUpdate(maxAgeMs))?.to,
 		leftovers: () => git(clone, ["worktree", "list"]).split("\n").length - 1 + Number(git(clone, ["status", "--porcelain"]) !== ""),
 	};
@@ -115,7 +116,10 @@ describe("an update", { concurrency: true }, () => {
 	test("two clicks at once run one update, which replaces everything the build makes", async () => {
 		const it = await checkout();
 		const commit = it.publish("new");
-		const answers = await Promise.all([it.apply(commit), it.apply(commit)]);
+		const clicks = [it.apply(commit), it.apply(commit)];
+		assert.equal(it.isApplying(), true, "a bridge that sees the new build would restart halfway");
+		const answers = await Promise.all(clicks);
+		assert.equal(it.isApplying(), false);
 		assert.match(answers[0], /^now at/);
 		assert.equal(answers[1], answers[0]);
 		assert.deepEqual(it.builds(), ["new"]);

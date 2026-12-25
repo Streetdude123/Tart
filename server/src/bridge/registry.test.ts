@@ -3,6 +3,7 @@ import { it, mock } from "node:test";
 import type { WebSocket } from "ws";
 import { peerFrame, say } from "./peer-frames.js";
 import type { LinkedSocket } from "./links.js";
+import { localService } from "../mcp.js";
 import { Playtest } from "./playtest.js";
 import type { Session } from "./session.js";
 import { fakeSocket, openRegistry, openSession, relayFor } from "./stand-ins.testing.js";
@@ -164,6 +165,30 @@ it("a call for a client on its way back waits as long as the test does, or until
 	mock.timers.tick(20_000);
 	assert.match(String(await late), /^client 1 .*; open: client 2$/);
 	assert.equal(await unnamed, two);
+});
+
+it("a stop asked for twice says what is still open, and what is left when the test ends is cut off", async () => {
+	const { test, link, join } = linkedTest();
+	const last = link(1);
+	join(last, "server");
+	test.finish("the person stopped it");
+	assert.equal(await test.stop(), "it is already closing, but 1 of its DataModels are still open");
+	test.end("the window left");
+	assert.equal(last.readyState, last.CLOSED);
+});
+
+it("a call made while its window reconnects waits for it", async () => {
+	const tools = [{ name: "get_tree", description: "", inputSchema: {} }];
+	const answering = () => {
+		const session = openSession("studio", fakeSocket((raw) => queueMicrotask(() => session.handleReply({ jsonrpc: "2.0", id: JSON.parse(raw).id, result: { content: [{ type: "text", text: "the tree" }] } } as never))), tools);
+		return session;
+	};
+	const before = answering();
+	const registry = openRegistry(before);
+	registry.remove(before);
+	const called = localService(registry).call("get_tree", {});
+	registry.add(answering());
+	assert.match(JSON.stringify(await called), /the tree/);
 });
 
 /** Every order these can come in. Those in one list keep theirs. */

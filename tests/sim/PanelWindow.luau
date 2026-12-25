@@ -162,10 +162,14 @@ function PanelWindow.open(options: Options): any
 		box.Text = text
 		signalOf(box, "FocusLost").fire()
 	end
+	function window.hasPanel(): boolean
+		return #widget:GetChildren() > 0
+	end
 	function window.unload()
 		unloading.fire()
 	end
 
+	window.load = load
 	load("init.server")
 	return window
 end

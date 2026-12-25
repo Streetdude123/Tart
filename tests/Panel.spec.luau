@@ -31,6 +31,7 @@ Spec["the panel connects with the port and token typed into it, and Disconnect e
 	end })
 	window.press("Connect")
 	assert(window.says("StatusWord") == "no token" and #window.dialled == 0)
+	assert(window.find("TokenGroup").Size.Y.Offset > 0 and window.says("ToggleWord") == "Hide", "the box to paste it in stays shut")
 	window.type("TokenInput", "secret")
 	window.type("PortInput", "9000")
 	window.press("Connect")
@@ -48,6 +49,7 @@ Spec["the panel connects with the port and token typed into it, and Disconnect e
 	expect(window, "connected", false, true)
 	window.unload()
 	assert(window.socket == nil, "a plugin that is gone keeps its connection")
+	assert(not window.hasPanel(), "a reloaded plugin would stack its panel on this one")
 end
 
 Spec["a place that was never saved has one id on this machine, whichever window asks"] = function()

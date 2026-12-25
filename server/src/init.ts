@@ -13,6 +13,8 @@ export const AGENTS_BLOCK = `${START} (Tart's init rewrites this block, so keep 
 
 Tart's \`execute\` tool reads, edits, playtests and captures the open Studio place. Do a whole job in one call and return only the answer. \`tart.help("<tool>")\` gives a tool's arguments.
 
+Use Tart for what needs live Studio. When the project's files or an \`export_rbxm\` file can answer, these are quicker if installed: \`r-engine\` runs game code, \`r-interface\` draws UI, \`r-object\` draws models. Confirm the final result in Studio.
+
 When the game is laggy and the cause isn't known, start with \`tart.profile_scripts({})\` while it lags.
 
 Before a job below, read its guide with \`tart.help("<guide>")\`, or load it as a skill if you have it:

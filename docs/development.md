@@ -18,6 +18,9 @@ one shared runner or limit, and Node's compile cache made no difference that cou
 
 ## Rules
 
+- Keep Tart to its job: what needs live Studio, in few steps and few tokens ([what it's for](../README.md#what-its-for)).
+  When a separate tool can answer from files, point a guide at it and leave the feature out of Tart. Don't bundle r-engine,
+  r-interface or r-object: they are GPL-2.0, and their commands change between releases.
 - Keep development time minimal and iterations fast. Get each answer from the quickest thing that can give it: `quick`, then
   `check`, then one Studio check with `--only`, and the full Studio run once before a release. Test a new behaviour offline
   where the simulator can show it. When Studio does something the simulator doesn't, teach the simulator.

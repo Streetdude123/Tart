@@ -1,5 +1,8 @@
 # Using Tart
 
+Tart is for work that needs live Studio. [What it's for](README.md#what-its-for) says which jobs belong to
+other tools.
+
 To change Tart itself, read [docs/development.md](docs/development.md) first.
 
 If `AGENTS.local.md` exists beside this file, read it before starting. It holds private instructions

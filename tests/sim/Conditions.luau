@@ -17,12 +17,15 @@ function Conditions.Simulator(process: Process): any
 	return {
 		GetDeviceListAsync = function(): { string } return DEVICES end,
 		GetDeviceAsync = function(): string return process.device end,
-		GetOrientationAsync = function(): any return { Name = process.orientation } end,
+		GetOrientationAsync = function(): any return process.orientation end,
 		SetDeviceAsync = function(_: any, id: string)
 			assert(id == "default" or table.find(DEVICES, id), `device not found: {id}`)
 			process.device = id
 		end,
-		SetOrientationAsync = function(_: any, orientation: string) process.orientation = orientation end,
+		SetOrientationAsync = function(_: any, orientation: any)
+			assert(process.device ~= "default" and process.device ~= "xbox", "orientation can only be set on mobile (phone or tablet) devices")
+			process.orientation = orientation
+		end,
 	}
 end
 

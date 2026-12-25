@@ -20,6 +20,11 @@ local function simulator(): any
 	return game:GetService("StudioDeviceSimulatorService" :: any)
 end
 
+-- Only phones and tablets turn.
+local function turn(orientation: any): (boolean, any)
+	return pcall(simulator().SetOrientationAsync, simulator(), orientation)
+end
+
 -- "phone", "tablet portrait", or a device's own id. Returns why not when there is none like it.
 function Device.Named(name: string): (Chosen?, string?)
 	local base, turned = string.gsub(name, " portrait$", "")
@@ -34,14 +39,23 @@ function Device.Named(name: string): (Chosen?, string?)
 	return { id = id, orientation = if turned > 0 then Enum.ScreenOrientation.Portrait else Enum.ScreenOrientation.LandscapeLeft }, nil
 end
 
-function Device.Now(): Chosen
-	return { id = simulator():GetDeviceAsync(), orientation = simulator():GetOrientationAsync() }
-end
-
--- Returns once the view has the device's size.
-function Device.Use(chosen: Chosen)
-	simulator():SetDeviceAsync(chosen.id)
-	if chosen.id ~= "default" then simulator():SetOrientationAsync(chosen.orientation) end
+-- Returns once the view has the device's size, with what undoes it. Every device keeps how it was last turned.
+function Device.Use(chosen: Chosen): () -> ()
+	local service = simulator()
+	local wasId, wasTurned = service:GetDeviceAsync(), service:GetOrientationAsync()
+	service:SetDeviceAsync(chosen.id)
+	local had = service:GetOrientationAsync()
+	local function undo()
+		turn(had)
+		service:SetDeviceAsync(wasId)
+		turn(wasTurned)
+	end
+	local isTurned, why = turn(chosen.orientation)
+	if not isTurned and chosen.orientation == Enum.ScreenOrientation.Portrait then
+		undo()
+		error(why, 0)
+	end
+	return undo
 end
 
 return Device

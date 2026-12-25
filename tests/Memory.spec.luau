@@ -1,0 +1,184 @@
+--!strict
+
+local expectContains = require("./expectContains")
+local loadPlugin = require("./loadPlugin")
+
+local Spec = {}
+
+local KB = 1024
+local MB = 1024 * KB
+
+local Memory = loadPlugin("Lib/Memory", { modules = { Failure = {} } })
+
+local function leaf(name: string, size: number): any
+	return { Name = name, Size = size }
+end
+
+local function branch(name: string, children: { any }): any
+	return { Name = name, Size = 0, Children = children }
+end
+
+local function sizes(scripts: { [string]: number }): any
+	local leaves = {}
+	for path, bytes in scripts do
+		table.insert(leaves, { Name = path, Size = bytes, Children = {} })
+	end
+	return branch("Root", { branch("ServerScriptService", { branch("Scripts", leaves) }) })
+end
+
+local function held(scripts: { [string]: { [string]: number } }): any
+	local holders = {}
+	for path, classes in scripts do
+		local leaves = {}
+		for class, count in classes do
+			table.insert(leaves, leaf(class, count))
+		end
+		table.insert(holders, branch(path, leaves))
+	end
+	return { Name = "Root", Size = 532, Children = holders }
+end
+
+local function readings(...: any): { any }
+	local made = {}
+	for _, each in { ... } do
+		table.insert(made, Memory.Join(sizes(each[1]), held(each[2] or {})))
+	end
+	return made
+end
+
+local function lines(text: string): { string }
+	return string.split(text, "\n")
+end
+
+Spec["a script's size and what it holds are one row, with the growth of both"] = function()
+	local text = Memory.Describe(readings(
+		{ { ["S.Leaky"] = 2.1 * MB, ["S.Calm"] = 9 * MB }, { ["S.Leaky"] = { Part = 380, Folder = 4 }, ["S.Calm"] = { Folder = 2 } } },
+		{ { ["S.Leaky"] = 2.6 * MB, ["S.Calm"] = 9 * MB }, { ["S.Leaky"] = { Part = 440, Folder = 4 }, ["S.Calm"] = { Folder = 2 } } },
+		{ { ["S.Leaky"] = 3.2 * MB, ["S.Calm"] = 9 * MB }, { ["S.Leaky"] = { Part = 500, Folder = 4 }, ["S.Calm"] = { Folder = 2 } } }
+	), 10)
+	assert(text == "memory over 10s, by growth: 12.2 MB in scripts (+1.1 MB)\n"
+		.. "  S.Leaky: 3.2 MB (+1.1 MB), holds 500 removed Part (+120), 4 Folder; steady", text)
+end
+
+Spec["a steady leak comes before a bigger load that happened once"] = function()
+	local text = lines(Memory.Describe(readings(
+		{ { ["S.Maps"] = 0, ["S.Late"] = 0, ["S.Leaky"] = 10 * KB } },
+		{ { ["S.Maps"] = 6 * MB, ["S.Late"] = 0, ["S.Leaky"] = 40 * KB } },
+		{ { ["S.Maps"] = 6 * MB, ["S.Late"] = 5 * MB, ["S.Leaky"] = 70 * KB } }
+	), 5))
+	assert(text[2] == "  S.Leaky: 70 KB (+60 KB); steady", text[2])
+	assert(text[3] == "  S.Maps: 6.0 MB (+6.0 MB); only in the 1st half", text[3])
+	assert(text[4] == "  S.Late: 5.0 MB (+5.0 MB); only in the 2nd half", text[4])
+end
+
+Spec["held instances that pile up are steady while garbage comes and goes"] = function()
+	local text = Memory.Describe(readings(
+		{ { ["S.Leaky"] = 100 * KB }, { ["S.Leaky"] = { Part = 0 } } },
+		{ { ["S.Leaky"] = 300 * KB }, { ["S.Leaky"] = { Part = 10 } } },
+		{ { ["S.Leaky"] = 90 * KB }, { ["S.Leaky"] = { Part = 20 } } }
+	), 5)
+	expectContains(text, "S.Leaky: 90 KB, holds 20 removed Part (+20); steady")
+end
+
+Spec["nothing that grew is one line, whatever is held"] = function()
+	local before = { { ["S.Calm"] = 2 * MB }, { ["TextChatService.Chat"] = { BindableEvent = 15 }, ["Folder.Bridge"] = { Folder = 1 } } }
+	local after = { { ["S.Calm"] = 2 * MB + 500 }, { ["TextChatService.Chat"] = { BindableEvent = 15 }, ["Folder.Bridge"] = { Folder = 2 } } }
+	local text = Memory.Describe(readings(before, before, after), 2.5)
+	assert(text == "memory over 2.5s: no script grew, 2.0 MB in scripts", text)
+end
+
+Spec["one reading ranks by size and leaves out crumbs"] = function()
+	local text = Memory.Describe(readings(
+		{ { ["S.Big"] = 3 * MB, ["S.Tiny"] = 900 }, { ["S.Tiny"] = { Folder = 1 }, ["(unknown)"] = { Part = 40, Folder = 9, Model = 5, Tool = 2 } } }
+	), 0)
+	assert(text == "memory now, by size: 3.0 MB in scripts\n  S.Big: 3.0 MB\n"
+		.. "  (unknown): holds 40 removed Part, 9 Folder, 7 others", text)
+end
+
+Spec["at most five scripts, and how many more grew"] = function()
+	local before, after = {}, {}
+	for index = 1, 8 do
+		before[`S.Script{index}`] = 0
+		after[`S.Script{index}`] = index * MB
+	end
+	local grown = lines(Memory.Describe(readings({ before }, { before }, { after }), 5))
+	assert(#grown == 7 and string.find(grown[2], "S.Script8:", 1, true), table.concat(grown, "\n"))
+	assert(grown[7] == "  and 3 more", grown[7])
+	assert(#lines(Memory.Describe(readings({ after }), 0)) == 6)
+end
+
+Spec["trees of another depth, and empty ones, are walked to their leaves"] = function()
+	local deep = branch("Root", { branch("A", { branch("B", { branch("C", { leaf("S.Deep", 2 * MB) }) }) }), leaf("S.Flat", MB) })
+	local text = Memory.Describe({ Memory.Join(deep, leaf("Root", 532)) }, 0)
+	assert(text == "memory now, by size: 3.0 MB in scripts\n  S.Deep: 2.0 MB\n  S.Flat: 1.0 MB", text)
+	assert(Memory.Describe({ Memory.Join(leaf("Root", 0), { Name = "Root" }) }, 0) == "memory now, by size: 0 B in scripts")
+end
+
+local function watching(service: any, waited: { number }): any
+	return loadPlugin("Lib/Memory", {
+		modules = {
+			Failure = { Text = tostring },
+			Scope = { Wait = function(seconds: number) table.insert(waited, seconds) end },
+		},
+		globals = { game = { GetService = function(): any return service end } },
+	})
+end
+
+Spec["it reads three times over the seconds, and once for none"] = function()
+	local reads, waited = 0, {}
+	local Watching = watching({
+		GetScriptMemoryAsync = function(): any
+			reads += 1
+			return sizes({ ["S.Leaky"] = reads * MB })
+		end,
+		GetUnparentedInstancesAsync = function(): any return held({}) end,
+	}, waited)
+	local text, failed = Watching.Watch(8)
+	assert(not failed and reads == 3 and #waited == 2 and waited[1] + waited[2] == 8)
+	expectContains(text, "S.Leaky: 3.0 MB (+2.0 MB); steady")
+	Watching.Watch(0)
+	assert(reads == 4 and #waited == 2)
+end
+
+Spec["a reading Studio refuses is a sentence"] = function()
+	local text, failed = watching({ GetScriptMemoryAsync = function() error("not now", 0) end }, {}).Watch(0)
+	assert(failed and text == "memory not read: not now", text)
+end
+
+local function profileScripts(isEdit: boolean, modules: { [string]: any }): any
+	local given: { [string]: any } = { Session = {}, Bridge = {}, Env = {}, Marker = {}, Memory = {}, Profile = {} }
+	for name, module in modules do
+		given[name] = module
+	end
+	local game = { GetService = function(): any return { IsEdit = function(): boolean return isEdit end } end }
+	return loadPlugin("Tools/ProfileScripts", { modules = given, globals = { game = game } })
+end
+
+Spec["profile_scripts hands memory to the live context and allows its seconds"] = function()
+	local sent: any, allowed: number? = nil, nil
+	local Tool = profileScripts(true, {
+		Session = { IsRunning = function(): boolean return true end, Await = function() end },
+		Bridge = { Invoke = function(_: string, arguments: any, timeout: number): (boolean, any)
+			sent, allowed = arguments, timeout
+			return true, { content = { { text = "memory" } } }
+		end },
+	})
+	local reply = Tool.Run({ memory = 90, where = "client", player = 2, observe = { seconds = 5 } })
+	assert(not reply.isError and sent.memory == 90 and sent.context == "client" and sent.player == 2)
+	assert(allowed == 155, tostring(allowed))
+	assert(Tool.Run({ memory = 121 }).isError and Tool.Run({ memory = -1 }).isError)
+end
+
+Spec["memory works alone and beside observe, and says when it failed"] = function()
+	local Tool = profileScripts(false, {
+		Memory = { Watch = function(seconds: number): (string, boolean) return `memory {seconds}`, seconds == 1 end },
+		Profile = { LastBuffer = {}, Observe = function(): string return "observed" end },
+	})
+	local alone = Tool.Run({ memory = 0 })
+	assert(alone.content[1].text == "memory 0" and not alone.isError, alone.content[1].text)
+	assert(Tool.Run({ memory = 1 }).isError)
+	expectContains(Tool.Run({ memory = 0, observe = {} }).content[1].text, "memory 0\n\nobserved\n\nThe last capture")
+	assert(Tool.Run({ memory = 0, autoSections = { "S.Shop" } }).isError, "nothing would count the sections")
+end
+
+return Spec

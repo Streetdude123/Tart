@@ -24,15 +24,15 @@ end
 Loans.Define("lag", function(was: any)
 	setDelay(was.inbound, was.outbound)
 end)
-Loans.Define("device", Device.Use, true)
 
 -- In this process. Says why when it can't.
 function Conditions.Set(wanted: Wanted): string?
 	if wanted.device then
 		local device, problem = Device.Named(wanted.device)
 		if not device then return problem end
-		local isSet, why = pcall(Device.Use, device)
-		if not isSet then return `Studio can't show {wanted.device}: {why}` end
+		local isSet, undo: any = pcall(Device.Use, device)
+		if not isSet then return `Studio can't show {wanted.device}: {undo}` end
+		Loans.Undo("device", undo)
 	end
 	if wanted.lag then
 		local isSet, why = pcall(setDelay, wanted.lag / 2, wanted.lag / 2)
@@ -60,8 +60,6 @@ end
 function Conditions.Before(players: number, wanted: Wanted): string?
 	if not wanted.device then return nil end
 	if players > 1 then return select(2, Device.Named(wanted.device)) end
-	local now = Device.Now()
-	Loans.Take("device", now)
 	return Conditions.Set({ device = wanted.device })
 end
 

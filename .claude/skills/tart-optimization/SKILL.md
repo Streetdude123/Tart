@@ -48,6 +48,7 @@ Find the workload that misses the target, measure it, and compare the smallest u
 
 ## Readouts and prerequisites
 
+- Growing memory: `profile_scripts { memory = 10 }` ranks scripts by growth, with the removed instances they still hold. Fix `steady` rows first; `only in the 1st half` is usually a one-time load. Slow leaks need a longer window, and the leaking flow has to run during it.
 - Collect worst frame, p95, per-call time, allocation per call and heap growth as relevant. `Profile.Compare` needs >15% better per-call time or worst frame, or >25% allocation, within its regression limits. Confirm the observed workload got better before keeping. Borderline results: [candidate verification](references/candidate-workflow.md#keep-it-only-if-the-game-feels-it).
 - Check the target actually ran. Missing labels, errors or implausibly small timings mean setup or an early return broke the capture. Realistic inputs, reset mutated state, no external service calls in a hammer loop (profile local work alone or stub the effect).
 - Named functions, `sections` and `autoSections` need nothing in the place. Frames, scopes and heap need LibMP; `installLibMP = true` inserts it (a place edit). `try_scripts` needs Studio's script injection permission. `apply_fix` needs Rojo syncing the target file.

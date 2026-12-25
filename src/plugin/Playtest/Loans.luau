@@ -9,18 +9,21 @@ local Bridge = require(script.Parent.Parent.Bridge)
 local Loans = {}
 
 local giveBack: { [string]: (was: any) -> () } = {}
-local isForgotten: { [string]: boolean? } = {}
 local out: { [string]: any } = {}
 
--- `forgotten` is for what Studio doesn't save, so there is nothing to note.
-function Loans.Define(name: string, how: (was: any) -> (), forgotten: boolean?)
-	giveBack[name], isForgotten[name] = how, forgotten
+function Loans.Define(name: string, how: (was: any) -> ())
+	giveBack[name] = how
+end
+
+-- For what Studio doesn't save, so that nothing is left of it in one that dies.
+function Loans.Undo(name: string, undo: () -> ())
+	out[name] = undo
 end
 
 -- Before the setting is changed. False when no note can be kept, and then it must stay as it is.
 function Loans.Take(name: string, was: any): boolean
 	out[name] = was
-	if not isForgotten[name] and not Bridge.Test("borrow", { name = name, was = was }) then out[name] = nil end
+	if not Bridge.Test("borrow", { name = name, was = was }) then out[name] = nil end
 	-- The test may have ended meanwhile, and all been returned.
 	return out[name] ~= nil
 end
@@ -29,8 +32,12 @@ function Loans.Return(name: string)
 	local was = out[name]
 	if was == nil then return end
 	out[name] = nil
+	if type(was) == "function" then
+		pcall(was)
+		return
+	end
 	-- Still noted if that fails.
-	if pcall(giveBack[name], was) and not isForgotten[name] then task.spawn(Bridge.Test, "return", { name = name }) end
+	if pcall(giveBack[name], was) then task.spawn(Bridge.Test, "return", { name = name }) end
 end
 
 function Loans.ReturnAll()

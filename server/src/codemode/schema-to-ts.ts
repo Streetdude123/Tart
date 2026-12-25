@@ -82,6 +82,9 @@ const CORE: { name: string; note: string; omit?: string[] }[] = [
 	{ name: "capture_view", note: "camera {name,pos,lookAt,fov?}; client default: player view" },
 ];
 
+/** What `help` tells of and the text every session starts with leaves out. */
+export const omittedFrom = (tool: string): readonly string[] => CORE.find(({ name }) => name === tool)?.omit ?? [];
+
 /** The API as the agent first sees it. Built from the snapshot, so it is the same text in every session. */
 export function buildDeclaration(isHidden: (tool: string) => boolean): string {
 	const byName = new Map(pluginTools.map((tool) => [tool.name, tool]));

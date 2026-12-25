@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,8 +7,11 @@ const OWN_FOLDER = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const START = "<!-- tart:start";
 const END = "<!-- tart:end -->";
 
+/** One more whenever the block changes, so that of two people on one game, the older Tart leaves the newer one's block alone. */
+export const REVISION = 2;
+
 /** Every session in the game pays for this text, so each guide gets one line. */
-export const AGENTS_BLOCK = `${START} (Tart's init rewrites this block, so keep your own notes outside it) -->
+export const AGENTS_BLOCK = `${START} ${REVISION} (Tart keeps this block up to date, so keep your own notes outside it) -->
 ## Roblox Studio, through Tart
 
 Tart's \`execute\` tool reads, edits, playtests and captures the open Studio place. Do a whole job in one call and return only the answer. \`tart.help("<tool>")\` gives a tool's arguments.
@@ -42,30 +45,76 @@ function isHiddenFromClaude(folder: string, agentsFile: string): boolean {
 	}
 }
 
+interface AgentsFile {
+	path: string;
+	text: string;
+	/** Where Tart's block is, if there is one. */
+	block?: { start: number; end: number; revision: number };
+}
+
+function readAgents(path: string): AgentsFile {
+	const bytes = existsSync(path) ? readFileSync(path) : Buffer.alloc(0);
+	const text = bytes.toString("utf8");
+	if (!Buffer.from(text, "utf8").equals(bytes)) throw new Error(`${path} isn't UTF-8 text. Save it as UTF-8 and run init again.`);
+
+	const start = text.indexOf(START);
+	const end = text.indexOf(END, start);
+	if (start < 0 && end < 0) return { path, text };
+	if (start < 0 || end < 0 || text.indexOf(START, start + 1) > start) {
+		throw new Error(`${path} should have one "${START}" and one "${END}" after it. Remove what is left of Tart's block and run init again.`);
+	}
+	const revision = Number(/^ (\d+)/.exec(text.slice(start + START.length))?.[1] ?? 1);
+	return { path, text, block: { start, end: end + END.length, revision } };
+}
+
+/** Returns whether the file changed. */
+function putBlock({ path, text, block }: AgentsFile): boolean {
+	const newline = text.includes("\r\n") ? "\r\n" : "\n";
+	const current = AGENTS_BLOCK.replaceAll("\n", newline);
+	const own = text.trimEnd();
+	const after = block ? text.slice(0, block.start) + current + text.slice(block.end) : `${own}${own ? newline + newline : ""}${current}${newline}`;
+	if (after === text) return false;
+
+	// An agent that starts right now may be reading it, and it can be a link to the real one.
+	const file = existsSync(path) ? realpathSync(path) : path;
+	const staged = `${file}.${process.pid}.new`;
+	try {
+		writeFileSync(staged, after);
+		renameSync(staged, file);
+	} finally {
+		rmSync(staged, { force: true });
+	}
+	return true;
+}
+
 /** Puts Tart's block in a game's AGENTS.md, or brings the one there up to date. Returns what to tell the person. */
 export function initProject(asked: string): string {
 	const folder = resolve(asked);
 	if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new Error(`There is no folder ${folder}.`);
 	if (realpathSync(folder) === realpathSync(OWN_FOLDER)) throw new Error("This is Tart's own folder. Run init in your game's folder.");
 
-	const path = join(folder, "AGENTS.md");
-	const bytes = existsSync(path) ? readFileSync(path) : Buffer.alloc(0);
-	const before = bytes.toString("utf8");
-	if (!Buffer.from(before, "utf8").equals(bytes)) throw new Error(`${path} isn't UTF-8 text. Save it as UTF-8 and run init again.`);
+	const agents = readAgents(join(folder, "AGENTS.md"));
+	const { path, block } = agents;
+	if (block && block.revision > REVISION) throw new Error(`Tart's block in ${path} is from a newer Tart than this one. Update Tart.`);
 
-	const start = before.indexOf(START);
-	const end = before.indexOf(END, start);
-	if ((start < 0) !== (end < 0) || before.indexOf(START, start + 1) > start) {
-		throw new Error(`${path} should have one "${START}" and one "${END}" after it. Remove what is left of Tart's block and run init again.`);
-	}
-
-	const newline = before.includes("\r\n") ? "\r\n" : "\n";
-	const block = AGENTS_BLOCK.replaceAll("\n", newline);
-	const own = before.trimEnd();
-	const after = start < 0 ? `${own}${own ? newline + newline : ""}${block}${newline}` : before.slice(0, start) + block + before.slice(end + END.length);
-	if (after !== before) writeFileSync(path, after);
-
-	const done = after === before ? `Tart's block in ${path} is already up to date.` : `${start < 0 ? "Added Tart's block to" : "Updated Tart's block in"} ${path}.`;
+	const verb = block ? "Updated Tart's block in" : "Added Tart's block to";
+	const done = putBlock(agents) ? `${verb} ${path}.` : `Tart's block in ${path} is already up to date.`;
 	if (!isHiddenFromClaude(folder, path)) return done;
 	return `${done}\nClaude Code won't read it yet, as it finds a CLAUDE.md first. Add the line "@AGENTS.md" to ${join(folder, "CLAUDE.md")}.`;
+}
+
+/**
+ * Brings the block that init put in the game an agent starts in up to date, looking no higher than its repository. The
+ * agent may have read the old one by then, so this returns what to tell it.
+ */
+export function refreshProject(folder: string): string | undefined {
+	for (let at = resolve(folder); ; at = dirname(at)) {
+		const agents = readAgents(join(at, "AGENTS.md"));
+		if (agents.block) {
+			if (agents.block.revision >= REVISION) return undefined;
+			putBlock(agents);
+			return `The part on Tart in ${agents.path} was an older Tart's and has just been replaced. Go by this:\n\n${AGENTS_BLOCK.split("\n").slice(1, -1).join("\n")}`;
+		}
+		if (existsSync(join(at, ".git")) || at === dirname(at)) return undefined;
+	}
 }

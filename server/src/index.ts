@@ -7,7 +7,7 @@ import { BridgeLink, RefusedError, type Attempt } from "./bridge-link.js";
 import { build } from "./build-stamp.js";
 import { config, log } from "./config.js";
 import { loadOrCreateToken } from "./auth.js";
-import { initProject } from "./init.js";
+import { initProject, refreshProject } from "./init.js";
 import { Manifest } from "./manifest.js";
 import { SessionRegistry } from "./bridge/registry.js";
 import { startBridge } from "./bridge/server.js";
@@ -146,6 +146,16 @@ async function attachToBridge({ again, onLost }: Attempt, serveHere: () => Promi
 	return serveHere();
 }
 
+/** A game's AGENTS.md that can't be read or written is no reason not to start. */
+function refreshed(): string | undefined {
+	try {
+		return refreshProject(process.cwd());
+	} catch (err) {
+		log("left Tart's block in AGENTS.md as it is:", (err as Error).message);
+		return undefined;
+	}
+}
+
 async function main(): Promise<void> {
 	if (process.argv[2] === "init") {
 		try {
@@ -179,7 +189,7 @@ async function main(): Promise<void> {
 			return local;
 		}),
 	);
-	await startMcp(link);
+	await startMcp(link, refreshed());
 	log(`token at ${config.tokenPath}, cached tools at ${config.manifestPath}`);
 
 	const shutdown = () => process.exit(0);

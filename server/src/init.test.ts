@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { searchCatalog } from "./codemode/schema-to-ts.js";
 import { guideNames, readGuide } from "./guides.js";
-import { AGENTS_BLOCK, initProject } from "./init.js";
+import { AGENTS_BLOCK, initProject, refreshProject, REVISION } from "./init.js";
 import { DEFAULT_MAX_RETURN_CHARS } from "./spill.js";
 
 function game(files: Record<string, string | Buffer> = {}) {
@@ -34,6 +35,38 @@ test("init keeps the person's own text and line endings, and replaces only its o
 	writeFileSync(join(made.folder, "AGENTS.md"), `${made.read().replace("Roblox Studio, through Tart", "An older text")}\r\nMore of mine.\r\n`);
 	assert.match(initProject(made.folder), /^Updated/);
 	assert.equal(made.read(), `# My game\r\n\r\nUse tabs.\r\n\r\n${block}\r\n\r\nMore of mine.\r\n`);
+});
+
+const OLD_BLOCK = "<!-- tart:start (Tart's init rewrites this block) -->\nAn older text.\n<!-- tart:end -->";
+
+test("an agent that starts in a game, or in a folder of it, has init's older block brought up to date and is told what it says now", () => {
+	using made = game({ "AGENTS.md": `# Mine\r\n\r\n${OLD_BLOCK}\r\n\r\nMore.\r\n`, "src/a.luau": "", ".git/HEAD": "" });
+	const told = refreshProject(join(made.folder, "src"));
+	assert.match(told!, /older Tart's.*\n\n## Roblox Studio, through Tart\n/);
+	assert.doesNotMatch(told!, /tart:(start|end)/);
+	assert.equal(made.read(), `# Mine\r\n\r\n${AGENTS_BLOCK.replaceAll("\n", "\r\n")}\r\n\r\nMore.\r\n`);
+	assert.deepEqual(readdirSync(made.folder).sort(), [".git", "AGENTS.md", "src"]);
+	assert.equal(refreshProject(made.folder), undefined);
+});
+
+test("nothing is written for an agent where init never ran, above its repository, or over a newer Tart's block", () => {
+	const newer = AGENTS_BLOCK.replace(`start ${REVISION}`, `start ${REVISION + 1}`).replace("Studio", "Newer Studio");
+	for (const [files, at] of [
+		[{ "AGENTS.md": "# Mine\n", ".git/HEAD": "" }, "."],
+		[{ "AGENTS.md": OLD_BLOCK, "game/.git/HEAD": "" }, "game"],
+		[{ "AGENTS.md": newer }, "."],
+	] as const) {
+		using made = game(files);
+		assert.equal(refreshProject(join(made.folder, at)), undefined);
+		assert.equal(made.read(), files["AGENTS.md"]);
+	}
+	using made = game({ "AGENTS.md": newer });
+	assert.throws(() => initProject(made.folder), /newer Tart.*Update Tart/);
+});
+
+test("a changed block has a new revision, or games would keep the old one", () => {
+	const text = AGENTS_BLOCK.slice(AGENTS_BLOCK.indexOf("\n"));
+	assert.deepEqual([REVISION, createHash("sha256").update(text).digest("hex").slice(0, 12)], [2, "7dd51befa3c1"], "add 1 to REVISION, and put both here");
 });
 
 test("init leaves a file alone when it can't tell what is Tart's, or can't read it", () => {

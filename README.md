@@ -89,16 +89,13 @@ You need **Node 20 or newer**, **git** and **Rojo 7.7** on your `PATH`. With Rok
    node "<path to Tart>/server/dist/index.js" init
    ```
 
-   This adds a short block to the game's `AGENTS.md` that says how to use Tart and which guide to read for which job. Your own text stays as it is, and running it again updates the block. Claude Code reads a `CLAUDE.md` instead when there is one, and `init` then tells you the line to add to it.
+   This adds a short block to the game's `AGENTS.md` that says how to use Tart and which guide to read for which job. Your own text stays as it is. You run this once per game: after that, Tart updates the block itself whenever an agent starts in the game's folder, and an older Tart leaves a newer block alone. Claude Code reads a `CLAUDE.md` instead when there is one, and `init` then tells you the line to add to it.
 
 To check the setup, ask your agent to run `tart.status()`.
 
 **Updating:** the panel has an **Updates** section that shows when this repo has something newer. Nothing installs until you press **Update** ([how it works](docs/plugin-updates.md)).
 
-After an update:
-
-1. Start a new agent session, or restart its Tart connection. A session that is already open keeps the old version.
-2. Run `init` in your game's folder again (step 6), so its `AGENTS.md` matches the new version.
+After an update, start a new agent session, or restart its Tart connection. A session that is already open keeps the old version.
 
 **Guides:** `.claude/skills/` teaches an agent building, UI, timelines, debugging and optimization. An agent reads one from any folder with `tart.help("tart-ui")`, so there is nothing to copy. In this repo they also load as skills.
 

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { join } from "node:path";
 import test, { after, before } from "node:test";
 import { connectPlugin, pluginTools, sandbox, startClient, textOf } from "./harness.mjs";
 
@@ -61,6 +63,27 @@ for (const [mode, budget] of Object.entries(UPFRONT_BUDGET)) {
 		assert.deepEqual(client.notifications.map((message) => message.method), []);
 	});
 }
+
+// Claude Code cuts a server's instructions there, and says so nowhere.
+const MOST_INSTRUCTIONS = 2_048;
+
+test("an agent that starts in a game with an older Tart's block has the file updated, and is told in full", async (t) => {
+	const box = await sandbox();
+	const game = join(box.home, "game");
+	const agents = join(game, "AGENTS.md");
+	mkdirSync(join(game, ".git"), { recursive: true });
+	writeFileSync(agents, "# Mine\n\n<!-- tart:start (old) -->\nold\n<!-- tart:end -->\n");
+	const [first, second] = [startClient(box, { cwd: game }), startClient(box, { cwd: game })];
+	t.after(async () => {
+		await Promise.all([first.stop(), second.stop()]);
+		box.remove();
+	});
+	const { instructions } = await first.initialize();
+	assert.match(instructions, /Go by this:[^]*tart-code-orchestration`: splitting work between agents$/);
+	assert.ok(instructions.length <= MOST_INSTRUCTIONS, `${instructions.length} characters`);
+	await second.initialize();
+	assert.match(readFileSync(agents, "utf8"), /^# Mine\n\n<!-- tart:start \d+ [^]*tart-ui[^]*<!-- tart:end -->\n$/);
+});
 
 test("the up-front text names every tool", async () => {
 	const [{ description }] = (await servers.code.client.request("tools/list")).tools;

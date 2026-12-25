@@ -344,13 +344,14 @@ export function enhancedService(service: ToolService): ToolService {
 	};
 }
 
-export async function startMcp(service: ToolService): Promise<Server> {
+/** `news` is for this session alone. */
+export async function startMcp(service: ToolService, news?: string): Promise<Server> {
 	const enhanced = enhancedService(service);
 	const exposed =
 		config.mode === "classic"
 			? { ...enhanced, list: async () => classicTools(await service.list()) }
 			: codeModeService(enhanced, { hybrid: config.mode === "hybrid" });
-	const instructions =
+	const always =
 		config.mode === "code"
 			? CODE_MODE_INSTRUCTIONS
 			: config.mode === "hybrid"
@@ -359,7 +360,7 @@ export async function startMcp(service: ToolService): Promise<Server> {
 
 	const server = new Server(
 		{ name: "tart", version: "0.1.0" },
-		{ capabilities: { tools: { listChanged: true } }, instructions },
+		{ capabilities: { tools: { listChanged: true } }, instructions: news ? `${always}\n\n${news}` : always },
 	);
 
 	let listed: string | undefined;

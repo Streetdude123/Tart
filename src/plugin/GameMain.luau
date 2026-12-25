@@ -63,7 +63,7 @@ return function(home: any)
 			return Snippet.Run(request)
 		end,
 		SyncLibs = Libs.Sync,
-		Timeline = Part.Run,
+		RunPart = Part.Run,
 	}
 
 	-- Anything else is a dotted path on `tart`, like "Game.Run".

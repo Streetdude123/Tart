@@ -7,7 +7,6 @@ import type { Playtest } from "./playtest.js";
 import type { Session } from "./session.js";
 
 const SOCKETS = "/playtest/";
-const UNNAMED = "its window didn't say which playtest it is part of: update the plugin and the server from the same clone";
 
 /**
  * Where a DataModel may open a socket of its own. Whoever opens one is that DataModel, without a token, so each works
@@ -55,9 +54,9 @@ export class LinkedSocket extends EventEmitter {
 	private early: Buffer[] = [];
 	/** Which client of its playtest it is, as its window numbers them. */
 	player?: number;
-	private settle!: (problem?: string) => void;
-	/** Its window has said who it is, or the link is gone. Gives why it can't be let in, if so. A hello over its own socket can come first. */
-	readonly introduced = new Promise<string | undefined>((resolve) => (this.settle = resolve));
+	private settle!: () => void;
+	/** Its window has said who it is, or the link is gone. A hello over its own socket can come first. */
+	readonly introduced = new Promise<void>((resolve) => (this.settle = resolve));
 	/** Set once it has said hello. */
 	peer?: Session;
 	/** The DataModel itself is gone, not just the way to it. */
@@ -132,10 +131,10 @@ export class LinkedSocket extends EventEmitter {
 		for (const frame of this.early.splice(0)) this.emit("message", frame);
 	}
 
-	introduce(test?: string, player?: number): void {
-		if (test) this.window.tests.place(this, test);
+	introduce(test: string, player?: number): void {
+		this.window.tests.place(this, test);
 		this.player = player;
-		this.settle(test ? undefined : UNNAMED);
+		this.settle();
 	}
 
 	offerSocket(port: number): void {
@@ -170,6 +169,7 @@ export class LinkedSocket extends EventEmitter {
 		this.settle();
 		this.own?.close();
 		this.emit("close");
+		if (this.peer) this.test.leave(this.peer, lost);
 		this.test.unlink(this);
 	}
 }

@@ -15,8 +15,7 @@ process.env.TART_GIT = "off";
 
 const { config } = await import("../dist/config.js");
 const { loadOrCreateToken } = await import("../dist/auth.js");
-const { Manifest } = await import("../dist/manifest.js");
-const { SessionRegistry } = await import("../dist/bridge/registry.js");
+const { openRegistry } = await import("../dist/bridge/stand-ins.testing.js");
 const { localService } = await import("../dist/mcp.js");
 const { CARRY, peerFrame, readPeerFrame, say } = await import("../dist/bridge/peer-frames.js");
 const { startBridge } = await import("../dist/bridge/server.js");
@@ -32,7 +31,7 @@ const skip = spawnSync("lune", ["--version"]).status === 0 ? false : "lune isn't
 
 async function openStudio(t, windows, { sockets: ownSockets = true } = {}) {
 	config.port = 0;
-	const registry = new SessionRegistry(new Manifest());
+	const registry = openRegistry();
 	const service = localService(registry);
 	const bridge = await startBridge(registry, service);
 	const setup = { root, port: String(bridge.address().port), token: loadOrCreateToken(), broken: ownSockets ? undefined : ["no own sockets"], windows };

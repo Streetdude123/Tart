@@ -216,13 +216,13 @@ describe("one bridge", { concurrency: true }, () => {
 		};
 		const window = await open(`ws://127.0.0.1:${box.port}`);
 		const tools = [{ name: "reply", description: "x", inputSchema: { type: "object" } }];
-		window.socket.send(JSON.stringify({ id: 1, method: "session/hello", params: { token, protocolVersion: PROTOCOL_VERSION, sessionId: randomUUID(), placeId: "1", placeName: "W", tools } }));
+		window.socket.send(helloOf({ token, protocolVersion: PROTOCOL_VERSION, sessionId: randomUUID(), placeId: "1", placeName: "W", tools }));
 		await window.next("welcome", /"ok":true/);
 		const relay = (body) => window.socket.send(peerFrame(1, body));
 		relay(say.opened);
 		if (word) relay(word);
 		const address = await window.next("address", (frame) => frame?.url);
-		const hello = JSON.stringify({ id: 1, method: "session/hello", params: { sessionId: "p", role: "server" } });
+		const hello = helloOf({ sessionId: "p", role: "server" });
 		return { window, relay, address, hello, open };
 	}
 
@@ -240,7 +240,7 @@ describe("one bridge", { concurrency: true }, () => {
 	test("a client's hello waits until its window has said which client it is", async (t) => {
 		const { relay, address, open } = await linkedWindow(t, "");
 		const own = await open(address);
-		own.socket.send(JSON.stringify({ id: 1, method: "session/hello", params: { sessionId: "p", role: "client" } }));
+		own.socket.send(helloOf({ sessionId: "p", role: "client" }));
 		await wait(100);
 		assert.deepEqual(own.heard, []);
 		relay(say.ready(PLAYTEST, 3));
@@ -250,20 +250,11 @@ describe("one bridge", { concurrency: true }, () => {
 	test("a client whose link goes before its number came is cut off, not refused", async (t) => {
 		const { relay, address, open } = await linkedWindow(t, "");
 		const own = await open(address);
-		own.socket.send(JSON.stringify({ id: 1, method: "session/hello", params: { sessionId: "p", role: "client" } }));
+		own.socket.send(helloOf({ sessionId: "p", role: "client" }));
 		const closed = once(own.socket, "close");
 		relay(say.gone);
 		await closed;
 		assert.deepEqual(own.heard, []);
-	});
-
-	test("a DataModel whose window doesn't name its playtest is refused, and told why", async (t) => {
-		for (const unnamed of [say.ready("").trim(), say.ready("1")]) {
-			const { window, relay, hello } = await linkedWindow(t, unnamed);
-			relay(hello);
-			await window.next("refusal", /"error":.*which playtest it is part of/);
-			await window.next("end", (frame) => frame?.kind === "gone");
-		}
 	});
 
 	test("an address Studio didn't use is worth nothing once its DataModel says it stays on the link", async (t) => {

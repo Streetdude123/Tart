@@ -107,6 +107,10 @@ local function same(got: { string }, expected: { string })
 	assert(a == b, `got {string.sub(a, 1, 200)}, expected {string.sub(b, 1, 200)}`)
 end
 
+local function ready(number: number, test: string, player: number?): string
+	return write(number, PeerFrames.Ready(test, player))
+end
+
 -- Who has become ready since it was last asked, and as which client.
 local function saidReady(frames: { string }, expected: { string })
 	task.wait(A_WHILE)
@@ -305,14 +309,14 @@ Spec["the window numbers clients as Studio does, and no number goes to a second 
 	join("")
 	local _, second = join(" 0 2")
 	join(" 0 1")
-	saidReady(frames, { write(1, PeerFrames.Ready("test")), write(2, PeerFrames.Ready("test", 2)), write(3, PeerFrames.Ready("test", 1)) })
+	saidReady(frames, { ready(1, "test"), ready(2, "test", 2), ready(3, "test", 1) })
 	second.lose()
 	join(" 0 2")
-	saidReady(frames, { write(4, PeerFrames.Ready("test", 3)) })
+	saidReady(frames, { ready(4, "test", 3) })
 	relay.Down()
 	join(" 0 0")
 	relay.Up(hearing(relay, frames))
-	saidReady(frames, { write(1, PeerFrames.Ready("test")), write(3, PeerFrames.Ready("test", 1)), write(4, PeerFrames.Ready("test", 3)), write(5, PeerFrames.Ready("test", 4)) })
+	saidReady(frames, { ready(1, "test"), ready(3, "test", 1), ready(4, "test", 3), ready(5, "test", 4) })
 	same({ table.concat(relay.Players().test, ",") }, { "2,1,3,4" })
 
 	-- The window's plugin is reloaded, and only the DataModels still know.
@@ -324,7 +328,7 @@ Spec["the window numbers clients as Studio does, and no number goes to a second 
 	join(" 3 2")
 	join(" 0 3")
 	join(" 3 0")
-	saidReady(frames, { write(1, PeerFrames.Ready("test", 3)), write(2, PeerFrames.Ready("test", 4)), write(3, PeerFrames.Ready("test", 5)) })
+	saidReady(frames, { ready(1, "test", 3), ready(2, "test", 4), ready(3, "test", 5) })
 end
 
 Spec["each playtest numbers its clients from 1, whatever others are linked"] = function()
@@ -343,10 +347,10 @@ Spec["each playtest numbers its clients from 1, whatever others are linked"] = f
 	local late = PluginLinks.Spawn(edit)
 	join(" 0 1", "new")
 	join("", "new")
-	saidReady(frames, { write(1, PeerFrames.Ready("old")), write(2, PeerFrames.Ready("old", 1)), write(4, PeerFrames.Ready("new", 1)), write(5, PeerFrames.Ready("new")) })
+	saidReady(frames, { ready(1, "old"), ready(2, "old", 1), ready(4, "new", 1), ready(5, "new") })
 	dial(late, false, " 0 1", "old")
 	join(" 0 0", "new")
-	saidReady(frames, { write(3, PeerFrames.Ready("old", 2)), write(6, PeerFrames.Ready("new", 2)) })
+	saidReady(frames, { ready(3, "old", 2), ready(6, "new", 2) })
 	local used = relay.Players()
 	same({ table.concat(used.old, ","), table.concat(used.new, ",") }, { "1,2", "1,2" })
 	for _, link in first do link.lose() end

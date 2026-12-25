@@ -4,6 +4,7 @@
 
 local Deadline = require(script.Parent.Deadline)
 local Scope = require(script.Parent.Scope)
+local Serialize = require(script.Parent.Serialize)
 
 local Runner = {
 	-- Begins an undo step for some code. Env sets it in the edit session, the only place with an undo history.
@@ -34,17 +35,28 @@ function Runner.Run(chunk: Chunk, options: Options, ...: any): (boolean, any, st
 	local started: boolean, abandoned: boolean = false, false
 	local step: Step? = nil
 
-	-- Whether waitUntil has yet to return anything, nil included.
-	local isMute: boolean = false
+	-- What waitUntil returned last. It may give a reason after the false.
+	local last: { [any]: any }? = nil
 	local function told(...: any): any
-		isMute = select("#", ...) == 0
+		last = table.pack(...)
 		return (...)
+	end
+
+	local function answer(): string
+		if not last then return "" end
+		if last.n == 0 then return "; it never returned anything, so check that it says 'return'" end
+		local shown: { string } = {}
+		for index = 1, last.n do
+			local ok: boolean, text: any = pcall(Serialize.Render, last[index])
+			shown[index] = if ok then text else "?"
+		end
+		return `; it last returned {table.concat(shown, ", ")}`
 	end
 
 	local function late(): string
 		local spent: string = Deadline.Spent(deadline)
 		return if predicate
-			then `waitUntil still wasn't true {spent}{if isMute then "; it never returned anything, so check that it says 'return'" else ""}. Code did not run.`
+			then `waitUntil still wasn't true {spent}{answer()}. Code did not run.`
 			else `the time was over {spent}, before the code could start. Code did not run.`
 	end
 

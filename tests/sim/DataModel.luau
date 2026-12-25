@@ -67,6 +67,8 @@ export type Options = {
 	tasks: { [string]: any }?,
 	-- Seconds it has been running for.
 	age: number?,
+	-- DescendantAdded, in a playtest.
+	adding: any?,
 	-- More of the engine's globals, or others instead of the ones here.
 	engine: { [string]: any }?,
 }
@@ -209,7 +211,8 @@ function DataModel.new(options: Options): (path: string) -> any
 		Name = options.name,
 		PlaceId = options.placeId,
 		Loaded = DataModel.Event(),
-		IsLoaded = function() return true end,
+		-- Never true on a playtest's server, as measured.
+		IsLoaded = function() return options.isClient end,
 		GetService = function(_: any, name: string): any
 			return services[name] or error(`the sim has no {name}`)
 		end,
@@ -219,6 +222,10 @@ function DataModel.new(options: Options): (path: string) -> any
 	local history: any = services.ChangeHistoryService
 	for _, name in { "ItemChanged", "DescendantAdded", "DescendantRemoving" } do
 		(game :: any)[name] = history and history.signals[name]
+	end
+	-- A playtest's, which has no undo history but does add instances.
+	if options.adding then
+		(game :: any).DescendantAdded = options.adding
 	end
 
 	local environment: { [string]: any } = {

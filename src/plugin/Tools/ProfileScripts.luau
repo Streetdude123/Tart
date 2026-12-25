@@ -9,6 +9,7 @@
 
 local RunService = game:GetService("RunService")
 
+local Arguments = require(script.Parent.Parent.Exec.Arguments)
 local Bridge = require(script.Parent.Parent.Bridge)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Env = require(script.Parent.Parent.Env)
@@ -189,6 +190,7 @@ Tool.Definition = {
 				minimum = 1,
 				maximum = 8,
 			},
+			ready = Arguments.ready,
 		},
 	},
 	tags = { title = "Profile Scripts", destructive = true },
@@ -364,7 +366,7 @@ local function orchestrate(arguments: any): Result
 	local notUp, reachable = Session.Await(if onClient then 1 else 0, if player then { player } else nil)
 	if notUp then
 		if started then Session.EndIfCancelled() end
-		return Reply.Fail(`the {context} never came up ({notUp})`)
+		return Reply.Fail(if started then `the playtest started, but {notUp}` else `the {context} never came up ({notUp})`)
 	end
 
 	if isVerdict then

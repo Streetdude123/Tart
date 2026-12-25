@@ -376,6 +376,7 @@ Stopping "the current one" at the end of a timeline could otherwise end a person
 | `test/ended` | `id`, `reason?` | `ok`. The call that started that test has returned, whether or not it is the current one |
 | `test/status` | — | `running`: its age and clients as text, and how many other playtests are open. Absent when there isn't one. `id`: which one that is |
 | `test/await` | `clients`: how many, `named?`: which numbers | `ready`, `reason` when it isn't, and `player`, the client that a call naming none reaches. The playtest knows how long its DataModels may take |
+| `test/ready` | `remainingMs`: what is left of the call's own time | nothing once the game can be played, which the call that started the test waits for: the agent's own `.tart/ready.*.luau` says so for its side, `Playtest/Ready.luau` for a side without one. `problem` when a file of theirs failed or never came true; a game that only stays busy is no problem. Answers at once for a call with `ready: false`. Takes `tool/cancel` as `tool/invoke` does |
 | `test/breakMode` | nothing | `mode`: `never` or `other`, what the person has Studio do on errors, and nothing when that can't be told. An error's variables are only read for `never` |
 | `test/borrow` | `name`, `was` | nothing. A test is about to change that setting of the person's, which was `was`. While it is noted, the next window that connects is asked to put it back |
 | `test/return` | `name` | nothing. It is put back, which is noted until Studio has saved it, 3 s later |
@@ -538,7 +539,8 @@ The server hashes the file the same way, so the two only differ when the content
 `problem` is `differs`, `not on disk` (a script made in Studio that Rojo has nowhere to write), or
 `not in studio` (a file that never synced). Paths Rojo doesn't manage are skipped entirely. Refused
 with `-32600` when the chat whose call this is part of has no `default.project.json` — start it from the project
-folder, or point `TART_PROJECT` at one — or when chats from two projects have calls open in the window.
+folder, or point `TART_PROJECT` at one. A request the plugin
+makes while it runs a call names that call's id as `call`, beside `method`: that is how the server knows whose it is.
 
 ## 9. `source/write` and `ledger/*` — the plugin asking the server to keep something
 
@@ -552,7 +554,8 @@ in the repo. Refused when the chat has no Rojo project, as above, or Rojo has no
 ```
 
 The reply is `{ "file": "<absolute path>", "previous": "<what the file held before>" }`, so the
-caller can put it back.
+caller can put it back. With `base`, it is refused unless the file still holds that text: edits were made to Studio's copy,
+and would take back whatever only the file has.
 
 `ledger/read` and `ledger/write` keep a per-place JSON record under
 `~/.tart/optimization/<placeId>.json` for the optimization pass — one object per script path.

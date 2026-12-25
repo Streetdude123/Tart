@@ -9,9 +9,11 @@ local task = require("@lune/task")
 
 -- Pure helpers, which no test has a reason to stand in for.
 local SHARED: { [string]: any } = {
+	Arguments = require("../src/plugin/Exec/Arguments"),
 	Fnv = require("../src/plugin/Lib/Fnv"),
 	PeerFrames = require("../src/plugin/Bridge/PeerFrames"),
 	Reply = require("../src/plugin/Exec/Reply"),
+	Serialize = require("../src/plugin/Exec/Serialize"),
 }
 
 local NO_STEPS = {

@@ -29,6 +29,7 @@ import { DEFAULT_MAX_RETURN_CHARS, defaultSpillStore } from "./spill.js";
 import type { ExposedTool, SessionRegistry } from "./bridge/registry.js";
 import { contextOf, routeFor } from "./bridge/routing.js";
 import { errorsDuring } from "./bridge/game-errors.js";
+import { readyDuring } from "./bridge/ready.js";
 import { findWindows, withWindows, withoutWindows } from "./bridge/windows.js";
 import type { ProgressUpdate, Session } from "./bridge/session.js";
 
@@ -407,13 +408,14 @@ async function callLocal(
 	}
 
 	const withErrors = errorsDuring(session, target);
+	const withReady = readyDuring(session);
 	try {
 		const { apiKey, ...withoutKey } = args;
 		// Stored here: it's the caller's secret, which Studio has no use for.
 		const stored = exposed.tool.name === "upload_image" && typeof apiKey === "string" && apiKey.trim() !== "" ? `[remembered the API key in ${storeApiKey(apiKey)}]` : undefined;
 		if (stored && !args.file && !args.root) return { content: [{ type: "text", text: stored }] };
 		const reply = await callWithLibs(session, target, exposed.tool.name, stored ? withoutKey : conditional ? readArgs : args, onProgress, limits, asked && { ...asked, here: registry.windowNamed(name.split("__")[0]!) === target });
-		const settled = withErrors(exposed.tool.name, target !== session, await settle(exposed.tool.name, reply));
+		const settled = withErrors(exposed.tool.name, target !== session, withReady(await settle(exposed.tool.name, reply)));
 		if (stored) settled.content.push({ type: "text", text: stored });
 		const result = conditional ? validateRead(exposed, readArgs, ifRevision, settled) : settled;
 		// Only a real reply is cached: a timeout is exactly what's worth retrying.

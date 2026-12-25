@@ -291,7 +291,7 @@ async function connectSession(greet, hello, onCall, takes = () => false) {
 		for (const [lib, { source }] of Object.entries(args._libs ?? {})) libs.set(lib, source);
 		for (const lib of args._libsDeleted ?? []) libs.delete(lib);
 		if (args._defineLib) libs.set(args._defineLib.name, args._defineLib.source);
-		const [result, job] = [(await onCall?.(params)) ?? { content: [{ type: "text", text: "ok" }] }].flat();
+		const [result, job] = [(await onCall?.({ id, ...params })) ?? { content: [{ type: "text", text: "ok" }] }].flat();
 		return { result: syncs ? { ...result, libsSynced: true } : result, job };
 	};
 
@@ -345,12 +345,12 @@ async function connectSession(greet, hello, onCall, takes = () => false) {
 		welcome: await connect(),
 		send: (frame) => socket.send(frame),
 		close,
-		/** The server's reply to a request of the plugin's own. */
-		request: (method, params) => {
+		/** The server's reply to a request of the plugin's own, made while it runs `call`. */
+		request: (method, params, call) => {
 			const id = `ask-${randomUUID()}`;
 			const own = socket;
 			const reply = new Promise((resolve) => asked.set(id, resolve));
-			own.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+			own.send(JSON.stringify({ jsonrpc: "2.0", id, method, params, call }));
 			return Object.assign(reply, { cancel: () => own.send(JSON.stringify({ jsonrpc: "2.0", method: "tool/cancel", params: { id } })) });
 		},
 		/** Comes back after the bridge itself went away. */

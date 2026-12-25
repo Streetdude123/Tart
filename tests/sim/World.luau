@@ -58,6 +58,7 @@ end
 
 local function player(number: number, isNumbered: boolean): any
 	local made = Scripts.new("Player", `Player{number}`)
+	made.Character = {}
 	made.UserId = if isNumbered then -number else 1
 	Scripts.new("PlayerGui", "PlayerGui", made).ScreenOrientation = roblox.Enum.ScreenOrientation.Sensor
 	return made

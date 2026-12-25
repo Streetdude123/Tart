@@ -36,7 +36,7 @@ export const runErrors = [
 		proves: "a run of a game that throws nothing has no line on errors, other plugins' and Studio's own included",
 		async run({ studio }) {
 			const { text, took } = await withoutNoisy(studio, () => run(studio, { server: "task.wait(1) return 1" }));
-			const ok = text === "server:\nreturned: 1";
+			const ok = /^server:\nreturned: 1\n\nReady [\d.]+s after connecting\.$/.test(text);
 			return { ok, value: `${ok ? "nothing extra" : `said ${JSON.stringify(text)}`}, ${ms(took)} for the run` };
 		},
 	},

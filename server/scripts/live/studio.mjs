@@ -86,6 +86,8 @@ export function serverEnv({ home, port, product = "Tart" }) {
 export class Studio {
 	client;
 	#handle;
+	/** The agent's folder, where it looks for .tart/. */
+	folder;
 	/** What a script calls the product. */
 	global;
 	mayBeRunning = false;
@@ -94,7 +96,8 @@ export class Studio {
 
 	constructor({ home, port, dist, product = "Tart" }) {
 		this.global = product.toLowerCase();
-		this.client = startClient({ env: serverEnv({ home, port, product }) }, { dist });
+		this.folder = home;
+		this.client = startClient({ env: serverEnv({ home, port, product }) }, { dist, cwd: home });
 	}
 
 	/** Resolves once the fixture answers. Refuses when anything else is what's connected. */

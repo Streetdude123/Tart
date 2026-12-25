@@ -1,0 +1,81 @@
+--!strict
+
+-- Whether one side of a playtest can be played, as far as that shows from outside: the game has loaded, the player has a
+-- character, and the game has stopped building. A game that builds its world or interface at the start adds many
+-- instances at once or takes long frames, on one side and then the other, so the server asks both until neither has.
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local Scope = require(script.Parent.Parent.Exec.Scope)
+
+-- Longer than the pauses between batches in the games measured, 0.1 to 0.4 s.
+local QUIET_SECONDS = 0.5
+local LONG_FRAME_SECONDS = 0.25
+-- Within QUIET_SECONDS. A character walking and shooting adds fewer.
+local MANY_INSTANCES = 20
+-- Counting costs a little for each instance the game adds, so it ends soon after the last question.
+local UNASKED_SECONDS = 2
+
+type Watch = { busyAt: number, why: string, askedAt: number }
+
+local Ready = {}
+
+local watch: Watch? = nil
+
+local function begin(): Watch
+	local now = os.clock()
+	local made: Watch = { busyAt = now, why = "it has only just connected", askedAt = now }
+	local added, countedFrom, lastFrame = 0, now, now
+	local adding = game.DescendantAdded:Connect(function()
+		added += 1
+	end)
+	local frames: RBXScriptConnection
+	frames = RunService.Heartbeat:Connect(function()
+		now = os.clock()
+		local took = now - lastFrame
+		lastFrame = now
+		if took > LONG_FRAME_SECONDS then
+			made.busyAt, made.why = now, string.format("a frame took %.1fs", took)
+		end
+		if added >= MANY_INSTANCES then
+			made.busyAt, made.why = now, `it is still adding instances ({added} in {string.format("%.1f", now - countedFrom)}s)`
+			added, countedFrom = 0, now
+		elseif now - countedFrom >= QUIET_SECONDS then
+			added, countedFrom = 0, now
+		end
+		if now - made.askedAt > UNASKED_SECONDS then
+			adding:Disconnect()
+			frames:Disconnect()
+			if watch == made then watch = nil end
+		end
+	end)
+	return made
+end
+
+local function missing(): string?
+	local player = Players.LocalPlayer
+	-- A server's game never says it has loaded.
+	if not player then return nil end
+	if not game:IsLoaded() then return "it hasn't loaded" end
+	return if player.Character or not Players.CharacterAutoLoads then nil else "its player has no character"
+end
+
+-- Waits up to `seconds` until this side is playable. Returns whether it had to wait, then what kept it when time ran out.
+function Ready.Settle(seconds: number): (boolean, string?)
+	local own = watch or begin()
+	watch = own
+	local began = os.clock()
+	local waited = false
+	while true do
+		local now = os.clock()
+		own.askedAt = now
+		local why = missing() or (if now - own.busyAt < QUIET_SECONDS then own.why else nil)
+		if not why then return waited, nil end
+		if now - began >= seconds then return true, why end
+		waited = true
+		Scope.Task.wait()
+	end
+end
+
+return Ready

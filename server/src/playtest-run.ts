@@ -1,5 +1,6 @@
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { hintIn, isErrorLine } from "./bridge/game-errors.js";
+import { isReadyLine } from "./bridge/ready.js";
 import type { ProgressUpdate } from "./bridge/session.js";
 import { RequestLimits, cleanupLimits, type CallLimits } from "./limits.js";
 import { compact } from "./query.js";
@@ -106,13 +107,14 @@ export async function runPlaytestOnce(
 	const startResult = await service.call(playtestName, startArgs, onProgress, limits);
 	const startText = textOf(startResult);
 	// Checked before isError: these starts can leave a test open, while any other failed start opened none.
-	if (startText.includes("hasn't connected") || limits.signal.aborted) {
+	if (startText.startsWith("Playtest started, but") || limits.signal.aborted) {
 		const stopAfterFail = await service.call(playtestName, { action: "stop" }, onProgress, cleanup);
 		return errorResult(`${startText}\n\n${textOf(stopAfterFail)}`);
 	}
 	if (startResult.isError) return startResult;
 
 	const [noVariables] = /No variables: .*/.exec(startText) ?? [];
+	const ready = startResult.content.flatMap((block) => (block.type === "text" && isReadyLine(block.text) ? [block.text] : []));
 	const sections: string[] = noVariables ? [noVariables] : [];
 	const data: Record<string, unknown> = {};
 	const asked = format === undefined ? { timeoutSeconds } : { timeoutSeconds, format };
@@ -162,6 +164,7 @@ export async function runPlaytestOnce(
 		stopResult.isError || sections.length === 0
 			? [textOf(stopResult)]
 			: stopResult.content.flatMap((block) => (block.type === "text" && isErrorLine(block.text) ? [block.text] : []));
+	ending.unshift(...ready);
 	if (hint && !hintIn(stopResult.content)) ending.push(hint);
 	const notes = noVariables ? [noVariables, ...ending] : ending;
 	return {

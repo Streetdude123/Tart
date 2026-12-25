@@ -219,8 +219,13 @@ function Snippets.Tools(window: any, role: string, life: any, load: (path: strin
 		environment.task = tasks
 		local note: string? = nil
 		local ok, value = pcall(luau.load :: any, arguments.code, { debugName = "snippet", environment = environment })
+		local waitUntil: any = nil
+		if ok and arguments.waitUntil then
+			ok, waitUntil = pcall(luau.load :: any, arguments.waitUntil, { debugName = "waitUntil", environment = environment })
+			if not ok then value = waitUntil end
+		end
 		if ok then
-			ok, value, note = Runner.Run(value, { deadline = Deadline.Within(Scope.Deadline(), arguments.timeoutSeconds or 10), code = arguments.code })
+			ok, value, note = Runner.Run(value, { waitUntil = waitUntil, deadline = Deadline.Within(Scope.Deadline(), arguments.timeoutSeconds or 10), code = arguments.code })
 		end
 		if note then value = `{value}\n{note}` end
 		if not arguments._quiet then

@@ -127,6 +127,8 @@ export interface JsonRpcRequest<P = unknown> {
 	id: number | string;
 	method: string;
 	params?: P;
+	/** From the plugin: the id of the tool/call this is part of. */
+	call?: string;
 }
 
 export interface JsonRpcNotification<P = unknown> {

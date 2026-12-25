@@ -1,0 +1,13 @@
+[
+	{"source": "local a = 1\nreturn a", "edits": [{"old": "a = 1", "new": "a = %1 $& 2"}], "result": "local a = %1 $& 2\nreturn a"},
+	{"source": "a b", "edits": [{"old": "a", "new": "c"}, {"old": "c b", "new": "done"}], "result": "done"},
+	{"source": "x.y() xzy()", "edits": [{"old": "x.y()", "new": ""}], "result": " xzy()"},
+	{"source": "one\r\ntwo\r\n", "edits": [{"old": "one\ntwo", "new": "1\n2"}], "result": "1\r\n2\r\n"},
+	{"source": "one\ntwo", "edits": [{"old": "one\r\ntwo", "new": "1\r\n2"}], "result": "1\n2"},
+	{"source": "aaaa b", "edits": [{"old": "aa", "new": "c"}], "error": "edits[0]: old \"aa\" matches 2 places, so add surrounding text to make it unique. Nothing ran and no edit was kept."},
+	{"source": "a", "edits": [{"old": "a", "new": "b"}, {"old": "say \"\t\\\"\n", "new": "c"}], "error": "edits[1]: old \"say \\\"\\t\\\\\\\"\\n\" was not found. Nothing ran and no edit was kept."},
+	{"source": "a", "edits": [{"old": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé", "new": "b"}], "error": "edits[0]: old \"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\" was not found. Nothing ran and no edit was kept."},
+	{"source": "a", "edits": [], "error": "`edits` must be a non-empty array of {old, new} strings."},
+	{"source": "a", "edits": [{"old": "", "new": "b"}], "error": "`edits` must be a non-empty array of {old, new} strings."},
+	{"source": "a", "edits": [{"old": "a"}], "error": "`edits` must be a non-empty array of {old, new} strings."}
+]

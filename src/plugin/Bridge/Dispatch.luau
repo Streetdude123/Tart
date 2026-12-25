@@ -110,6 +110,7 @@ local function runTool(send: Send, id: any, call: Known, name: string, arguments
 
 	local depth = if type(arguments) == "table" and type(arguments.__depth) == "number" then arguments.__depth else 0
 	local scope = Scope.Root(call.deadline, depth)
+	scope.asked = id
 	Scope.Adopt(scope)
 	local about: string? = if type(arguments) == "table" and type(arguments.__test) == "string" then arguments.__test else nil
 	Scope.SetTest(about)

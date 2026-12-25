@@ -7,6 +7,10 @@ description: Write run_timeline payloads for Tart, which run Luau across Studio,
 
 One `run_timeline` call starts a playtest, runs code everywhere, collects into a shared table and judges the result. Prefer one timeline with ten events over ten `run_luau` calls.
 
+## Before you write this yourself
+
+- Waiting for the game to load and build before the first event: starting a playtest already does. For more, such as "the round has begun", write it once in the project's `.tart/ready.server.luau` or `.tart/ready.client.luau`, a body that returns true.
+
 ## Shape
 
 ```json

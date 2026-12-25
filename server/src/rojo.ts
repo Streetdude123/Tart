@@ -47,6 +47,8 @@ function normalize(text: string): string {
 	return text.replace(/\r\n/g, "\n").replace(/\s+$/, "");
 }
 
+export const isSameText = (a: string, b: string): boolean => normalize(a) === normalize(b);
+
 const MODULE_SUFFIXES = [".luau", ".lua"];
 const SUFFIXES: Record<string, string[]> = {
 	ModuleScript: MODULE_SUFFIXES,
@@ -179,13 +181,11 @@ function walk(dir: string, prefix: string[], out: { path: Names; file: string }[
 	}
 }
 
-/** The one project the calls asking for it come from, or why there is none. Read anew, since the bridge outlives many edits of it. */
-export function rojoMap(projects: ReadonlySet<string>): RojoMap | string {
-	const [path, ...others] = projects;
+/** The project of the chat that asked, or why there is none. Read anew, since the bridge outlives many edits of it. */
+export function rojoMap(path: string | undefined): RojoMap | string {
 	if (path === undefined) {
 		return "the chat that asked wasn't started in a Rojo project, so there are no files to go with Studio's scripts. Start it from the project folder, or set TART_PROJECT to the default.project.json";
 	}
-	if (others.length > 0) return `another chat is using this window from another project (${[...projects].join(", ")}); repeat this when its call is over`;
 	try {
 		const map = new RojoMap(path);
 		return map.isEmpty ? `${path} syncs no folder` : map;

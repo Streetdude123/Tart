@@ -1,7 +1,7 @@
 import type { WebSocket } from "ws";
 import { config, log } from "../config.js";
 import { withinOwnTime, type CallLimits } from "../limits.js";
-import { TartError, OpenCall, OpenCalls, nextCallId, settleCall, type AskedCall } from "./calls.js";
+import { TartError, OpenCall, OpenCalls, nextCallId, settleCall, type AskedCall, type Origin } from "./calls.js";
 import { SharedContext } from "./context.js";
 import type { LinkedPeers, LinkedSocket } from "./links.js";
 import { sendInFrames } from "./parts.js";
@@ -28,8 +28,8 @@ export interface ProgressUpdate {
 export class Session {
 	private pending = this.openCalls();
 	private closed = false;
-	/** Calls that were cancelled and haven't answered yet, so their code may still be running here. */
-	readonly cancelled = new Set<string>();
+	/** Calls that were cancelled and haven't answered yet, so their code may still be running here, or be putting things back. */
+	readonly cancelled = new Map<string, Origin>();
 
 	role: SessionRole = "plugin";
 	/** Set on a peer: the sessionId of the edit session whose playtest it belongs to. */
@@ -77,9 +77,14 @@ export class Session {
 		return this.pending.size > 0;
 	}
 
-	/** The projects of the calls it is answering, one of which any request of its own is for. */
-	get projects(): Set<string> {
-		return new Set([...this.pending.values()].flatMap(({ project }) => project ?? []));
+	/** What the call that a request of its own names brought along, which it still has while it cleans up. */
+	originOf(call: unknown): Origin {
+		return this.pending.get(String(call))?.origin ?? this.cancelled.get(String(call)) ?? {};
+	}
+
+	/** Whether that call was told not to wait until its playtest can be played. */
+	skipsReady(call: unknown): boolean {
+		return (this.pending.get(String(call))?.args as { ready?: unknown } | undefined)?.ready === false;
 	}
 
 	notify(message: string): void {
@@ -96,7 +101,7 @@ export class Session {
 			return Promise.reject(new TartError(TartErrorCode.SessionClosed, `the Studio connection closed before ${name} was sent, so it didn't run`));
 		}
 		if (limits?.signal.aborted) {
-			if (asked?.again) this.cancel(asked.id);
+			if (asked?.again) this.cancel(asked.id, asked);
 			return Promise.reject(limits.signal.reason as Error);
 		}
 
@@ -104,7 +109,7 @@ export class Session {
 		const timeoutMs = tool?.timeoutMs ?? config.callTimeoutMs;
 		const within = withinOwnTime(limits ?? { signal: new AbortController().signal, deadline: Date.now() + config.maxCallMs }, tool, args);
 		return new Promise<ToolResult>((resolve, reject) => {
-			const call = new OpenCall(asked?.id ?? nextCallId(), name, args, timeoutMs, within, this.pending, resolve, reject, onProgress, asked?.project);
+			const call = new OpenCall(asked?.id ?? nextCallId(), name, args, timeoutMs, within, this.pending, resolve, reject, onProgress, asked && { project: asked.project, ready: asked.ready });
 			call.sent = asked?.again === true;
 			if (call.sent) settleCall(this, call, asked?.here === true);
 			else this.sendCall(call);
@@ -122,15 +127,15 @@ export class Session {
 	}
 
 	/** Tells the DataModel nobody waits for this call any more. */
-	cancel(id: string): void {
-		this.cancelled.add(id);
+	cancel(id: string, origin: Origin = {}): void {
+		this.cancelled.set(id, origin);
 		if (this.socket.readyState === this.socket.OPEN) {
 			this.socket.send(JSON.stringify({ jsonrpc: "2.0", method: "tool/cancel", params: { id } }));
 		}
 	}
 
 	private openCalls(): OpenCalls {
-		return new OpenCalls((id) => this.cancel(id));
+		return new OpenCalls((id, origin) => this.cancel(id, origin));
 	}
 
 	/** Takes over a call from an earlier connection. */

@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { LuauPayload } from "./codemode/luau-history.js";
 
@@ -16,6 +16,14 @@ export function namesFile(text: string): boolean {
 	if (!line.startsWith("@") || line.startsWith("@[") || line.includes("\n")) return false;
 	if (/^@\w+\s+(@|--|local\s|function\b)/.test(line)) return false;
 	return /\.luau?$/i.test(line) || !/\s/.test(line) || /^@\S*[\\/]/.test(line);
+}
+
+/** The project's own word on when each side of a playtest can be played. */
+export interface ReadyChecks {
+	server?: string;
+	client?: string;
+	/** Why one that is there can't be used. */
+	problem?: string;
 }
 
 /** Reads Luau from the MCP client's folder, for whoever names a file as "@path". Each client's own process has one. */
@@ -81,15 +89,35 @@ export class LuauFiles {
 		}
 	}
 
-	/** A tool's arguments with the files they name read. Code Tart will compile is marked with its file's name, for Inject.luau. */
+	/** `source` marked with its file's name, for Inject.luau. */
+	private marked(source: string): string {
+		const name = this.names.get(source);
+		return name === undefined ? source : `--[[@${name.replaceAll("]", "_")}]]${source}`;
+	}
+
+	/** Read anew for each call, so an edit counts at once. */
+	readyChecks(): ReadyChecks {
+		const checks: ReadyChecks = {};
+		for (const side of ["server", "client"] as const) {
+			const path = `.tart/ready.${side}.luau`;
+			if (!existsSync(resolve(this.folder, path))) continue;
+			try {
+				checks[side] = this.marked(this.read(`@${path}`));
+			} catch (err) {
+				checks.problem = (err as Error).message;
+			}
+		}
+		return checks;
+	}
+
+	/** A tool's arguments with the files they name read. Code Tart will compile is marked with its file's name. */
 	fill(tool: string, args: Record<string, unknown>): Record<string, unknown> {
 		// Any other `source` becomes a script of the game's, which should hold the file and nothing else.
 		const defines = tool === "define";
 		const take = (key: string, value: unknown): unknown => {
 			if (typeof value !== "string" || !LUAU_ARGUMENTS.has(key)) return value;
 			const source = namesFile(value) ? this.read(value) : value;
-			const name = key === "source" && !defines ? undefined : this.names.get(source);
-			return name === undefined ? source : `--[[@${name.replaceAll("]", "_")}]]${source}`;
+			return key === "source" && !defines ? source : this.marked(source);
 		};
 		const takeAll = (given: object) => Object.fromEntries(Object.entries(given).map(([key, value]) => [key, take(key, value)]));
 		const filled = takeAll(args);

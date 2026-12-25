@@ -15,8 +15,9 @@ local Scope = require(script.Parent.Parent.Exec.Scope)
 
 local Session = {}
 
--- The test started here that is still going. `isSet` once all it's to be played under is.
-local current: { players: number, wanted: Conditions.Wanted, isSet: boolean }? = nil
+-- The test started here that is still going. `isSet` once all it's to be played under is. `starter` is the call that
+-- started it, until that has been told whether the game can be played.
+local current: { players: number, wanted: Conditions.Wanted, isSet: boolean, starter: string? }? = nil
 
 local function service(): any
 	return game:GetService("StudioTestService")
@@ -33,12 +34,20 @@ function Session.IsRunning(): boolean
 	return (Session.Running()) ~= nil
 end
 
+-- Waits until the test's server is there, and nothing more. Returns why it never came.
+function Session.AwaitServer(): string?
+	local peers, problem = Bridge.Test("await", { clients = 0 })
+	return if not peers then problem elseif peers.ready then nil else peers.reason
+end
+
 -- Waits for the server, `clients` clients and every client in `named`. Returns why not when they never came up, else the
--- number of the client that a call which names none reaches. The first to wait has the test's conditions set.
+-- number of the client that a call which names none reaches. The first to wait has the test's conditions set, and the
+-- call that started the test then waits until every side of it can be played.
 function Session.Await(clients: number, named: { number }?): (string?, number?)
 	local test = current
 	local unset = if test and not test.isSet then test else nil
-	local peers, problem = Bridge.Test("await", { clients = if unset then math.max(clients, unset.players) else clients, named = named })
+	local isStarter = test ~= nil and test.starter ~= nil and test.starter == Scope.Asked()
+	local peers, problem = Bridge.Test("await", { clients = if unset or isStarter then math.max(clients, (test :: any).players) else clients, named = named })
 	if not peers then return problem, nil end
 	if not peers.ready then return peers.reason, nil end
 	if unset and not unset.isSet then
@@ -48,6 +57,12 @@ function Session.Await(clients: number, named: { number }?): (string?, number?)
 			Session.Stop()
 			return `{problem}, so it was stopped`, nil
 		end
+	end
+	if test and isStarter then
+		local answer
+		answer, problem = Bridge.Test("ready")
+		test.starter = nil
+		if not answer or answer.problem then return problem or answer.problem, nil end
 	end
 	return nil, peers.player
 end
@@ -88,7 +103,7 @@ function Session.Start(players: number, over: (() -> ())?, variables: boolean?, 
 		Bridge.Test("ended", { id = test.id, reason = failure })
 		return failure
 	end
-	current = { players = players, wanted = wanted or {}, isSet = not wanted or not Conditions.HasAfter(players, wanted) }
+	current = { players = players, wanted = wanted or {}, isSet = not wanted or not Conditions.HasAfter(players, wanted), starter = Scope.Asked() }
 	Bridge.SetTest(test.id)
 	Scope.SetTest(test.id)
 	task.spawn(function()

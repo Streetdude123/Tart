@@ -367,7 +367,7 @@ Spec["a cancel ends waitUntil and a library's load, and the library loads again 
 		local world = fakePlaytest()
 		local shop = world.module("Shop", SHOP)
 		local waiting = world.tool("RunLuau", { code = "return 1", waitUntil = "return false", vm = vm }, cancelled(world, 0.05))
-		expectContains(waiting.content[1].text, "when the call was cancelled. Code did not run.")
+		expectContains(waiting.content[1].text, "when the call was cancelled; it last returned false. Code did not run.")
 
 		local source = `{COUNT} if not shop:GetAttribute('ready') then task.spawn(count) count() end return 5`
 		local loading = world.tool("RunLuau", {

@@ -367,17 +367,23 @@ describe("one bridge", { concurrency: true }, () => {
 
 	test("a script's file is the one in the project of the chat that asked, whoever started the bridge", async (t) => {
 		const path = ["ReplicatedStorage", "Shop"];
-		const write = (source) => studio.request("source/write", { path, className: "ModuleScript", source });
+		const write = (source, call) => studio.request("source/write", { path, className: "ModuleScript", source }, call);
+		const ended = [];
 		let meet = Promise.resolve();
 		const studio = await connectPlugin(box, {
 			placeName: "Shared",
-			onCall: async ({ name, arguments: { script, source, code } }) => {
+			onCall: async ({ id, arguments: { script, source, code } }) => {
 				await meet;
+				if (source === "slow") {
+					await until(() => studio.cancelled.includes(id));
+					ended.push(await write("put back", id));
+					return text("put back");
+				}
 				if (source === "drift") {
-					const drift = await studio.request("source/drift", { scripts: [{ path, className: "ModuleScript", hash: 1 }, { path: "Shop", hash: 1 }] });
+					const drift = await studio.request("source/drift", { scripts: [{ path, className: "ModuleScript", hash: 1 }, { path: "Shop", hash: 1 }] }, id);
 					return text(drift.error?.message ?? drift.result.drift.map(({ path, problem }) => `${path} ${problem}`).join());
 				}
-				const { error, result } = code ? await studio.request("tool/invoke", { name: "apply_fix", arguments: { script: "nested", source: code } }) : await write(source);
+				const { error, result } = code ? await studio.request("tool/invoke", { name: "apply_fix", arguments: { script: "nested", source: code } }, id) : await write(source, id);
 				return text(error?.message ?? (script === undefined ? "passed on" : result.file));
 			},
 		});
@@ -391,6 +397,7 @@ describe("one bridge", { concurrency: true }, () => {
 			t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
 			return {
 				fix: async (source) => textOf(await client.execute({ code: `return tart.place("Shared").apply_fix({ script: "x", source: "${source}" })` })),
+				start: (source, signal) => client.execute({ code: `return tart.place("Shared").apply_fix({ script: "x", source: "${source}" })` }, signal),
 				nest: async (code) => textOf(await client.execute({ code: `return tart.place("Shared").run_luau({ code: "${code}", format: "text" })` })),
 				saved: () => readFileSync(file, "utf8"),
 			};
@@ -404,14 +411,22 @@ describe("one bridge", { concurrency: true }, () => {
 		assert.match(await none.fix("four"), /Rojo project/);
 		assert.equal(await first.fix("drift"), "ReplicatedStorage.Shop differs");
 
+		const caller = new AbortController();
+		const gone = first.start("slow", caller.signal).catch(() => {});
+		await until(() => studio.calls.at(-1).arguments.source === "slow");
+		caller.abort();
+		await until(() => ended.length > 0);
+		await gone;
+		assert.deepEqual([ended[0].error, first.saved()], [undefined, "put back"], "a cancelled call puts back what it wrote");
+
 		const before = studio.calls.length;
 		let go;
 		meet = new Promise((resolve) => (go = resolve));
 		const both = [first.fix("five"), second.fix("five")];
 		await until(() => studio.calls.length >= before + 2);
 		go();
-		for (const answer of await Promise.all(both)) assert.match(answer, /Shop\.luau|other project/);
-		assert.ok([first.saved(), second.saved()].filter((source) => source === "five").length < 2);
+		for (const answer of await Promise.all(both)) assert.match(answer, /Shop\.luau/);
+		assert.deepEqual([first.saved(), second.saved()], ["five", "five"]);
 	});
 });
 

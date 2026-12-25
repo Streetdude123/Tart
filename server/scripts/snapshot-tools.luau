@@ -18,13 +18,17 @@ local ENGINE_GLOBALS = {
 
 local Snapshot = {}
 
--- Stands in for the engine and every sibling module: a definition is plain data that needs neither.
+local ARGUMENTS: any = luau.load(fs.readFile("src/plugin/Exec/Arguments.luau"), { debugName = "Arguments" })()
+
+-- Stands in for the engine and every sibling module but Arguments: a definition is plain data that needs no other.
 local anything: any = {}
 local function returnAnything(): any
 	return anything
 end
 setmetatable(anything, {
-	__index = returnAnything,
+	__index = function(_: any, name: string): any
+		return if name == "Arguments" then ARGUMENTS else anything
+	end,
 	__call = returnAnything,
 	__add = returnAnything,
 	__sub = returnAnything,
@@ -34,7 +38,7 @@ setmetatable(anything, {
 })
 
 local function readDefinition(fileName: string): any
-	local environment: { [string]: any } = { require = returnAnything }
+	local environment: { [string]: any } = { require = function(module: any): any return module end }
 	for _, name: string in ENGINE_GLOBALS do
 		environment[name] = anything
 	end

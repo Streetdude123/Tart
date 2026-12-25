@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import type { ToolService } from "../mcp.js";
 import { codeModeService } from "./service.js";
@@ -25,6 +26,17 @@ function makeService() {
 }
 
 describe("execute edits", () => {
+	it("follow the rule the plugin has for a script in Studio", async () => {
+		const cases = JSON.parse(readFileSync(new URL("../../../tests/edits.json", import.meta.url), "utf8")) as { source: string; edits: unknown; result?: string; error?: string }[];
+		for (const { source, edits, result, error } of cases) {
+			const { ran, execute } = makeService();
+			await execute({ luau: source });
+			const { text } = await execute({ edits });
+			if (error) assert.equal(text, error);
+			else assert.equal(ran[1], result);
+		}
+	});
+
 	it("reruns a long script with only the fix sent, skipping newer unrelated scripts", async () => {
 		const { ran, execute } = makeService();
 		await execute({ luau: "local w = 4\nwall(w)" });

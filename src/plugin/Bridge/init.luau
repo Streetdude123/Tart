@@ -333,7 +333,7 @@ local function ask(method: string, params: { [string]: any }, deadline: Deadline
 		answered(ok, payload)
 	end
 
-	local sent, failure = send({ jsonrpc = "2.0", id = id, method = method, params = params })
+	local sent, failure = send({ jsonrpc = "2.0", id = id, method = method, params = params, call = Scope.Asked() })
 	if not sent then
 		pending[id](false, `couldn't send {method}: {failure}`)
 		return
@@ -344,7 +344,7 @@ local function ask(method: string, params: { [string]: any }, deadline: Deadline
 		local waiting = pending[id]
 		if not waiting then return end
 		-- What it started has no caller any more.
-		if method == "tool/invoke" then
+		if method == "tool/invoke" or method == "test/ready" then
 			send({ jsonrpc = "2.0", method = "tool/cancel", params = { id = id } })
 		end
 		waiting(false, if Deadline.Cancelled(deadline)
@@ -470,8 +470,10 @@ function Bridge.Test(action: string, params: { [string]: any }?): (any?, string?
 	end
 	local sent: { [string]: any } = table.clone(params or {})
 	sent.test = Scope.Test()
-	-- Only a wait ends with the call that asked for it: a cancelled call still has to stop what it started.
-	local ok, payload = request(`test/{action}`, sent, if action == "await" then Scope.Deadline() else Deadline.In(nil))
+	local left = Deadline.Send(Scope.Deadline())
+	if action == "ready" and left then sent.remainingMs = math.ceil(left.left * 1000) end
+	-- Only waits end with the call that asked for them: a cancelled call still has to stop what it started.
+	local ok, payload = request(`test/{action}`, sent, if action == "await" or action == "ready" then Scope.Deadline() else Deadline.In(nil))
 	if not ok then return nil, payload end
 	return payload, nil
 end

@@ -151,7 +151,8 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 	}
 	local services: { [string]: any } = table.clone(world.services)
 	services.StudioTestService = if role == "edit" then window.testService else studio
-	services.Players = { LocalPlayer = world.player }
+	services.Players = { LocalPlayer = world.player, CharacterAutoLoads = true }
+	local adding = if test then PluginLinks.signal() else nil
 	-- What the errors in this DataModel were explained with.
 	local explained: { [string]: string } = {}
 	life.explained, life.debugger, life.process = explained, world.debugger, world.process
@@ -168,6 +169,7 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 		openSocket = transport(life),
 		streams = life.streams,
 		services = services,
+		adding = adding,
 		globals = world.game.G,
 		engine = { settings = Conditions.Settings(world.process) },
 		tasks = { Bridge = DIALS_SOON },
@@ -202,6 +204,18 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 			say({ event = "warn", window = window.name, role = role, text = tostring((...)) })
 		end,
 	})
+
+	if adding then
+		-- A game that builds its world in batches once it has started.
+		task.spawn(function()
+			for _ = 1, (window.builds or 0) / 0.1 do
+				for _ = 1, 50 do
+					adding.fire()
+				end
+				task.wait(0.1)
+			end
+		end)
+	end
 
 	local snippets: { any } = Snippets.Tools(window, role, life, load, world, forSnippets, kept)
 	local Registry = load("Bridge/Registry")
@@ -334,6 +348,8 @@ for _, spec in config.windows do
 			elseif arguments.press == "stop" then
 				window.finish(arguments.lost)
 				window.serverLoads = arguments.serverLoads
+			elseif arguments.press == "build" then
+				window.builds = arguments.seconds
 			elseif arguments.press == "refuse" then
 				window.refuses = true
 			elseif arguments.press == "stall" then

@@ -55,6 +55,17 @@ describe("Luau from a file", () => {
 		refused("linked/Key.luau", /links to something else/);
 	});
 
+	it("reads what the project says about being ready, and why a file can't be used", () => {
+		const tart = join(folder, ".tart");
+		assert.deepEqual(new LuauFiles(folder).readyChecks(), {});
+		mkdirSync(tart);
+		writeFileSync(join(tart, "ready.server.luau"), "return true");
+		assert.deepEqual(new LuauFiles(folder).readyChecks(), { server: "--[[@.tart/ready.server.luau]]return true" });
+		writeFileSync(join(tart, "ready.client.luau"), " ");
+		assert.match(new LuauFiles(folder).readyChecks().problem!, /Can't read "\.tart\/ready\.client\.luau": it is empty/);
+		rmSync(tart, { recursive: true });
+	});
+
 	it("marks code for Tart to compile, but never a script of the game's", () => {
 		const files = new LuauFiles(folder);
 		const marked = `--[[@src/Kit.luau]]${KIT}`;

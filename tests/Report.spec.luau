@@ -28,4 +28,9 @@ Spec["a failing run adds what was written when, and a reused playtest says so"] 
 	assert(string.find(text, "\nreused the open playtest (90s old, 1 client)", 1, true), text)
 end
 
+Spec["a value that is no verdict is given back as one, neither passed nor failed"] = function()
+	local text = Report.Render(nil, "assertion returned 3", SNAPSHOT, nil, tostring)
+	assert(string.find(text, "^DONE %-%- assertion returned 3\n") and not string.find(text, "writes:", 1, true), text)
+end
+
 return Spec

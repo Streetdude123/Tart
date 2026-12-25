@@ -51,7 +51,7 @@ local IN_THE_WAY = "another script in this game got in the way of Tart's bridge 
 
 -- All the running game can ask of the plugin.
 local ANSWERS: { [string]: { string } } = {
-	Bridge = { "CtxNote", "CtxRead", "CtxSet", "CtxSnapshot", "Invoke", "Post" },
+	Bridge = { "CtxMeet", "CtxNote", "CtxRead", "CtxSet", "CtxSnapshot", "Invoke", "Post" },
 	Host = { "NewScript", "UserId" },
 	Pictures = { "Rest", "TakeFilm", "TakeShot" },
 	Query = { "Grep", "Rows" },

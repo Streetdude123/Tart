@@ -70,7 +70,8 @@ Tool.Definition = {
 			},
 			duration = {
 				type = "number",
-				description = "Seconds to keep running after the last event, so trailing effects land.",
+				description = "Seconds to keep running after the last event starts. Left out, it runs until every event "
+					.. "has returned, up to 60 s, and 1 s more for trailing effects.",
 				minimum = 0,
 				maximum = MAX_DURATION,
 			},
@@ -82,7 +83,8 @@ Tool.Definition = {
 			},
 			assertion = {
 				type = "string",
-				description = "Luau run in Studio at the end, with ctx in scope. Return true to pass.",
+				description = "Luau run in Studio at the end, with ctx in scope. true passes; false, nil or an error fails. "
+					.. "Any other value is given back as data.value, unjudged. ctx is in data.ctx.",
 			},
 			keepOpen = {
 				type = "boolean",
@@ -154,7 +156,7 @@ end
 
 -- Run in the edit session, after everything else has stopped, against the context as it finally
 -- stands. Keeping it out of the timeline is the point: it judges the run, it isn't part of it.
-local function runAssertion(source: string, values: { [string]: any }): (boolean, string)
+local function runAssertion(source: string, values: { [string]: any }): (boolean?, string, any)
 	local run, problem = Inject.Compile(source, "ctx, input, tart")
 	if not run then
 		return false, `the assertion didn't compile: {problem}`
@@ -167,12 +169,15 @@ local function runAssertion(source: string, values: { [string]: any }): (boolean
 	end
 	local ok, produced = Runner.Run(run, { deadline = Scope.Deadline(), what = "the assertion" }, Runtime.Context("assertion", values), nil, env)
 	if not ok then
-		return false, `the assertion errored: {Failure.Text(produced)}`
+		return false, `the assertion errored: {Failure.Text(produced, source)}`
 	end
 	if produced == true then
-		return true, "assertion passed"
+		return true, "assertion passed", true
 	end
-	return false, `assertion returned {Serialize.Render(produced)}`
+	local returned = `assertion returned {Serialize.Render(produced)}`
+	if not produced then return false, returned, produced end
+	-- Neither: `return ok or "why not"` mustn't pass, and a value somebody asked for mustn't fail.
+	return nil, `{returned}, which is neither true nor false`, produced
 end
 
 function Tool.Run(arguments: {
@@ -236,7 +241,8 @@ function Tool.Run(arguments: {
 	if not Bridge.CtxClear() then return finish(Reply.Fail("could not reset timeline context")) end
 	-- The tail runs past the last event, so the two add up rather than the payload having to state
 	-- a duration longer than its own schedule.
-	local duration = longest + math.clamp(arguments.duration or 1, 0, MAX_DURATION)
+	local duration = longest + math.clamp(arguments.duration or MAX_DURATION, 0, MAX_DURATION)
+	local endsWithEvents = arguments.duration == nil
 
 	local running = 0
 	local failures: { string } = {}
@@ -250,6 +256,7 @@ function Tool.Run(arguments: {
 				origin = part.origin,
 				events = part.events,
 				duration = duration,
+				parts = if endsWithEvents then #parts else nil,
 			}, duration + 60)
 
 			if not reached then
@@ -263,6 +270,8 @@ function Tool.Run(arguments: {
 				end
 			end
 			running -= 1
+			-- One that didn't get to its end would be waited for.
+			if endsWithEvents and (not reached or result.isError) then Bridge.CtxMeet(part.origin, #parts, 0) end
 		end)
 	end
 
@@ -280,14 +289,17 @@ function Tool.Run(arguments: {
 		table.insert(snapshot.notes, failure)
 	end
 
-	local passed, verdict = true, "no assertion"
+	local passed: boolean?, verdict: string, value: any = true, "no assertion", nil
 	if #failed > 0 then
 		passed, verdict = false, `{table.concat(failed, ", ")} failed`
 	elseif arguments.assertion then
-		passed, verdict = runAssertion(arguments.assertion, snapshot.values)
+		passed, verdict, value = runAssertion(arguments.assertion, snapshot.values)
 	end
 
-	return finish(Reply.Text(Report.Render(passed, verdict, snapshot, reused, Serialize.Render), not passed))
+	local result = Reply.Text(Report.Render(passed, verdict, snapshot, reused, Serialize.Render), passed == false)
+	local converts, plain = pcall(Serialize.ToJsonValue, value)
+	result.structuredContent = { passed = passed, verdict = verdict, reused = reused, value = if converts then plain else nil, ctx = snapshot.values, notes = snapshot.notes }
+	return finish(result)
 end
 
 return Tool

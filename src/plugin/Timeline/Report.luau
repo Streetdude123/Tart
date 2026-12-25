@@ -1,6 +1,6 @@
 --!strict
 
--- What run_timeline says at the end. A passing run gives its verdict, values and output; a failing
+-- What run_timeline says at the end. A passing run gives its verdict, values and output, and so does one whose assertion gave a value to read (`passed` is nil); a failing
 -- one adds the order things were written in, which only matters when something went wrong.
 
 local Report = {}
@@ -33,13 +33,13 @@ local function writeLog(writes: { Write }): string
 end
 
 function Report.Render(
-	passed: boolean,
+	passed: boolean?,
 	verdict: string,
 	snapshot: Snapshot,
 	reused: string?,
 	render: (value: any) -> string
 ): string
-	local lines = { `{if passed then "PASS" else "FAIL"} -- {verdict}` }
+	local lines = { `{if passed == nil then "DONE" elseif passed then "PASS" else "FAIL"} -- {verdict}` }
 	if reused then
 		table.insert(lines, `reused the open playtest ({reused}): scripts edited since it started aren't in it`)
 	end
@@ -56,7 +56,7 @@ function Report.Render(
 		table.insert(lines, `  {key} = {render(snapshot.values[key])}`)
 	end
 
-	if not passed and #snapshot.writes > 0 then
+	if passed == false and #snapshot.writes > 0 then
 		table.insert(lines, `writes: {writeLog(snapshot.writes)}`)
 	end
 

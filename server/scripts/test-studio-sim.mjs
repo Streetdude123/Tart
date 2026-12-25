@@ -43,7 +43,7 @@ async function openStudio(t, windows, { sockets: ownSockets = true } = {}) {
 	const call = async (index, tool, args, ready, limits) => {
 		const { exposedName } = registry.list().find((entry) => entry.session === sessions[index] && entry.tool.name === tool);
 		const result = await service.call(exposedName, args, undefined, limits, ready && { id: nextCallId(), again: false, ready });
-		return { text: result.content.map((block) => block.text).join("\n"), isError: result.isError === true };
+		return { text: result.content.map((block) => block.text).join("\n"), isError: result.isError === true, ...(result.structuredContent && { data: result.structuredContent }) };
 	};
 	/** What Luau returned in the first window or a DataModel of its playtest. */
 	const luau = async (code, where = { context: "server" }) => {
@@ -155,6 +155,20 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 
 				const cut = await call(0, "run_timeline", { duration: 0, events: [server("task.wait(1)")] });
 				assert.match(cut.text, /1 event\(s\) still running at the end/);
+
+				// Without duration it ends a second after the last event of any context, so the others still hear what came of it.
+				const whole = await call(0, "run_timeline", {
+					events: [server("game:GetService('RunService')"), client("task.wait(1.5) ctx.late = 5"), client("ctx.saw = ctx:Await('late', 4) task.delay(0.5, function() ctx.trailing = true end)", 2)],
+					assertion: "return ctx.late",
+				});
+				assert.match(whole.text, /^DONE -- assertion returned 5, which is neither true nor false/);
+				assert.equal(whole.isError, false);
+				assert.deepEqual([whole.data.value, whole.data.passed, whole.data.ctx], [5, undefined, { late: 5, saw: 5, trailing: true }]);
+
+				const started = Date.now();
+				const broken = await call(0, "run_timeline", { events: [server("return +"), client("return")] });
+				assert.match(broken.text, /^FAIL -- server failed/);
+				assert.ok(Date.now() - started < 10_000, "a context that never ran was waited for");
 
 				const short = await call(0, "run_timeline", { events: [client("return", 3)] });
 				assert.match(short.text, /this playtest has no client 3; open: client 1, 2/);

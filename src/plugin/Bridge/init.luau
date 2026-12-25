@@ -580,6 +580,11 @@ function Bridge.ReportErrors(report: any): boolean
 	return state.taken == "session" and (send({ jsonrpc = "2.0", method = "test/errors", params = report }))
 end
 
+-- Yields until `of` contexts have come to this point, and returns whether they did in time.
+function Bridge.CtxMeet(who: string, of: number, seconds: number): boolean
+	return (request("ctx/meet", { who = who, of = of }, Deadline.Within(Scope.Deadline(), seconds)))
+end
+
 -- The server tells every DataModel, this one included, before it answers.
 function Bridge.CtxClear(): boolean
 	return (Bridge.Request("ctx/clear", {}, 5))

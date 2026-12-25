@@ -672,6 +672,8 @@ function handleContext(
 		value?: unknown;
 		from?: string;
 		text?: string;
+		who?: string;
+		of?: number;
 	};
 	const context = owner.context;
 
@@ -688,6 +690,13 @@ function handleContext(
 		case "ctx/note":
 			if (typeof params.text === "string") context.note(params.text);
 			replyOk(socket, msg);
+			return;
+		case "ctx/meet":
+			if (typeof params.who !== "string" || typeof params.of !== "number") {
+				replyError(socket, msg, TartErrorCode.InvalidParams, "ctx/meet needs who and of");
+				return;
+			}
+			context.meet(params.who, params.of, () => replyOk(socket, msg));
 			return;
 		case "ctx/clear":
 			publishContext(owner, "ctx/clear", { seq: context.clear() });

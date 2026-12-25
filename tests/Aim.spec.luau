@@ -4,6 +4,7 @@
 -- it answers GetGuiObjectsAtPosition as documented: from the core UI area's corner, whatever takes input or not, top first.
 
 local roblox: any = require("@lune/roblox")
+local task = require("@lune/task")
 local loadPlugin = require("./loadPlugin")
 
 local Spec: { [string]: () -> () } = {}
@@ -171,6 +172,39 @@ Spec["a click by name lands on the button, and the same numbers land above it"] 
 	assert(it.sent[2] == "MouseButton2 down 199,78" and it.sent[3] == "MouseButton2 up 199,78", table.concat(it.sent, "|"))
 	it.input:Click(140, 20)
 	assert(table.concat(it.landed, "|") == "Buy|nothing", table.concat(it.landed, "|"))
+end
+
+Spec["every input method takes a dot as well as a colon"] = function()
+	local it = client()
+	local button = make("TextButton", "Buy", it.hud, box(100, 10, 80, 20))
+	for name, method in it.input do
+		if type(method) ~= "function" then continue end
+		local given = if name == "Drag" then { button, button, 1 } elseif name == "Hold" or name == "Tap" or name == "Release" or name == "Type" then { "E" } else { button, 1 }
+		if name == "Click" then given[2] = "left" end
+		local function told(...: any): string
+			table.clear(it.sent)
+			table.clear(it.input.problems)
+			method(...)
+			return `{table.concat(it.sent, "|")} {table.concat(it.input.problems, "|")}`
+		end
+		local dot, colon = told(table.unpack(given)), told(it.input, table.unpack(given))
+		assert(dot == colon, `{name}: {dot} against {colon}`)
+	end
+	assert(pcall(it.input.Click, button) and it.landed[#it.landed] == "Buy")
+end
+
+Spec["it waits a moment for what is coming up, and no longer than that"] = function()
+	local it = client()
+	local button = make("TextButton", "Play", it.hud, box(0, 0, 100, 100, { Visible = false }))
+	task.delay(0.3, function() button.Visible = true end)
+	it.input:Click(button)
+	assert(it.landed[1] == "Play", it.input.problems[1])
+	table.clear(it.sent)
+	button.Visible = false
+	local started = os.clock()
+	it.input:Click(button)
+	says(it, "Hud.Play is hidden")
+	assert(os.clock() - started < 1.5, "it waited too long")
 end
 
 Spec["every pointer call takes an object where it takes numbers"] = function()

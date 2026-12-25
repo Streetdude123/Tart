@@ -11,6 +11,8 @@ local Aim = {}
 type Shape = { Vector2 }
 
 local LEAST_AREA = 1 -- pixels
+-- Studio finds a new object after up to 4 frames, which take most of a second in a covered window's 5 a second.
+local COMING_UP_SECONDS = 1
 
 local function styled(gui: any, property: string): any
 	local ok, value = pcall(gui.GetStyled, gui, property)
@@ -105,7 +107,7 @@ end
 
 -- The middle of what shows of `target`, measured as VirtualInput does it: from the corner of the full screen, while
 -- AbsolutePosition starts below the top bar. A press must reach the object itself, anything else may go to what's in it.
-function Aim.At(target: Instance, isPress: boolean, isMouse: boolean): (Vector2?, string?)
+local function at(target: Instance, isPress: boolean, isMouse: boolean): (Vector2?, string?)
 	if not target:IsA("GuiObject") then return nil, `{target:GetFullName()} is a {target.ClassName}, not a GuiObject` end
 	local gui: GuiObject = target
 	local name = nameOf(gui)
@@ -159,6 +161,16 @@ function Aim.At(target: Instance, isPress: boolean, isMouse: boolean): (Vector2?
 		end
 	end
 	return nil, `{name} isn't what Studio finds in its place: {if found[1] then nameOf(found[1]) else "nothing"}`
+end
+
+-- What is on its way up can be pointed at once it is there, as someone playing would.
+function Aim.Reach(target: Instance, isPress: boolean, isMouse: boolean): (Vector2?, string?)
+	local endsAt = os.clock() + COMING_UP_SECONDS
+	while true do
+		local point, why = at(target, isPress, isMouse)
+		if point or os.clock() >= endsAt then return point, why end
+		task.wait()
+	end
 end
 
 return Aim

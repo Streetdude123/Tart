@@ -11,7 +11,7 @@ One `run_timeline` call starts a playtest, runs code everywhere, collects into a
 
 - A window to test in: `const game = await tart.open("default.project.json")` in `execute` builds and opens it, then `game.run_timeline({...})` and `game.close()`. Leave the user's own window alone.
 - Waiting for the game to load and build before the first event: starting a playtest already does. For more, such as "the round has begun", write it once in the project's `.tart/ready.server.luau` or `.tart/ready.client.luau`, a body that returns true.
-- A picture at a moment, or a film of an effect: `tart.Shot("hit")` and `tart.Film(1.5, 12)` in any client event, or in plain `run_luau`. They come back on one sheet timed from the start.
+- A picture at a moment, or a film of an effect: `tart.Shot("hit")` and `tart.Film(1.5, 12)` in any client event, or in plain `run_luau`. Neither waits, so `task.wait` for what comes next. They come back on one sheet timed from the start.
 - A run that starts when something in the game comes true: `waitUntil` in `run_luau` and `playtest`.
 - A changed script or value to test: `playtest { action = "run", scripts = { { script = "ServerScriptService.Pad", edits = { { old = "UP = 90", new = "UP = 115" } } } }, client = "..." }` runs with it and leaves the place and the file alone. With `action = "start"` it stays open, and a timeline runs in it.
 
@@ -20,7 +20,6 @@ One `run_timeline` call starts a playtest, runs code everywhere, collects into a
 ```json
 {
   "players": 1,
-  "duration": 1,
   "events": [
     { "at": 0,   "context": "plugin", "blocking": true, "code": "..." },
     { "at": 0.2, "context": "server", "code": "..." },
@@ -30,7 +29,7 @@ One `run_timeline` call starts a playtest, runs code everywhere, collects into a
 }
 ```
 
-- `at` is seconds from start. `duration` is extra time held **after** the last event, not a total, 1 by default.
+- `at` is seconds from start. Leave `duration` out: the run ends 1 second after every event of every context has returned, up to 60 seconds after the last one starts. Give it for a watcher that never returns: seconds held **after** the last event starts, whatever is still running.
 - Each `code` is a function body with `ctx`, `input` and `tart` in scope. What it returns is dropped, so put results in `ctx`. For code already on disk, pass `"@path/to/file.luau"`.
 - A last line `game errors: ...` counts what the game's own scripts threw in that playtest outside the output shown, startup included. It doesn't fail the timeline.
 
@@ -60,7 +59,7 @@ With several clients, every client gets every write, and the last one to reach t
 
 ## Assertion
 
-Runs in Studio **after** every context finishes, with `ctx` and `tart`. Return `true` to pass. With none, the run passes unless a context failed.
+Runs in Studio **after** every context finishes, with `ctx` and `tart`. `true` passes; `false`, nil or an error fails. Any other value is neither: the reply starts with `DONE` and gives it back. In `execute` the reply is `data`: `passed`, `verdict`, `value` (what the assertion returned), `ctx` and `notes`. With no assertion, the run passes unless a context failed.
 
 ## tart library
 
@@ -88,7 +87,7 @@ input:Type("hello")
 input:Scroll(list, -3)
 ```
 
-Each call returns once the game has seen it, so check on the next line. Pass objects. `x, y` counts from above the top bar, unlike `AbsolutePosition`. Failures (covered, off screen, `Escape`) go to notes and the run continues.
+Each call returns once the game has seen it, so check on the next line. Pass objects: one that isn't up yet is waited for, up to a second. `x, y` counts from above the top bar, unlike `AbsolutePosition`. Failures (covered, off screen, `Escape`) go to notes and the run continues.
 
 ## blocking
 
@@ -99,7 +98,6 @@ Events normally fire and move on. `"blocking": true` makes the schedule wait. Us
 ```json
 {
   "players": 1,
-  "duration": 4,
   "events": [
     { "at": 0, "context": "server", "blocking": true, "code":
       "local p = game.Players:GetPlayers()[1]\nrepeat task.wait() until p.Character\nctx.ready = true" },
@@ -116,8 +114,8 @@ Events normally fire and move on. `"blocking": true` makes the schedule wait. Us
 
 ## Limits
 
-- 200 events, 8 players, and 60 seconds of `duration`. Make it cover the slowest event, because the report is taken when it ends.
+- 200 events, 8 players, and 60 seconds of `duration`. If you give one, make it cover the slowest event, because the report is taken when it ends.
 - All events compile before the clock starts, so a syntax error stops the run up front.
-- The report cuts a string in `ctx` at 400 characters, so store the few numbers you need.
+- The report's text cuts a string in `ctx` at 400 characters; `data.ctx` has it whole.
 - Slow network or another device: `run_timeline` has no option for either. Start the test first with `playtest { action = "start", lag = 100, device = "phone" }` (`lag` is ms per round trip: 100 is mobile data, 330 a bad one) and the timeline runs in it. `playtest` with `scripts` keeps both when it restarts the test, and Studio's own settings come back afterwards.
 - Frame-exact repeats: use [r-engine](https://github.com/Anime-Vanguards/r-engine) if it is installed.

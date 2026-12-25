@@ -85,7 +85,7 @@ const CORE: { name: string; note: string; omit?: string[] }[] = [
 		note: 'data:{ok,value,logs}. On tart in Luau: Find(roots?,class) Rows(list,{\'Name\',\'path\'}) Count(list) Grep(script,pattern) Make(class,props,parent) state lib Shot(label?) Film(seconds,count?). Shot and Film put the player\'s view in images; Film doesn\'t wait',
 	},
 	{ name: "query", note: "reads without Luau. data:{total,rows|counts}" },
-	{ name: "playtest", omit: ["variables", "lag", "device", "format", "ready", "timeoutSeconds"], note: "run: start, server then client Luau, logs, stop. data:{server:{value,logs},client}. scripts: changed for that test only" },
+	{ name: "playtest", omit: ["variables", "lag", "device", "format", "ready", "timeoutSeconds"], note: "run: start, server then client Luau, logs, stop. scripts: for that test only. data:{server:{value,logs},client}" },
 	{ name: "capture_view", omit: ["devices"], note: "client default: player view" },
 ];
 
@@ -104,7 +104,7 @@ export function buildDeclaration(isHidden: (tool: string) => boolean): string {
 		.filter((name) => !isHidden(name) && !CORE.some((core) => core.name === name));
 
 	return [
-		"Await every tart.* call: it gives {text,data?,images?} and throws on failure. Return an `images` entry to see it.",
+		"Await every tart.* call: it gives {text,data?,images?} and throws on failure. Return `images` to see them.",
 		...lines,
 		...(isHidden("define") ? [] : ["define({name,source}) // keep a Luau module as tart.lib.<name>; libs() lists them"]),
 		"place(name).<tool>() // when several are open; places() lists them",

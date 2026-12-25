@@ -23,66 +23,77 @@ export type Event = {
 
 local DEFAULT_AWAIT = 5
 
-local Methods = {}
-
-local function origin(self: any): string
-	return rawget(self, "__origin") :: string
-end
-
--- Blocks until another context sets `key`. This is what turns a racy read into something the
--- payload declares rather than a coin flip, and a miss is recorded -- so an assertion that fails
--- because the value never arrived says so, instead of quietly reading nil.
-function Methods.Await(self: any, key: string, timeout: number?): any
-	local limit = timeout or DEFAULT_AWAIT
-	local value = Bridge.CtxAwait(key, limit)
-	if value ~= nil then
-		return value
+-- `methods` as fields of `owner`, which a dot and a colon both call, since nothing tells a caller which it takes.
+local function eitherWay(owner: any, methods: { [string]: (...any) -> ...any }, into: { [string]: any })
+	for name, method in methods do
+		into[name] = function(first: any, ...: any): ...any
+			if first == owner then return method(...) end
+			return method(first, ...)
+		end
 	end
-	Bridge.CtxNote(`[{origin(self)}] Await("{key}") gave up after {limit}s`)
-	return nil
 end
-
-function Methods.Note(self: any, text: string)
-	Bridge.CtxNote(`[{origin(self)}] {text}`)
-end
-
-function Methods.Snapshot(_: any): { [string]: any }
-	local snapshot = Bridge.CtxSnapshot()
-	return if snapshot then snapshot.values else {}
-end
-
-local Proxy = {
-	__index = function(self: any, key: string): any
-		local method = Methods[key]
-		if method then
-			return method
-		end
-		local snapshot: { [string]: any }? = rawget(self, "__snapshot")
-		if snapshot then return snapshot[key] end
-		return Bridge.CtxRead(key)
-	end,
-	__newindex = function(self: any, key: string, value: any)
-		Bridge.CtxSet(key, value, origin(self))
-		local snapshot: { [string]: any }? = rawget(self, "__snapshot")
-		if snapshot then
-			snapshot[key] = value
-		end
-	end,
-}
 
 -- `where` names this context in the write log: "plugin", "server", "client 2".
 function Runtime.Context(where: string, snapshot: { [string]: any }?): any
-	return setmetatable({ __origin = where, __snapshot = snapshot }, Proxy)
+	local methods = {}
+
+	-- Blocks until another context sets `key`. This is what turns a racy read into something the
+	-- payload declares rather than a coin flip, and a miss is recorded -- so an assertion that fails
+	-- because the value never arrived says so, instead of quietly reading nil.
+	function methods.Await(key: string, timeout: number?): any
+		local limit = timeout or DEFAULT_AWAIT
+		local value = Bridge.CtxAwait(key, limit)
+		if value ~= nil then
+			return value
+		end
+		Bridge.CtxNote(`[{where}] Await("{key}") gave up after {limit}s`)
+		return nil
+	end
+
+	function methods.Note(text: string)
+		Bridge.CtxNote(`[{where}] {text}`)
+	end
+
+	function methods.Snapshot(): { [string]: any }
+		local held = Bridge.CtxSnapshot()
+		return if held then held.values else {}
+	end
+
+	local callable: { [string]: any } = {}
+	local ctx: any = setmetatable({}, {
+		__index = function(_: any, key: string): any
+			if callable[key] then return callable[key] end
+			if snapshot then return snapshot[key] end
+			return Bridge.CtxRead(key)
+		end,
+		__newindex = function(_: any, key: string, value: any)
+			Bridge.CtxSet(key, value, where)
+			if snapshot then snapshot[key] = value end
+		end,
+	})
+	eitherWay(ctx, methods, callable)
+	return ctx
 end
 
 -- How late an event may fire before it's worth mentioning. A frame of slop is normal; a tenth of
 -- a second means something before it ran long.
 local OVERRUN = 0.1
 
--- Fires each event when its time comes, then holds until `duration` so trailing effects land. A
+-- What an event set off gets this long to show.
+local TRAILING_SECONDS = 1
+
+export type Ending = {
+	-- From the start. Without `parts` the run lasts exactly this long, with them at most.
+	duration: number,
+	-- How many contexts this timeline has, when it ends once every event in all of them has returned.
+	parts: number?,
+	origin: string,
+}
+
+-- Fires each event when its time comes, then holds until its ending so trailing effects land. A
 -- yielding event never delays the next one unless it asked to with `blocking`, which is what a
 -- setup step wants. Running late is recorded rather than silently shifting everything after it.
-function Runtime.Run(events: { Event }, ctx: any, input: any, tart: any, duration: number, note: (string) -> ()): boolean
+function Runtime.Run(events: { Event }, ctx: any, input: any, tart: any, ending: Ending, note: (string) -> ()): boolean
 	local succeeded: boolean = true
 	-- table.sort may swap equals, and events of one time go in the order given.
 	local place: { [Event]: number } = {}
@@ -121,12 +132,25 @@ function Runtime.Run(events: { Event }, ctx: any, input: any, tart: any, duratio
 		end
 	end
 
-	local remaining = duration - (os.clock() - started)
-	if remaining > 0 then
-		task.wait(remaining)
+	local function left(): number
+		return ending.duration - (os.clock() - started)
+	end
+	if ending.parts then
+		while unfinished > 0 and left() > 0 do
+			task.wait()
+		end
+		local isAlone = ending.parts == 1
+		if unfinished == 0 and (isAlone or Bridge.CtxMeet(ending.origin, ending.parts, math.max(left(), 0))) then
+			task.wait(TRAILING_SECONDS)
+		end
+	elseif left() > 0 then
+		task.wait(left())
 	end
 	if unfinished > 0 then
-		note(`{unfinished} event(s) still running at the end, so what they do next isn't here; raise duration`)
+		local advice = if ending.parts
+			then `after {math.floor(ending.duration)}s, the most a timeline without duration waits; pass duration to choose`
+			else "at the end, so what they do next isn't here; raise duration, or leave it out to wait for them"
+		note(`{unfinished} event(s) still running {advice}`)
 	end
 	return succeeded
 end
@@ -153,7 +177,8 @@ function Runtime.Input(): any
 	-- Where each button was last, since letting go of it over the top bar throws.
 	local down: { [string]: Vector2? } = {}
 	local fingers: { [number]: Vector2? } = {}
-	local input = { problems = {} :: { string } }
+	local input: any = { problems = {} :: { string } }
+	local methods = {}
 	local frozen, toldFrozen = false, false
 
 	local function attempt(what: string, action: () -> ...any): boolean
@@ -184,7 +209,7 @@ function Runtime.Input(): any
 		return code
 	end
 
-	function input.Hold(_: any, name: string)
+	function methods.Hold(name: string)
 		local code = keyCode(name)
 		if not code or held[name] then
 			return
@@ -206,22 +231,22 @@ function Runtime.Input(): any
 		end)
 	end
 
-	function input.Release(_: any, name: string)
+	function methods.Release(name: string)
 		if keyUp(name) then seen(false) end
 	end
 
-	function input.Tap(self: any, name: string, hold: number?)
-		input.Hold(self, name)
+	function methods.Tap(name: string, hold: number?)
+		methods.Hold(name)
 		if not held[name] then return end
 		task.wait(hold or TAP_SECONDS)
-		input.Release(self, name)
+		methods.Release(name)
 	end
 
 	-- A place in a call is x, y from the corner of the full screen, or a GuiObject. Returns what comes after it too.
 	local function place(what: string, isPress: boolean, values: { any }, at: number): (Vector2?, number)
 		local value: any = values[at]
 		if typeof(value) == "Instance" then
-			local point, why = Aim.At(value, isPress, what ~= "Touch")
+			local point, why = Aim.Reach(value, isPress, what ~= "Touch")
 			if not point then table.insert(input.problems, `{what}: {why}`) end
 			return point, at + 1
 		end
@@ -237,7 +262,7 @@ function Runtime.Input(): any
 		end)
 	end
 
-	function input.Move(_: any, ...: any)
+	function methods.Move(...: any)
 		local to = place("Move", false, { ... }, 1)
 		if to and move(to) then seen(true) end
 	end
@@ -262,7 +287,7 @@ function Runtime.Input(): any
 		end)
 	end
 
-	function input.Click(_: any, ...: any)
+	function methods.Click(...: any)
 		local values = { ... }
 		local at, after = place("Click", true, values, 1)
 		if not at then return end
@@ -277,7 +302,7 @@ function Runtime.Input(): any
 		if buttonUp(name) then seen(true) end
 	end
 
-	function input.Drag(_: any, ...: any)
+	function methods.Drag(...: any)
 		local values = { ... }
 		local from, second = place("Drag", true, values, 1)
 		if not from then return end
@@ -308,7 +333,7 @@ function Runtime.Input(): any
 
 	-- A finger is the places it goes through, {x, y, x, y, ...}; pass a list of them for several. They touch
 	-- down together, move for `seconds` and lift together, so one point is a tap or a hold and two a drag.
-	function input.Touch(_: any, gesture: any, seconds: number?)
+	function methods.Touch(gesture: any, seconds: number?)
 		local paths: { { Vector2 } } = {}
 		local longest = 0
 		if typeof(gesture) ~= "table" then gesture = { gesture } end
@@ -375,14 +400,14 @@ function Runtime.Input(): any
 		lift()
 	end
 
-	function input.Type(_: any, text: string)
+	function methods.Type(text: string)
 		local typed = attempt(`Type {#text} chars`, function()
 			virtual:SendTextInput(text)
 		end)
 		if typed then seen(false) end
 	end
 
-	function input.Scroll(_: any, ...: any)
+	function methods.Scroll(...: any)
 		local values = { ... }
 		local at, after = place("Scroll", false, values, 1)
 		if not at then return end
@@ -395,7 +420,7 @@ function Runtime.Input(): any
 
 	-- Runs at teardown however the run ended, because a Hold whose Release never came -- an event
 	-- that errored between the two, say -- leaves that key down for everything after it. It never waits: the run is over.
-	function input.ReleaseEverything(_: any)
+	function methods.ReleaseEverything()
 		for name in held do
 			keyUp(name)
 		end
@@ -407,6 +432,7 @@ function Runtime.Input(): any
 		end
 	end
 
+	eitherWay(input, methods, input)
 	return input
 end
 

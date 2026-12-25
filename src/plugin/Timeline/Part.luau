@@ -16,7 +16,7 @@ local Scope = require(script.Parent.Parent.Exec.Scope)
 
 local Part = {}
 
-export type Request = { events: { Spec }, duration: number?, origin: string, prepare: Deadline.Sent? }
+export type Request = { events: { Spec }, duration: number?, parts: number?, origin: string, prepare: Deadline.Sent? }
 
 type Spec = { at: number, blocking: boolean?, label: string?, code: string }
 
@@ -45,7 +45,7 @@ function Part.Run(request: Request): (boolean, string)
 				ok, raised = pcall(run, ...)
 			end
 			if ok then return end
-			local text: string = Failure.Text(raised)
+			local text: string = Failure.Text(raised, spec.code)
 			error(if step and step.note then `{text}. {step.note}` else text, 0)
 		end
 		table.insert(compiled, { at = spec.at, blocking = spec.blocking, label = spec.label, run = start })
@@ -56,7 +56,7 @@ function Part.Run(request: Request): (boolean, string)
 	-- the server would have nothing to press against.
 	local input = if RunService:IsClient() then Runtime.Input() else nil
 	local finished: boolean, succeeded: any = Runner.Run(function(): boolean
-		return Runtime.Run(compiled, ctx, input, Env.Proxy, request.duration or 0, function(text: string): ()
+		return Runtime.Run(compiled, ctx, input, Env.Proxy, { duration = request.duration or 0, parts = request.parts, origin = request.origin }, function(text: string): ()
 			ctx:Note(text)
 		end)
 	end, { deadline = Scope.Deadline(), what = "the timeline" })

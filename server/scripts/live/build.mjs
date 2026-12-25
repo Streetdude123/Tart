@@ -111,6 +111,15 @@ export function renameShared(plugin, label, product = "Tart") {
 	}
 }
 
+/** The agent benchmark restarts a bridge before each of its runs, and what Gizmo's plugin says of that would be in the output that the others' agents read. */
+function hushRestarts(plugin) {
+	const path = join(plugin, "Bridge", "init.luau");
+	const source = readFileSync(path, "utf8");
+	const quiet = source.replace("warn(`[Gizmo] socket error {status}: {reason}`)", "");
+	if (quiet === source) throw new Error("Gizmo's plugin no longer warns the way it did, so there's nothing to hush");
+	writeFileSync(path, quiet);
+}
+
 /** Tart was split off from Gizmo, so an older repo to compare with goes by that name. */
 function productOf(repo) {
 	return readFileSync(join(repo, "package.json"), "utf8").includes("/gizmo\"") ? "Gizmo" : "Tart";
@@ -152,6 +161,7 @@ function buildRepo(label, repo) {
 	const product = productOf(repo);
 	writeFileSync(join(dir, "product"), product);
 	renameShared(join(dir, "plugin"), label, product);
+	if (product === "Gizmo") hushRestarts(join(dir, "plugin"));
 	const project = join(dir, "plugin.project.json");
 	writeFileSync(project, JSON.stringify({ name: `TartLive-${label}`, tree: { $path: "plugin" } }));
 	execFileSync("rojo", ["build", project, "-o", pluginFile(label)], { stdio: "ignore" });

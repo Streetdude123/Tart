@@ -12,7 +12,7 @@ local NO_FREEZES = { count = 0, worstMs = 0, totalMs = 0 }
 local function side(more: { [string]: any }?): any
 	local made: { [string]: any } = {
 		seconds = 4, scriptMs = 1, physicsMs = 0.5, freezes = NO_FREEZES, scripts = {}, movers = {},
-		received = 3, sent = 1, invokers = {}, draws = 60, undrawn = 1, maySendDrawn = true, heard = {}, changes = {}, jerky = {},
+		received = 3, sent = 1, remoteFunctions = {}, invokers = {}, draws = 60, undrawn = 1, maySendDrawn = true, heard = {}, changes = {}, jerky = {},
 		triangles = 80_000, drawCalls = 90, drawers = {}, interfaceCalls = 20, interfaces = {}, growing = {}, notes = {},
 	}
 	for key, value in more or {} do
@@ -172,7 +172,7 @@ end
 Spec["traffic that no remote or change explains is put down to who calls RemoteFunctions, or said to be unexplained"] = function()
 	local poll = culprit("poll Shop:3", "", 2)
 	expectContains(Verdict.Describe(side(), side({ received = 200, invokers = { poll } })), "poll Shop:3 calling a RemoteFunction")
-	expectContains(Verdict.Describe(side(), side({ received = 200 })), "something else, like a RemoteFunction")
+	expectContains(Verdict.Describe(side(), side({ received = 200, remoteFunctions = { "RS.Buy" } })), "something else, like a RemoteFunction (RS.Buy)")
 	local changes = { culprit("Workspace.Door", "moved 60 times/s", 150) }
 	lacks(Verdict.Describe(side({ changes = changes }), side({ received = 200, invokers = { poll } })), "poll")
 end

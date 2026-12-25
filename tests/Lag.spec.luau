@@ -69,7 +69,7 @@ local function fakeSide(options: { [string]: any }): any
 			end },
 		},
 		globals = {
-			game = { GetService = function(_: any, name: string): any return services[name] end },
+			game = { QueryDescendants = function(): { any } return {} end, GetService = function(_: any, name: string): any return services[name] end },
 			DateTime = { now = function(): any return { UnixTimestampMillis = os.clock() * 1000 } end },
 		},
 	})

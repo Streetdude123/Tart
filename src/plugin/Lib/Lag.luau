@@ -192,6 +192,11 @@ function Lag.Measure(seconds: number, startsAt: number?): Verdict.Side
 		firingDrawnMs += row.drawnMs
 	end
 
+	local remoteFunctions: { string } = {}
+	for _, remote in game:QueryDescendants("RemoteFunction") do
+		table.insert(remoteFunctions, remote:GetFullName())
+	end
+
 	local side: Verdict.Side = {
 		seconds = math.round(took),
 		scriptMs = luauMs / sampledFrames,
@@ -202,6 +207,7 @@ function Lag.Measure(seconds: number, startsAt: number?): Verdict.Side
 		received = sums.received / frames,
 		sent = sums.sent / frames,
 		heard = traffic.heard,
+		remoteFunctions = remoteFunctions,
 		invokers = Verdict.Worst(invokers),
 		draws = sums.draws * framesPerMs * 1000 / frames,
 		undrawn = undrawn,

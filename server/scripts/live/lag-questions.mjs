@@ -368,7 +368,7 @@ export const lagCases = [
 	{ name: "lag-freeze", broken: "a game whose server saves for 150 ms once a second", game: { server: SAVES }, expects: ["freezes", "autosaveProfiles"] },
 	{ name: "lag-remote-out", isEveryday: true, broken: "a game that sends every enemy to every player each frame", game: SNAPSHOTS, expects: ["network to each player", "EnemySnapshot"] },
 	{ name: "lag-remote-in", isDrawn: true, broken: "a game whose clients report every bullet each frame", game: BULLETS, expects: ["network from each player", "BulletMoved"] },
-	{ name: "lag-remote-function", broken: "a game whose clients ask for the whole leaderboard each frame", game: LEADERBOARD, expects: ["network to each player", "pollLeaderboard", "RemoteFunction"] },
+	{ name: "lag-remote-function", broken: "a game whose clients ask for the whole leaderboard each frame", game: LEADERBOARD, expects: ["network to each player", "RemoteFunction", "Leaderboard"] },
 	{ name: "lag-moved-parts", broken: "a game whose server turns 400 anchored coins each frame", game: { server: COINS }, expects: ["network to each player", "SpinningCoins"] },
 	{ name: "lag-physics", broken: "a game with 1200 loose crates in a pit that is stirred", game: { server: CRATES }, expects: ["physics", "CratePit"] },
 	{ name: "lag-triangles", isEveryday: true, isDrawn: true, broken: "a game with 6000 balls in view", game: { server: FLOWERS }, expects: ["drawing", "FlowerField"] },

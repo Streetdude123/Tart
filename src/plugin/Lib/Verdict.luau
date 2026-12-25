@@ -23,7 +23,8 @@ export type Side = {
 	-- All of it, receipts for what it got included.
 	sent: number,
 	heard: { Arrival },
-	-- The functions here that call RemoteFunctions, which nothing can listen to.
+	-- The RemoteFunctions, which nothing can listen to, and the functions here that were seen to call one.
+	remoteFunctions: { string },
 	invokers: { Culprit },
 	-- Pictures drawn a second, and how many times more there'd be if every frame were drawn.
 	draws: number,
@@ -144,16 +145,18 @@ local function sentBy(client: Side, heard: { Arrival }): { Culprit }
 end
 
 -- `culprits`, or when they make up less than half of what was measured, also who else it may be.
-local function explained(kb: number, culprits: { Culprit }, invokers: { Culprit }): { Culprit }
+local function explained(kb: number, culprits: { Culprit }, client: Side): { Culprit }
 	local left = kb
 	for _, culprit in culprits do
 		left -= culprit.weight
 	end
 	if left < kb / 2 or kb < NETWORK_KB then return culprits end
 	local all = table.clone(culprits)
-	local invoker = invokers[1]
+	local invoker = client.invokers[1]
+	local functions = client.remoteFunctions
+	local some = table.concat(functions, ", ", 1, math.min(#functions, MOST_CULPRITS))
 	table.insert(all, {
-		name = if invoker then invoker.name else "something else, like a RemoteFunction",
+		name = if invoker then invoker.name elseif #functions > 0 then `something else, like a RemoteFunction ({some}{if #functions > MOST_CULPRITS then ", ..." else ""})` else "something else",
 		amount = if invoker then "calling a RemoteFunction" else "",
 		weight = left,
 	})
@@ -186,14 +189,14 @@ local function findings(server: Side, client: Side): { Finding }
 	if freezes then table.insert(all, freezes) end
 
 	add(TO_PLAYERS, client.received, NETWORK_KB, `{Verdict.Count(client.received)} KB/s`, `{NETWORK_KB}`,
-		explained(client.received, Verdict.Worst(server.changes, client.heard), client.invokers))
+		explained(client.received, Verdict.Worst(server.changes, client.heard), client))
 	local culprits = sentBy(client, server.heard)
 	local sent = 0
 	for _, culprit in culprits do
 		sent += culprit.weight
 	end
 	sent = math.max(sent, client.sent - client.received * RECEIPTS)
-	add("network from each player", sent, NETWORK_KB, `about {Verdict.Count(sent)} KB/s`, `{NETWORK_KB}`, explained(sent, culprits, client.invokers))
+	add("network from each player", sent, NETWORK_KB, `about {Verdict.Count(sent)} KB/s`, `{NETWORK_KB}`, explained(sent, culprits, client))
 
 	if client.draws > 0 then
 		add("drawing", Verdict.Drawn(client.triangles, client.drawCalls), 1,

@@ -187,7 +187,7 @@ claude mcp add tart -e TART_PROJECT="D:/MyGame/default.project.json" -- node "<p
 
 Run `tart.status()` first. It shows which places are connected, which process holds the port and where the token is.
 
-- **The panel says `refused`:** the token is wrong, or the plugin and the server are different versions. After an update, copy the new `Tart.rbxmx` into Studio's plugins folder and restart Studio.
+- **The panel says `refused`:** the token is wrong, or the plugin and the server are different versions. Update both in the panel.
 - **It keeps saying `reconnecting`:** nothing is listening on that port. Start an agent session.
 - **It says `not connected`:** press **Connect**.
 - **The background process is stuck:** run `node server/dist/index.js --stop-bridge`. The next call starts a new one.

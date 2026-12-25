@@ -385,7 +385,8 @@ end
 
 -- What a window waits before each new try when the server accepts it and drops it, over and over.
 -- With `refused`, the server closes before it answers the hello.
-local function waits(times: number, refused: boolean?): { number }
+-- With `outdated`, it says this plugin is of another version, takes one update and restarts.
+local function waits(times: number, refused: boolean?, outdated: boolean?): { number }
 	local waited: { number } = {}
 	local retry: (() -> ())? = nil
 	local handlers: any = nil
@@ -393,6 +394,10 @@ local function waits(times: number, refused: boolean?): { number }
 		send = function(frames: { string }): boolean
 			if refused then return true end
 			local hello: any = serde.decode("json", frames[1])
+			if outdated and hello.method == "session/hello" then
+				handlers.received(serde.encode("json", { jsonrpc = "2.0", id = hello.id, error = { code = -32004, message = "another version" } }))
+				return true
+			end
 			handlers.received(serde.encode("json", { jsonrpc = "2.0", id = hello.id, result = { ok = true } }))
 			return true
 		end,
@@ -426,6 +431,10 @@ local function waits(times: number, refused: boolean?): { number }
 	bridge.Connect("1", "token")
 	for _ = 1, times do
 		handlers.opened(connection)
+		if outdated then
+			assert(bridge.CheckUpdates(), "it can't ask for updates")
+			assert(not bridge.Request("tool/invoke", {}), "it was let in")
+		end
 		retry = nil
 		handlers.closed()
 		assert(retry, "it gave up")
@@ -438,6 +447,7 @@ end
 Spec["a window never stops dialling: every 3 s at most, and from 1 s again after a server that took it"] = function()
 	same(waits(5) :: any, { 1, 1, 1, 1, 1 } :: any)
 	same(waits(5, true) :: any, { 1, 2, 3, 3, 3 } :: any)
+	same(waits(3, false, true) :: any, { 1, 2, 3 } :: any)
 end
 
 return Spec

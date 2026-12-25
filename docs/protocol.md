@@ -110,7 +110,8 @@ frame: `part <name> <index> <count> <text>`, with a `name` of up to 32 letters a
 uses, and `index` counting from 1. The texts joined are the message. The server sends messages past 4 MB the same way.
 
 **`protocolVersion` is required and must be `5`.** The plugin and the server ship together, so any other version is
-refused at the handshake, with an error that names both and says to update both from the same clone.
+refused at the handshake, with an error that names both and says to update both from the same clone. An edit window's
+connection stays open after that error, for `updates/check` and the two `update-apply` methods only.
 
 **`sessionId` identifies this Studio window**, and it's what the server keys sessions on.
 Generate one when your plugin loads and reuse it for every reconnect in that window:
@@ -687,7 +688,7 @@ failure into an `isError` result.
 | Close code | Meaning | Retry? |
 |---|---|---|
 | `1001` | The bridge was asked to stop. Only the connection that sent `bridge/stop` sees it; others just drop | Yes |
-| `1008` | Bad token, bad handshake, wrong version, or non-JSON | **No** — fix it first |
+| `1008` | Bad token, bad handshake, a session of another version, or non-JSON | **No** — fix it first |
 | `1009` | A single frame went over the size cap (8 MB) | No — send it in parts |
 | `4000` | Superseded by a newer connection for the same `sessionId` | No, that's the new one's job |
 | anything else | Server stopped, network blip | Yes, with backoff |
@@ -704,6 +705,8 @@ A bad token, version or tool list is also refused with an error reply to your `s
 that reply:
 
 - **Refused by a reply** — a configuration problem. Stop, say why, and make the user act. Retrying won't start working.
+  Only after `-32004` stay connected and offer the updates, and dial again if that connection closes: an update of the
+  server restarts it.
 - **Closed without one** — the server stopped, restarted or isn't there yet. Retry every few seconds, and don't give up.
 
 A supersede (`4000`) arrives after a good handshake, so two Studio windows sharing a `sessionId` take it from each other

@@ -1,6 +1,6 @@
 --!strict
 
--- ChangeHistoryService over one simulated place, as measured in Studio 0.751 (run.mjs --only undo asks again):
+-- ChangeHistoryService over one simulated place, as measured in Studio 0.751 (mise run live -- --only undo-engine asks again):
 -- - one recording at a time in all of Studio, whichever plugin or person has it, and Finish raises without one
 -- - changes are one stream: finishing any recording takes in everything since the last step, whoever changed it
 -- - a recording with no changes leaves no step but still clears the redo, and Append makes a step like Commit

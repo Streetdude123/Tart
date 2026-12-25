@@ -9,7 +9,7 @@
 -- Bridge.Join(as)                     a playtest DataModel's, through the window that spawned it
 -- Bridge.Disconnect()                 deliberate; stops retrying
 -- Bridge.Unload()                     disconnects and lets go of everything a reloaded plugin will want
--- Bridge.OnStatus(fn)                 fn(signal, word, line) -- drives the Panel
+-- Bridge.OnStatus(fn)                 fn(signal, word, line, isTrying) -- drives the Panel
 -- Bridge.OnUpdates(fn)               fn(state) -- what the server can update, pushed on connect
 -- Bridge.CheckUpdates()              asks again; same state comes back
 -- Bridge.ApplyUpdate(kind, id)       the person clicked Update; applies only the commit / sha named
@@ -45,7 +45,8 @@ local WebSocket = require(script.Transport.WebSocket)
 local Wire = require(script.Wire)
 
 -- The same as in the server's protocol.ts.
-local PROTOCOL_VERSION = 4
+local PROTOCOL_VERSION = 5
+local WRONG_VERSION = -32004
 local BACKOFF_START = 1
 -- A server that isn't there costs a try next to nothing, and an agent is waiting for the window to come back.
 local BACKOFF_MAX = 3
@@ -67,8 +68,8 @@ local state = {
 	sessionId = HttpService:GenerateGUID(false),
 	url = "",
 	token = nil :: string?,
-	-- The server accepted the session.
-	handshakeOk = false,
+	-- What the server made of the hello. One of another version only takes updates, and refuses the rest itself.
+	taken = nil :: "session" | "updates" | nil,
 	helloId = 0,
 	nextId = 1,
 	wantConnected = false,
@@ -84,7 +85,7 @@ local state = {
 	onUpdates = nil :: ((state: any) -> ())?,
 	toolFolder = nil :: Instance?,
 	getPlaceGuid = nil :: (() -> string)?,
-	onStatus = nil :: ((signal: string, word: string, line: string) -> ())?,
+	onStatus = nil :: ((signal: string, word: string, line: string, isTrying: boolean) -> ())?,
 }
 
 -- Replies we're still waiting on, keyed by the id we sent. Only Bridge.Request puts anything in
@@ -94,7 +95,7 @@ local handleRawMessage: (raw: string) -> ()
 
 local function report(signal: string, word: string, line: string)
 	if state.onStatus then
-		state.onStatus(signal, word, line)
+		state.onStatus(signal, word, line, state.wantConnected)
 	end
 end
 
@@ -119,7 +120,7 @@ end
 
 -- Everything that ends with the connection, whoever ended it.
 local function lose()
-	state.handshakeOk = false
+	state.taken = nil
 	Relay.Down()
 	for _, waiting in table.clone(pending) do
 		waiting(false, "the connection to the Tart server dropped")
@@ -167,18 +168,20 @@ function handleRawMessage(raw: string)
 		return
 	end
 
-	if message.id == state.helloId and not state.handshakeOk then
+	if message.id == state.helloId and not state.taken then
 		if message.error then
+			-- An update of either side ends this one, and the server restarts itself after its own.
+			local isOutdated = message.error.code == WRONG_VERSION
+			-- Otherwise it's a wrong token or tool list. Retrying can't fix either.
+			state.wantConnected = isOutdated
 			report("Fault", "refused", message.error.message)
 			if state.as then
 				warn(`[Tart] this playtest isn't attached: {message.error.message}.`)
 			end
-			-- Wrong token or wrong protocol version. Retrying can't fix either.
-			state.wantConnected = false
-			closeConnection()
+			if isOutdated then state.taken = "updates" else closeConnection() end
 			return
 		end
-		state.handshakeOk = true
+		state.taken = "session"
 		local result = message.result or {}
 		state.server = result
 		if state.as and state.as.numbered then state.as.numbered(result.player) end
@@ -258,7 +261,7 @@ local function buildHello(): { [string]: any }?
 end
 
 local function onClosed()
-	local wasLive = state.handshakeOk
+	local wasLive = state.taken == "session"
 	lose()
 	if state.transport.returns then
 		return
@@ -316,7 +319,7 @@ end
 --
 -- Calls `answered` once, with the reply or with why there won't be one.
 local function ask(method: string, params: { [string]: any }, deadline: Deadline.Deadline, answered: (ok: boolean, payload: any) -> ())
-	if not state.handshakeOk then
+	if not state.taken then
 		answered(false, "not connected to the Tart server")
 		return
 	end
@@ -373,7 +376,8 @@ function Bridge.Init(toolFolder: Instance, settings: { GetPlaceGuid: () -> strin
 	state.getPlaceGuid = settings.GetPlaceGuid
 end
 
-function Bridge.OnStatus(fn: (signal: string, word: string, line: string) -> ())
+-- `isTrying` until somebody disconnects or trying can't help, whatever the signal says meanwhile.
+function Bridge.OnStatus(fn: (signal: string, word: string, line: string, isTrying: boolean) -> ())
 	state.onStatus = fn
 end
 
@@ -510,7 +514,7 @@ end
 -- The timeline's shared context lives on the server because the edit DataModel, the test server and each test client
 -- are separate processes.
 function Bridge.CtxSet(key: string, value: any, from: string): ()
-	if not state.handshakeOk then error("timeline disconnected") end
+	if state.taken ~= "session" then error("timeline disconnected") end
 	if type(key) ~= "string" then error("timeline keys must be strings") end
 
 	-- Plain JSON turns a Vector3 into null without a word.
@@ -568,7 +572,7 @@ end
 
 -- A notification too, so a call that ends the playtest right after can't overtake it.
 function Bridge.ReportErrors(report: any): boolean
-	return state.handshakeOk and (send({ jsonrpc = "2.0", method = "test/errors", params = report }))
+	return state.taken == "session" and (send({ jsonrpc = "2.0", method = "test/errors", params = report }))
 end
 
 -- The server tells every DataModel, this one included, before it answers.

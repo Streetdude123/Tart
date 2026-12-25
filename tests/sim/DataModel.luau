@@ -67,6 +67,8 @@ export type Options = {
 	tasks: { [string]: any }?,
 	-- Seconds it has been running for.
 	age: number?,
+	-- More of the engine's globals, or others instead of the ones here.
+	engine: { [string]: any }?,
 }
 
 local MAX_STREAM_CLIENTS = 4
@@ -150,6 +152,19 @@ function DataModel.new(options: Options): (path: string) -> any
 					return path
 				elseif key == "Parent" then
 					return node(string.match(path, "^(.*)/[^/]+$") or "")
+				elseif key == "Name" then
+					return string.match(path, "[^/]*$")
+				elseif key == "IsA" then
+					return function(_: any, class: string): boolean return class == "ModuleScript" end
+				elseif key == "GetChildren" then
+					-- Only those the test gives, since the real ones would need far more of the engine.
+					return function(): { any }
+						local children = {}
+						for name in options.overrides or {} do
+							if string.match(name, "^(.*)/[^/]+$") == path then table.insert(children, node(name)) end
+						end
+						return children
+					end
 				end
 				return node(if path == "" then key else `{path}/{key}`)
 			end,
@@ -225,6 +240,10 @@ function DataModel.new(options: Options): (path: string) -> any
 		end,
 	}
 
+	for name, value in options.engine or {} do
+		environment[name] = value
+	end
+
 	function load(path: string): any
 		local override = (options.overrides or {} :: any)[path]
 		if override ~= nil then
@@ -239,7 +258,7 @@ function DataModel.new(options: Options): (path: string) -> any
 			compiled[source] = luau.compile(fs.readFile(if fs.isFile(file) then file else `{source}/init.luau`))
 		end
 		local env = table.clone(environment)
-		env.script = node(path)
+		env.script = node(if path == "init.server" then "" else path)
 		env.task = (options.tasks or {} :: any)[path] or env.task
 		local result = luau.load(compiled[source], { debugName = path, environment = env })()
 		loaded[path] = result

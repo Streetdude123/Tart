@@ -17,7 +17,7 @@ local DEFAULTS: { [string]: { [string]: any } } = {
 	ScreenGui = { Enabled = true },
 }
 local KINDS: { [string]: { string } } = {
-	GuiObject = { "Frame", "TextLabel" }, LayerCollector = { "ScreenGui" },
+	GuiObject = { "Frame", "TextLabel", "ImageLabel" }, LayerCollector = { "ScreenGui" },
 }
 
 -- Stands in for an Instance: what is set on it, its class's defaults, and `styled` for what rules gave it.
@@ -154,6 +154,26 @@ Spec["inspect_style shows the rules that fit, counts the rest, and says who won"
 	contains(run("InspectStyle", card, { root = "Hud.Shop", properties = { "BackgroundColor3" } }), "1 rule(s) that don't fit: .Row")
 end
 
+Spec["tart.Style names what Studio would have ignored: a property the class lacks, a selector it can't read"] = function()
+	local destroyed = 0
+	local Style = loadPlugin("Lib/Style", { globals = { game = { GetService = function() end }, Instance = { new = function(class: string): any
+		assert(DEFAULTS[class], "Unable to create")
+		return node(class, class, nil, { Destroy = function() destroyed += 1 end })
+	end } } })
+	local set: any = nil
+	local made = { SelectorError = "unknown state", SetProperties = function(_: any, properties: any) set = properties end }
+	local missing = Style.Apply(made, "TextLabel", { TextSize = 18, Colour = "$Accent", Bold = true })
+	assert(table.concat(missing, " ") == "Bold Colour" and set.TextSize == 18 and set.Colour == nil and destroyed == 1)
+	set = nil
+	local _, problem = Style.Apply(made, "GuiObject", { TextSize = 18 })
+	assert(set == nil and string.find(problem, `can't check against "GuiObject"`, 1, true), problem)
+	assert(Style.Selector(made, "Frame:Hver") == "unknown state" and made.Selector == "Frame:Hver")
+	made.SelectorError = ""
+	assert(Style.Selector(made, "Frame:Hover") == nil)
+	local read = Style.Read(node("TextLabel", "A", nil, { styled = { TextSize = 20 } }), { "TextSize", "Colour" })
+	assert(read.TextSize == 20 and read.Colour == 'no property "Colour"')
+end
+
 Spec["inspect_style doesn't call a value direct when the class has no defaults to compare with"] = function()
 	local gui = screen()
 	local text = run("InspectStyle", node("CoreThing", "Bar", gui, { Visible = true }), { root = "x", properties = { "Visible" } })
@@ -232,18 +252,22 @@ end
 -- What screenshot_ui sends for `root`, and how many styled reads it made.
 local function shoot(root: any, drawsModels: boolean, canSerialize: boolean, drawn: any?): (any, string)
 	local services: any = {
+		AssetService = {},
 		SerializationService = { SerializeInstancesAsync = function(): buffer
 			assert(canSerialize, "not here")
 			return buffer.create(4)
 		end },
-		EncodingService = { Base64Encode = function(): buffer return buffer.fromstring("AAAA") end },
+		EncodingService = { Base64Encode = function(_: any, bytes: buffer): buffer
+			return if buffer.len(bytes) == 4 then buffer.fromstring("AAAA") else buffer.fromstring(`{buffer.len(bytes)} bytes`)
+		end },
 	}
 	local globals: any = { Enum = Enum, Vector2 = Vector2, game = { GetService = function(_: any, name: string): any return services[name] or {} end } }
 	local reply, job = answered(loadPlugin("Tools/ScreenshotUi", {
 		drawn = drawn,
 		modules = {
 			Bridge = { Request = function(): (boolean, any) return true, { drawsModels = drawsModels } end },
-			Canvas = {}, Path = { Resolve = function(): any return root end }, Style = loadPlugin("Lib/Style", { globals = globals }),
+			Canvas = loadPlugin("Lib/Canvas", { globals = globals }),
+			Path = { Resolve = function(): any return root end }, Style = loadPlugin("Lib/Style", { globals = globals }),
 		},
 		globals = globals,
 	}), { root = "Hud" })
@@ -264,6 +288,34 @@ Spec["screenshot_ui sends the model or the elements, never both"] = function()
 		local described = shoot(hud, case[1], case[2])
 		assert(described.rbxm == nil and #described.nodes == 1 and described.nodes[1].corner == 6)
 	end
+end
+
+Spec["screenshot_ui sends an EditableImage's pixels, read once however many labels show it, unless it is big or can't be read"] = function()
+	local gui = screen()
+	local hud = setmetatable({ AbsolutePosition = Vector2.new(0, 0), ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, { __index = gui })
+	local reads = 0
+	local function image(side: number, problem: string?): any
+		return { Size = Vector2.new(side, side), IsA = function(_: any, class: string): boolean return class == "EditableImage" end, ReadPixelsBuffer = function(): buffer
+			reads += 1
+			if problem then error(problem) end
+			return buffer.create(side * side * 4)
+		end }
+	end
+	local icon = image(64)
+	for index, object in { icon, icon, image(256), image(64, "Mesh / Image APIs are off") } do
+		node("ImageLabel", `Label{index}`, gui, {
+			AbsolutePosition = Vector2.new(0, 0), AbsoluteRotation = 0, ZIndex = index, ClipsDescendants = false, Visible = true,
+			BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 1, ImageColor3 = Color3.new(1, 1, 1), ImageTransparency = 0,
+			ImageContent = { SourceType = Enum.ContentSourceType.Object, Object = object }, ScaleType = Enum.ScaleType.Stretch,
+		})
+	end
+	local got: { string } = {}
+	for index, drawn in shoot(hud, false, false).nodes do
+		got[index] = `{drawn.image.px} {drawn.image.pw}x{drawn.image.ph}`
+	end
+	local pixels = `{64 * 64 * 4} bytes 64x64`
+	assert(table.concat(got, ", ") == `{pixels}, {pixels}, nil nilxnil, nil nilxnil`, table.concat(got, ", "))
+	assert(reads == 2, `{reads} reads`)
 end
 
 Spec["ScreenGuis that share a DisplayOrder are drawn in the order they were added"] = function()

@@ -130,14 +130,13 @@ local function showUpdates()
 	end
 end
 
-Bridge.OnStatus(function(signal: string, word: string, line: string)
+Bridge.OnStatus(function(signal: string, word: string, line: string, isTrying: boolean)
 	Panel.SetSignal(signal)
 	Panel.SetStatusWord(word)
 	Panel.SetStatusLine(line)
 
-	local live = signal == "Live" or signal == "Work"
-	Panel.SetConnectEnabled(not live)
-	Panel.SetDisconnectEnabled(live)
+	Panel.SetConnectEnabled(not isTrying)
+	Panel.SetDisconnectEnabled(isTrying)
 	if signal ~= "Live" then
 		updates = nil
 		showUpdates()
@@ -178,8 +177,9 @@ Panel.PluginUpdateRequested:Connect(function()
 	if not u or not u.plugin then
 		return
 	end
+	Panel.SetUpdates({ server = "Server: wait", serverAction = false, plugin = "Plugin: installing...", pluginAction = false, checking = true })
 	local ok, detail = Bridge.ApplyUpdate("plugin", u.plugin.sha256)
-	Panel.SetStatusLine(if ok then `Plugin installed to {detail}. Studio reloads a changed local plugin on its own.` else `Plugin update failed: {detail}`)
+	Panel.SetStatusLine(if ok then `Plugin installed to {detail}. Restart Studio if it doesn't reload by itself.` else `Plugin update failed: {detail}`)
 	local checked, state = Bridge.CheckUpdates()
 	updates = if checked then state else updates
 	showUpdates()

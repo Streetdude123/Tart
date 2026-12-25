@@ -9,8 +9,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { LinkedSocket } from "../dist/bridge/links.js";
 import { PartJoiner } from "../dist/bridge/parts.js";
+import { CARRY, peerFrame, readPeerFrame, say } from "../dist/bridge/peer-frames.js";
 import { PROTOCOL_VERSION } from "../dist/protocol.js";
 
 /** The playtest that a DataModel is part of unless it says another. */
@@ -62,13 +62,14 @@ export async function sandbox() {
 	};
 }
 
-/** Spawns one server process and speaks MCP to it over stdio. */
+/** One of Tart's own servers. */
 export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {}, cwd } = {}) {
-	const child = spawn(process.execPath, [join(dist, "index.js")], {
-		cwd,
-		env: { ...box.env, ...env },
-		stdio: ["pipe", "pipe", "pipe"],
-	});
+	return stdioClient(process.execPath, [join(dist, "index.js")], { cwd, env: { ...box.env, ...env } });
+}
+
+/** Spawns any server and speaks MCP to it over stdio. `endsWithInput` is for one behind a shell, which killing the shell would leave running. */
+export function stdioClient(file, args, { endsWithInput = false, ...options } = {}) {
+	const child = spawn(file, args, { ...options, stdio: ["pipe", "pipe", "pipe"] });
 	const waiting = new Map();
 	const notifications = [];
 	let buffered = "";
@@ -76,11 +77,13 @@ export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {}, c
 	let lastWords = "";
 	child.stderr.on("data", (chunk) => (lastWords = (lastWords + chunk).slice(-2_000)));
 	const gone = () => new Error(`the server exited (${child.signalCode ?? child.exitCode}): ${lastWords.trim() || "it said nothing"}`);
-	child.stdout.on("data", (chunk) => {
+	child.stdout.setEncoding("utf8").on("data", (chunk) => {
 		buffered += chunk;
 		for (let end = buffered.indexOf("\n"); end >= 0; end = buffered.indexOf("\n")) {
-			const message = JSON.parse(buffered.slice(0, end));
+			const line = buffered.slice(0, end).trim();
 			buffered = buffered.slice(end + 1);
+			if (!line) continue;
+			const message = JSON.parse(line);
 			if (message.id === undefined) {
 				notifications.push(message);
 				continue;
@@ -93,10 +96,13 @@ export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {}, c
 		}
 	});
 
-	child.once("exit", () => {
-		for (const { reject } of waiting.values()) reject(gone());
+	const fail = (err) => {
+		for (const { reject } of waiting.values()) reject(err);
 		waiting.clear();
-	});
+	};
+	child.once("exit", () => fail(gone()));
+	child.once("error", fail);
+	child.stdin.on("error", () => {}); // its exit says more
 
 	const write = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 	/** The reply, which never comes once `cancel` was called on it. */
@@ -129,26 +135,55 @@ export function startClient(box, { dist = join(SERVER_ROOT, "dist"), env = {}, c
 		execute: (args) => request("tools/call", { name: "execute", arguments: args }),
 		stop: () =>
 			new Promise((resolve) => {
-				if (child.exitCode !== null || child.signalCode !== null) return resolve();
+				if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return resolve();
 				child.once("exit", resolve);
-				child.kill();
+				if (!endsWithInput) return child.kill();
+				child.stdin.end();
+				setTimeout(() => child.kill(), 3_000).unref();
 			}),
 	};
+}
+
+/** Its tool list doesn't wait for the bridge, and the port goes to whichever process is first. */
+export async function untilOwner(client) {
+	await client.initialize();
+	await client.execute({ code: "return tart.status();" });
+}
+
+/** Two server processes: `owner` has the bridge, and `session` goes through it. */
+export async function ownerAndSession(t, env) {
+	const box = await sandbox();
+	const clients = [];
+	t.after(async () => {
+		await Promise.all(clients.map((client) => client.stop()));
+		box.remove();
+	});
+	const start = (options) => {
+		const client = startClient(box, options);
+		clients.push(client);
+		return client;
+	};
+	const owner = start();
+	await untilOwner(owner);
+	const session = start({ env });
+	await session.initialize();
+	return { box, owner, session };
 }
 
 /** An agent on `service` in this process, without a client's stdio. */
 export async function agentOf(service, options = {}) {
 	const [{ codeModeService }, { enhancedService }, { RequestLimits }] = await Promise.all(["codemode/service", "mcp", "limits"].map((name) => import(`../dist/${name}.js`)));
 	const tools = codeModeService(enhancedService(service), options);
-	const call = async (name, args) => {
-		const limits = new RequestLimits();
+	const call = async (name, args, signal) => {
+		const limits = new RequestLimits(signal);
 		try {
 			return await tools.call(name, args, undefined, limits);
 		} finally {
 			limits.close();
 		}
 	};
-	return { call, execute: (args) => call("execute", args) };
+	/** `signal` aborts when the agent gives up. */
+	return { call, execute: (args, signal) => call("execute", args, signal) };
 }
 
 /**
@@ -156,19 +191,19 @@ export async function agentOf(service, options = {}) {
  * TART_HOME has to be set before anything of dist/ is imported, this file included, or it would use the person's own.
  */
 export async function serveHere(t, options) {
-	const names = ["config", "auth", "bridge/registry", "mcp", "bridge/server"];
-	const [{ config }, { loadOrCreateToken }, { SessionRegistry }, { localService }, { startBridge }] = await Promise.all(names.map((name) => import(`../dist/${name}.js`)));
+	const names = ["config", "auth", "bridge/stand-ins.testing", "mcp", "bridge/server"];
+	const [{ config }, { loadOrCreateToken }, { openRegistry }, { localService }, { startBridge }] = await Promise.all(names.map((name) => import(`../dist/${name}.js`)));
 	if (config.stateDir !== process.env.TART_HOME) throw new Error("TART_HOME was set too late");
 	config.port = 0;
 	loadOrCreateToken();
-	const registry = new SessionRegistry({ record() {}, all: () => new Map() });
+	const registry = openRegistry();
 	const service = localService(registry);
 	const bridge = await startBridge(registry, service);
 	t.after(() => {
 		for (const client of bridge.clients) client.terminate();
 		bridge.close();
 	});
-	return { box: { home: config.stateDir, port: bridge.address().port }, ...(await agentOf(service, options)) };
+	return { registry, service, bridge, box: { home: config.stateDir, port: bridge.address().port }, ...(await agentOf(service, options)) };
 }
 
 async function openSocket(box) {
@@ -192,41 +227,57 @@ async function openSocket(box) {
 /**
  * Connects as a Studio window. Without a `placeName` it is an unsaved place. `onCall` answers tool calls, after the
  * libraries that came along are stored, as in RunLuau.luau, and like Tool.Run may answer [result, job]. A call it was sent before gets its first answer, as in
- * Dispatch.luau. `playtest` links a DataModel of a playtest and connects it at the address it is given.
+ * Dispatch.luau. `playtest` links a DataModel of a playtest, which says hello over that link and goes on over a socket of its
+ * own, as in Transport/Link.luau.
  */
 export async function connectPlugin(box, { placeName, placeId, tools = pluginTools, onCall } = {}) {
 	const place = placeName === undefined ? UNSAVED : { placeName, placeId: placeId ?? String(nextPlaceId++) };
 	const token = () => readFileSync(join(box.home, "token"), "utf8").trim();
 	const params = () => ({ token: token(), protocolVersion: PROTOCOL_VERSION, ...place, tools });
 	let links = 0;
-	const addresses = new Map();
-	const window = await connectSession(() => openSocket(box), params, onCall, (frame) => {
-		const [, number, url] = /^peer (\d+) socket (.+)$/.exec(frame) ?? [];
-		addresses.get(number)?.(url);
-		return frame.startsWith("peer ");
+	const peers = new Map();
+	const greet = async (hello) => {
+		const socket = await openSocket(box);
+		socket.send(hello());
+		return socket;
+	};
+	const window = await connectSession(greet, params, onCall, (frame) => {
+		const relayed = readPeerFrame(frame);
+		peers.get(relayed?.number)?.(relayed);
+		return relayed !== undefined;
 	});
 	const playtest = async ({ onCall: answer, player = 1, test = PLAYTEST, ...hello }) => {
-		const number = String(++links);
-		const url = await new Promise((resolve) => {
-			addresses.set(number, resolve);
-			window.send(`peer ${number} +`);
-			window.send(`peer ${number} ready ${test}${hello.role === "client" || hello.alsoClient ? ` ${player}` : ""}`);
+		const number = ++links;
+		const tell = (body) => window.send(peerFrame(number, body));
+		let own;
+		const address = new Promise((resolve) => {
+			peers.set(number, ({ kind, url, body }) => {
+				if (kind === "socket") resolve(url);
+				else if (kind === "payload") own.emit("message", body);
+			});
 		});
-		const open = () => new Promise((resolve, reject) => {
-			const socket = new WebSocket(url);
-			socket.once("open", () => resolve(socket));
-			socket.once("error", reject);
-		});
-		const peer = await connectSession(open, () => hello, answer);
-		return { ...peer, close: () => window.send(`peer ${number} -`) };
+		tell(say.opened);
+		tell(say.ready(test, hello.role === "client" || hello.alsoClient ? player : undefined));
+		const greetAndMove = async (said) => {
+			own = new WebSocket(await address);
+			await once(own, "open");
+			tell(said());
+			tell(say.moved);
+			own.send(CARRY);
+			return own;
+		};
+		const peer = await connectSession(greetAndMove, () => hello, answer);
+		return { ...peer, close: () => tell(say.gone) };
 	};
 	return { ...window, playtest };
 }
 
-async function connectSession(open, hello, onCall, takes = () => false) {
+/** `greet` opens a socket and says hello for it, which needs the token that a new server writes first. */
+async function connectSession(greet, hello, onCall, takes = () => false) {
 	const sessionId = randomUUID();
 	const calls = [];
 	const cancelled = [];
+	const heard = [];
 	const libs = new Map();
 	const answers = new Map();
 	const asked = new Map();
@@ -245,7 +296,7 @@ async function connectSession(open, hello, onCall, takes = () => false) {
 	};
 
 	const connect = async () => {
-		socket = await open();
+		socket = await greet(() => JSON.stringify({ jsonrpc: "2.0", id: 0, method: "session/hello", params: { sessionId, ...hello() } }));
 		const own = socket;
 		const joiner = new PartJoiner(Infinity);
 		const send = (message) => own.send(JSON.stringify({ jsonrpc: "2.0", ...message }));
@@ -263,6 +314,7 @@ async function connectSession(open, hello, onCall, takes = () => false) {
 					else resolve(message.result);
 					return;
 				}
+				heard.push(message);
 				if (message.method === "tool/cancel") cancelled.push(message.params.id);
 				if (asked.has(message.id) && message.method === undefined) {
 					asked.get(message.id)(message);
@@ -274,7 +326,6 @@ async function connectSession(open, hello, onCall, takes = () => false) {
 				send({ id, ...(await answers.get(id)) });
 			});
 		});
-		send({ id: 0, method: "session/hello", params: { sessionId, ...hello() } });
 		return accepted;
 	};
 	const close = () =>
@@ -287,6 +338,8 @@ async function connectSession(open, hello, onCall, takes = () => false) {
 		sessionId,
 		calls,
 		cancelled,
+		/** Every message after its welcome. */
+		heard,
 		libs,
 		largestFrame: () => largestFrame,
 		welcome: await connect(),
@@ -308,18 +361,4 @@ async function connectSession(open, hello, onCall, takes = () => false) {
 			return { back: wait(RETRY_MS).then(connect) };
 		},
 	};
-}
-
-/** For a bridge in this process: opens a socket as a playtest DataModel of the registry's window `id`. */
-export async function openAsPeer(registry, id, port) {
-	const window = registry.get(id);
-	let url;
-	const relay = { OPEN: 1, readyState: 1, send: (frame) => (url = frame.split(" ")[3]) };
-	const link = new LinkedSocket(1, window, relay);
-	link.test.link(link);
-	link.ready(1);
-	link.offerSocket(port);
-	const socket = new WebSocket(url);
-	await once(socket, "open");
-	return socket;
 }

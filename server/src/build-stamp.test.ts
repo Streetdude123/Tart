@@ -22,6 +22,7 @@ it("an identical rebuild is the same build, and a real change is a new one once 
 		write("index.js", "run(1);");
 		write("mcp.js", "serve();");
 		write("index.test.js", "a new test file");
+		write("stand-ins.testing.js", "what tests share");
 		assert.equal(build.isReplaced(), false);
 		assert.equal(build.isReplaced(), false);
 		assert.equal(new Build(dist).runningStamp, build.runningStamp);

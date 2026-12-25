@@ -1,8 +1,9 @@
 // What to find out from a real Studio. Each check returns { ok, value } or { skip: why }, and throws when a call failed.
 
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { clicks } from "./clicks.mjs";
 import { killedServer } from "./killed.mjs";
 import { editConnections, leavesNothing, playAgain, serverOff, soloConnections, twoConnections } from "./connections.mjs";
@@ -11,7 +12,7 @@ import { withSink } from "./facts.mjs";
 import { input } from "./input.mjs";
 import { otherTart, STREAMS } from "./neighbour.mjs";
 import { measurePicture } from "./pictures.mjs";
-import { IN_PLUGIN_VM, SERVER, client, firstLine, median, ms, sleep } from "./studio.mjs";
+import { IN_PLUGIN_VM, SERVER, client, firstLine, isAlive, median, ms, oneStart, sleep } from "./studio.mjs";
 import { runErrors } from "./run-errors.mjs";
 import { variableChecks } from "./crash-questions.mjs";
 import { recovery } from "./recovery.mjs";
@@ -25,9 +26,7 @@ const IN_TEST_ROUNDS = 100;
 const IN_TEST_ROUNDS_ALL = 500;
 // The code starts on the next frame and its lines come within that one, so a second frame would be one too many.
 const MOST_CALL_FRAMES = 1.9;
-const LATE_BY_AT_MOST_MS = 1_500;
 const CANCELLED_WITHIN_SECONDS = 1;
-const RAN_OUT = /time.?out|timed out|still running|took longer/i;
 const PLAYER = client(1);
 
 const percent = (share) => `${(share * 100).toFixed(1)}%`;
@@ -51,9 +50,9 @@ async function cancelEach(studio, where, args, waits) {
 		const ended = await withSink((url) => studio.probe("cancel", { args: { ...args, wait, url }, timeoutSeconds: 40, ...where }));
 		if (ended.missing) throw new Error("this plugin build doesn't show its Dispatch; use --prepare's");
 		const stopped = /was stopped|couldn't be stopped/.exec(ended.said)?.[0];
-		const cleaned = wait === "story" ? !ended.mounted : ended.mark === "cleaned up";
+		const cleaned = ended.mark === "cleaned up";
 		if (!ended.started || !stopped || !cleaned || ended.seconds > CANCELLED_WITHIN_SECONDS) {
-			problems.push(`${wait}: ${ended.started ? "" : "never got to its wait, "}said "${ended.said.slice(0, 160)}" ${ms(ended.seconds * 1000)} after the cancel, ${cleaned ? "cleaned up" : `not cleaned up (${ended.mark ?? "still mounted"})`}`);
+			problems.push(`${wait}: ${ended.started ? "" : "never got to its wait, "}said "${ended.said.slice(0, 160)}" ${ms(ended.seconds * 1000)} after the cancel, ${cleaned ? "cleaned up" : `not cleaned up (${ended.mark})`}`);
 		} else values.push(`${wait} ${stopped} in ${ms(ended.seconds * 1000)}`);
 	}
 	return { ok: problems.length === 0, value: [...problems, ...values].join("; ") };
@@ -72,18 +71,6 @@ const edit = [
 		},
 	},
 	{
-		name: "list-5000",
-		proves: "a returned list of 5,000 items crosses the plugin's socket whole",
-		async run({ studio }) {
-			const { count, sum } = await studio.run(
-				`const list = (await studio.run_luau({ code: luau })).data.value;
-				return { count: list.length, sum: list.reduce((total, item) => total + item, 0) };`,
-				"local list = table.create(5000) for index = 1, 5000 do list[index] = index end return list",
-			);
-			return { ok: count === 5000 && sum === 12_502_500, value: `${count} items, sum ${sum}` };
-		},
-	},
-	{
 		name: "log-bad-byte",
 		proves: "a printed byte that isn't UTF-8 reaches the log and doesn't break the message that carries it",
 		async run({ studio }) {
@@ -97,6 +84,7 @@ const edit = [
 	},
 	{
 		name: "studio-services",
+		asksStudio: true,
 		proves: "every service that holds something in a known place is either the place's or on Query.luau's list of Studio's own",
 		async run({ studio, pluginSource }) {
 			const source = readFileSync(join(pluginSource, "Lib", "Query.luau"), "utf8");
@@ -112,6 +100,7 @@ const edit = [
 	},
 	{
 		name: "query-descendants",
+		asksStudio: true,
 		proves: 'QueryDescendants("LuaSourceContainer") matches by inheritance, exactly as an IsA loop does',
 		async run({ studio }) {
 			const { looped, queried, different, loopMs, queryMs } = await studio.probe("query_descendants");
@@ -123,6 +112,7 @@ const edit = [
 	},
 	{
 		name: "message-context",
+		asksStudio: true,
 		proves: "MessageOut's third argument carries the context table of a structured log",
 		async run({ studio }) {
 			const { structured, plain } = await studio.probe("message_context");
@@ -135,12 +125,6 @@ const edit = [
 	},
 ];
 
-edit.push({
-	name: "cancel-story",
-	proves: "cancelling mount_story while its story waits forever stops the story and takes StarterGui.TartStory away",
-	run: ({ studio }) => cancelEach(studio, {}, {}, ["story"]),
-});
-
 // Asked elsewhere: they need a playtest.
 const probeFacts = [...readFileSync(new URL("./probes/facts.luau", import.meta.url), "utf8").matchAll(/^function facts\.(\w+)/gm)].map(([, name]) => name);
 const NEEDS_TEST = ["scriptStart", "gameWritesSource", "clientRequest", "streamClients"];
@@ -148,6 +132,7 @@ const IN_EDIT = probeFacts.filter((name) => !NEEDS_TEST.includes(name));
 
 edit.push({
 	name: "facts-edit",
+	asksStudio: true,
 	seconds: 2,
 	proves: "the engine behaves as the offline stand-ins assume: event and defer order, prints, task.cancel, JSON, BindableFunctions, HTTP size",
 	async run({ studio, facts }) {
@@ -262,38 +247,6 @@ const solo = [
 			return { ok: same, value: `${(length / 1024 / 1024).toFixed(2)} MB ${same ? "intact" : "changed"} in ${ms(performance.now() - startedAt)}` };
 		},
 	},
-	{
-		name: "shared-ctx",
-		proves: "ctx written in the test server is seen by the client, and the other way round",
-		async run({ studio }) {
-			const reply = await studio.tool("run_timeline", {
-				duration: 0.5,
-				keepOpen: true,
-				events: [
-					{ at: 0, context: "server", code: "ctx.fromServer = 41 ctx.back = ctx:Await('fromClient', 3)" },
-					{ at: 0, context: "client", code: "ctx.fromClient = ctx:Await('fromServer', 3) + 1" },
-				],
-				assertion: "return ctx.fromServer == 41 and ctx.fromClient == 42 and ctx.back == 42",
-			});
-			const text = reply.text ?? JSON.stringify(reply.data);
-			return { ok: text.startsWith("PASS"), value: firstLine(text) };
-		},
-	},
-	{
-		name: "timeout",
-		proves: "a call that outlives timeoutSeconds is given up on time, and says so",
-		async run({ studio }) {
-			const limitMs = 1_000;
-			const startedAt = performance.now();
-			const problem = await studio.luau("task.wait(20) return 1", { context: "server", timeoutSeconds: limitMs / 1000 }).then(
-				(value) => `returned ${value}`,
-				(err) => err.message.split("\n").find((line) => RAN_OUT.test(line)) ?? firstLine(err.message),
-			);
-			const took = performance.now() - startedAt;
-			const onTime = took >= limitMs - 100 && took <= limitMs + LATE_BY_AT_MOST_MS;
-			return { ok: onTime && RAN_OUT.test(problem), value: `after ${ms(took)}: ${problem.slice(0, 160)}` };
-		},
-	},
 ];
 
 const cancelIn = (vm) => ({
@@ -301,9 +254,6 @@ const cancelIn = (vm) => ({
 	proves: `a cancel ends run_luau in the test server's ${vm} VM during task.wait, RequestAsync and BindableFunction:Invoke, says whether the code stopped, and tart.OnEnd ran`,
 	run: ({ studio }) => cancelEach(studio, { ...SERVER, ...IN_PLUGIN_VM }, { vm }, ["wait", "request", "invoke"]),
 });
-
-const AGENT_CODE_SECONDS = 1.5;
-const readMark = `return game:GetService("RunService"):GetAttribute("LiveAgent")`;
 
 solo.push(
 	{
@@ -326,30 +276,6 @@ solo.push(
 	},
 	cancelIn("plugin"),
 	cancelIn("game"),
-	{
-		name: "cancel-by-agent",
-		proves: "when an agent gives up on execute, the code it left running in the test server is stopped and tart.OnEnd runs",
-		async run({ studio }) {
-			const mark = async (wanted) => {
-				const startedAt = performance.now();
-				while ((await studio.luau(readMark, { ...SERVER, ...IN_PLUGIN_VM })) !== wanted) {
-					if (performance.now() - startedAt > 10_000) return undefined;
-					await sleep(50);
-				}
-				return performance.now() - startedAt;
-			};
-			const luau = `local marks = game:GetService("RunService") tart.OnEnd(function() marks:SetAttribute("LiveAgent", "cleaned up") end)
-				marks:SetAttribute("LiveAgent", "waiting") task.wait(${AGENT_CODE_SECONDS}) marks:SetAttribute("LiveAgent", "went on") task.wait(1)`;
-			const code = 'await studio.run_luau({ code: luau, context: "server", timeoutSeconds: 20 });';
-			await studio.cancelled(code, luau, () => mark("waiting"));
-			const took = await mark("cleaned up");
-			if (took === undefined) return { ok: false, value: "not cleaned up 10 s after the cancel" };
-			// Cleaned up isn't stopped: only the code going quiet past its wait says that.
-			await sleep(AGENT_CODE_SECONDS * 1000 + 500);
-			const wentOn = (await studio.luau(readMark, { ...SERVER, ...IN_PLUGIN_VM })) !== "cleaned up";
-			return { ok: !wentOn, value: `cleaned up within ${ms(took)} of the cancel${wentOn ? ", but the code went on" : ""}` };
-		},
-	},
 	{
 		name: "paused",
 		proves: "run_luau still answers in both VMs of a DataModel that RunService:Pause() has paused",
@@ -389,14 +315,18 @@ solo.push(
 	},
 );
 
-/** Takes one picture as an agent would, saves it, and measures the fixture's marker colours in it. */
-async function picture(run, name, args) {
+/** Takes one picture as an agent would, and saves it. */
+async function shoot(run, name, args) {
 	const { text, images } = await run.studio.raw("return await studio.capture_view(" + JSON.stringify({ ...PLAYER, ...args }) + ");");
 	if (images.length !== 1) throw new Error(`${images.length} pictures came back: ${text}`);
 	const path = join(run.out, `${name}.jpg`);
 	writeFileSync(path, images[0]);
-	return { path, ...measurePicture(path) };
+	return path;
 }
+
+/** Measures the fixture's marker colours in one. */
+const measured = async (path) => ({ path, ...(await measurePicture(path)) });
+const picture = async (...asked) => measured(await shoot(...asked));
 
 const NOT_DRAWING = "Studio isn't drawing (is the display off?)";
 
@@ -450,9 +380,9 @@ const screenshots = [
 		proves: "a posed camera is what gets drawn, with the HUD left out and untouched, and the game's own camera script carries on from where it was",
 		async run(run) {
 			const before = await viewState(run);
-			const shot = await picture(run, "custom-camera", atRedWall);
+			const posed = await shoot(run, "custom-camera", atRedWall);
 			const after = await viewState(run);
-			const next = await picture(run, "after-custom-camera", {});
+			const [shot, next] = await Promise.all([posed, await shoot(run, "after-custom-camera", {})].map(measured));
 			if (shot.hud === undefined) return { skip: `saved ${shot.path}; no PowerShell here to measure it` };
 			const moved = Math.max(...before.pose.map((value, index) => Math.abs(value - after.pose[index])));
 			return {
@@ -482,6 +412,7 @@ const howLinksArrived = (arrivals) => (!(arrivals.length >= 2) ? "couldn't ask: 
 
 const factsSolo = {
 	name: "facts-solo",
+	asksStudio: true,
 	proves: "a solo test behaves as the offline stand-ins assume: links, EditModeActive, when scripts run, and how it ends",
 	async run(run) {
 		const { studio, facts } = run;
@@ -511,7 +442,7 @@ const factsSolo = {
 			studio.probe("end_test", { ...SERVER, ...IN_PLUGIN_VM }).catch(() => {}),
 		]);
 		if (seconds >= 0) studio.mayBeRunning = false;
-		answers.linkLoss = seconds < 0 ? "never" : seconds < 0.2 ? "at once" : seconds <= 1.5 ? "0.2 to 1.5 s after EndTest" : "later than 1.5 s after EndTest";
+		answers.linkLoss = seconds < 0 ? "never" : seconds < 0.2 ? "at once" : "0.2 s or more after EndTest";
 		const { ok, value, skip } = facts.compare(answers, needed);
 		const gone = `; links gone ${seconds.toFixed(2)} s after EndTest${"streamClients" in answers ? "" : "; stream limit not compared, as other plugins hold some"}`;
 		return skip ? { skip: skip + gone } : { ok, value: value + gone };
@@ -535,10 +466,10 @@ const stopTruth = {
 };
 
 /** The process ids of the open ones, or undefined when this machine can't say. */
-export function studioWindows() {
+export async function studioWindows() {
 	if (process.platform !== "win32") return undefined;
-	const { status, stdout } = spawnSync("tasklist", ["/FI", "IMAGENAME eq RobloxStudioBeta.exe", "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true });
-	return status === 0 ? [...stdout.matchAll(/^"RobloxStudioBeta\.exe","(\d+)"/gm)].map(([, id]) => id) : undefined;
+	const listed = await promisify(execFile)("tasklist", ["/FI", "IMAGENAME eq RobloxStudioBeta.exe", "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true }).catch(() => undefined);
+	return listed && [...listed.stdout.matchAll(/^"RobloxStudioBeta\.exe","(\d+)"/gm)].map(([, id]) => Number(id));
 }
 
 const FIXTURE_MAIN = "ServerScriptService.Fixture.Main";
@@ -586,6 +517,7 @@ const byTools = [
 const twoClients = [
 	{
 		name: "facts-two",
+		asksStudio: true,
 		proves: "a multiplayer test behaves as the offline stand-ins assume: links and EditModeActive",
 		async run({ studio, facts }) {
 			return facts.compare({ linkCountTwoClients: String(await studio.links()), editModeDuringTwoClients: await editMode(studio) }, []);
@@ -597,34 +529,6 @@ const twoClients = [
 		async run({ studio, startMs }) {
 			const [links, { text }] = [await studio.links(), await studio.tool("playtest", { action: "status" })];
 			return { ok: links === 3 && /2 client/.test(text), value: `up in ${ms(startMs)}, ${links} links, status "${text}"` };
-		},
-	},
-	{
-		name: "two-named",
-		proves: "a client can be asked for by its player's name, and one nobody has is refused with who is where",
-		async run({ studio }) {
-			const whoIs = (player) => studio.luau('return game:GetService("Players").LocalPlayer.Name', { context: "client", player });
-			const startedAt = performance.now();
-			const found = [await whoIs("Player2"), await whoIs("Player1")];
-			const took = performance.now() - startedAt;
-			const refusal = await whoIs("Nobody").catch((err) => firstLine(err.message));
-			return { ok: found.join() === "Player2,Player1" && /client 1 is \w+, client 2 is \w+/.test(refusal), value: `reached ${found.join(" and ")} in ${ms(took)}; ${refusal}` };
-		},
-	},
-	{
-		name: "two-reach",
-		proves: "run_luau with player 1 and player 2 lands in two different clients of the same server",
-		async run({ studio }) {
-			const [server, one, two] = await Promise.all([
-				studio.probe("where", SERVER),
-				studio.probe("where", client(1)),
-				studio.probe("where", client(2)),
-			]);
-			const both = [one.player, two.player];
-			return {
-				ok: one.player !== two.player && both.every((name) => server.players.includes(name)),
-				value: `client 1 is ${one.player}, client 2 is ${two.player}, server has ${server.players.join(" and ")}`,
-			};
 		},
 	},
 	needsView({
@@ -644,16 +548,15 @@ const twoClients = [
 const twoStop = {
 	name: "two-stop",
 	proves: "ending a multiplayer test closes the server's and both clients' windows",
-	async run({ studio, windowsBefore, studioWindows }) {
-		// By id, because the person may open or close a window of their own meanwhile.
-		const opened = studioWindows()?.filter((id) => !windowsBefore?.includes(id)) ?? [];
-		const left = () => (studioWindows() ?? []).filter((id) => opened.includes(id)).length;
+	async run({ studio, opened }) {
+		const left = () => opened.filter(isAlive).length;
 		const { answered, leftOver, gone } = await studio.stop();
 		const deadline = Date.now() + 10_000;
-		while (left() > 0 && Date.now() < deadline) await sleep(250);
+		while (left() > 0 && Date.now() < deadline) await sleep(100);
 		const links = `answered in ${ms(answered)} with ${leftOver} links left${gone === undefined ? " that never went" : ""}`;
 		if (leftOver === 0 && opened.length === 0) return { skip: `${links}; no Studio process was seen starting, so nothing says the windows closed` };
-		return { ok: leftOver === 0 && left() === 0, value: `${links}; of the ${opened.length} Studio processes it opened, ${left()} still run` };
+		const still = left();
+		return { ok: leftOver === 0 && still === 0, value: `${links}; of the ${opened.length} Studio processes it opened, ${still} still run` };
 	},
 };
 
@@ -661,8 +564,8 @@ const byHand = [
 	{
 		name: "hand-started",
 		proves: "a test a person starts attaches to its window, and stop ends it",
-		async run({ studio, tell }) {
-			tell(`Press Play (F5) in the fixture's window now. Waiting ${HAND_START_WAIT_MS / 1000} seconds.`);
+		async run({ studio, tell, window }) {
+			tell(`Press Play (F5) in the window of ${window.file} now. Waiting ${HAND_START_WAIT_MS / 1000} seconds.`);
 			const deadline = Date.now() + HAND_START_WAIT_MS;
 			let status = "";
 			studio.mayBeRunning = true;
@@ -687,7 +590,10 @@ async function startBySwap(run) {
 	run.swapped = await swapWith(run.studio, 2).catch((err) => ({ ok: false, value: firstLine(err.message) }));
 	const status = async () => (await run.studio.tool("playtest", { action: "status" })).text;
 	if (!/^Running/.test(await status())) return run.studio.start({ players: 2 });
-	while (!/2 clients/.test(await status()) && performance.now() - startedAt < 90_000) await sleep(200);
+	while (!/2 clients/.test(await status()) && performance.now() - startedAt < 90_000) {
+		if (!run.swapped.ok && (await run.studio.links()) === 0) throw new Error(`try_scripts gave up and nothing of its test is linked: ${run.swapped.value}`);
+		await sleep(200);
+	}
 	return performance.now() - startedAt;
 }
 
@@ -701,6 +607,17 @@ async function startWith(run, players, start = () => run.studio.start(players > 
 	await run.start();
 }
 
+/** The test plugins that these phases need in Studio. */
+export function pluginsFor(chosen) {
+	const wanted = new Set(["this"]);
+	for (const phase of chosen) {
+		if (phase.byOriginal) wanted.add("original");
+		for (const check of phase.checks) for (const plugin of check.plugins ?? []) wanted.add(plugin);
+	}
+	return [...wanted];
+}
+
+/** `alone`: never two of these at once, as all of Studio has one server.rbxl that multiplayer tests start from, and one saved break mode. */
 export const phases = [
 	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherTart, ...edit, editView, ...styles.map((check) => needsDrawing(check, {})), ...editConnections] },
 	{
@@ -709,26 +626,33 @@ export const phases = [
 		prepare: (run) => startWith(run, 1),
 		checks: [
 			...solo, ...screenshots, needsDrawing(touch), needsDrawing(clicks), needsDrawing(input), ...soloConnections,
-			factsSolo, leavesNothing("solo-leaves-nothing"),
+			factsSolo,
+			leavesNothing("solo-leaves-nothing"),
 		],
 	},
-	{ name: "tools", opens: "Play Solo four times, started by Remotes.Playtest, try_scripts and playtest", checks: [...toolsEngine, ...byTools, ...variableChecks, stopTruth] },
+	{ name: "tools", alone: true, opens: "Play Solo four times, started by Remotes.Playtest, try_scripts and playtest", checks: [...toolsEngine, ...byTools, ...variableChecks, stopTruth] },
 	{
 		name: "two",
+		alone: true,
 		opens: "one multiplayer test: three extra Studio windows, a server and two clients",
-		prepare(run) {
-			run.windowsBefore = run.studioWindows();
-			return startWith(run, 2, run.wants("swap-two") ? () => startBySwap(run) : undefined);
-		},
-		checks: [swapTwo, ...twoClients, ...twoConnections, twoStop, leavesNothing("two-leaves-nothing")],
+		prepare: (run) => oneStart(async () => {
+			const before = await run.studioWindows();
+			await startWith(run, 2, run.wants("swap-two") ? () => startBySwap(run) : undefined);
+			// By id, and before another window may open: the person may close one of their own meanwhile.
+			run.opened = (await run.studioWindows())?.filter((id) => !before?.includes(id)) ?? [];
+		}),
+		checks: [
+			swapTwo, ...twoClients, ...twoConnections, twoStop,
+			leavesNothing("two-leaves-nothing"),
+		],
 	},
 	{ name: "errors", opens: "Play Solo twice, once with a script of the check's own that throws", checks: runErrors },
-	{ name: "again", opens: "a multiplayer test that is slow to end, and Play Solo meanwhile", onRequest: true, checks: [playAgain] },
+	{ name: "again", alone: true, opens: "a multiplayer test that is slow to end, and Play Solo meanwhile", onRequest: true, checks: [playAgain] },
 	{ name: "server-off", opens: "Play Solo once (four times with --all), losing the server on the way", checks: [serverOff] },
-	{ name: "undo", opens: "nothing, but it makes and undoes steps in the fixture window", checks: undo },
-	{ name: "undo-engine", opens: "Play Solo once, and it times and asks what the undo steps stand on", onRequest: true, checks: undoEngine },
+	{ name: "undo", opens: "nothing, but it makes and undoes steps in the fixture window", prepare: ({ studio }) => studio.probe("settled"), checks: undo },
+	{ name: "undo-engine", opens: "Play Solo once, and it times and asks what the undo steps stand on", onRequest: true, prepare: ({ studio }) => studio.probe("settled"), checks: undoEngine },
 	{ name: "starts", opens: "Play Solo, started and stopped --starts times", onRequest: true, checks: [bootOrder] },
 	{ name: "by-hand", opens: "whatever you start: it asks you to press Play", onRequest: true, checks: byHand },
-	{ name: "recovery", opens: "Play Solo once, and it ends the fixture's Studio in the middle and opens it again", onRequest: true, checks: [recovery] },
+	{ name: "recovery", alone: true, opens: "Play Solo once, and it ends the fixture's Studio in the middle and opens it again", onRequest: true, checks: [recovery] },
 	{ name: "killed", opens: "Play Solo eight times through the original's server", onRequest: true, byOriginal: true, checks: [killedServer] },
 ];

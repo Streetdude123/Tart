@@ -221,7 +221,9 @@ function handleLibs(registry: SessionRegistry, args: Record<string, unknown>): C
 
 function statusReport(registry: SessionRegistry): CallToolResult {
 	const lines = [`tart pid ${process.pid} on port ${config.port}`, ...registry.describe()];
-	if (!registry.hasSessions()) {
+	const [refused] = registry.refused.values();
+	if (!registry.hasSessions() && refused) lines.push(`a Studio window was refused: ${refused}`);
+	else if (!registry.hasSessions()) {
 		lines.push(
 			`token: ${config.tokenPath} (the Tart panel's Token field must hold this file's contents)`,
 			"Open the Tart panel in Studio (Plugins tab) and read its status word: 'refused' is a wrong token or an old plugin, " +

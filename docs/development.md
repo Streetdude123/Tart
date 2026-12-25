@@ -3,16 +3,18 @@
 Once per clone: `rokit install`, `npm ci` and `mise trust`. After that:
 
 ```bash
-mise run check       # builds and tests what your change affects, and skips the rest
-mise run -f check    # everything; add -c to go on after a failure
+mise run quick           # while you edit: what your change can break, against the last commit, or main when all is committed
+mise run quick Links     # tests by name or file: plugin, server and simulator
+mise run check           # before you commit: builds and tests what changed since it last passed
+mise run -f check        # everything; add -c to go on after a failure
 ```
 
-Quicker still while you work on one thing:
+`quick` is a first look, not proof: it leaves out tests that start a whole server or Studio while quicker ones stand as
+close to the change, and names them; `--all` adds them. It finds what a test uses from the paths written in the code
+(`server/scripts/uses.mjs`), so write them as literals. When nothing names a changed file, it runs everything.
 
-```bash
-lune run tests/run Links                                  # plugin cases whose name contains "Links"
-cd server && node --test scripts/test-windows.mjs         # one server test file, after `mise run build`
-```
+The full check is bound by the processor: much of it Node servers starting. Another order,
+one shared runner or limit, and Node's compile cache made no difference that could be measured.
 
 ## Rules
 
@@ -29,12 +31,28 @@ cd server && node --test scripts/test-windows.mjs         # one server test file
 Most changes need no Studio. For what only Studio can answer:
 
 ```bash
-node server/scripts/live/run.mjs --prepare        # once: builds a test place and plugins, and says what to install
-node server/scripts/live/run.mjs --only undo      # one phase or check; --list names them
-node server/scripts/live/run.mjs                  # the default run, before a release
+mise run live -- --only undo    # one phase or check; --list names them
+mise run live                   # what your change can break: the checks whose last pass no longer holds
+mise run live -- --full         # also those that still hold, before a release; --all adds the slow, rare ones
+mise run live -- --compare      # the same jobs on Tart, the original and Roblox's own server
 ```
 
-Use only the test window it asks for. The plugin connects to every open window, someone's real game included.
+A pass holds until Studio's version or something the check used changes. The server counts whole for every check, and so
+does code the checks share. The plugin counts by the tools a check called, so a change to the bridge brings back nearly every
+check. The checks marked `asksStudio` pass over both. `--list` says which would run and why.
+
+It builds, opens a test place in Studio windows of its own, and leaves nothing behind, also after Ctrl+C. Your own windows and
+plugins stay as they are. `--keep` leaves the windows open, which saves the next run opening them. `--trace` writes down every
+message between Studio and the server. On a Mac it says what to install and open.
+
+The phases are shared out over up to three windows, as many as save time and there is memory for; `--windows 1` runs one after
+another, for when a check fails only beside others. Each window has its own place file, server and home folder. All Studio
+windows share the plugins folder, the saved break on errors and the one file multiplayer tests start from, so a phase that
+changes one of the last two is marked `alone` in `checks.mjs` and never runs beside another such phase.
+
+Studios that start together can sign you out: a start trades in the sign-in when that is 14 minutes old, two at once trade in
+the same one, and Roblox then ends it. So whatever starts a Studio process, a multiplayer test too, goes through `oneStart` in
+`studio.mjs`. A window opens once the one before has connected.
 
 A built server is picked up by itself: the background process restarts once no call is running. Open chats keep the old
-one until a new session. Copy `Tart.rbxmx` to Studio's plugins folder, and Studio reloads it.
+one until a new session. Copy `Tart.rbxmx` to Studio's plugins folder. Studio usually reloads it; restart Studio if it doesn't.

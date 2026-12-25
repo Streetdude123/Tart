@@ -4,8 +4,12 @@
  * docs/protocol.md is written from this file — keep them in step.
  */
 
-/** The plugin and the server ship together, so they only talk when this is the same in both. Bump it with any change to what crosses. */
-export const PROTOCOL_VERSION = 4;
+/**
+ * The plugin and the server ship together, so they only talk when this is the same in both. Bump it with any change to what crosses.
+ * Two that differ can still update each other, so what that takes must stay the same in every version: the hello's `token` and
+ * `protocolVersion`, the error code -32004, `updates/state`, `updates/check`, `server/update-apply` and `plugin/update-apply`.
+ */
+export const PROTOCOL_VERSION = 5;
 
 /**
  * Hints about what a tool does. Mapped onto MCP's annotations at advertise time —
@@ -63,7 +67,7 @@ export interface HelloParams {
 	role?: "proxy";
 	/** The playtest an edit session is in the middle of running. */
 	testId?: string;
-	/** From one with a playtest's DataModels linked, which it names next: every number a client of it has had. */
+	/** From one with playtest DataModels linked, which it names next: every number a client of each playtest has had. Luau sends none as `[]`. */
 	players?: Record<string, number[]> | [];
 }
 

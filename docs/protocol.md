@@ -90,7 +90,7 @@ Must be your **first** message, within 5 seconds of connecting, or the socket cl
   "method": "session/hello",
   "params": {
     "token": "…the token you pasted…",
-    "protocolVersion": 4,
+    "protocolVersion": 5,
     "sessionId": "b1e7…",
     "placeId": "1234567890",
     "placeName": "My Game",
@@ -102,15 +102,17 @@ Must be your **first** message, within 5 seconds of connecting, or the socket cl
 The server replies:
 
 ```json
-{ "jsonrpc": "2.0", "id": 1, "result": { "ok": true, "protocolVersion": 4, "maxMessageBytes": 67108864 } }
+{ "jsonrpc": "2.0", "id": 1, "result": { "ok": true, "protocolVersion": 5, "maxMessageBytes": 67108864 } }
 ```
 
 `maxMessageBytes` is the largest message this server takes. Past 8 MB it must be sent in pieces. Send the pieces in order, each as its own
 frame: `part <name> <index> <count> <text>`, with a `name` of up to 32 letters and digits that no other unfinished message
 uses, and `index` counting from 1. The texts joined are the message. The server sends messages past 4 MB the same way.
 
-**`protocolVersion` is required and must be `4`.** The plugin and the server ship together, so any other version is
-refused at the handshake, with an error that names both and says to update both from the same clone.
+**`protocolVersion` is required and must be `5`.** The plugin and the server ship together, so any other version is
+refused at the handshake, with an error that names both and says to update both from the same clone. An edit window's
+connection stays open after that error, for `updates/check` and the two `update-apply` methods only. The server refuses
+anything else it sends. What this takes stays the same across versions; `server/src/protocol.ts` lists it.
 
 **`sessionId` identifies this Studio window**, and it's what the server keys sessions on.
 Generate one when your plugin loads and reuse it for every reconnect in that window:
@@ -391,7 +393,8 @@ So a `test/stop` that succeeds has left nothing of that test behind.
 
 Studio links every playtest DataModel to the window that spawned it, over
 [`PluginConnectionService`](https://create.roblox.com/docs/reference/engine/classes/PluginConnectionService). That link
-says which window the DataModel belongs to and when it's gone, but not which playtest. Over its own socket, the edit session passes on what crosses it, unread:
+says which window the DataModel belongs to and when it's gone, but not which playtest. Over its own socket, the edit session passes on what crosses it, unread
+(`bridge/peer-frames.ts`, and `Bridge/PeerFrames.luau` in the plugin):
 
 | frame | direction | meaning |
 |---|---|---|
@@ -418,13 +421,14 @@ or closing, so that waiting calls know something is coming. `ready` moves it if 
 
 A client's number is its own for the whole test, and each playtest counts its own. The window gives it, because the window outlives every connection and
 the server: the number Studio gave its player, or, when another client has had that one, one above the highest ever used.
-It goes with `ready`. The address goes out before that, at `peer <number> +`, so a hello there waits for the number, and its reply passes it on as `player`.
+It goes with `ready`. The reply to the hello passes it on as `player`.
 The window's own hello has every number given, by playtest id (`players`, `{ "<test>": [1, 2] }`), so a server that is new
-can still tell a client that left from one that never was. Luau sends an empty table as `[]`, and an older plugin sends one
-plain list, so the server takes any list as "DataModels are linked, their playtests not known yet". A call for a number reaches that client or nobody: it waits while the client may still
+can still tell a client that left from one that never was. It is there whenever
+DataModels are linked, and empty while none has named its playtest, which Luau sends as `[]`. A call for a number reaches that client or nobody: it waits while the client may still
 come, then says that it left and which ones are open. A call that names none reaches the lowest open number.
 
-The conversation starts over the link, hello included, and moves to the DataModel's own socket once that is open. That
+The conversation starts over the link, hello included, and moves to the DataModel's own socket once that is open. A hello
+before `ready` is refused, and so is a socket whose first frame isn't `carry`. The move
 saves the edit window's frame: 6–10 ms there and back instead of 13–14. The address stands in for a token, since only
 that link ever carries it. The DataModel sends `moved` over the link and `carry` as the socket's first frame, the server
 answers `moved` over the link, and what comes over the socket before the other side's `moved` waits, so nothing overtakes.
@@ -686,7 +690,7 @@ failure into an `isError` result.
 | Close code | Meaning | Retry? |
 |---|---|---|
 | `1001` | The bridge was asked to stop. Only the connection that sent `bridge/stop` sees it; others just drop | Yes |
-| `1008` | Bad token, bad handshake, wrong version, or non-JSON | **No** — fix it first |
+| `1008` | Bad token, bad handshake, a session of another version, or non-JSON | **No** — fix it first |
 | `1009` | A single frame went over the size cap (8 MB) | No — send it in parts |
 | `4000` | Superseded by a newer connection for the same `sessionId` | No, that's the new one's job |
 | anything else | Server stopped, network blip | Yes, with backoff |
@@ -703,6 +707,8 @@ A bad token, version or tool list is also refused with an error reply to your `s
 that reply:
 
 - **Refused by a reply** — a configuration problem. Stop, say why, and make the user act. Retrying won't start working.
+  Only after `-32004` stay connected and offer the updates, and dial again if that connection closes: an update of the
+  server restarts it.
 - **Closed without one** — the server stopped, restarted or isn't there yet. Retry every few seconds, and don't give up.
 
 A supersede (`4000`) arrives after a good handshake, so two Studio windows sharing a `sessionId` take it from each other

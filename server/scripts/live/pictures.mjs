@@ -1,6 +1,9 @@
 // How much of a saved picture has the fixture's two marker colours, so a HUD or an aimed camera can be checked without eyes.
 
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
 
 const SCRIPT = `
 Add-Type -AssemblyName System.Drawing
@@ -21,13 +24,13 @@ $all = $small.Width * $small.Height
 `;
 
 /** Undefined where Windows PowerShell isn't available. */
-export function measurePicture(path) {
-	const done = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", SCRIPT], {
+export async function measurePicture(path) {
+	const done = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", SCRIPT], {
 		env: { ...process.env, LIVE_PICTURE: path },
 		encoding: "utf8",
 		windowsHide: true,
-	});
-	if (done.status !== 0) return undefined;
+	}).catch(() => undefined);
+	if (!done) return undefined;
 	const [width, height, hud, red] = done.stdout.trim().split(" ").map(Number);
 	return Number.isFinite(red) ? { width, height, hud, red } : undefined;
 }

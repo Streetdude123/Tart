@@ -1,5 +1,4 @@
 --!strict
---!native
 --!optimize 2
 
 -- Luau source as tokens, with every bracket paired up. Interpolated strings are read as the code they

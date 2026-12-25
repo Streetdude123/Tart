@@ -1,9 +1,9 @@
 --!strict
 
 -- The edit window's half of a playtest's link: it tells the Tart server of each test DataModel that comes and goes, and
--- passes on what crosses the link, unread, as `peer <number> <frame>`. Transport/Link.luau is the other half.
+-- passes on what crosses the link, unread, as a PeerFrame. Transport/Link.luau is the other half.
 --
--- A DataModel is told `up <greeting>` when the server can hear it and `down` when it can't. It repeats the
+-- A DataModel is told when the server can hear it, with a greeting, and when it can't. It repeats the
 -- greeting before anything else, so whatever it sent to an earlier server connection is recognised and left out.
 --
 -- A DataModel also says which playtest it is part of, because Studio links the next one's while the last one's game is still
@@ -11,10 +11,7 @@
 -- remember which numbers were given.
 
 local Links = require(script.Parent.Links)
-
-local OPENED = "+"
-local GONE = "-"
-local READY = "ready"
+local PeerFrames = require(script.Parent.PeerFrames)
 
 type Peer = {
 	number: number,
@@ -47,9 +44,9 @@ end
 
 local function open(peer: Peer, send: (frame: string) -> ())
 	greetings += 1
-	peer.greeting = `up {name}:{greetings}`
+	peer.greeting = PeerFrames.Up(`{name}:{greetings}`)
 	peer.greeted = false
-	send(`peer {peer.number} {OPENED}`)
+	send(PeerFrames.Write(peer.number, PeerFrames.OPENED))
 	tell(peer, peer.greeting)
 end
 
@@ -73,16 +70,16 @@ local function numberFor(peer: Peer, test: string, own: number, studio: number):
 end
 
 local function heard(peer: Peer, text: any)
-	local greeting: string?, test: string?, own: string?, studio: string? = string.match(text, "^(up %S+) (%S+) ?(%d*) ?(%d*)$")
+	local greeting: string?, test: string?, own: number?, studio: number? = PeerFrames.ReadAnswer(text)
 	if greeting and test then
 		if greeting ~= peer.greeting or not toServer then return end
 		peer.greeted = true
 		peer.test = test
 		players[test] = players[test] or {}
-		local player: string = if own ~= "" then ` {numberFor(peer, test, tonumber(own) :: number, tonumber(studio) :: number)}` else ""
-		toServer(`peer {peer.number} {READY} {test}{player}`)
+		local player: number? = if own then numberFor(peer, test, own, studio or 0) else nil
+		toServer(PeerFrames.Write(peer.number, PeerFrames.Ready(test, player)))
 	elseif peer.greeted and toServer then
-		toServer(`peer {peer.number} {text}`)
+		toServer(PeerFrames.Write(peer.number, text))
 	end
 end
 
@@ -103,7 +100,7 @@ local function adopt(link: Links.Link): () -> ()
 	end)
 	return function()
 		table.remove(peers, table.find(peers, peer) :: number)
-		if toServer then toServer(`peer {peer.number} {GONE}`) end
+		if toServer then toServer(PeerFrames.Write(peer.number, PeerFrames.GONE)) end
 		if peer.test then forget(peer.test) end
 	end
 end
@@ -132,21 +129,19 @@ function Relay.Down()
 	toServer = nil
 	for _, peer in peers do
 		peer.greeted = false
-		tell(peer, "down")
+		tell(peer, PeerFrames.DOWN)
 	end
 end
 
 -- Takes a frame that is for a peer, and says whether it was.
 function Relay.Receive(frame: string): boolean
-	if string.sub(frame, 1, 5) ~= "peer " then return false end
-	local space: number? = string.find(frame, " ", 6, true)
-	if not space then return true end
-	local number: number? = tonumber(string.sub(frame, 6, space - 1))
-	local text: string = string.sub(frame, space + 1)
+	local number: number?, text: string = PeerFrames.Read(frame)
+	if not number then return false end
 	for _, peer in peers do
 		if peer.number ~= number then continue end
-		if text == GONE then peer.greeted = false end
-		tell(peer, if text == GONE then "down" else text)
+		local isGone = text == PeerFrames.GONE
+		if isGone then peer.greeted = false end
+		tell(peer, if isGone then PeerFrames.DOWN else text)
 		break
 	end
 	return true

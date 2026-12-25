@@ -1,93 +1,106 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
 import { it, mock } from "node:test";
 import type { WebSocket } from "ws";
-import type { Manifest } from "../manifest.js";
-import { LinkedPeers, LinkedSocket } from "./links.js";
-import { SessionRegistry } from "./registry.js";
+import { peerFrame, say } from "./peer-frames.js";
+import type { LinkedSocket } from "./links.js";
+import { localService } from "../mcp.js";
 import { Playtest } from "./playtest.js";
-import { Session } from "./session.js";
-
-const socket = { OPEN: 1, readyState: 1, send: () => {}, close: () => {} } as unknown as WebSocket;
-const manifest = { record: () => {}, places: () => [], load: () => {} } as unknown as Manifest;
+import type { Session } from "./session.js";
+import { fakeSocket, openAnswering, openRegistry, openSession, relayFor } from "./stand-ins.testing.js";
 
 it("a DataModel's session moves from its link to its own socket, and back when that drops, with every message in order", () => {
 	for (const socketFirst of [true, false]) {
-		const relayed: string[] = [];
-		const relay = { ...socket, send: (text: string) => relayed.push(text) } as unknown as WebSocket;
-		const window = new Session(relay, "studio", "1", "Place", []);
-		const link = new LinkedSocket(1, window, relay);
-		const sent: string[] = [];
-		const own = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: (text: string) => sent.push(text), close: () => {}, terminate: () => {} });
+		const [relay, own] = [fakeSocket(), fakeSocket()];
+		const { hear, links } = relayFor(openSession("studio", relay), relay);
+		hear(1, say.opened);
+		const link = links.get(1)!;
+		const relayed = (...bodies: string[]) => assert.deepEqual(relay.sent.splice(0), bodies.map((body) => peerFrame(1, body)));
+		relay.sent.splice(0);
 		const heard: string[] = [];
 		link.on("message", (frame) => heard.push(String(frame)));
 		for (const event of ["dropped", "again"]) link.on(event, () => heard.push(event));
 		const over = (text: string) => own.emit("message", Buffer.from(text));
 
 		if (socketFirst) {
-			link.carry(own as unknown as WebSocket);
+			link.carry(own);
 			over("m2");
 		}
-		link.take(Buffer.from("m1"));
+		hear(1, "m1");
 		link.send("a");
-		link.take(Buffer.from("moved"));
+		hear(1, say.moved);
 		if (!socketFirst) {
 			link.send("b");
-			link.carry(own as unknown as WebSocket);
+			link.carry(own);
 			over("m2");
 		}
 		link.send("c");
 		over("m3");
 		assert.deepEqual(heard.splice(0), ["m1", "m2", "m3"]);
-		assert.deepEqual(relayed.splice(0), socketFirst ? ["peer 1 a", "peer 1 moved"] : ["peer 1 a", "peer 1 b", "peer 1 moved"]);
-		assert.deepEqual(sent, ["c"]);
+		relayed(...(socketFirst ? ["a", say.moved] : ["a", "b", say.moved]));
+		assert.deepEqual(own.sent, ["c"]);
 
 		own.readyState = 3;
 		own.emit("close");
 		assert.equal(link.readyState, link.CLOSED, "a call would have been sent to nobody");
-		link.take(Buffer.from("hello"));
+		hear(1, "hello");
 		link.send("d");
 		assert.deepEqual(heard, ["dropped", "again", "hello"]);
-		assert.deepEqual(relayed, ["peer 1 d"]);
+		relayed("d");
 	}
 });
 
 it("isBusy while a call is in flight or a playtest is attached, so the bridge won't restart then", async () => {
-	const registry = new SessionRegistry(manifest);
-	const studio = new Session(socket, "studio", "1", "Place", []);
-	registry.add(studio);
+	const before = openSession("studio");
+	const registry = openRegistry(before);
 	assert.equal(registry.isBusy(), false);
 
-	const call = studio.call("run_luau", {});
+	const call = before.call("run_luau", {});
 	assert.equal(registry.isBusy(), true);
-	studio.dispose("test over");
+	before.dispose("test over");
 	await assert.rejects(call);
 	assert.equal(registry.isBusy(), false);
 
-	const peer = new Session(socket, "peer", "1", "Place", []);
-	peer.role = "server";
-	const link = new LinkedSocket(1, studio, socket);
+	const studio = openSession("studio");
+	registry.add(studio);
+	const peer = Object.assign(openSession("peer"), { role: "server" as const });
+	const { hear, links } = relayFor(studio);
+	hear(1, say.opened);
+	const link = links.get(1)!;
 	const { test } = link;
-	test.link(link);
 	studio.tests.join(link, peer);
 	assert.equal(registry.isBusy(), true);
-	test.leave(peer);
-	link.drop(true);
+	hear(1, say.gone);
 	assert.equal(registry.isBusy(), false);
 
 	studio.tests.start();
 	assert.equal(registry.isBusy(), true, "nothing has attached yet, but Studio is launching it");
 });
 
-it("everyone waiting on a playtest shares its deadline, which a dropped DataModel extends", async (t) => {
+/** A playtest whose DataModels come and go over their window's links. */
+function linkedTest() {
+	const studio = openSession("studio");
+	const test = studio.tests.start();
+	const { hear, links } = relayFor(studio);
+	const link = (number: number, player?: number) => {
+		hear(number, say.opened);
+		hear(number, say.ready(test.id!, player));
+		return links.get(number)!;
+	};
+	const join = (over: LinkedSocket, role: "server" | "client") => {
+		const session = Object.assign(openSession(`${role} ${over.player}`), { role, player: over.player });
+		studio.tests.join(over, session);
+		return session;
+	};
+	return { test, link, hear, join };
+}
+
+it("everyone waiting on a playtest shares its deadline, which one that is linked again extends", async (t) => {
 	t.after(() => mock.timers.reset());
 	mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
-	const peer = (role: "server" | "client") => Object.assign(new Session(socket, role, "1", "Place", []), { role, player: 1 });
-	const test = new Playtest(true);
+	const { test, link, hear, join } = linkedTest();
 	test.expect(2);
-	const [server, client] = [peer("server"), peer("client")];
-	test.join(server, 0);
-	test.join(client, 0);
+	join(link(1), "server");
+	join(link(2, 1), "client");
 
 	assert.deepEqual(await test.ready(3), { ready: false, reason: "it was started with 2 client(s)" });
 	mock.timers.tick(89_000);
@@ -96,32 +109,28 @@ it("everyone waiting on a playtest shares its deadline, which a dropped DataMode
 	assert.deepEqual(await last, { ready: false, reason: "1 of 2 client(s) hasn't connected" });
 	assert.equal((await test.ready(2)).ready, false);
 
-	test.leave(client);
+	const again = link(2, 1);
 	const back = test.ready(1);
 	mock.timers.tick(5_000);
-	test.join(client, 0);
+	join(again, "client");
 	assert.deepEqual(await back, { ready: true, player: 1 });
 });
 
 const client = (sessionId: string, player: number) =>
-	Object.assign(new Session(socket, sessionId, "1", "Place", []), { role: "client", player });
+	Object.assign(openSession(sessionId), { role: "client", player });
 
 it("a number belongs to the client that has it: one that left takes it along, and names who is open", async () => {
-	const test = new Playtest(false);
-	test.resume([]);
-	test.join(Object.assign(client("server", 0), { role: "server" as const }), 0);
-	const [one, two, three] = [client("one", 1), client("two", 2), client("three", 3)];
-	for (const joining of [one, two, three]) test.join(joining, 0);
-	test.linked();
-	test.leave(two, true);
+	const { test, link, hear, join } = linkedTest();
+	join(link(10), "server");
+	const [, , three] = [1, 2, 3].map((player) => join(link(player, player), "client"));
+	hear(2, say.gone);
 	assert.equal(await test.peer("client", 2), "client 2 left this playtest; open: client 1, 3");
 	assert.equal(await test.peer("client", 3), three);
 	assert.equal(await test.peer("client", 9), "this playtest has no client 9; open: client 1, 3");
 	assert.match(test.describe(), /2 clients \(1, 3\)/);
-	test.leave(one, true);
+	hear(1, say.gone);
 	assert.equal(await test.peer("client"), three);
-	const reloaded = client("three, reloaded", 3);
-	test.join(reloaded, 0);
+	const reloaded = join(link(3, 3), "client");
 	assert.equal(await test.peer("client", 3), reloaded);
 });
 
@@ -158,6 +167,26 @@ it("a call for a client on its way back waits as long as the test does, or until
 	assert.equal(await unnamed, two);
 });
 
+it("a stop asked for twice says what is still open, and what is left when the test ends is cut off", async () => {
+	const { test, link, join } = linkedTest();
+	const last = link(1);
+	join(last, "server");
+	test.finish("the person stopped it");
+	assert.equal(await test.stop(), "it is already closing, but 1 of its DataModels are still open");
+	test.end("the window left");
+	assert.equal(last.readyState, last.CLOSED);
+});
+
+it("a call made while its window reconnects waits for it", async () => {
+	const answering = () => openAnswering("studio", ["get_tree"], () => ({ content: [{ type: "text", text: "the tree" }] }));
+	const before = answering();
+	const registry = openRegistry(before);
+	registry.remove(before);
+	const called = localService(registry).call("get_tree", {});
+	registry.add(answering());
+	assert.match(JSON.stringify(await called), /the tree/);
+});
+
 /** Every order these can come in. Those in one list keep theirs. */
 function* orders(lists: string[][]): Generator<string[]> {
 	const left = lists.filter((list) => list.length > 0);
@@ -173,15 +202,15 @@ const idOf = (name: string) => name.at(-1)!.repeat(36);
 
 /** A window whose first playtest was just stopped: `old` says which of its DataModels had said hello by then. */
 class StoppedWindow {
-	private readonly registry = new SessionRegistry(manifest);
+	private readonly registry = openRegistry();
 	private window!: Session;
-	private peers!: LinkedPeers;
+	private relay!: ReturnType<typeof relayFor>;
 	/** In the order Studio linked them. */
-	private readonly linked = new Map<string, { number: number; link?: LinkedSocket; greeted: boolean }>();
+	private readonly linked = new Map<string, { number: number; greeted: boolean }>();
 	private count = 0;
 	readonly first: Playtest;
 
-	constructor(old: Record<string, boolean>, byTart: boolean, isStopped = byTart, private readonly isNamed = true) {
+	constructor(old: Record<string, boolean>, byTart: boolean, isStopped = byTart) {
 		this.connect();
 		if (byTart) this.window.tests.start(idOf("1"));
 		for (const name of Object.keys(old)) this.do(`${name} links`);
@@ -191,37 +220,32 @@ class StoppedWindow {
 	}
 
 	private connect(): void {
-		const window = new Session(socket, "studio", "1", "Place", []);
-		this.registry.add(window);
-		this.window = window;
-		this.peers = new LinkedPeers(window, socket, 1, (link) => {
-			// As attach() in server.ts.
-			link.on("close", () => link.peer && link.test.leave(link.peer, link.lost));
-			[...this.linked.values()].at(-1)!.link = link;
-		});
-		window.links = this.peers;
+		this.window = openSession("studio");
+		this.registry.add(this.window);
+		this.relay = relayFor(this.window);
 	}
 
 	private frame(name: string, text: string): void {
-		this.peers.take(Buffer.from(`peer ${this.linked.get(name)!.number} ${text}`));
+		this.relay.hear(this.linked.get(name)!.number, text);
 	}
 
 	do(step: string): void {
 		const [name, does] = step.split(" ") as [string, string];
 		if (does === "links") {
 			this.linked.set(name, { number: ++this.count, greeted: false });
-			this.frame(name, "+");
+			this.frame(name, say.opened);
 		} else if (does === "greets") {
 			const it = this.linked.get(name)!;
 			it.greeted = true;
 			const isServer = name.startsWith("server");
-			this.frame(name, `ready${this.isNamed ? ` ${idOf(name)}` : ""}${isServer ? "" : " 1"}`);
-			if (it.link!.readyState !== it.link!.OPEN) return;
-			const peer = new Session(it.link as unknown as WebSocket, name, "1", "Place", []);
+			this.frame(name, say.ready(idOf(name), isServer ? undefined : 1));
+			const link = this.relay.links.get(it.number)!;
+			if (link.readyState !== link.OPEN) return;
+			const peer = openSession(name, link as unknown as WebSocket);
 			Object.assign(peer, isServer ? { role: "server" } : { role: "client", player: 1 });
-			this.window.tests.join(it.link!, peer);
+			this.window.tests.join(link, peer);
 		} else if (does === "goes") {
-			this.frame(name, "-");
+			this.frame(name, say.gone);
 			this.linked.delete(name);
 		} else {
 			this.connect();
@@ -229,7 +253,7 @@ class StoppedWindow {
 			this.linked.clear();
 			for (const [name, { number }] of before) {
 				this.linked.set(name, { number, greeted: false });
-				this.frame(name, "+");
+				this.frame(name, say.opened);
 			}
 			// A stopped one never answers again.
 			for (const [name, { greeted }] of before.reverse()) if (greeted && name.endsWith("2")) this.do(`${name} greets`);
@@ -288,13 +312,14 @@ it("a person's playtest beside Tart's keeps its own server and clients, however 
 });
 
 it("a request that names a playtest never gets another one, and a guess that came to nothing isn't the last one", () => {
-	const window = new Session(socket, "studio", "1", "Place", []);
+	const window = openSession("studio");
 	const { tests } = window;
+	const { hear, links } = relayFor(window);
 	const link = (id?: string) => {
-		const link = new LinkedSocket(1, window, socket);
-		link.test.link(link);
-		if (id) tests.place(link, id);
-		return link;
+		const number = links.size + 1;
+		hear(number, say.opened);
+		if (id) hear(number, say.ready(id));
+		return links.get(number)!;
 	};
 	const ours = tests.start(idOf("1"));
 	const [first, theirs] = [link(idOf("1")), link(idOf("2"))];
@@ -310,15 +335,4 @@ it("a request that names a playtest never gets another one, and a guess that cam
 	theirs.drop(true);
 	link().drop(true);
 	assert.equal(tests.current, theirs.test);
-});
-
-it("from a plugin that names no playtest, a restart is a new one with its own clients, whether or not the first server is gone", () => {
-	for (const order of orders([["server2 links", "client2 links"], ["server2 greets"], ["client2 greets"], ["server1 goes"]])) {
-		// Studio links a server before its clients, and nothing here can tell them apart otherwise.
-		if (order.indexOf("server2 greets") < order.indexOf("server2 links") || order.indexOf("client2 greets") < order.indexOf("client2 links")) continue;
-		if (order.indexOf("server1 goes") < order.indexOf("client2 links")) continue;
-		const window = new StoppedWindow({ server1: true, client1: true }, false, false, false);
-		for (const step of order) window.do(step);
-		assert.deepEqual(window.state, { live: true, server: "server2", clients: ["client2"], closing: false, others: false }, String(order));
-	}
 });

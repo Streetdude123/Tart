@@ -59,7 +59,7 @@ local function runInGame(request: Part.Request, prepare: Deadline.Deadline): (bo
 		GameVm.Call(prepare, "Seed", Bridge.CtxValues())
 		news.Drained()
 		request.prepare = Deadline.Send(prepare)
-		return GameVm.Call(Scope.Deadline(), "Timeline", request)
+		return GameVm.Call(Scope.Deadline(), "RunPart", request)
 	end)
 	partsInGame -= 1
 	if not ok then error(succeeded, 0) end

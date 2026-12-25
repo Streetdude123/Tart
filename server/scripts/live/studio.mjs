@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startClient } from "../harness.mjs";
-import { FIXTURE } from "./build.mjs";
+import { FIXTURE, IS_FIXTURE } from "./build.mjs";
 
 const PROBES = join(dirname(fileURLToPath(import.meta.url)), "probes");
 const GONE_WITHIN_MS = 20_000;
@@ -20,6 +20,21 @@ export const firstLine = (text) => text.split("\n")[0];
 export const problem = (err) => firstLine(err.message).slice(0, 200);
 export const ms = (value) => `${Math.round(value)} ms`;
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+export const isAlive = (id) => {
+	try {
+		return process.kill(id, 0);
+	} catch {
+		return false;
+	}
+};
+
+let starting = Promise.resolve();
+/** Runs `start` when all before it are over. Studios that start together can trade in the same sign-in, and Roblox then signs the person out. */
+export function oneStart(start) {
+	const mine = starting.then(start);
+	starting = mine.catch(() => {});
+	return mine;
+}
 
 /** The smallest sample that `share` of them don't exceed. */
 export function percentile(samples, share) {
@@ -46,6 +61,7 @@ export function probe(name, args = {}) {
 }
 
 export class Refused extends Error {}
+export class SignedOut extends Refused {}
 
 /** A bridge that outlives this run would hold its port, and git must not mistake .local for a checkout. */
 export function serverEnv({ home, port, product = "Tart" }) {
@@ -55,22 +71,22 @@ export function serverEnv({ home, port, product = "Tart" }) {
 }
 
 export class Studio {
-	#client;
+	client;
 	#handle;
 	/** What a script calls the product. */
-	#global;
+	global;
 	mayBeRunning = false;
 	/** What every stop() so far gave back. */
 	stops = [];
 
 	constructor({ home, port, dist, product = "Tart" }) {
-		this.#global = product.toLowerCase();
-		this.#client = startClient({ env: serverEnv({ home, port, product }) }, { dist });
+		this.global = product.toLowerCase();
+		this.client = startClient({ env: serverEnv({ home, port, product }) }, { dist });
 	}
 
 	/** Resolves once the fixture answers. Refuses when anything else is what's connected. */
 	async connect(waitMs, onWaiting) {
-		await this.#client.initialize();
+		await this.client.initialize();
 		return this.find(waitMs, onWaiting);
 	}
 
@@ -84,9 +100,9 @@ export class Studio {
 			if (ours.length > 1) throw new Refused(`${FIXTURE} is open in ${ours.length} windows; close all but one`);
 			if (ours.length === 1) {
 				const handle = ours[0];
-				this.#handle = prefixed ? `${this.#global}.place(${JSON.stringify(handle)})` : this.#global;
+				this.#handle = prefixed ? `${this.global}.place(${JSON.stringify(handle)})` : this.global;
 				const name = await this.run('return (await studio.run_luau({ code: "return game.Name" })).data.value;');
-				if (!new RegExp(`^${FIXTURE}(Bench)?(\\.rbxlx?)?$`).test(name)) throw new Refused(`the connected place is "${name}", not ${FIXTURE}`);
+				if (!IS_FIXTURE.test(name)) throw new Refused(`the connected place is "${name}", not ${FIXTURE}`);
 				return name;
 			}
 			if (open.length > 0) throw new Refused(`the connected place is ${open.join(", ")}, not ${FIXTURE}`);
@@ -98,11 +114,11 @@ export class Studio {
 	}
 
 	async #places() {
-		const listed = () => this.#run(`return ${this.#global}.places();`);
+		const listed = () => this.#run(`return ${this.global}.places();`);
 		let open = await listed();
 		if (open.length > 0) return { open, prefixed: true };
 		// The original names places only when there are two or more, and then its status lists the one.
-		const status = await this.#run(`return (await ${this.#global}.status()).text;`);
+		const status = await this.#run(`return (await ${this.global}.status()).text;`);
 		const connected = [...status.matchAll(/^connected: "(.*?)" placeId/gm)].map(([, name]) => name);
 		// One that connected between the two questions has a name of its own after all.
 		if (connected.length > 0) open = await listed();
@@ -111,7 +127,7 @@ export class Studio {
 
 	async #run(code, luau) {
 		const wrapped = `const answer = await (async () => { ${code}\n})(); return "${MARK}" + JSON.stringify(answer ?? null) + "${MARK}";`;
-		const reply = await this.#client.execute({ code: wrapped, luau, maxReturnChars: 60_000 });
+		const reply = await this.client.execute({ code: wrapped, luau, maxReturnChars: 60_000 });
 		const text = reply.content.map((block) => block.text ?? "").join("\n");
 		if (reply.isError) throw new Error(text);
 		const [, json] = text.split(MARK);
@@ -126,21 +142,12 @@ export class Studio {
 
 	/** The reply exactly as an agent gets it, pictures included. */
 	async raw(code, luau) {
-		const reply = await this.#client.execute({ code: `const studio = ${this.#handle}; ${code}`, luau });
+		const reply = await this.client.execute({ code: `const studio = ${this.#handle}; ${code}`, luau });
 		if (reply.isError) throw new Error(reply.content.map((block) => block.text ?? "").join("\n"));
 		return {
 			text: reply.content.filter((block) => block.type === "text").map((block) => block.text).join("\n"),
 			images: reply.content.filter((block) => block.type === "image").map((block) => Buffer.from(block.data, "base64")),
 		};
-	}
-
-	/** Sends `code` and has its caller go away once `ready` resolves. */
-	async cancelled(code, luau, ready) {
-		const reply = this.#client.execute({ code: `const studio = ${this.#handle}; ${code}`, luau });
-		// An answer that still comes has nobody to go to.
-		reply.catch(() => {});
-		await ready();
-		reply.cancel();
 	}
 
 	/** Runs a file from probes/ and gives back what it returned. */
@@ -173,16 +180,18 @@ export class Studio {
 		await this.tool("playtest", { action: "stop" });
 		const answered = performance.now() - startedAt;
 		const leftOver = await this.links();
-		const gone = leftOver === 0 ? answered : await this.#untilGone(startedAt);
+		const gone = leftOver === 0 ? answered : await this.untilGone(startedAt);
 		if (gone !== undefined) this.mayBeRunning = false;
-		this.stops.push({ answered, leftOver, gone });
-		return this.stops.at(-1);
+		const stop = { answered, leftOver, gone };
+		this.stops.push(stop);
+		return stop;
 	}
 
-	async #untilGone(since = performance.now()) {
-		while (performance.now() - since < GONE_WITHIN_MS) {
-			if ((await this.links()) === 0) return performance.now() - since;
-			await sleep(100);
+	/** Ms from `since` until no playtest is linked, or undefined if one stays. */
+	async untilGone(since = performance.now()) {
+		for (const until = performance.now() + GONE_WITHIN_MS; performance.now() < until; await sleep(50)) {
+			// The window can fail to answer while a playtest goes.
+			if ((await this.links().catch(() => undefined)) === 0) return performance.now() - since;
 		}
 		return undefined;
 	}
@@ -199,7 +208,7 @@ export class Studio {
 			for (const [name, attempt] of attempts) {
 				if ((await this.links()) === 0) break;
 				await attempt().catch((err) => problems.push(`${name}: ${firstLine(err.message)}`));
-				await this.#untilGone();
+				await this.untilGone();
 			}
 			const links = await this.links();
 			this.mayBeRunning = links !== 0;
@@ -210,6 +219,6 @@ export class Studio {
 	}
 
 	close() {
-		return this.#client.stop();
+		return this.client.stop();
 	}
 }

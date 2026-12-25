@@ -8,7 +8,7 @@ const LOOKS = 6;
 
 export const otherTart = {
 	name: "other-plugins",
-	seconds: 4,
+	seconds: 1,
 	proves: "plugins beside this one, such as the person's own Tart, leave it the stream clients it needs",
 	async run({ studio }) {
 		let got = 0;

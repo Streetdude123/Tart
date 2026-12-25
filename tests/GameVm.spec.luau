@@ -95,7 +95,10 @@ end
 
 Spec["a hung snippet gives the call back, and waitUntil says when code never ran"] = function()
 	local world = fakePlaytest()
-	expectContains(run(world, "while true do task.wait() end", { timeoutSeconds = 1 }).value, "still running")
+	local startedAt = os.clock()
+	expectContains(run(world, "task.wait(20)", { timeoutSeconds = 1 }).value, "still running after 1s and was stopped")
+	local took: number = os.clock() - startedAt
+	assert(took >= 1 and took < 1.2, `after {took}s`)
 	expectContains(run(world, "return 1", { timeoutSeconds = 1, waitUntil = "return false" }).value, "Code did not run")
 	assert(run(world, "return tart.state.n", {
 		waitUntil = "tart.state.n = (tart.state.n or 0) + 1 return tart.state.n >= 3",

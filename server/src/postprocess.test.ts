@@ -9,8 +9,7 @@ process.env.TART_HOME = mkdtempSync(join(tmpdir(), "tart-postprocess-"));
 const { inlinePicture, settle } = await import("./postprocess.js");
 
 const { localService } = await import("./mcp.js");
-const { SessionRegistry } = await import("./bridge/registry.js");
-const { Session } = await import("./bridge/session.js");
+const { openAnswering, openRegistry } = await import("./bridge/stand-ins.testing.js");
 const { renderUiScene } = await import("./ui.js");
 const { encodePng, pngSize, rasterize, Surface } = await import("./image.js");
 const { encodeJpeg } = await import("./jpeg.js");
@@ -60,11 +59,7 @@ test("the bridge is busy until the upload is over, or a restart then would publi
 	mkdirSync(images, { recursive: true });
 	writeFileSync(join(images, "coin.png"), encodePng(new Surface(1, 1)));
 	process.env.ROBLOX_API_KEY = "test";
-	const answer = { content: [], job: { ...upload, file: "coin", allowSmall: true } };
-	const registry = new SessionRegistry({ record: () => {}, all: () => new Map() } as never);
-	const send = (raw: string) => queueMicrotask(() => studio.handleReply({ jsonrpc: "2.0", id: JSON.parse(raw).id, result: answer, job: answer.job } as never));
-	const studio = new Session({ OPEN: 1, readyState: 1, send } as never, "s", "1", "Place", [{ name: "upload_image", description: "", inputSchema: {} }]);
-	registry.add(studio);
+	const registry = openRegistry(openAnswering("s", ["upload_image"], () => ({ content: [], job: { ...upload, file: "coin", allowSmall: true } })));
 	const busy: boolean[] = [];
 	t.mock.method(globalThis, "fetch", async () => {
 		busy.push(registry.isBusy());
@@ -72,6 +67,22 @@ test("the bridge is busy until the upload is over, or a restart then would publi
 	});
 	await localService(registry).call("upload_image", { file: "coin" });
 	assert.deepEqual([busy, registry.isBusy()], [[true], false]);
+});
+
+test("a screenshot draws the picture this server uploaded as an asset", async (t) => {
+	const images = join(process.env.TART_HOME!, "images");
+	mkdirSync(images, { recursive: true });
+	const red = new Surface(1, 1);
+	red.pixels.set([255, 0, 0, 255]);
+	writeFileSync(join(images, "gem.png"), encodePng(red));
+	process.env.ROBLOX_API_KEY = "test";
+	t.mock.method(globalThis, "fetch", async () => Response.json({ done: true, response: { assetId: "777" } }));
+	const { content } = await settle("upload_image", { content: [], job: { ...upload, file: "gem", allowSmall: true } });
+	assert.match(JSON.stringify(content), /rbxassetid:\/\/777/);
+
+	const image = { color: [1, 1, 1], a: 1, asset: 777 };
+	const { surface } = renderUiScene({ width: 4, height: 4, nodes: [{ k: "image", x: 0, y: 0, w: 4, h: 4, image }] } as never);
+	assert.deepEqual([...surface.pixels.subarray(0, 4)], [255, 0, 0, 255]);
 });
 
 test("where a file went reaches a caller who only reads the data", async () => {

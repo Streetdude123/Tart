@@ -9,7 +9,17 @@ local playerGui = player:WaitForChild("PlayerGui")
 -- An earlier pinch can have zoomed into first person, where the game itself locks the mouse.
 local nearest = player.CameraMinZoomDistance
 player.CameraMinZoomDistance = 10
-task.wait(0.5)
+
+local function untilTrue(seconds: number, isTrue: () -> boolean)
+	local deadline = os.clock() + seconds
+	while not isTrue() and os.clock() < deadline do
+		task.wait()
+	end
+end
+untilTrue(2, function()
+	local camera: any = workspace.CurrentCamera
+	return (camera.CFrame.Position - camera.Focus.Position).Magnitude > 9 and UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter
+end)
 
 local function make(class: string, parent: any, x: number, y: number, width: number, height: number, more: { [string]: any }?): any
 	local made: any = Instance.new(class)
@@ -31,11 +41,15 @@ local function case(name: string, build: (gui: any) -> any, act: ((button: any) 
 	local button = build(gui)
 	local count = 0
 	button.Activated:Connect(function() count += 1 end)
-	task.wait(0.15)
+	tart.Drawn(2)
 	local before = #input.problems
 	local ok, problem = pcall(act or function() input:Click(button) end, button)
-	task.wait(0.15)
 	local said = if ok then table.concat(input.problems, " / ", before + 1) else `raised {problem}`
+	if said == "" then
+		untilTrue(0.15, function() return count > 0 end)
+		-- A second press would come with the next frame.
+		tart.Drawn(1)
+	end
 	answers[name] = if said == "" then tostring(count) else `{count}: {said}`
 	-- What went wrong here is the answer, so it isn't the timeline's too.
 	for index = #input.problems, before + 1, -1 do
@@ -79,18 +93,18 @@ case("scrolledAway", function(gui)
 end)
 case("covered", low, function(button)
 	make("Frame", button.Parent, 300, 100, 300, 200, { Active = true, ZIndex = 5, Name = "Shade" })
-	task.wait(0.1)
+	tart.Drawn(2)
 	input:Click(button)
 end)
 case("seenThrough", low, function(button)
 	make("Frame", button.Parent, 300, 100, 300, 200, { ZIndex = 5 })
-	task.wait(0.1)
+	tart.Drawn(2)
 	input:Click(button)
 end)
 -- By numbers, since by name this is refused: 1 means Tart may let a click through a button with Active = false.
 case("underInactiveButton", low, function(button)
 	make("TextButton", button.Parent, 300, 100, 300, 200, { Active = false, ZIndex = 5 })
-	task.wait(0.1)
+	tart.Drawn(2)
 	local x, y = middle(button)
 	local corner = GuiService:GetInsetArea(Enum.ScreenInsets.None).Min
 	input:Click(x - corner.X, y - corner.Y)
@@ -105,12 +119,12 @@ end)
 case("lockedModal", low, function(button)
 	button.Modal = true
 	UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-	task.wait(0.1)
+	tart.Drawn(2)
 	input:Click(button)
 end)
 case("locked", low, function(button)
 	UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-	task.wait(0.1)
+	tart.Drawn(2)
 	input:Click(button)
 end)
 player.CameraMinZoomDistance = nearest

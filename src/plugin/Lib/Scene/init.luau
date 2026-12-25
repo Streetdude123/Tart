@@ -1,5 +1,4 @@
 --!strict
---!native
 --!optimize 2
 
 -- Structural linter for any Model, Folder or part list: floating, unanchored, buried, flickering and

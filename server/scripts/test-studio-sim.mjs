@@ -16,7 +16,7 @@ const { config } = await import("../dist/config.js");
 const { loadOrCreateToken } = await import("../dist/auth.js");
 const { CARRY, peerFrame, readPeerFrame, say } = await import("../dist/bridge/peer-frames.js");
 const { PLAYTEST, ownerAndSession, serveHere, textOf, until, wait } = await import("./harness.mjs");
-const { breakModeNote, studioSettings } = await import("../dist/studio-settings.js");
+const { borrowed, studioSettings } = await import("../dist/studio-settings.js");
 
 studioSettings.breakMode = async () => "never";
 /** What follows an error whose variables nobody asked for. */
@@ -504,24 +504,50 @@ test("a dropped window is waited for until its plugin has dialled twice", () => 
 });
 
 // By itself, since what it changes is everyone's.
-describe("with a break mode of the person's own", { skip }, () => {
+describe("with settings of the person's own", { skip }, () => {
+	const isLeft = () => Object.keys(borrowed.read()).length > 0;
+
 	it("the first window to connect puts back what a dead Studio left, and one that comes back in the middle of its test doesn't", async (t) => {
-		breakModeNote.write();
+		borrowed.savedWithinMs = 50;
+		borrowed.take("break mode", "never");
+		borrowed.take("lag", { inbound: 5, outbound: 5 });
 		const { registry, sessions, call, dropEdit } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
-		await until(() => !breakModeNote.read(), "the note to go");
+		await until(() => !isLeft(), "the notes to go");
+		assert.equal(JSON.parse((await call(0, "hands", { press: "conditions" })).text).lag, 10);
 		await call(0, "playtest", { action: "start", variables: true });
-		assert.ok(breakModeNote.read());
+		assert.ok(isLeft());
 		const { sessionId } = sessions[0];
 		dropEdit();
 		await until(() => ![undefined, sessions[0]].includes(registry.get(sessionId)), "the window");
 		sessions[0] = registry.get(sessionId);
 		await until(() => attached(sessions[0]) === 2, "its test");
 		await wait(200);
-		assert.ok(breakModeNote.read());
+		assert.ok(isLeft());
 		assert.equal((await call(0, "hands", { press: "break mode" })).text, "Unhandled");
 		await call(0, "playtest", { action: "stop" });
-		await until(() => !breakModeNote.read(), "the note to go");
+		await until(() => !isLeft(), "the note to go");
 		assert.equal((await call(0, "hands", { press: "break mode" })).text, "Never");
+	});
+
+	it("a test's lag and device are there for it alone, and what the person had comes back", async (t) => {
+		const { call } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
+		const conditions = async (player) => JSON.parse((await call(0, "hands", { press: "conditions", player })).text);
+		const own = await conditions();
+		assert.match((await call(0, "playtest", { action: "start", lag: 200, device: "phone portrait" })).text, /are connected/);
+		assert.deepEqual(await conditions(), { lag: 200, device: "iphone_16 Portrait" });
+		await call(0, "playtest", { action: "stop" });
+		assert.deepEqual(await conditions(), own);
+
+		await call(0, "playtest", { action: "start", players: 2, lag: 100, device: "tablet" });
+		for (const player of [1, 2]) assert.deepEqual(await conditions(player), { lag: 100, device: "ipad_10th_generation LandscapeLeft" });
+		assert.equal((await conditions()).device, own.device);
+		await call(0, "playtest", { action: "stop" });
+		assert.deepEqual(await conditions(), own);
+		await until(() => !isLeft(), "the notes to go");
+
+		assert.match((await call(0, "playtest", { action: "start", device: "fridge" })).text, /there is no device "fridge"\. Use desktop, phone, .*xbox/);
+		assert.match((await call(0, "playtest", { action: "status" })).text, /No playtest/);
+		assert.deepEqual(await conditions(), own);
 	});
 
 	it("the debugger is left alone when the person breaks on errors, nobody can tell, or nobody asked", async (t) => {

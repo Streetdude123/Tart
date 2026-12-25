@@ -21,7 +21,7 @@ Spec["a playtest Studio won't start is an error at once, and the server hears it
 				if what == "ended" then ended = details end
 				return { id = "t1" }
 			end,
-		}, Crashes = { Stop = function() end } },
+		}, Conditions = {}, Crashes = { Stop = function() end }, Loans = { ReturnAll = function() end } },
 		globals = { game = { GetService = function(): any
 			return { ExecutePlayModeAsync = function()
 				error("already playing")

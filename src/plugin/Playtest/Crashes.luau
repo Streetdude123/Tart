@@ -12,6 +12,7 @@
 
 local Bridge = require(script.Parent.Parent.Bridge)
 local Buffer = require(script.Parent.Parent.Log.Buffer)
+local Loans = require(script.Parent.Loans)
 local Locals = require(script.Parent.Locals)
 local Path = require(script.Parent.Parent.Path)
 
@@ -28,7 +29,7 @@ type Stop = { Reason: any, ThreadIds: { number }?, ExceptionText: string? }
 local Crashes = {}
 
 local debugger: any = nil
-local isListening, isOn = false, false
+local isListening = false
 local seen: { [string]: boolean } = {}
 local errors, stops = 0, 0
 
@@ -71,6 +72,8 @@ local function quiet(): boolean
 		game:GetService("ScriptDebuggerService" :: any):SetExceptionBreakMode(Enums.DebugBreakModeType.Never)
 	end))
 end
+
+Loans.Define("break mode", quiet)
 
 -- Tart's own breakpoints never stop anything, so this one is the person's. With OnStopped set, only a step stops
 -- again, one line on, and by then it's gone.
@@ -122,12 +125,6 @@ function Crashes.Listen(): boolean
 	return isListening
 end
 
--- Studio saves the mode as if the person chose it, so one that dies in the middle of a test would break on errors from then
--- on. The server keeps a note of that: what a plugin saves with SetSetting isn't on disk while Studio runs.
-local function note(isOurs: boolean): boolean
-	return (Bridge.Test("noteBreakMode", { ours = isOurs })) ~= nil
-end
-
 -- Has errors stop this DataModel from now on, and says whether they do. Not for one that has stopped listening.
 function Crashes.Break(): boolean
 	return isListening and (pcall(function()
@@ -145,31 +142,19 @@ end
 
 -- For the edit session, once the test is up. Says whether an error on either side is read from now on.
 function Crashes.Watch(): boolean
-	if not Crashes.Listen() or not askSides("watch") or not note(true) then
-		Crashes.Stop()
-		return false
-	end
-	isOn = Crashes.Break()
-	if isOn and not askSides("break") then Crashes.Stop() end
-	-- Again, since another window that connected in between has cleared it.
-	note(isOn)
-	return isOn
+	local isOn = Crashes.Listen() and askSides("watch") and Loans.Take("break mode", "never") and Crashes.Break() and askSides("break")
+	if not isOn then Crashes.Stop() end
+	return isListening
 end
 
 -- Leaves the debugger to the person, whose next test has nobody listening.
 function Crashes.Stop()
-	if not isListening then return end
-	quiet()
-	isListening = false
-	debugger.OnStopped = nil
-	if isOn then task.spawn(note, false) end
-	isOn = false
-end
-
--- For the edit session, when the server has a note. Says whether the mode is the person's again. The note may also be of
--- another window whose test is still running: that one keeps its mode, and what Studio saved is right again.
-function Crashes.PutBack(): boolean
-	return not isOn and quiet()
+	if isListening then
+		quiet()
+		isListening = false
+		debugger.OnStopped = nil
+	end
+	Loans.Return("break mode")
 end
 
 return Crashes

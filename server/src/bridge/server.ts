@@ -28,7 +28,7 @@ import { LinkedPeers, LinkedSocket, mayOpen, openedAt, type LinkedHello } from "
 import { CARRY } from "./peer-frames.js";
 import { PartJoiner, sendInFrames } from "./parts.js";
 import { routeFor, ownerOf } from "./routing.js";
-import { breakModeNote, studioSettings } from "../studio-settings.js";
+import { borrowed, studioSettings } from "../studio-settings.js";
 import { Session, type ProgressUpdate } from "./session.js";
 import type { SessionRegistry } from "./registry.js";
 import type { ToolService } from "../mcp.js";
@@ -420,7 +420,7 @@ async function handleHello(
 	replyOk(socket, msg, welcome());
 	catchUp(session, session);
 	dropped.giveBack(session);
-	void putBreakModeBack(session);
+	void putBack(session, registry);
 
 	await tellUpdates(socket);
 }
@@ -455,13 +455,14 @@ async function handleUpdates(socket: WebSocket, msg: IncomingMessage): Promise<v
 	}
 }
 
-/** A Studio that died in a test left the break mode saved as the person's own. The next window to connect puts it back. */
-async function putBreakModeBack(window: Session): Promise<void> {
-	const note = breakModeNote.read();
-	if (!note) return;
-	const reply = await window.call("peer", { action: "put back" }).catch(() => undefined);
-	// Another window's test may have made a new one meanwhile.
-	if (reply && !reply.isError && breakModeNote.read() === note) breakModeNote.clear();
+/** A Studio that died in a test left what the test borrowed saved as the person's own. */
+async function putBack(window: Session, registry: SessionRegistry): Promise<void> {
+	const noted = borrowed.read();
+	const names = Object.keys(noted);
+	if (names.length === 0) return;
+	const reply = await window.call("peer", { action: "put back", noted }).catch(() => undefined);
+	// Another window's test may still have them, and die later.
+	if (reply && !reply.isError && !registry.isTesting()) names.forEach(borrowed.giveBack);
 }
 
 // Whoever connects can't see this process's settings, so it is told how much one message may hold.
@@ -523,7 +524,7 @@ async function updatesState(maxAgeMs?: number) {
 
 /** The edit session starting, asking about, or reporting the end of its window's playtest — see bridge/playtest.ts. */
 async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Session, registry: SessionRegistry): Promise<void> {
-	const { method, params } = msg as JsonRpcRequest<{ id?: unknown; test?: string; reason?: unknown; players?: unknown; variables?: unknown; clients?: unknown; named?: unknown; ours?: unknown }>;
+	const { method, params } = msg as JsonRpcRequest<{ id?: unknown; test?: string; reason?: unknown; players?: unknown; variables?: unknown; clients?: unknown; named?: unknown; name?: unknown; was?: unknown }>;
 	if (window.role !== "plugin") {
 		replyError(socket, msg, TartErrorCode.InvalidRequest, "only the edit session runs playtests");
 		return;
@@ -566,9 +567,12 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 		case "test/breakMode":
 			replyOk(socket, msg, { mode: await studioSettings.breakMode() });
 			return;
-		case "test/noteBreakMode":
-			if (params?.ours === true) breakModeNote.write();
-			else breakModeNote.clear();
+		case "test/borrow":
+			borrowed.take(String(params?.name), params?.was);
+			replyOk(socket, msg);
+			return;
+		case "test/return":
+			borrowed.giveBack(String(params?.name));
 			replyOk(socket, msg);
 			return;
 		case "test/stop":

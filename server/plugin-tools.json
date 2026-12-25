@@ -524,6 +524,7 @@
             "stop",
             "watch",
             "break",
+            "conditions",
             "put back"
           ],
           "type": "string"
@@ -535,6 +536,15 @@
             "client"
           ],
           "type": "string"
+        },
+        "device": {
+          "type": "string"
+        },
+        "lag": {
+          "type": "number"
+        },
+        "noted": {
+          "type": "object"
         },
         "player": {
           "minimum": 1,
@@ -564,6 +574,16 @@
             "status"
           ],
           "type": "string"
+        },
+        "device": {
+          "description": "Plays it on a phone, tablet or console: its size, touch and all. \"phone portrait\" turns it. Also takes a device's own id, like ipad_pro_M5_13in.",
+          "type": "string"
+        },
+        "lag": {
+          "description": "Milliseconds added to every round trip between client and server once all are in. A phone on mobile data has about 200.",
+          "maximum": 2000,
+          "minimum": 0,
+          "type": "number"
         },
         "players": {
           "description": "How many test clients to launch. Defaults to 1, max 8.",

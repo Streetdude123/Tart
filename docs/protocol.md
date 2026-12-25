@@ -376,7 +376,8 @@ Stopping "the current one" at the end of a timeline could otherwise end a person
 | `test/status` | — | `running`: its age and clients as text, and how many other playtests are open. Absent when there isn't one. `id`: which one that is |
 | `test/await` | `clients`: how many, `named?`: which numbers | `ready`, `reason` when it isn't, and `player`, the client that a call naming none reaches. The playtest knows how long its DataModels may take |
 | `test/breakMode` | nothing | `mode`: `never` or `other`, what the person has Studio do on errors, and nothing when that can't be told. An error's variables are only read for `never` |
-| `test/noteBreakMode` | `ours`: whether Tart has changed that | nothing. While it is noted, the next window that connects is asked to put it back |
+| `test/borrow` | `name`, `was` | nothing. A test is about to change that setting of the person's, which was `was`. While it is noted, the next window that connects is asked to put it back |
+| `test/return` | `name` | nothing. It is put back, which is noted until Studio has saved it, 3 s later |
 | `test/stop` | — | once the current one is over: `problem` when it couldn't be ended. Others stay open |
 
 A playtest's own DataModels send one of these, `test/errors`, as a notification: `total`, how many errors the game's

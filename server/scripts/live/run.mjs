@@ -229,7 +229,10 @@ async function withStudio(build, job, window, { bridge, isNeeded, where = "", st
 		if (name === undefined) return undefined;
 		await untilPutBack(build.home);
 		say(`connected${where} to "${name}" through ${build.label} (${build.builtFrom}) after ${seconds(askedAt)}`);
-		return await job(studio);
+		const done = await job(studio);
+		// Else the window has to be opened once more for it.
+		await untilPutBack(build.home);
+		return done;
 	} finally {
 		process.off("SIGINT", interrupted);
 		await studio.close();

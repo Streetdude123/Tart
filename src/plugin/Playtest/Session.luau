@@ -7,8 +7,10 @@
 
 local Breakpoints = require(script.Parent.Breakpoints)
 local Bridge = require(script.Parent.Parent.Bridge)
+local Conditions = require(script.Parent.Conditions)
 local Crashes = require(script.Parent.Crashes)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
+local Loans = require(script.Parent.Loans)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 
 local Session = {}
@@ -60,13 +62,18 @@ function Session.ReadVariables(players: number): string?
 end
 
 -- `over` runs when the test ends, or when Studio wouldn't start it.
-function Session.Start(players: number, over: (() -> ())?, variables: boolean?): string?
+function Session.Start(players: number, over: (() -> ())?, variables: boolean?, wanted: Conditions.Wanted?): string?
 	local test, refused = Bridge.Test("start", { players = players, variables = variables })
 	if not test then
 		return refused
 	end
 
-	local failure: string? = nil
+	local failure = if wanted then Conditions.Before(players, wanted) else nil
+	if failure then
+		Loans.ReturnAll()
+		Bridge.Test("ended", { id = test.id, reason = failure })
+		return failure
+	end
 	current = {}
 	Bridge.SetTest(test.id)
 	Scope.SetTest(test.id)
@@ -89,6 +96,7 @@ function Session.Start(players: number, over: (() -> ())?, variables: boolean?):
 		end
 		current = nil
 		Crashes.Stop()
+		Loans.ReturnAll()
 		if over then over() end
 		Bridge.SetTest(nil)
 		-- Anyone still waiting for this test to come up hears it now rather than timing out.

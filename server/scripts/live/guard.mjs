@@ -2,17 +2,17 @@
 
 import { connect } from "node:net";
 import { fileURLToPath } from "node:url";
-import { FixtureWindows, LOCK_PORT, isBreakModeLeft, untilPutBack } from "./fixture-window.mjs";
+import { FixtureWindows, LOCK_PORT, isAnythingBorrowed, untilPutBack } from "./fixture-window.mjs";
 import { preparedBuild } from "./build.mjs";
 import { Studio, firstLine } from "./studio.mjs";
 
 const CONNECTED_WITHIN_MS = 60_000;
 
-/** Leaves nothing behind, Studio's own break mode included. */
+/** Leaves nothing behind, Studio's own settings included. */
 export async function putAway(windows, say) {
 	await windows.end();
-	for (const window of windows.all.filter(({ home }) => isBreakModeLeft(home))) {
-		say("opening the fixture once more, to put Studio's break on errors back");
+	for (const window of windows.all.filter(({ home }) => isAnythingBorrowed(home))) {
+		say("opening the fixture once more, to put Studio's settings back");
 		const studio = new Studio(preparedBuild("this", window.number));
 		try {
 			await window.arrive(() => studio.connect(Infinity), { withinMs: CONNECTED_WITHIN_MS });

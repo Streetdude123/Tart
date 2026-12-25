@@ -51,16 +51,17 @@ local function dataModel(shared: any, server: any?): any
 		Invoke = function(): (boolean, any)
 			return not (server and server.isTestOver), {}
 		end,
-		Test = function(_: string, params: any): any
+		Test = function(what: string, params: any): any
 			if not server then return {} end
 			if server.fails then return nil end
-			server.note = if params.ours then server.note + 1 else 0
-			if server.noted then server.noted() end
+			server.noted = if what == "borrow" then params.was else nil
+			if server.hears then server.hears(what) end
 			return {}
 		end,
 	}
-	local Crashes = loadPlugin("Playtest/Crashes", { modules = { Bridge = bridge, Buffer = Buffer, Locals = Locals, Path = path }, globals = globals })
-	local self = { debugger = debugger, Buffer = Buffer, Crashes = Crashes }
+	local Loans = loadPlugin("Playtest/Loans", { modules = { Bridge = bridge } })
+	local Crashes = loadPlugin("Playtest/Crashes", { modules = { Bridge = bridge, Buffer = Buffer, Loans = Loans, Locals = Locals, Path = path }, globals = globals })
+	local self = { debugger = debugger, Buffer = Buffer, Crashes = Crashes, Loans = Loans }
 	function self.log(text: string)
 		messages.fire(text, "MessageError", nil)
 	end
@@ -195,52 +196,34 @@ end
 
 Spec["a Studio that dies in a test has its break mode put back, and a test that ended leaves nothing to put back"] = function()
 	local saved = { mode = "Never" }
-	local server = { note = 0 }
+	local server: any = {}
 	local dying = dataModel(Debugger.Shared(saved), server)
-	assert(dying.Crashes.Watch() and saved.mode == "Unhandled" and server.note > 0)
-	assert(not dying.Crashes.PutBack(), "its own test needs it")
-	assert(dataModel(Debugger.Shared(saved), server).Crashes.PutBack() and saved.mode == "Never")
+	assert(dying.Crashes.Watch() and saved.mode == "Unhandled" and server.noted)
+	local noted = { ["break mode"] = server.noted }
+	assert(not dying.Loans.PutBack(noted), "its own test needs it")
+	assert(dataModel(Debugger.Shared(saved), server).Loans.PutBack(noted) and saved.mode == "Never")
 	dying.Crashes.Stop()
-	assert(server.note == 0)
+	assert(server.noted == nil)
 end
 
 Spec["nothing breaks on errors when no note can be kept"] = function()
 	local shared = Debugger.Shared()
-	assert(not dataModel(shared, { fails = true, note = 0 }).Crashes.Watch() and shared.mode == "Never")
+	assert(not dataModel(shared, { fails = true }).Crashes.Watch() and shared.mode == "Never")
 end
 
 Spec["a test that ends while it's being watched leaves nothing on, and nothing to put back"] = function()
 	local shared = Debugger.Shared()
-	local server = { note = 0, isTestOver = true }
+	local server: any = { isTestOver = true, hears = function() error("nothing was borrowed") end }
 	local model = dataModel(shared, server)
-	server.noted = function() error("another window's note may be there") end
 	assert(not model.Crashes.Watch() and shared.mode == "Never")
-	server.isTestOver, server.noted = false, function() server.isTestOver = server.note == 1 end
-	assert(not model.Crashes.Watch() and shared.mode == "Never" and server.note == 0)
-	assert(not model.Crashes.Break(), "it still listens")
-end
-
-Spec["a window that connects while another tests leaves that test its mode, and what is saved right or noted"] = function()
-	-- The other one connects before, between or after the notes this one makes.
-	for when = 1, 3 do
-		local saved = { mode = "Never" }
-		local testing = Debugger.Shared(saved)
-		local server: any = { note = 0 }
-		local model = dataModel(testing, server)
-		local function connect()
-			if server.note == 0 then return end
-			assert(dataModel(Debugger.Shared(saved), server).Crashes.PutBack())
-			server.note = 0
+	for _, endsAs in { "over", "stopped" } do
+		server.isTestOver = false
+		server.hears = function(what: string)
+			if what ~= "borrow" then return end
+			if endsAs == "over" then server.isTestOver = true else model.Crashes.Stop() end
 		end
-		local notes = 0
-		server.noted = function()
-			notes += 1
-			if notes == when then connect() end
-		end
-		model.Crashes.Watch()
-		if when == 3 then connect() end
-		assert(testing.mode == "Unhandled", "the test lost its mode")
-		assert(saved.mode == "Never" or server.note > 0, `nobody would put it back ({when})`)
+		assert(not model.Crashes.Watch() and shared.mode == "Never" and server.noted == nil, endsAs)
+		assert(not model.Crashes.Break(), "it still listens")
 	end
 end
 

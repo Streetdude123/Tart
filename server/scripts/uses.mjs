@@ -1,5 +1,3 @@
-// What each test file loads, starts or reads, found from the paths that are written in the code.
-import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,15 +13,6 @@ const DECLARATION = /^(?:export )?(?:default )?(?:async )?(?:function\*?|class|c
 const HOLE = /\$?\{[^}]*\}/;
 
 export const isTest = (file) => TEST.test(file);
-
-/** The paths that a git command lists with -z. */
-export const listed = (...args) =>
-	execFileSync("git", ["-c", "core.safecrlf=false", ...args, "-z"], { cwd: REPO, encoding: "utf8", maxBuffer: 1 << 26 }).split("\0").filter(Boolean);
-
-/** Deleted ones too: what still names them is what they can break. */
-export const trackedFiles = () => [
-	...new Set([...listed("ls-files", "--cached", "--others", "--exclude-standard"), ...listed("diff", "--name-only", "--no-renames", "--diff-filter=D", "HEAD")]),
-];
 
 export class Uses {
 	#files;
@@ -43,10 +32,7 @@ export class Uses {
 		}
 	}
 
-	/**
-	 * Every file that `test` can reach, with how far it is from being named by the test or its helpers: each module of the
-	 * product in between adds one, and what is only found by searching a folder, or read as a file, is endlessly far. And whether it starts or reads other code.
-	 */
+	/** Each module of the product on the way adds one to the distance; what is only swept up with a folder, or read as a file, checks too little to count as near. */
 	of(test) {
 		if (!this.#found.has(test)) {
 			const named = this.#walk(test, false);
@@ -81,19 +67,13 @@ export class Uses {
 		return { distance, startsPrograms };
 	}
 
-	/** Whether a test in `file` can be called something with `text` in it. A name that is put together while it runs always can. */
+	/** A name that is put together while it runs can always match. */
 	mayNameTest(file, text) {
 		const wanted = text.toLowerCase();
 		for (const [, first] of this.#text(file).matchAll(/(?<![.\w])(?:test|it|describe)(?:\.\w+)?\(\s*("(?:[^"\\\n]|\\.)*"|[^\s])/g)) {
 			if (first[0] !== '"' || JSON.parse(first).toLowerCase().includes(wanted)) return true;
 		}
 		return false;
-	}
-
-	/** The names of its top-level suites, and whether there is a test outside them. */
-	suitesOf(file) {
-		const [suites, tests] = [/^describe\("((?:[^"\\\n]|\\.)*)"/gm, /^(?:test|it|describe\([^"])/m].map((pattern) => this.#text(file).match(pattern));
-		return { names: (suites ?? []).map((suite) => JSON.parse(suite.slice("describe(".length))), hasMore: tests !== null };
 	}
 
 	#text(file) {
@@ -140,7 +120,6 @@ export class Uses {
 			for (const each of found) for (const name of names) uses.push({ ...each, name, isPath });
 		};
 		const roots = segments.map((segment) => (isLuau ? /^([\w./-]+\/)\{\w+\}(\.luau)?$/ : /^(\.\.?\/[\w./-]*\/)\$\{\w+\}(\.js)$/).exec(segment)).filter(Boolean);
-		const loaded = new Set();
 		let joined = [];
 		segments.forEach((text, index) => {
 			const segment = text.replace(/\?.*$/, "").replace(/^@self\//, "./");
@@ -152,22 +131,17 @@ export class Uses {
 			if (!/^[\w@.$/{}-]+$/.test(segment)) return;
 			const isImport = /(\bfrom|\bimport|\bimport\(|new URL\()\s*$/.test(before);
 			if (isImport) return add(this.#resolve(file, segment), false, importedNames(before));
-			for (const [root, folder, ending = ""] of roots) {
-				const found = this.#resolve(file, `${folder}${segment}${ending}`).filter(({ isSwept }) => !isSwept);
-				if (found.length > 0) loaded.add(root);
-				add(found, false);
+			for (const [, folder, ending = ""] of roots) {
+				add(this.#resolve(file, `${folder}${segment}${ending}`).filter(({ isSwept }) => !isSwept), false);
 			}
 			const isNamed = isLuau ? /load\w*\($/i.test(before) : /\bjoin\(.*, $/.test(before) && segments[index + 1]?.startsWith(")");
 			if (isNamed || /[/.]/.test(segment)) add(this.#resolve(file, segment), !isLuau);
-			else add(this.#documents(segment), !isLuau);
 			if (joined.length > 1) add(this.#resolve(file, joined.join("/")), !isLuau);
 		});
-		for (const [root, folder] of roots) if (!isLuau && !loaded.has(root)) add(this.#resolve(file, folder), false);
 		if (file.startsWith(`${PLUGIN}/`)) for (const [, target] of code.matchAll(/\brequire\(([^()]+)\)/g)) uses.push(...this.#pluginModules(target));
 		return uses;
 	}
 
-	/** The files a written path can mean, seen from the file, the repository, the server or the plugin. */
 	#resolve(file, written) {
 		const [path, ...rest] = written.replace(new RegExp(`^${HOLE.source}/`), "").split(HOLE);
 		if (path === "" || /^[./]+$/.test(path)) return [];
@@ -200,12 +174,6 @@ export class Uses {
 		return this.#folders.get(folder) ?? [];
 	}
 
-	/** A single word is only taken for a folder that has no code in it, or every "server" would be one. */
-	#documents(word) {
-		const files = this.#under(word);
-		return files.some((file) => CODE.test(file)) ? [] : files.map((file) => ({ file, isSwept: true }));
-	}
-
 	/** Matched by how the path ends, as it can start at any variable. One that names no module can be any of them. */
 	#pluginModules(target) {
 		const end = target.split(".").filter((part) => !["script", "Parent"].includes(part)).slice(target.startsWith("script") ? 0 : 1).join("/");
@@ -216,7 +184,6 @@ export class Uses {
 	}
 }
 
-/** The names in `import { a, b as c } from` or `const { a } = await import(`, when it takes only some. */
 function importedNames(before) {
 	const list = /(?:import|const)\s*\{([^{}]*)\}\s*(?:from|=\s*await import\()\s*$/.exec(before)?.[1];
 	return list?.split(",").map((item) => item.trim().split(/\s+as\s+|\s*:\s*/)[0]).filter(Boolean);

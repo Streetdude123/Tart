@@ -559,7 +559,8 @@
             "find lag",
             "others did",
             "settle",
-            "update"
+            "update",
+            "rojo"
           ],
           "type": "string"
         },
@@ -592,6 +593,9 @@
         },
         "startsAt": {
           "type": "number"
+        },
+        "to": {
+          "type": "object"
         },
         "way": {
           "type": "array"

@@ -40,7 +40,7 @@ function renderLogArg(arg: unknown): string {
 }
 
 /** What `tart` has besides its tools. The names are the keys of `builtins` below. */
-export const TART_BUILTINS = ["status", "help", "search", "out", "places", "place", "open", "close"] as const;
+export const TART_BUILTINS = ["status", "help", "search", "out", "places", "place", "open", "close", "sync"] as const;
 
 /** Gives a script `luau`, says when it is first looked at, and gets out of the way of one that sets its own. */
 const LEND_JS = `(json, told) => {
@@ -93,7 +93,7 @@ Promise.prototype.finally = function (callback) {
 };
 
 /** What a lone string is plainly meant as. */
-const MAIN_OPTION = { __proto__: null, run_luau: "code", close: "place" };
+const MAIN_OPTION = { __proto__: null, run_luau: "code", close: "place", sync: "project" };
 
 function encodeOptions(name, options) {
 	if (typeof options === "string" && name in MAIN_OPTION) options = { [MAIN_OPTION[name]]: options };
@@ -172,6 +172,7 @@ const builtins = {
 		return bind(handle, text);
 	},
 	close: (options) => invoke("close", options),
+	sync: (options) => invoke("sync", options),
 };
 builtins.search = builtins.help;
 
@@ -183,8 +184,8 @@ const missed = [];
 
 function bind(place, text) {
 	const named = () => place || "tart";
-	const own = place ? { ...builtins, name: place, text, close: (options) => invoke("close", options, place) } : builtins;
-	const names = () => [...(place ? ["close"] : Object.keys(builtins)), ...new Set(Object.values(tools))];
+	const own = place ? { ...builtins, name: place, text, close: (options) => invoke("close", options, place), sync: (options) => invoke("sync", options, place) } : builtins;
+	const names = () => [...(place ? ["close", "sync"] : Object.keys(builtins)), ...new Set(Object.values(tools))];
 	const handle = new Proxy({}, {
 		ownKeys: names,
 		has: (_target, prop) => names().includes(prop),

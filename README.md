@@ -147,6 +147,7 @@ Some more that the names don't tell you:
 - **Tips:** when a script works but goes around something Tart has, such as reading `LogService` where `get_logs` would do, its reply ends with one `tip:` line. Each tip comes once per connection.
 - **Several windows:** pick one with `tart.place("My_Game_3f2a")`. `await tart.places()` lists them.
 - **A window to test in:** `const game = await tart.open("default.project.json")` builds the project, opens it and gives you the place. From then on, also in later calls, plain `tart.playtest` and the rest go to that window, whatever else is open. If your chat opened several, name one, as in `game.playtest`. When the window is gone, Tart says so instead of using another. Agents that share a client share this too, so while other windows are open the reply names the one it used. `tart.status()` lists the windows Tart opened, and which of them no chat is using any more.
+- **Rojo and Rogen:** `await tart.sync()` serves the project in your agent's folder, or finds the server that does already, connects Studio to it, and answers once the files are in. `tart.place("My_Game_3f2a").sync()` says which window. A place that had this project last is connected by itself when a chat begins in its folder. When files would delete something that only Studio has, or the place never had this project, Tart lists what would change and waits for your yes. It works through Rojo's own plugin, so press **Add** beside Rojo in the Tart panel once, then restart Studio.
 - **Edit files as you go:** before each playtest, a window that Tart opened gets the scripts that changed. When something else in the files changed too, Tart says so, and opening the project again swaps the window for a new one. If somebody edited in the window by hand, Tart leaves it open and says so.
 - **Building:** `tart.Scene.Lint(root)` in Luau finds floating and buried parts, overlapping surfaces that flicker, and collision mistakes. Tart builds with parts, and asks before it makes and uploads meshes.
 - **Ready to play:** whatever starts a playtest answers once the game has loaded and stopped building. If yours needs more, such as a round that has begun, write `.tart/ready.server.luau` or `.tart/ready.client.luau` in the project folder: Luau that returns true when that side can be played. `tart.help("ready")` has an example.
@@ -217,6 +218,7 @@ claude mcp add tart -e TART_PROJECT="D:/MyGame/default.project.json" -- node "<p
 | `TART_LIST_OFFLINE` | off | `1` keeps listing the tools of closed places. |
 | `TART_QUERY_MODE` | `query` | How `classic` mode offers queries: `query`, `baseline`, `helpers` or `defer`. |
 | `TART_PLUGINS_DIR` | Studio's plugins folder | Where plugin updates are written. |
+| `TART_AUTO_SYNC` | on | `0` stops Tart from connecting a place to its Rojo or Rogen project without being asked. `tart.sync()` still does. |
 | `TART_GIT` | `git` | The path to git, if your agent's `PATH` doesn't have it. `off` turns update checks off. |
 
 </details>
@@ -237,6 +239,7 @@ Run `tart.status()` first. It lists the connected windows, or says what to do wh
 |---|---|
 | `server/` | The MCP server, the sandbox that runs `execute` scripts, and the background process. |
 | `src/plugin/` | The Studio plugin: panel, tools and playtest runner. |
+| `src/rojo/` | What Tart puts into Rojo's plugin so that `tart.sync()` can connect it. |
 | `.claude/skills/` | The guides for agents. |
 | `openpencil-headless/` | An optional MCP server for drawing icons. |
 | `docs/` | [The protocol](docs/protocol.md), [updates](docs/plugin-updates.md) and [a building benchmark](docs/benchmark-cathedral.md). |

@@ -11,7 +11,7 @@ export interface Item {
 	properties: Map<string, string | Item | undefined>;
 }
 
-const HEADER_BYTES = 32;
+export const HEADER_BYTES = 32;
 const ZSTD = 0xfd2f_b528;
 
 /** A block of LZ4: runs of plain bytes, each followed by a copy of earlier ones. */
@@ -44,7 +44,7 @@ function unpackLz4(from: Buffer, size: number): Buffer {
 	return to;
 }
 
-function unpack(body: Buffer, size: number): Buffer {
+export function unpack(body: Buffer, size: number): Buffer {
 	if (body.length < 4 || body.readUInt32LE() !== ZSTD) return unpackLz4(body, size);
 	// Since Node 22.15.
 	const { zstdDecompressSync } = zlib as { zstdDecompressSync?: (bytes: Buffer) => Buffer };
@@ -52,7 +52,7 @@ function unpack(body: Buffer, size: number): Buffer {
 	return zstdDecompressSync(body);
 }
 
-class Reader {
+export class Reader {
 	at = 0;
 	constructor(readonly bytes: Buffer) {}
 

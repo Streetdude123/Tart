@@ -39,6 +39,8 @@ export const config = {
 	maxCallMs: Number(process.env.TART_MAX_CALL_MS) || DEFAULT_MAX_CALL_MS,
 	/** "code": 1-tool QuickJS sandbox; "hybrid": execute + direct core tools; "classic": all individual tools. */
 	mode: parseMode(process.env.TART_MODE),
+	/** Whether a chat that begins in a game's folder has its places synced without asking. */
+	autoSync: process.env.TART_AUTO_SYNC !== "0",
 	disabledTools: parseDisabledTools(process.env.TART_DISABLED_TOOLS),
 	/** How long a window that dropped is waited for. Its plugin dials again after 1s, then after 2s more. */
 	returnMs: 3_500,

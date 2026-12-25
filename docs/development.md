@@ -69,7 +69,8 @@ multiplayer test that a check starts past Tart, with `StudioTestService` itself,
 `playtest`.
 
 A built server is picked up by itself: the background process restarts once no call is running. Open chats keep the old
-one until a new session. Copy `Tart.rbxmx` to Studio's plugins folder. Studio usually reloads it; restart Studio if it doesn't.
+one until a new session. Copy `Tart.rbxmx` to Studio's plugins folder. Restart Studio then, unless its
+setting `ReloadLocalPluginsOnChange` is on, which it isn't by default.
 
 ## With real agents
 

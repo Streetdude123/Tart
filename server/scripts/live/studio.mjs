@@ -62,7 +62,7 @@ export class Refused extends Error {}
 
 /** A bridge that outlives this run would hold its port, and git must not mistake .local for a checkout. */
 export function serverEnv({ home, port, product = "Tart" }) {
-	const own = { HOME: home, PORT: String(port), NO_DAEMON: "1", MODE: "", PLUGINS_DIR: home };
+	const own = { HOME: home, PORT: String(port), NO_DAEMON: "1", MODE: "", PLUGINS_DIR: home, AUTO_SYNC: "0" };
 	// A server looks for updates of its clone as its panel opens, and no run has to wait for GitHub.
 	return { ...process.env, GIT_ALLOW_PROTOCOL: "none", ...Object.fromEntries(Object.entries(own).map(([name, value]) => [`${product.toUpperCase()}_${name}`, value])) };
 }

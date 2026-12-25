@@ -300,6 +300,14 @@ export class OpenedWindows {
 		return this.inProcess(id, this.registry.all());
 	}
 
+	/** The project that Tart built and opened this window from, if it did. */
+	async projectOf(session: Session): Promise<string | undefined> {
+		const windows = this.read().filter(({ project }) => project);
+		if (windows.length === 0) return undefined;
+		const id = await this.processOf(session);
+		return windows.find((window) => window.id === id)?.project;
+	}
+
 	/** Why the plugin in that process was turned away, if it was. */
 	private async refusalOf({ id }: Started): Promise<string | undefined> {
 		return (await this.inProcess(id, [...this.registry.refused.values()]))?.why;

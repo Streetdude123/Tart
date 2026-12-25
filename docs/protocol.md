@@ -590,7 +590,7 @@ and a write adds `existed`: whether the key was there before.
 ## 10. `updates/*` — updates, by consent
 
 After it accepts an edit session's hello, and whenever the plugin sends `updates/check {}`, the
-server *reports* `updates/state { server, plugin, running, head, git }`: whether its git checkout
+server *reports* `updates/state { server, plugin, rojo, running, head, git }`: whether its git checkout
 is behind upstream (`server: { from, to, commits }`, applied by `server/update-apply { commit }`,
 which builds that commit aside and then swaps it in), whether the `Tart.rbxmx` bundled next to it differs from the
 installed one (`plugin`, below), and the commit it's running vs. the one on disk:
@@ -608,7 +608,7 @@ The plugin shows a button. When a person clicks it, the plugin sends the sha it 
 The server re-reads the bundled file and writes it only if its sha still matches, replying
 `{ "destination": "<path>" }`, or an `InvalidParams` error when the bytes changed since the offer,
 nothing is pending, or the request didn't come from the edit session. See
-[`plugin-updates.md`](plugin-updates.md).
+[`plugin-updates.md`](plugin-updates.md). `rojo` is offered and applied the same way, with `rojo/update-apply`.
 
 ## 11. Work the server does for the plugin
 
@@ -692,6 +692,12 @@ state folder keeps the process id *and start time* of each window Tart opened, a
 Studio can't be asked whether there is something to save: it says yes to every place a plugin has been in. Instead the
 plugin notes what others did (`Exec/Hands.luau`): steps in the undo history that it didn't make itself, and text typed in a script.
 The server asks for that with `peer`, action `others did`. A yes, or no answer, keeps the window open unless the agent passes `discard`.
+
+`tart.sync` serves a Rojo or Rogen project (`server/src/studio/serving.ts`) and has Rojo's plugin connect to it, through `peer`, action
+`rojo`, which passes `to` on to the `BindableFunction` that `src/rojo/Door.luau` leaves in CoreGui. `server/src/studio/syncing.ts` decides
+which window, and whether a place knows the project; the door itself refuses to delete anything without a yes. A chat's process tells the
+bridge its project as it attaches (`sync` with `unasked`), and the bridge connects windows that know it, now and when they open later. Tart
+ends only servers that it started, once their windows are closed and no other Studio is connected.
 
 A test there never plays old files unawares. Before `test/start` the plugin asks `test/refresh`: the bridge builds the project
 again (0.5 s for a real game) and compares the build with the one the window was opened with (`studio/place-changes.ts`, 0.1 s).

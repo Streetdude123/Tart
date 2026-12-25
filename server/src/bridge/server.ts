@@ -38,6 +38,7 @@ import type { ToolService } from "../mcp.js";
 import { processOf } from "../studio/processes.js";
 import { runsLatestSource } from "../build-stamp.js";
 import { applyPluginUpdate, pendingPluginUpdate } from "../plugin-update.js";
+import { applyDoor, pendingDoor } from "../studio/rojo-plugin.js";
 import { applyServerUpdate, gitProblem, headCommit, pendingServerUpdate, runningCommit } from "../server-update.js";
 
 const HANDSHAKE_TIMEOUT_MS = 5_000;
@@ -442,7 +443,7 @@ async function tellUpdates(socket: WebSocket): Promise<void> {
 	socket.send(JSON.stringify({ jsonrpc: "2.0", method: "updates/state", params: state }));
 }
 
-const UPDATES: ReadonlySet<string> = new Set(["updates/check", "server/update-apply", "plugin/update-apply"]);
+const UPDATES: ReadonlySet<string> = new Set(["updates/check", "server/update-apply", "plugin/update-apply", "rojo/update-apply"]);
 
 /** From an edit window with a valid token, and only with what it was shown. */
 async function handleUpdates(socket: WebSocket, msg: IncomingMessage): Promise<void> {
@@ -457,7 +458,7 @@ async function handleUpdates(socket: WebSocket, msg: IncomingMessage): Promise<v
 		return;
 	}
 	try {
-		replyOk(socket, msg, name === "commit" ? { note: await applyServerUpdate(offered) } : { destination: applyPluginUpdate(offered) });
+		replyOk(socket, msg, name === "commit" ? { note: await applyServerUpdate(offered) } : { destination: method === "rojo/update-apply" ? applyDoor(offered) : applyPluginUpdate(offered) });
 	} catch (err) {
 		replyError(socket, msg, TartErrorCode.InvalidParams, (err as Error).message);
 	}
@@ -523,6 +524,7 @@ async function updatesState(maxAgeMs?: number) {
 		plugin: bundled
 			? { sha256: bundled.sha256, destination: bundled.destination, fresh: bundled.fresh, bytes: bundled.bytes.length }
 			: null,
+		rojo: pendingDoor() ?? null,
 		running: (runsLatestSource() ? head : running) ?? null,
 		head: head ?? null,
 		git: problem === undefined,

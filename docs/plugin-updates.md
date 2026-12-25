@@ -26,7 +26,12 @@ The state is `updates/state { server, plugin, running, head, git }` (pushed) and
 - **plugin** — `{ sha256, destination, fresh, bytes }` when the `Tart.rbxmx` bundled next to the
   server differs from the installed one. Clicking Update sends `plugin/update-apply { sha256 }`;
   the server re-reads the bundled file, refuses if the sha no longer matches, and otherwise
-  writes it (temp file + rename). Studio usually reloads a changed local plugin; restart it if it doesn't.
+  writes it (temp file + rename). Studio loads a changed local plugin when it starts, or at once if its setting `ReloadLocalPluginsOnChange` is on.
+- **rojo** — `{ sha256, destination }` while Rojo's plugin lacks the current
+  [`src/rojo/Door.luau`](../src/rojo/Door.luau). Rojo's plugin can't be reached from outside, so `tart.sync` needs
+  this script put ahead of Rojo's own start script; nothing else in the file changes. Clicking Add sends
+  `rojo/update-apply { sha256 }`. Rojo's updates write its plugin anew, so the sha a person approved is kept, and
+  `tart.sync` puts that very script back by itself. Another version of it is offered again.
 - **running / head** — the commit this server process started from vs. what its checkout is at
   now. After an update the shared bridge restarts itself onto the new build once no call or playtest
   is running, but a chat that is already open keeps the old one until you start a new session. While
@@ -35,7 +40,7 @@ The state is `updates/state { server, plugin, running, head, git }` (pushed) and
   refuses the old plugin for everything but updates: the panel says `refused`, and its Update buttons still work.
 - **git** — false when the server isn't a git checkout; the row then says to update it by hand.
 
-Only an authenticated edit session can send either `update-apply`, and only for the exact commit
+Only an authenticated edit session can send any `update-apply`, and only for the exact commit
 or sha it was offered. A proxy process, a playtest peer or a bare socket can't.
 
 `TART_PLUGINS_DIR` overrides where the plugin is written.

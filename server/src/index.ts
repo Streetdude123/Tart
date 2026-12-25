@@ -15,6 +15,8 @@ import { TartCloseCode } from "./protocol.js";
 import { localService, startMcp, type ToolService } from "./mcp.js";
 import { connectProxy, stopBridge } from "./proxy.js";
 import { isApplyingServerUpdate } from "./server-update.js";
+import { nextCallId } from "./bridge/calls.js";
+import { findServable } from "./studio/serving.js";
 
 const CONNECT_DELAY_MS = 100;
 const SPAWN_CONNECT_ATTEMPTS = 50;
@@ -183,12 +185,16 @@ async function main(): Promise<void> {
 	const registry = new SessionRegistry(manifest);
 	const local = localService(registry);
 
-	const link = new BridgeLink((attempt) =>
-		attachToBridge(attempt, async () => {
+	const project = config.autoSync && !config.disabledTools.has("sync") ? findServable() : undefined;
+	const link = new BridgeLink(async (attempt) => {
+		const bridge = await attachToBridge(attempt, async () => {
 			await startBridge(registry, local);
 			return local;
-		}),
-	);
+		});
+		// Each bridge anew, as none remembers what the one before was told.
+		if (project) bridge.call("sync", { ...project, unasked: true }, undefined, undefined, { id: nextCallId(), again: false, process: process.pid }).catch((err: Error) => log("couldn't have this project synced by itself:", err.message));
+		return bridge;
+	});
 	await startMcp(link, refreshed());
 	log(`token at ${config.tokenPath}, cached tools at ${config.manifestPath}`);
 

@@ -6,7 +6,7 @@ import test, { after, before } from "node:test";
 import { connectPlugin, pluginTools, sandbox, startClient, textOf } from "./harness.mjs";
 
 /** Characters every agent pays in every session: the tool list plus the server's instructions. */
-const UPFRONT_BUDGET = { code: 2_800, hybrid: 7_950 };
+const UPFRONT_BUDGET = { code: 2_865, hybrid: 8_015 };
 
 const listBytes = async (client) => JSON.stringify((await client.request("tools/list")).tools);
 

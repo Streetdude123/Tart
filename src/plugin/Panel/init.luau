@@ -28,8 +28,10 @@ local Panel = {
 	CheckButton = nil :: any,
 	ServerUpdateButton = nil :: any,
 	PluginUpdateButton = nil :: any,
+	RojoAddButton = nil :: any,
 	ServerLine = nil :: any,
 	PluginLine = nil :: any,
+	RojoLine = nil :: any,
 	RestartLine = nil :: any,
 	PortInput = nil :: any,
 	TokenInput = nil :: any,
@@ -40,6 +42,7 @@ local Panel = {
 	CheckUpdatesRequested = nil :: any,
 	ServerUpdateRequested = nil :: any,
 	PluginUpdateRequested = nil :: any,
+	RojoAddRequested = nil :: any,
 	PortChanged = nil :: any,
 	TokenChanged = nil :: any,
 }
@@ -50,6 +53,7 @@ local requests: { [string]: BindableEvent } = {
 	CheckUpdatesRequested = Instance.new("BindableEvent"),
 	ServerUpdateRequested = Instance.new("BindableEvent"),
 	PluginUpdateRequested = Instance.new("BindableEvent"),
+	RojoAddRequested = Instance.new("BindableEvent"),
 	PortChanged = Instance.new("BindableEvent"),
 	TokenChanged = Instance.new("BindableEvent"),
 }
@@ -195,6 +199,7 @@ export type UpdatesView = {
 	serverAction: boolean, -- whether the Update button is live
 	plugin: string,
 	pluginAction: boolean,
+	rojo: string?, -- shown only while Rojo's plugin lacks what lets Tart connect it
 	restart: string?, -- shown when the disk has moved past the running server
 	checking: boolean?,
 }
@@ -205,6 +210,9 @@ function Panel.SetUpdates(view: UpdatesView)
 	Panel.ServerUpdateButton.Interactable = view.serverAction
 	Panel.PluginLine.Text = view.plugin
 	Panel.PluginUpdateButton.Interactable = view.pluginAction
+	Panel.RojoLine.Text = view.rojo or ""
+	Panel.RojoLine.Parent.Visible = view.rojo ~= nil
+	Panel.RojoAddButton.Interactable = not view.checking
 	Panel.RestartLine.Text = view.restart or ""
 	Panel.RestartLine.Visible = view.restart ~= nil
 	Panel.CheckButton.Interactable = not view.checking
@@ -389,7 +397,7 @@ function Panel.Mount(parent: Instance): Frame
 	}
 	local updateRows: { UpdateRowRefs } = {}
 
-	local function updateRow(name: string, text: string): (TextLabel, TextButton)
+	local function updateRow(name: string, text: string, action: string?): (TextLabel, TextButton)
 		local row = box(name .. "Row", updates, Enum.FillDirection.Horizontal, 8)
 		local rowLayout = row:FindFirstChildOfClass("UIListLayout") :: UIListLayout
 		local line = label(name .. "Line", text, row)
@@ -397,7 +405,7 @@ function Panel.Mount(parent: Instance): Frame
 		line.AutomaticSize = Enum.AutomaticSize.Y
 		line.TextWrapped = true
 		local lineFlex = new("UIFlexItem", { FlexMode = Enum.UIFlexMode.Fill }, line) :: UIFlexItem
-		local btn = button(name .. "Update", "Update", "Ghost", row)
+		local btn = button(name .. "Update", action or "Update", "Ghost", row)
 		btn.Size = UDim2.fromOffset(UPDATE_BUTTON_W, UPDATE_BUTTON_H)
 		btn.Interactable = false
 		table.insert(updateRows, { layout = rowLayout, line = line, lineFlex = lineFlex, btn = btn })
@@ -405,6 +413,8 @@ function Panel.Mount(parent: Instance): Frame
 	end
 	Panel.ServerLine, Panel.ServerUpdateButton = updateRow("Server", "Server: connect to check")
 	Panel.PluginLine, Panel.PluginUpdateButton = updateRow("Plugin", "Plugin: connect to check")
+	Panel.RojoLine, Panel.RojoAddButton = updateRow("Rojo", "", "Add")
+	Panel.RojoLine.Parent.Visible = false
 	Panel.RestartLine = label("RestartLine", "", updates)
 	Panel.RestartLine.Size = UDim2.new(1, 0, 0, 0)
 	Panel.RestartLine.AutomaticSize = Enum.AutomaticSize.Y
@@ -481,6 +491,9 @@ function Panel.Mount(parent: Instance): Frame
 	end)
 	Panel.PluginUpdateButton.Activated:Connect(function()
 		requests.PluginUpdateRequested:Fire()
+	end)
+	Panel.RojoAddButton.Activated:Connect(function()
+		requests.RojoAddRequested:Fire()
 	end)
 	disclosure.Activated:Connect(function()
 		Panel.SetTokenOpen(not tokenOpen)

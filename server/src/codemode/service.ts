@@ -35,7 +35,7 @@ const HYBRID_USAGE = "For two or more steps; direct tools suit one. ";
 
 const HYBRID_DIRECT_TOOLS = new Set(["run_luau", "query", "playtest"]);
 /** Served by the Tart server itself, so they are listed even while no Studio is connected. */
-export const SERVER_TOOLS = new Set(["tart_status", "define", "libs", "open", "close"]);
+export const SERVER_TOOLS = new Set(["tart_status", "define", "libs", "open", "close", "sync"]);
 const answersAsData = (base: string, args: Record<string, unknown>) => base === "run_luau" || base === "query" || (base === "playtest" && args.action === "run");
 
 /** Replies shown when a script forgets to return, each cut to an equal share. */
@@ -313,6 +313,8 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 
 			const asked = place ?? (SERVER_TOOLS.has(base) && typeof args.place === "string" ? args.place : undefined);
 			if (base === "close" && asked === undefined && own.handles.length === 0) throw new Error('This chat opened no window. To close another that Tart opened: tart.close("<handle>"). tart.status() lists them');
+			// Its project says which window it means, unless this chat has one of its own.
+			if (base === "sync" && asked === undefined && mine.size === 0 && own.handles.length === 0) return callTool(base, base, args, limits);
 			const hint = (handle: string) => `tart.place("${handle}").${base}(...)`;
 			const { target, note } = asked === undefined ? await findOwn(mine, hint, limits) : { target: await findTarget(asked, hint, limits) };
 			if (note) notes.add(note);

@@ -387,6 +387,7 @@ end
 export type UpdatesState = {
 	server: { from: string, to: string, commits: number }?,
 	plugin: { sha256: string, destination: string, fresh: boolean, bytes: number }?,
+	rojo: { sha256: string, destination: string }?, -- what Tart needs in Rojo's plugin to connect it, unless it's in
 	running: string?, -- commit the server process started from
 	head: string?, -- commit its checkout is at now
 	git: boolean, -- false when the server can't use git, so it can never update itself
@@ -401,13 +402,13 @@ function Bridge.CheckUpdates(): (boolean, any)
 	return Bridge.Request("updates/check", {}, 30)
 end
 
-function Bridge.ApplyUpdate(kind: "server" | "plugin", id: string): (boolean, string)
+function Bridge.ApplyUpdate(kind: "server" | "plugin" | "rojo", id: string): (boolean, string)
 	local ok, payload
 	if kind == "server" then
 		-- npm ci on the other side; give it minutes, not seconds.
 		ok, payload = Bridge.Request("server/update-apply", { commit = id }, 300)
 	else
-		ok, payload = Bridge.Request("plugin/update-apply", { sha256 = id }, 15)
+		ok, payload = Bridge.Request(`{kind}/update-apply`, { sha256 = id }, 15)
 	end
 	if not ok then
 		return false, tostring(payload)

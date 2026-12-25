@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { basename, join } from "node:path";
 import { OPENED } from "../../dist/studio/opened.js";
 import { PLACES } from "../../dist/studio/place-files.js";
+import { machine } from "../../dist/studio/serving.js";
 import { isAlive, isStudio, isTestOf, listProcesses } from "../../dist/studio/processes.js";
 import { startClient, textOf } from "../harness.mjs";
 import { FIXTURE, OPENS, OPENS_BESIDE, preparedBuild, projectFor } from "./build.mjs";
@@ -170,6 +171,68 @@ export const playsItsFiles = {
 			const left = readdirSync(places);
 			if (left.length > 0) wrong.push(`left in ${PLACES}: ${left.join(", ")}`);
 		} finally {
+			rmSync(src, { recursive: true, force: true });
+			await agent.stop();
+		}
+		return { ok: wrong.length === 0, value: [...wrong, took.join(", ")].join("; ") };
+	},
+};
+
+/** Through Rojo's own plugin, so it needs what the panel's Add button puts there. */
+export const syncs = {
+	name: "syncs-a-project",
+	seconds: 45,
+	proves: "tart.sync serves a project and connects its window through Rojo's own plugin, a changed file is then in Studio by itself, and nothing that only Studio has is deleted before somebody says so",
+	async run({ tell }) {
+		const { build, folder, write, agent: start } = ownProject();
+		const src = join(folder, "src");
+		const file = join(folder, "default.project.json");
+		const wrong = [];
+		const took = [];
+		const agent = await start();
+		const say = async (what, code) => {
+			const at = performance.now();
+			const text = textOf(await agent.execute({ code: `const [handle] = await tart.places(); const game = handle && tart.place(handle); ${code}` }));
+			took.push(`${what} ${ms(performance.now() - at)}`);
+			tell(`${what}: ${text.replaceAll("\n", " | ").slice(0, 500)}`);
+			return text;
+		};
+		const want = (text, expected, what) => expected.test(text) || wrong.push(`${what}: ${text.slice(0, 500)}`);
+		const luau = (code) => `return (await game.run_luau({ code: ${JSON.stringify(code)}, timeoutSeconds: 15 })).data;`;
+		const put = (name, text) => writeFileSync(join(src, name), text);
+		const servers = () => {
+			const record = join(build.home, "serving.json");
+			return existsSync(record) ? JSON.parse(readFileSync(record, "utf8")) : [];
+		};
+		rmSync(src, { recursive: true, force: true });
+		mkdirSync(src, { recursive: true });
+		try {
+			write("one");
+			const made = JSON.parse(readFileSync(file, "utf8"));
+			made.tree.ServerScriptService = { Game: { $path: "src" } };
+			writeFileSync(file, JSON.stringify({ ...made, servePort: 34_899 }));
+			put("Prices.luau", "return 'first'");
+			await say("open", 'await tart.open("."); return "open"');
+			if (!/true/.test(await say("a way into Rojo", luau("return game.CoreGui:WaitForChild('TartRojoDoor', 10) ~= nil")))) return { skip: "Rojo's plugin here can't be connected by Tart yet: press Add beside Rojo in the Tart panel" };
+
+			put("Prices.luau", "return 'second'");
+			put("New.luau", "return 0");
+			want(await say("sync", "return tart.sync();"), /in sync with .* now[^]*1 added; 1 changed \(ServerScriptService\.Game\.Prices: Source\)/, "the first sync");
+			want(await say("the files", luau("local g = game.ServerScriptService.Game return g.Prices.Source .. tostring(g:FindFirstChild('New'))")), /second'New/, "the files in Studio");
+			want(await say("sync again", "return tart.sync();"), /in sync with .* already/, "a second sync");
+			put("Prices.luau", "return 'third'");
+			want(await say("a change on disk", luau("local p = game.ServerScriptService.Game.Prices for _ = 1, 100 do if p.Source:find('third') then return 'came' end task.wait(0.05) end return p.Source")), /came/, "a change on disk");
+
+			await machine.endTree(servers()[0]);
+			await say("something of Studio's own", luau("Instance.new('Folder', game.ServerScriptService.Game).Name = 'Mine' for _ = 1, 100 do if game.CoreGui.TartRojoDoor:Invoke('look').status == 'Disconnected' then break end task.wait(0.05) end"));
+			want(await say("a sync that would delete it", "return tart.sync();"), /isn't in sync yet[^]*1 deleted \(ServerScriptService\.Game\.Mine \(Folder\)\)/, "a sync that deletes");
+			want(await say("it is still there", luau("return tostring(game.ServerScriptService.Game:FindFirstChild('Mine'))")), /Mine/, "what only Studio has");
+			want(await say("overwrite", "return game.sync({ overwrite: true });"), /in sync with .* now[^]*1 deleted/, "overwriting");
+			want(await say("it is gone", luau("return tostring(game.ServerScriptService.Game:FindFirstChild('Mine'))")), /nil/, "what was overwritten");
+			want(await say("close", "return game.close({ discard: true });"), /^closed /, "closing");
+		} finally {
+			for (const server of servers()) await machine.endTree(server);
+			for (const name of ["serving.json", "synced.json"]) rmSync(join(build.home, name), { force: true });
 			rmSync(src, { recursive: true, force: true });
 			await agent.stop();
 		}

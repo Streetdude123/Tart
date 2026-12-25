@@ -109,6 +109,7 @@ export function buildDeclaration(isHidden: (tool: string) => boolean): string {
 		...(isHidden("define") ? [] : ["define({name,source}) // keep a Luau module as tart.lib.<name>; libs() lists them"]),
 		"place(name).<tool>() // in another window; places() lists them",
 		...(isHidden("open") ? [] : ["open(file) // a .rbxl or Rojo project in a new window: tart.* then goes there; close() when done"]),
+		...(isHidden("sync") ? [] : ["sync() // serve this Rojo or Rogen project into the open window"]),
 		"out(id,{offset?,limit?,grep?}) // rest of a clipped reply",
 		"status()",
 		`help(name) // arguments of any tool: ${others.join(", ")}`,

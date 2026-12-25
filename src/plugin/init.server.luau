@@ -127,7 +127,7 @@ local function showUpdates()
 	local restart = if u.running and u.head and u.running ~= u.head
 		then `Server on disk is {short(u.head)} but {short(u.running)} is running. The bridge restarts itself; open chats need a new session.`
 		else nil
-	Panel.SetUpdates({ server = server, serverAction = u.server ~= nil, plugin = plugin, pluginAction = u.plugin ~= nil, restart = restart })
+	Panel.SetUpdates({ server = server, serverAction = u.server ~= nil, plugin = plugin, pluginAction = u.plugin ~= nil, rojo = if u.rojo then "Rojo: let Tart connect it to your project" else nil, restart = restart })
 	if u.server then
 		print(`[Tart] server update available: {u.server.commits} commit(s) behind. Open the Tart panel to apply it.`)
 	end
@@ -185,7 +185,19 @@ Panel.PluginUpdateRequested:Connect(function()
 	end
 	Panel.SetUpdates({ server = "Server: wait", serverAction = false, plugin = "Plugin: installing...", pluginAction = false, checking = true })
 	local ok, detail = Bridge.ApplyUpdate("plugin", u.plugin.sha256)
-	Panel.SetStatusLine(if ok then `Plugin installed to {detail}. Restart Studio if it doesn't reload by itself.` else `Plugin update failed: {detail}`)
+	Panel.SetStatusLine(if ok then `Plugin installed to {detail}. Restart Studio to load it.` else `Plugin update failed: {detail}`)
+	local checked, state = Bridge.CheckUpdates()
+	updates = if checked then state else updates
+	showUpdates()
+end)
+
+Panel.RojoAddRequested:Connect(function()
+	local u = updates
+	if not u or not u.rojo then
+		return
+	end
+	local ok, detail = Bridge.ApplyUpdate("rojo", u.rojo.sha256)
+	Panel.SetStatusLine(if ok then "Added to Rojo. Restart Studio, and Tart can connect it." else `Couldn't add it to Rojo: {detail}`)
 	local checked, state = Bridge.CheckUpdates()
 	updates = if checked then state else updates
 	showUpdates()

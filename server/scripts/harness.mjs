@@ -57,7 +57,7 @@ export async function sandbox() {
 	return {
 		home,
 		port,
-		env: { ...process.env, TART_HOME: home, TART_PORT: String(port), TART_NO_DAEMON: "1", TART_MODE: "", TART_GIT: "off" },
+		env: { ...process.env, TART_HOME: home, TART_PORT: String(port), TART_NO_DAEMON: "1", TART_MODE: "", TART_GIT: "off", TART_AUTO_SYNC: "0" },
 		remove: () => rmSync(home, { recursive: true, force: true, maxRetries: 5 }),
 	};
 }
@@ -187,7 +187,7 @@ export async function agentOf(service, options = {}) {
 }
 
 /**
- * `options.opened` makes what opens and closes windows, which is Studio itself otherwise.
+ * `options.opened` makes what opens and closes windows, which is Studio itself otherwise, and `options.syncing` what syncs them.
  *
  * A server in this process, for whatever doesn't need one to start, die or speak MCP: starting one takes half a second.
  * TART_HOME has to be set before anything of dist/ is imported, this file included, or it would use the person's own.
@@ -199,7 +199,8 @@ export async function serveHere(t, options) {
 	config.port = 0;
 	loadOrCreateToken();
 	const registry = openRegistry();
-	const service = localService(registry, options?.opened?.(registry));
+	const opened = options?.opened?.(registry);
+	const service = localService(registry, opened, options?.syncing?.(registry, opened));
 	const bridge = await startBridge(registry, service);
 	t.after(() => {
 		for (const client of bridge.clients) client.terminate();

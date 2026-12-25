@@ -34,6 +34,8 @@ import { NO_PLACE, findWindows, withWindows, withoutWindows } from "./bridge/win
 import type { ProgressUpdate, Session } from "./bridge/session.js";
 import { OpenedWindows } from "./studio/opened.js";
 import { findPlace } from "./studio/place-files.js";
+import { findServable } from "./studio/serving.js";
+import { Syncing } from "./studio/syncing.js";
 import { WAITING_FOR_ITS_TURN } from "./studio/starts.js";
 
 const EAGER_TOOLS = new Set(["run_luau", "playtest"]);
@@ -165,6 +167,36 @@ const CLOSE_TOOL: Tool = {
 	annotations: { title: "Close a Studio window", destructiveHint: true },
 };
 
+const SYNC_TOOL: Tool = {
+	name: "sync",
+	description:
+		"Connects an open Studio window to a Rojo or Rogen project, and answers once the files are in. It serves the project if nothing does yet. Without `place` it takes the only " +
+		"open window, or the one that synced with the project before. It stops and lists what would change when files would delete what only Studio has, or when the place never synced with this project. " +
+		"In `execute`: `tart.sync()`, or `tart.place(\"MyGame\").sync()` to pick the window. A place that synced with the project before is connected by itself when a chat begins in its folder.",
+	inputSchema: {
+		type: "object",
+		properties: {
+			project: { type: "string", description: "A project file or its folder. Left out, the project of the folder the agent was started in." },
+			place: { type: "string", description: "The window's handle." },
+			overwrite: { type: "boolean", description: "Go on although the files delete or change what only Studio has. Ask the user first." },
+		},
+	},
+	annotations: { title: "Sync a Rojo project into Studio", destructiveHint: true, idempotentHint: true },
+};
+
+async function handleSync(syncing: Syncing, { config: project, tools, place, overwrite, unasked }: Record<string, unknown>, limits?: CallLimits, asked?: AskedCall): Promise<CallToolResult> {
+	const which = { config: project as string, tools: tools as string | undefined };
+	if (unasked) {
+		if (asked?.process !== undefined) syncing.want(which, asked.process);
+		return { content: [] };
+	}
+	try {
+		return { content: [{ type: "text", text: await syncing.sync({ ...which, place: place as string | undefined, overwrite: overwrite === true }, limits) }] };
+	} catch (err) {
+		return errorResult((err as Error).message);
+	}
+}
+
 async function handleOpen(opened: OpenedWindows, { file, built, project, tools, discard }: Record<string, unknown>, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits, asked?: AskedCall): Promise<CallToolResult> {
 	const place = { file: file as string, built: built as string | undefined, project: project as string | undefined, tools: tools as string | undefined };
 	try {
@@ -281,16 +313,17 @@ async function statusReport(registry: SessionRegistry, opened: OpenedWindows): P
 	return { content: [{ type: "text", text: [...lines, ...others].join("\n") }] };
 }
 
-export function localService(registry: SessionRegistry, opened = new OpenedWindows(registry)): ToolService {
+export function localService(registry: SessionRegistry, opened = new OpenedWindows(registry), syncing = new Syncing(registry, opened)): ToolService {
 	const retries = new RetryCache();
 	return {
-		list: () => [withWindows(STATUS_TOOL, registry.windows()), DEFINE_TOOL, LIBS_TOOL, OPEN_TOOL, CLOSE_TOOL, ...registry.list().map(advertise)],
+		list: () => [withWindows(STATUS_TOOL, registry.windows()), DEFINE_TOOL, LIBS_TOOL, OPEN_TOOL, CLOSE_TOOL, SYNC_TOOL, ...registry.list().map(advertise)],
 		call: (name, args, onProgress, limits, asked) => {
 			if (name === STATUS_TOOL.name) return statusReport(registry, opened);
 			if (name === DEFINE_TOOL.name) return handleDefine(registry, args, limits);
 			if (name === LIBS_TOOL.name) return Promise.resolve(handleLibs(registry, args));
 			if (name === OPEN_TOOL.name) return handleOpen(opened, args, onProgress, limits, asked);
 			if (name === CLOSE_TOOL.name) return handleClose(registry, opened, args, onProgress, asked);
+			if (name === SYNC_TOOL.name) return registry.whileServing(handleSync(syncing, args, limits, asked));
 			return registry.whileServing(callLocal(registry, retries, name, args, onProgress, limits, asked));
 		},
 		onChanged: (listener) => void registry.on("changed", listener),
@@ -319,6 +352,15 @@ export function enhancedService(service: ToolService): ToolService {
 				try {
 					const place = await whileTelling(onProgress, "building the place", () => findPlace(args.file));
 					return await service.call(name, { ...place, discard: args.discard }, onProgress, limits);
+				} catch (err) {
+					return errorResult((err as Error).message);
+				}
+			}
+			if (name === SYNC_TOOL.name) {
+				try {
+					const project = findServable(typeof args.project === "string" ? args.project : undefined);
+					if (!project) return errorResult("There is no Rojo or Rogen project in the folder this chat was started in, or above it. Name one: tart.sync({project: \"C:/my/game\"})");
+					return await service.call(name, { place: args.place, overwrite: args.overwrite, ...project }, onProgress, limits);
 				} catch (err) {
 					return errorResult((err as Error).message);
 				}

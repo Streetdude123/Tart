@@ -191,6 +191,25 @@ Spec["a second click while the plugin is being installed doesn't turn its succes
 	assert(rows(window) == "Server: 2 commits behind (fedcba98) [true] Plugin: up to date [false]", rows(window))
 end
 
+Spec["what lets Tart connect Rojo is offered only while it's missing, and added on a click"] = function()
+	local server = otherVersion()
+	local added: { string } = {}
+	server.state = { git = true, running = NEW, head = NEW, rojo = { sha256 = "d00d", destination = "Plugins/Rojo.rbxm" } }
+	local window = PanelWindow.open({ settings = { token = "secret" }, hears = function(message, reply)
+		if message.method ~= "rojo/update-apply" then return server.hears(message, reply) end
+		table.insert(added, message.params.sha256)
+		server.state = { git = true, running = NEW, head = NEW }
+		reply({ id = message.id, result = { destination = "Plugins/Rojo.rbxm" } })
+	end })
+	task.wait(A_WHILE)
+	local line = window.find("RojoLine")
+	assert(line.Parent.Visible and string.find(line.Text, "let Tart connect it", 1, true), line.Text)
+	window.press("RojoUpdate")
+	task.wait(LONG)
+	assert(#added == 1 and added[1] == "d00d", table.concat(added, ", "))
+	assert(not line.Parent.Visible and string.find(window.says("StatusLine"), "Added to Rojo", 1, true), window.says("StatusLine"))
+end
+
 Spec["a refused window that is disconnected stays so, and one with a wrong token waits for the person"] = function()
 	local server = otherVersion()
 	local window = PanelWindow.open({ settings = { token = "secret" }, hears = server.hears })

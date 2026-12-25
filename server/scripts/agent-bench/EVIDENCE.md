@@ -1,6 +1,6 @@
-# Agent benchmark: evidence
+# Tart against Gizmo alone: evidence
 
-`mise run live -- --prepare`, the plugins it names copied into Studio's plugins folder (again after any other `mise run live`, which removes them), `.local/live/TartLiveFixtureBench.rbxl` open, then `node server/scripts/agent-bench/run.mjs`. `--help` lists the rest.
+The first comparison, of 2026-12-24. [FOUR-WAY.md](FOUR-WAY.md) is the current one, with how to run it. What is below about method was so for these three series; `run.mjs` has changed since.
 
 | Step | State | Evidence |
 |---|---|---|
@@ -27,13 +27,13 @@ Medians of whole rounds, `claude-sonnet-5-6` at medium effort, 2026-12-24. The o
 
 **The claim holds on input tokens in series 3, and on neither measure in series 1 and 2.** Round by round, series 3 took 15, 48, 36, 30 and 14% fewer. Wall time went from 16% less to 51% more.
 
-The tasks aren't held out: the dearest runs of one series changed Tart before the next, on the same tasks. The changes are to how any reply is made and not to what these tasks need, but only new tasks could show how much of the gain carries over.
+The tasks aren't held out: the dearest runs of one series changed Tart before the next, on the same tasks. The changes are to how any reply is made and not to what these tasks need, but only new tasks could show how much of the gain carries over. [Twelve new ones](FOUR-WAY.md) have since: the lead over Gizmo is about the same on them.
 
 - After series 1: agents asked for the largest reply before knowing what was in it, and one library's source filled it. They are no longer offered the choice, and long strings share a reply's room.
 - After series 2: a script that failed lost the answers of the calls before it, and a playtest run had no `data`, so agents did both again.
 - After series 3, not measured: a client can be asked for by its player's name. Agents did that in 3 of 11 two-player runs, first without a word reaching client 1, then refused.
 
-Not settled: `slow-script`, and what pictures cost or save. Both need the display on. The original's agents asked for a picture in 1 of 77 runs, Tart's in 19 of 77 (`fix-shop-ui`, `ground-crates` and `gift-two-players`), where nearly every one was refused.
+Not settled here: `slow-script`, which the later benchmark has, and what pictures cost or save. Both need the display on. The original's agents asked for a picture in 1 of 77 runs, Tart's in 19 of 77 (`fix-shop-ui`, `ground-crates` and `gift-two-players`), where nearly every one was refused.
 
 ## Axes
 

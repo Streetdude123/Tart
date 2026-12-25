@@ -70,3 +70,16 @@ multiplayer test that a check starts past Tart, with `StudioTestService` itself,
 
 A built server is picked up by itself: the background process restarts once no call is running. Open chats keep the old
 one until a new session. Copy `Tart.rbxmx` to Studio's plugins folder. Studio usually reloads it; restart Studio if it doesn't.
+
+## With real agents
+
+What a real agent pays and gets right is measured apart, and costs money: about $0.80 a round of all twenty tasks for
+Tart, $5.40 for all four products. It stops at `--limit` dollars, 10 unless you say otherwise.
+
+```bash
+node server/scripts/agent-bench/run.mjs --products this,original --repeats 3 --out DIR
+node server/scripts/agent-bench/run.mjs --report DIR    # the tables, from results that exist
+```
+
+The README's table comes from it. When you measure again, change the README and
+[FOUR-WAY.md](../server/scripts/agent-bench/FOUR-WAY.md) together, and keep the records there. That page has what to install first.

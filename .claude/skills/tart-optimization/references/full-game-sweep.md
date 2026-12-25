@@ -17,7 +17,7 @@ are different passes. Ask it with AskUserQuestion, one call, all four at once:
    structural rewrites are wanted when they're the big win — buffer-packed remotes, flattened
    grids, a data shape changed across files. Default is no: I propose those, I don't build them.
 4. **How far on my own?** Stop after each report, or work the whole shortlist and only stop at
-   `try_scripts`.
+   a playtest with `scripts`.
 
 Don't wait on a long answer. "Don't know, find it" is the common one and it's a real answer:
 it means the pass starts with `profile_scripts {}`, then **exploration** in Step 4. If they name a moment ("when a lot of

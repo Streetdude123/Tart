@@ -13,7 +13,7 @@ One `run_timeline` call starts a playtest, runs code everywhere, collects into a
 - Waiting for the game to load and build before the first event: starting a playtest already does. For more, such as "the round has begun", write it once in the project's `.tart/ready.server.luau` or `.tart/ready.client.luau`, a body that returns true.
 - A picture at a moment, or a film of an effect: `tart.Shot("hit")` and `tart.Film(1.5, 12)` in any client event, or in plain `run_luau`. They come back on one sheet timed from the start.
 - A run that starts when something in the game comes true: `waitUntil` in `run_luau` and `playtest`.
-- A changed script to test: `try_scripts` with `edits` plants it in the playtest and leaves the file alone.
+- A changed script or value to test: `playtest { action = "run", scripts = { { script = "ServerScriptService.Pad", edits = { { old = "UP = 90", new = "UP = 115" } } } }, client = "..." }` runs with it and leaves the place and the file alone. With `action = "start"` it stays open, and a timeline runs in it.
 
 ## Shape
 
@@ -119,5 +119,5 @@ Events normally fire and move on. `"blocking": true` makes the schedule wait. Us
 - 200 events, 8 players, and 60 seconds of `duration`. Make it cover the slowest event, because the report is taken when it ends.
 - All events compile before the clock starts, so a syntax error stops the run up front.
 - The report cuts a string in `ctx` at 400 characters, so store the few numbers you need.
-- Slow network or another device: `run_timeline` has no option for either. Start the test first with `playtest { action = "start", lag = 100, device = "phone" }` (`lag` is ms per round trip: 100 is mobile data, 330 a bad one) and the timeline runs in it. `try_scripts` keeps both when it restarts the test, and Studio's own settings come back afterwards.
+- Slow network or another device: `run_timeline` has no option for either. Start the test first with `playtest { action = "start", lag = 100, device = "phone" }` (`lag` is ms per round trip: 100 is mobile data, 330 a bad one) and the timeline runs in it. `playtest` with `scripts` keeps both when it restarts the test, and Studio's own settings come back afterwards.
 - Frame-exact repeats: use [r-engine](https://github.com/Anime-Vanguards/r-engine) if it is installed.

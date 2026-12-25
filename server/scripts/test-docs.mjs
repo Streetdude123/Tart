@@ -95,7 +95,7 @@ function* callsIn(text) {
 }
 
 const payloadTool = (value) =>
-	value.events ? "run_timeline" : value.scripts ? "try_scripts" : value.check ? "apply_fix" : value.observe || value.targets ? "profile_scripts" : undefined;
+	value.events ? "run_timeline" : value.scripts ? "playtest" : value.check ? "apply_fix" : value.observe || value.targets ? "profile_scripts" : undefined;
 
 test("every tart name and tool option in the docs exists", () => {
 	const problems = [];

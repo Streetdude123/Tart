@@ -76,7 +76,7 @@ describe("Luau from a file", () => {
 		assert.deepEqual(files.fill("define", { libs: { Kit: file } }), { libs: { Kit: marked } });
 		assert.deepEqual(files.fill("define", { name: "Kit", source: file }), { name: "Kit", source: marked });
 		assert.deepEqual(files.fill("apply_fix", { source: file }), { source: KIT });
-		assert.deepEqual(files.fill("try_scripts", { scripts: [{ script: "A", source: file }] }), { scripts: [{ script: "A", source: KIT }] });
+		assert.deepEqual(files.fill("playtest", { scripts: [{ script: "A", source: file }] }), { scripts: [{ script: "A", source: KIT }] });
 		files.edited(KIT, "return 3");
 		assert.deepEqual(files.fill("run_luau", { code: "return 3" }), { code: "--[[@src/Kit.luau (edited)]]return 3" });
 	});

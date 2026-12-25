@@ -31,7 +31,7 @@ const QUESTIONS = {
 	destroyedBackAfterUndo: ["false", "a run that destroyed something keeps its changes, as built", "drop the count of destroyed instances from Steps.luau"],
 	clearedBackAfterUndo: ["false", "the same goes for ClearAllChildren", "ClearAllChildren comes back, so only Destroy() needs saying"],
 	unparentedBackAfterUndo: ["true", "Parent = nil is the undoable way to remove", "removals never come back: say so in the reply"],
-	sourceBackAfterUndo: ["false", "Source isn't tracked: Ctrl+Z can't bring a try_scripts replacement back, and apply_fix leaves no step", "Source is tracked: record the swap and apply_fix, and drop Source from WAYS_TO_UNTRACKED in Steps.luau"],
+	sourceBackAfterUndo: ["false", "Source isn't tracked: Ctrl+Z can't bring a replacement for playtest's scripts back, and apply_fix leaves no step", "Source is tracked: record the swap and apply_fix, and drop Source from WAYS_TO_UNTRACKED in Steps.luau"],
 	signals: [undefined, "whether this place hears of a change at once; the other kind only the specs cover"],
 	destroyedRefusesParent: ["true", "a destroyed instance is told by its locked Parent, as built", "tell it another way in Steps.luau"],
 	removalsHeard: ["true", "each instance of a destroyed tree is heard, and where it was, as built", "count the tree another way in Steps.luau"],
@@ -40,7 +40,7 @@ const QUESTIONS = {
 	archivableBackAfterUndo: ["false", "setting Archivable counts as lost, as built", "drop Archivable from WAYS_TO_UNTRACKED in Steps.luau"],
 	unarchivableMovedOutComesBack: ["false", "what isn't Archivable stays out, and counts as lost, as built", "drop the untracked count from Steps.luau"],
 	unarchivableTracked: ["false", "a mount_story preview stays out of the history, as built", "previews leave a step again: take them out as Steps.Passing does"],
-	tagPutBackLeavesStep: ["true", "try_scripts has to take its tag out of the history, as built", "Steps.Passing isn't needed"],
+	tagPutBackLeavesStep: ["true", "playtest's scripts has to take its tag out of the history, as built", "Steps.Passing isn't needed"],
 	swapUnrecorded: [undefined, "one Undo after replacing and restoring Source; \"replacement\" would be the danger"],
 };
 
@@ -197,7 +197,7 @@ export const undoEngine = [
 			return { ok: kept === "none", value: `not taken back: ${kept}` };
 		},
 	},
-	check("undo-try-scripts", "try_scripts leaves nothing in the history, and the original in the script", async ({ studio, state, run, want }) => {
+	check("undo-swap", "a playtest with changed scripts leaves nothing in the history, and the original in the script", async ({ studio, state, run, want }) => {
 		const script = "ServerScriptService.Fixture.State";
 		const source = () => studio.probe("undo_state", { args: { source: script } });
 		const original = await source();
@@ -205,7 +205,7 @@ export const undoEngine = [
 		const { top: before } = await state();
 		studio.mayBeRunning = true;
 		try {
-			await studio.run("await studio.try_scripts({ scripts: [{ script: luau.script, source: luau.source }] }); return true;", { script, source: `-- live undo replacement\n${original}` });
+			await studio.run("await studio.playtest({ action: 'start', scripts: [{ script: luau.script, source: luau.source }] }); return true;", { script, source: `-- live undo replacement\n${original}` });
 			want((await source()) === original, "the original wasn't back while the test ran");
 		} finally {
 			await studio.cleanUp();

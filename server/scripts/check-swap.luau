@@ -1,4 +1,4 @@
--- Is Studio's first link to a new test late enough for try_scripts to put the original Source back? Run it from
+-- Is Studio's first link to a new test late enough for playtest's scripts to put the original Source back? Run it from
 -- Studio with no playtest open, in a throwaway place: it adds one Script and removes it again. Pass the file to
 -- execute as `luau`, with `code`
 --   return (await tart.run_luau({ code: luau, format: "json", timeoutSeconds: 60 })).data.value
@@ -22,7 +22,8 @@ local changed = probe:GetPropertyChangedSignal("Source"):Connect(function()
 	end
 end)
 local ran, problem = pcall(function()
-	local ok, text = tart.Tool("try_scripts", {
+	local ok, text = tart.Tool("playtest", {
+		action = "start",
 		players = PLAYERS,
 		scripts = { { script = "ServerScriptService.TartSwapProbe", source = NEW } },
 	})

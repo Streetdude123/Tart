@@ -124,7 +124,7 @@ In a script, every tool is `await tart.<name>(args)`.
 
 | Test | |
 |---|---|
-| `playtest` | Starts, stops or checks a playtest, or does a whole run in one call. It can add network lag, or play on a phone, tablet or console. |
+| `playtest` | Starts, stops or checks a playtest, or does a whole run in one call. It can change scripts for that one test, by `edits` or whole, add network lag, or play on a phone, tablet or console. |
 | `run_timeline` | Runs steps on Studio, the server and the clients on one clock, with real input and assertions. |
 
 | Look | |
@@ -141,7 +141,6 @@ In a script, every tool is `await tart.<name>(args)`.
 |---|---|
 | `profile_scripts` | Says why the game is laggy, or times the functions and scripts you name. |
 | `lint_hotpaths` | Finds code that tends to be slow, without running it. |
-| `try_scripts` | Playtests a changed script without saving it. Takes the whole script or `edits` to it. |
 | `apply_fix` | Writes a fix to the Rojo file, runs your check and takes the fix back if it fails. |
 | `optimization_ledger` | Remembers what was measured, tried and kept in each place. |
 

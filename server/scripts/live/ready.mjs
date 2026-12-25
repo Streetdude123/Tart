@@ -103,16 +103,25 @@ export const readyChecks = [
 	{
 		name: "edited-candidate",
 		seconds: 6,
-		proves: "try_scripts runs a script with edits made to it, and leaves the original in the place",
+		proves: "playtest runs a script with edits made to it, and leaves the original in the place; start takes a running test's place and says so, as it was, and a run leaves it alone",
 		run: ({ studio }) =>
 			withScripts(studio, NAME, { server: `workspace:SetAttribute("${NAME}Price", 10)` }, async () => {
 				const script = `ServerScriptService.${NAME}`;
+				const play = (action, price, more) => studio.tool("playtest", { action, scripts: [{ script, edits: [{ old: "10", new: `${price}` }] }], ...more }).then(({ data }) => data, (err) => ({ problem: firstLine(err.message) }));
+				const PRICE = `return workspace:GetAttribute("${NAME}Price")`;
 				studio.mayBeRunning = true;
-				const refused = await studio.tool("try_scripts", { scripts: [{ script, edits: [{ old: "11", new: "25" }] }] }).then(({ text }) => text, (err) => firstLine(err.message));
-				await studio.tool("try_scripts", { scripts: [{ script, edits: [{ old: "10", new: "25" }] }] });
-				const price = await studio.luau(`return workspace:GetAttribute("${NAME}Price")`, SERVER);
+				const ran = [];
+				for (const price of [15, 20]) ran.push((await play("run", price, { server: PRICE, format: "json" })).server?.value);
+				const { problem: wrong } = await studio.tool("playtest", { action: "start", scripts: [{ script, edits: [{ old: "11", new: "25" }] }] }).then(() => ({}), (err) => ({ problem: firstLine(err.message) }));
+				const first = await play("start", 25, { lag: 200 });
+				const { problem: beside } = await play("run", 30, { server: PRICE });
+				const kept = await studio.luau(PRICE, SERVER);
+				const second = await play("start", 35);
+				const now = await studio.luau(PRICE, SERVER);
+				const lag = await studio.luau("return settings():GetService('NetworkSettings').InboundNetworkMinDelayMs");
 				const source = await studio.luau(`return game:GetService("ServerScriptService").${NAME}.Source`);
-				return { ok: price === 25 && source.includes("10") && refused.includes('edits[0]: old "11" was not found'), value: `ran with ${price}, the place holds ${source}; a wrong edit: ${refused}` };
+				const ok = ran.join() === "15,20" && wrong?.includes('edits[0]: old "11" was not found') && !first.restarted && /already running/.test(beside) && kept === 25 && second.restarted === true && now === 35 && lag === 100 && source.includes("10");
+				return { ok, value: `runs with ${ran.join(" and ")}; started with ${kept}, a run beside it: ${beside}; restarted (${second.restarted}) with ${now}, lag each way ${lag}; the place holds ${source}; a wrong edit: ${wrong}` };
 			}),
 	},
 ];

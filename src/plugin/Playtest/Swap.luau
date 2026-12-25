@@ -1,6 +1,6 @@
 --!strict
 
--- Starts a playtest that runs different Source in some scripts, for try_scripts.
+-- Starts a playtest that runs different Source in some scripts.
 --
 -- This writes to the edit place, because nothing else can change what a test runs from its first line: Studio
 -- copies the place as the test starts, and Tart's plugin loads in the test after the game's scripts do. So the
@@ -20,8 +20,8 @@ local Swap = {}
 
 export type Replacement = { instance: Instance, source: string }
 
--- `ready` as in Session.Launch.
-export type Options = { players: number?, ready: boolean? }
+-- `restarted` when it took the place of a test that was running.
+export type Launched = Session.Launched & { restarted: boolean? }
 
 -- Reads each script once so the caller gets the text to build a replacement from, and the exact
 -- text to restore.
@@ -83,85 +83,92 @@ local function hasUnsavedEdits(instance: Instance, source: string): boolean
 	return readable and string.gsub(shown, "\r\n", "\n") ~= string.gsub(source, "\r\n", "\n")
 end
 
-local function start(replacements: { Replacement }, options: Options): (string?, boolean)
+-- What to write into each script, or why one can't be replaced. Writes nothing.
+local function plan(replacements: { Replacement }): ({ string }?, string?)
+	local texts: { string } = {}
 	-- The second one would keep the first as its original, and that is what would be put back.
 	local given: { [Instance]: boolean } = {}
-	for _, replacement in replacements do
-		if given[replacement.instance] then return `{replacement.instance:GetFullName()} is given twice`, false end
-		given[replacement.instance] = true
-	end
-
-	local restarted = false
-	local conditions = Session.Conditions()
-	if Session.IsRunning() then
-		local failure: string? = Session.Stop()
-		if failure then
-			return failure, false
+	for index, replacement in replacements do
+		local instance = replacement.instance
+		local name = instance:GetFullName()
+		if given[instance] then return nil, `{name} is given twice` end
+		given[instance] = true
+		local current, why = Swap.ReadSource(instance)
+		if not current then return nil, why end
+		if hasUnsavedEdits(instance, current) then
+			return nil, `{name} has edits in the script editor that aren't in its Source, so it wasn't touched. Ask the user to commit or discard them`
 		end
-		restarted = true
+		local carried, excess = Original.Attach(replacement.source, current)
+		if not carried then return nil, `{name} can't be replaced and safely put back: {excess}. Nothing was changed` end
+		texts[index] = carried
+	end
+	return texts, nil
+end
+
+local function start(replacements: { Replacement }, launch: Session.Launch, isRun: boolean?): Launched
+	local function refuse(problem: string): Launched
+		return { open = false, players = 0, problem = problem }
 	end
 	-- Whatever an earlier crash left is the wrong text to keep as an original.
 	local left = putBack()
-	if left then return left, restarted end
-	-- Source isn't in the undo history, but the tag is.
-	local passing = Steps.Passing("try_scripts")
-	local restore = Scope.Owe(function(): string?
-		return passing.TakeBack(putBack)
-	end)
+	if left then return refuse(left) end
+	-- Before a running test is stopped for it.
+	local _, unfit = plan(replacements)
+	if unfit then return refuse(unfit) end
 
-	-- Before anything is written.
-	local texts: { string } = {}
-	for index, replacement in replacements do
-		local instance = replacement.instance
-		local current, why = Swap.ReadSource(instance)
-		local isUnsaved = current ~= nil and hasUnsavedEdits(instance, current)
-		local carried: string? = nil
-		local excess: string? = nil
-		if current and not isUnsaved then carried, excess = Original.Attach(replacement.source, current) end
-		if isUnsaved then
-			why = `{instance:GetFullName()} has edits in the script editor that aren't in its Source, so it wasn't touched. Ask the user to commit or discard them`
-		elseif current and not carried then
-			why = `{instance:GetFullName()} can't be replaced and safely put back: {excess}. Nothing was changed`
-		end
-		if not carried then return restore() or why, restarted end
-		texts[index] = carried
-	end
-	for index, replacement in replacements do
-		local instance: any = replacement.instance
-		local written = pcall(function()
-			CollectionService:AddTag(instance, TAG)
-			instance.Source = texts[index]
-		end)
-		if not written then
-			left = restore()
-			return left or `couldn't write {instance:GetFullName()}`, restarted
-		end
+	local like = Session.Like(launch)
+	local running = Session.Running()
+	if running then
+		if isRun then return refuse(`a playtest is already running ({running}), and a run would leave none. Stop it first, or use action start, which takes its place`) end
+		local failure: string? = Session.Stop()
+		if failure then return refuse(failure) end
 	end
 
-	passing.Made()
-
-	local launched = Session.Launch({
-		players = math.clamp(options.players or 1, 1, 8),
-		wanted = conditions,
-		ready = options.ready,
-		copied = restore,
-	})
-	return launched.problem, restarted
+	if #replacements > 0 then
+		local restore: () -> string? = function() return nil end
+		function like.prepare(): string?
+			-- Another test may have been starting until now, and the person may have typed.
+			local texts, why = plan(replacements)
+			if not texts then return why end
+			-- Source isn't in the undo history, but the tag is.
+			local passing = Steps.Passing("playtest scripts")
+			restore = Scope.Owe(function(): string?
+				return passing.TakeBack(putBack)
+			end)
+			for index, replacement in replacements do
+				local instance: any = replacement.instance
+				local written = pcall(function()
+					CollectionService:AddTag(instance, TAG)
+					instance.Source = texts[index]
+				end)
+				if not written then return restore() or `couldn't write {instance:GetFullName()}` end
+			end
+			passing.Made()
+			return nil
+		end
+		function like.copied(): string?
+			return restore()
+		end
+	end
+	local launched: Launched = Session.Launch(like) :: any
+	launched.restarted = if running then true else nil
+	return launched
 end
 
 local isStarting = false
 
--- Returns what went wrong, and whether a playtest that was already running had to be stopped.
-function Swap.Start(replacements: { Replacement }, options: Options): (string?, boolean)
-	-- A second start would put back the first one's replacements before its test has copied them.
-	if isStarting then return "another call is starting a playtest; try again once it is up", false end
+-- As Session.Launch, with `replacements` in the test and never left in the place. Takes the place of a running test and,
+-- where `launch` doesn't say, is played as that was. `isRun` for a run, which ends with its test and so replaces none.
+function Swap.Launch(replacements: { Replacement }, launch: Session.Launch, isRun: boolean?): Launched
+	-- A second one would put back the first one's replacements before its test has copied them.
+	if isStarting then return { open = false, players = 0, problem = "another call is starting a playtest; try again once it is up" } end
 	isStarting = true
 	local finish = Scope.Owe(function()
 		isStarting = false
 	end)
-	local failure, restarted = start(replacements, options)
+	local launched = start(replacements, launch, isRun)
 	finish()
-	return failure, restarted
+	return launched
 end
 
 return Swap

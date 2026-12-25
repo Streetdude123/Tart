@@ -598,14 +598,14 @@ const byHand = [
 	},
 ];
 
-/** Has try_scripts start the two-client test, which saves a start of its own. */
+/** Has a playtest with a changed script start the two-client test, which saves a start of its own. */
 async function startBySwap(run) {
 	const startedAt = performance.now();
 	run.swapped = await swapWith(run.studio, 2).catch((err) => ({ ok: false, value: firstLine(err.message) }));
 	const status = async () => (await run.studio.tool("playtest", { action: "status" })).text;
 	if (!/^Running/.test(await status())) return run.studio.start({ players: 2 });
 	while (!/2 clients/.test(await status()) && performance.now() - startedAt < 90_000) {
-		if (!run.swapped.ok && (await run.studio.links()) === 0) throw new Error(`try_scripts gave up and nothing of its test is linked: ${run.swapped.value}`);
+		if (!run.swapped.ok && (await run.studio.links()) === 0) throw new Error(`the playtest with a changed script gave up and nothing of its test is linked: ${run.swapped.value}`);
 		await sleep(200);
 	}
 	return performance.now() - startedAt;
@@ -644,7 +644,7 @@ export const phases = [
 			leavesNothing("solo-leaves-nothing"),
 		],
 	},
-	{ name: "tools", alone: true, opens: "Play Solo nine times, started by Remotes.Playtest, try_scripts, profile_scripts and playtest", checks: [...toolsEngine, ...byTools, ...variableChecks, ...conditionChecks, ...leakChecks, needsView(filmInRun), ...deviceChecks.map((check) => needsDrawing(check)), stopTruth] },
+	{ name: "tools", alone: true, opens: "Play Solo nine times, started by Remotes.Playtest, profile_scripts and playtest", checks: [...toolsEngine, ...byTools, ...variableChecks, ...conditionChecks, ...leakChecks, needsView(filmInRun), ...deviceChecks.map((check) => needsDrawing(check)), stopTruth] },
 	{
 		name: "two",
 		alone: true,

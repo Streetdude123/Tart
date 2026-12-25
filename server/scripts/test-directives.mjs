@@ -130,7 +130,7 @@ test("code in the game's VM can't make Studio run anything outside the game", as
 	const ask = async (name, args) => (await server.request("tool/invoke", { name, arguments: args, fromGame: true })).error?.message;
 	const code = "evil()";
 	for (const args of [{ code }, { code, context: "plugin" }, { code, context: "server", vm: "plugin" }]) assert.match(await ask("run_luau", args), /can't call run_luau in Studio's edit session/);
-	for (const name of ["apply_fix", "mount_story", "playtest", "profile_scripts", "run_timeline", "timeline_part", "try_scripts", "upload_image"]) assert.match(await ask(name, { context: "server" }), /can't call|no tool named|only the edit session/, name);
+	for (const name of ["apply_fix", "mount_story", "playtest", "profile_scripts", "run_timeline", "timeline_part", "upload_image"]) assert.match(await ask(name, { context: "server" }), /can't call|no tool named|only the edit session/, name);
 	assert.deepEqual([edit.calls, server.calls], [[], []]);
 
 	assert.equal(await ask("run_luau", { code, context: "server", _quiet: true, _libs: { Kit: { hash: "h", source: "stolen()" } } }), undefined);

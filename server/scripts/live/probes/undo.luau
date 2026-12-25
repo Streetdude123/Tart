@@ -1,4 +1,4 @@
--- Edit mode: what one Undo does after try_scripts has written a replacement and put the original back.
+-- Edit mode: what one Undo does after playtest's scripts has written a replacement and put the original back.
 -- "original" or "gone" is safe; "replacement" means the person's Ctrl+Z brings a replacement back.
 local history = game:GetService("ChangeHistoryService")
 local script = Instance.new("ModuleScript")

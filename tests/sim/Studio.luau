@@ -46,7 +46,7 @@ local DIALS_SOON = setmetatable({
 		return (DataModel.task :: any).delay(seconds / 4, ...)
 	end,
 }, { __index = DataModel.task })
-local TOOLS = { "Peer", "Playtest", "RunTimeline", "TimelinePart", "TryScripts" }
+local TOOLS = { "Peer", "Playtest", "RunTimeline", "TimelinePart" }
 
 local socketCount = 0
 

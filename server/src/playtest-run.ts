@@ -101,7 +101,7 @@ export async function runPlaytestOnce(
 	}
 
 	const prefix = playtestName.replace(/playtest$/, "");
-	const startArgs = { ...compact(forStart), action: "start" };
+	const startArgs = { ...compact(forStart), action: "start", _run: true };
 
 	const cleanup = cleanupLimits(limits);
 	const startResult = await service.call(playtestName, startArgs, onProgress, limits);

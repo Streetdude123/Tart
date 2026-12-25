@@ -26,7 +26,7 @@ Open this reference when a result looks wrong.
   pasted into a script with script analysis on and Studio truncated it. Get the release file.
 - **Capture too big** → lower `frameLimit`, or fewer threads' worth of work in the frame (stop
   other test clients).
-- **Playtest restart lost state** → `try_scripts` and `apply_fix` restart a running playtest. Warn the
+- **Playtest restart lost state** → `playtest` with `scripts` and `apply_fix` restart a running one. Warn the
   user first if they had something set up in it.
 - **Studio's copy of the script isn't the one on disk** → `search_scripts { drift = true }` before
   you read lines for `sections`; line numbers must match what Studio has.

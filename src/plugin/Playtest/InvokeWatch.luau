@@ -99,8 +99,8 @@ local function setAll(points: Breakpoints.Breakpoints): Set
 	return set
 end
 
-local function start(points: Breakpoints.Breakpoints, players: number, ready: boolean?, over: () -> ()): string
-	local conditions = Session.Conditions()
+local function start(points: Breakpoints.Breakpoints, players: number?, ready: boolean?, over: () -> ()): string
+	local launch = Session.Like({ players = players, ready = ready, over = over })
 	local failure = Session.Stop()
 	if failure then error(failure, 0) end
 	InvokeWatch.Remove()
@@ -111,7 +111,7 @@ local function start(points: Breakpoints.Breakpoints, players: number, ready: bo
 	local missed = (if #set.notWatched > 0 then `\nNot watched:\n  {some(set.notWatched)}` else "") .. (if notice then `\n{notice}` else "")
 	if set.lines == 0 then error(`no RemoteFunction handler here can be watched, so no playtest was started{missed}`, 0) end
 
-	local launched = Session.Launch({ players = players, wanted = conditions, ready = ready, over = over })
+	local launched = Session.Launch(launch)
 	if launched.problem then error(launched.problem, 0) end
 	return `Playtest running, with {set.onServer} OnServerInvoke and {set.onClient} OnClientInvoke handler(s) watched. `
 		.. "tart.Remotes.Report() on the server or a client lists the calls. Of an inline handler only the parameters "
@@ -141,7 +141,7 @@ function InvokeWatch.Playtest(players: number?, options: Options?): string
 			inner = Scope.Inner(scope.deadline)
 			Scope.Adopt(inner :: Scope.Scope)
 		end
-		ok, answer = pcall(start, points, math.clamp(players or 1, 1, 8), if options then options.ready else nil, function()
+		ok, answer = pcall(start, points, players, if options then options.ready else nil, function()
 			Scope.Clean(own)
 		end)
 		if inner then Scope.Clean(inner) end

@@ -27,7 +27,7 @@
           "type": "array"
         },
         "players": {
-          "description": "Players for the playtest. Defaults to 1.",
+          "description": "Players for the playtest. Defaults to those of the one it restarts, else 1.",
           "maximum": 8,
           "minimum": 1,
           "type": "integer"
@@ -605,11 +605,10 @@
     }
   },
   {
-    "description": "Starts, stops or reports on a live playtest, and leaves it running between calls. While one is open, run_luau with context server or client runs in it, and run_timeline uses it too. One player gets Play Solo, much quicker to start; two or more a real multiplayer test. start returns once the game can be played on every side. One playtest per Studio window.",
+    "description": "Starts, stops or reports on a live playtest, one per Studio window, which stays open between calls: run_luau with context server or client, and run_timeline, run in it. One player gets Play Solo, much quicker to start; more a real multiplayer test. start returns once the game can be played on every side.",
     "inputSchema": {
       "properties": {
         "action": {
-          "description": "start opens a playtest, stop ends it, status says what's running.",
           "enum": [
             "start",
             "stop",
@@ -628,7 +627,7 @@
           "type": "number"
         },
         "players": {
-          "description": "How many test clients to launch. Defaults to 1, max 8.",
+          "description": "Test clients. Defaults to 1.",
           "maximum": 8,
           "minimum": 1,
           "type": "integer"
@@ -636,6 +635,42 @@
         "ready": {
           "description": "false answers once connected, without waiting until the game has loaded and settled, or .tart/ready.*.luau says so.",
           "type": "boolean"
+        },
+        "scripts": {
+          "description": "{script, edits: [{old, new}] | source}, changed for this test only. Each `old` is in it once. The place keeps the originals. start restarts a running test, as it was but for what you pass.",
+          "items": {
+            "properties": {
+              "edits": {
+                "items": {
+                  "properties": {
+                    "new": {
+                      "type": "string"
+                    },
+                    "old": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "old",
+                    "new"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "script": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "script"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "variables": {
           "description": "Errors show locals (1 player), but breakpoints pause a line late, delta can be 0 and break on errors ends off.",
@@ -1093,73 +1128,6 @@
       "title": "Timeline Part"
     },
     "timeoutMs": 300000
-  },
-  {
-    "description": "Starts a playtest that runs the Source you pass in place of the named scripts -- for handing the user a candidate fix to play before anything is applied. The swap lasts only while the playtest copies the place, under a second for one player, and a crash in between is undone when Tart next loads. Stopping the playtest (playtest { action = \"stop\" }, or the user's Stop button) is the revert. A playtest already running is stopped and restarted. Batch every script the fix touches into one call, each as its whole `source` or as `edits` to it.",
-    "inputSchema": {
-      "properties": {
-        "players": {
-          "description": "Test clients to launch. Defaults to 1 (Play Solo).",
-          "maximum": 8,
-          "minimum": 1,
-          "type": "integer"
-        },
-        "ready": {
-          "description": "false answers once connected, without waiting until the game has loaded and settled, or .tart/ready.*.luau says so.",
-          "type": "boolean"
-        },
-        "scripts": {
-          "items": {
-            "properties": {
-              "edits": {
-                "description": "Changes to the Source it has now, instead of `source`. Each `old` must be in it exactly once. All apply or none.",
-                "items": {
-                  "properties": {
-                    "new": {
-                      "type": "string"
-                    },
-                    "old": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "old",
-                    "new"
-                  ],
-                  "type": "object"
-                },
-                "type": "array"
-              },
-              "script": {
-                "description": "Dotted path, like \"ServerScriptService.Combat\".",
-                "type": "string"
-              },
-              "source": {
-                "description": "The complete new Source. For a small change send `edits` instead.",
-                "type": "string"
-              }
-            },
-            "required": [
-              "script"
-            ],
-            "type": "object"
-          },
-          "maxItems": 16,
-          "minItems": 1,
-          "type": "array"
-        }
-      },
-      "required": [
-        "scripts"
-      ],
-      "type": "object"
-    },
-    "name": "try_scripts",
-    "tags": {
-      "destructive": true,
-      "title": "Try Scripts"
-    },
-    "timeoutMs": 150000
   },
   {
     "description": "Uploads an image as a Roblox Image asset and returns its rbxassetid, so the picture can be used at runtime without EditableImage. Give it either `file`, the name of a PNG tart.Render already wrote under ~/.tart/images, or `root`, a dotted path to an ImageLabel/ImageButton showing an EditableImage (or the EditableImage itself). `owner` is the Studio user by default; pass a group id to upload there. First-time setup: pass `apiKey` once (an Open Cloud key with the assets read/write scope for that user or group) and it's remembered in ~/.tart/roblox-api-key. Moderation runs after upload, so the id is usable at once and the picture appears a little later. Images must be 4096px on the long side (Roblox downsamples; small uploads look blurry) unless allowSmall is set. Every id is remembered in ~/.tart/images/assets.json so screenshot_ui can draw the real picture.",

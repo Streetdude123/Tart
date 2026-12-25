@@ -4,7 +4,7 @@
 export const BY_HAND = [
 	"plugin reload during a call: start a 10 s run_luau in edit, save the plugin file again, and see that the call is answered once or says it may have run",
 	"plugin reload during a playtest: start one, save the plugin file again, and see that run_luau reaches the server and client 1 again",
-	"plugin reload after a crash inside try_scripts: end Studio's process between its start and the first link, reopen the place, and see the original Source back",
+	"plugin reload after a crash while a playtest with changed scripts starts: end Studio's process between its start and the first link, reopen the place, and see the original Source back",
 	"undo around a Rojo sync while a call waits, and after apply_fix: both need a synced project",
 	"hand-started: --only hand-started, then press Play when it asks",
 ];

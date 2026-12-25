@@ -1,4 +1,4 @@
-// The engine features try_scripts, touch input and RemoteFunction watching stand on.
+// The engine features playtest's scripts, touch input and RemoteFunction watching stand on.
 
 import { readFileSync } from "node:fs";
 import { SERVER, client, firstLine, ms } from "./studio.mjs";
@@ -45,7 +45,7 @@ export async function swapWith(studio, players) {
 export const swapTwo = {
 	name: "swap-two",
 	seconds: 2,
-	proves: "try_scripts with 2 players runs the candidate and leaves every script of the place byte-identical",
+	proves: "playtest with scripts and 2 players runs the candidate and leaves every script of the place byte-identical",
 	run: ({ swapped }) => swapped,
 };
 
@@ -135,7 +135,7 @@ export const toolsEngine = [
 	{
 		name: "swap-one",
 		seconds: ({ wants }) => (wants("logpoints-gone") ? 0 : 5),
-		proves: "try_scripts with 1 player runs the candidate and leaves every script of the place byte-identical",
+		proves: "playtest with scripts and 1 player runs the candidate and leaves every script of the place byte-identical",
 		async run({ studio, swappedOne }) {
 			if (swappedOne) return swappedOne;
 			if (studio.mayBeRunning) await studio.stop();

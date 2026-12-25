@@ -386,7 +386,13 @@ Whatever starts a playtest goes through `Session.Launch` in the plugin, which as
 all its clients, and `ready`, unless its caller passed `ready: false`. The server remembers which call `test/start` came
 from. The reply to that call, and to no other, says how long it took, in words and, if it has `structuredContent`, there
 as `ready`: `seconds`, `by` (the files that said so) and `unsettled` (what kept the game busy to the end). `playtest`'s
-`start` also gives `open`, after a failure too, `players` and `noVariables`, which is why errors come without theirs.
+`start` also gives `open`, after a failure too, `players`, `noVariables`, which is why errors come without theirs, and
+`restarted` when it took a running test's place.
+
+With `scripts`, `Playtest/Swap.luau` writes the changed Source once `test/start` has answered, so never while the test waits
+for its turn or beside another that starts, and takes it back as soon as Studio links the test. `start` replaces a running
+test, and what the call leaves out (players, lag, device, variables) is as it was in that one. `run` ends with its own test,
+so beside a running one it is refused instead: the start it makes says so with `_run`.
 
 A playtest's own DataModels send one of these, `test/errors`, as a notification: `total`, how many errors the game's
 scripts have thrown since the DataModel started, and `list`, up to 20 texts with `count`, `at` when the text doesn't say

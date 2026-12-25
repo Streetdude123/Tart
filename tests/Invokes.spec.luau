@@ -409,7 +409,7 @@ local function edit(scripts: { any }, options: { refuse: number?, failure: strin
 				return scripts
 			end },
 			Session = {
-				Conditions = function() end,
+				Like = function(launch: any): any return launch end,
 				Stop = function() end,
 				Launch = function(launch: any): any
 					studio.launch = launch

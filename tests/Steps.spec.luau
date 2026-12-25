@@ -375,7 +375,7 @@ Spec["a change that is put back leaves nothing in the history"] = function()
 	for _, meanwhile in { false, true } do
 		local studio = open()
 		local shop = studio.folder.Start
-		local passing = studio.Steps.Passing("try_scripts")
+		local passing = studio.Steps.Passing("playtest scripts")
 		shop.Tag = "Replaced"
 		passing.Made()
 		if meanwhile then studio.person("Person") end

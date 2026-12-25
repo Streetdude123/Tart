@@ -1,6 +1,6 @@
 --!strict
 
--- What try_scripts and apply_fix are asked to put in a script's place: its whole new Source, or edits to the one it has.
+-- What playtest and apply_fix are asked to put in a script's place: its whole new Source, or edits to the one it has.
 
 local Edits = require(script.Parent.Parent.Exec.Edits)
 local Path = require(script.Parent.Parent.Path)
@@ -27,6 +27,18 @@ function Replacement.Read(given: any): (Replacement?, string?)
 	if not edited then return nil, `{name}: {problem}` end
 	if edited == "" then return nil, `{name}: the edits leave nothing of it` end
 	return { instance = instance, before = before, source = edited, isEdited = true }, nil
+end
+
+-- The same for a list of them.
+function Replacement.ReadAll(given: any): ({ Replacement }?, string?)
+	if type(given) ~= "table" then return nil, "scripts must be an array of { script, edits } or { script, source }" end
+	local replacements: { Replacement } = {}
+	for _, entry in given do
+		local replacement, problem = Replacement.Read(entry)
+		if not replacement then return nil, problem end
+		table.insert(replacements, replacement)
+	end
+	return replacements, nil
 end
 
 return Replacement

@@ -66,7 +66,8 @@ local function newWorld(links: boolean): any
 			end }
 		end,
 	} }
-	local studio = { EditModeActive = false, ExecutePlayModeAsync = function()
+	local studio: any = { EditModeActive = false }
+	function studio.ExecutePlayModeAsync()
 		state.atStart = fields.Source
 		state.starts += 1
 		if state.onStart then state.onStart() end
@@ -78,17 +79,24 @@ local function newWorld(links: boolean): any
 		for _, listen in listeners do
 			listen({ Type = "Test" })
 		end
-	end }
+	end
+	studio.ExecuteMultiplayerTestAsync = studio.ExecutePlayModeAsync
 	local ended: string? = nil
 	local isRunning = false
 	local answers: { [string]: () -> (any, string?) } = {
 		start = function(): any
-			isRunning = true
+			state.whileQueued = fields.Source
+			if state.queued then task.wait(state.queued) end
+			ended, isRunning = nil, true
 			return { id = "t" }
 		end,
 		status = function(): any return { running = if isRunning then "a test" else nil } end,
 		stop = function(): any
-			state.stopped, isRunning = true, false
+			state.stopped, studio.EditModeActive = true, true
+			while isRunning and not Deadline.Cancelled(Scope.Deadline()) do
+				task.wait()
+			end
+			studio.EditModeActive, isRunning = false, false
 			return {}
 		end,
 		await = function(): (any, string?)
@@ -113,8 +121,8 @@ local function newWorld(links: boolean): any
 			Breakpoints = { ClearAll = function() end },
 			Crashes = { Stop = function() end },
 			Loans = { ReturnAll = function() end },
-			Conditions = { Before = function(_: number, wanted: any)
-				state.playedUnder = wanted
+			Conditions = { Before = function(players: number, wanted: any)
+				state.playedUnder = `{players} players, lag {wanted.lag}, {wanted.device}`
 			end, After = function() end },
 			Bridge = { SetTest = function() end, Test = function(action: string, params: any): (any, string?)
 				if action == "ended" then
@@ -131,8 +139,7 @@ local function newWorld(links: boolean): any
 			end },
 		},
 	})
-	-- What the test before this one was played under.
-	function Session.Conditions(): any return state.conditions end
+	state.Session = Session
 	-- Notes the Source as the undo history is told of the change, and as it is back.
 	state.told = {}
 	local function tell()
@@ -185,7 +192,7 @@ local function cancelledAfter(seconds: number)
 end
 
 local function start(state: any): string?
-	return (state.Swap.Start({ { instance = state.instance, source = "return 'new'" } }, {}))
+	return state.Swap.Launch({ { instance = state.instance, source = "return 'new'" } }, {}).problem
 end
 
 Spec["the test starts on the replacement, and Studio has the original back before the server is up"] = function()
@@ -198,10 +205,40 @@ Spec["the test starts on the replacement, and Studio has the original back befor
 	assert(#state.told == 2 and string.find(state.told[1], "'new'", 1, true) and state.told[2] == "return 'old'", table.concat(state.told, " | "))
 end
 
-Spec["a test that takes another's place is played under the same lag and device"] = function()
+Spec["a test that takes another's place is played as that was, but for what it says itself"] = function()
 	local state = newWorld(true)
-	state.conditions = { lag = 330 }
-	assert(start(state) == nil and state.playedUnder == state.conditions)
+	assert(state.Session.Launch({ players = 2, wanted = { lag = 330, device = "phone" } }).open)
+	local launched = state.Swap.Launch({ { instance = state.instance, source = "return 'new'" } }, { wanted = { lag = 100 } })
+	assert(launched.open and launched.restarted and launched.players == 2 and state.starts == 2, launched.problem)
+	assert(state.playedUnder == "2 players, lag 100, phone", state.playedUnder)
+	assert(string.find(state.atStart, "return 'new'", 1, true) and state.fields.Source == "return 'old'")
+end
+
+Spec["a run never takes the place of a running test, and neither does a script that can't be replaced"] = function()
+	local state = newWorld(true)
+	assert(state.Session.Launch({}).open)
+	local new = { instance = state.instance, source = "return 'new'" }
+	for expected, launched in {
+		["already running (a test), and a run would leave none"] = state.Swap.Launch({ new }, {}, true),
+		["is given twice"] = state.Swap.Launch({ new, new }, {}),
+	} do
+		assert(not launched.open and string.find(launched.problem, expected, 1, true), launched.problem)
+	end
+	assert(state.Session.IsRunning() and state.starts == 1 and state.writes == 0)
+end
+
+Spec["a replacement is in the place only once its test may start, however long others hold that up"] = function()
+	local state = newWorld(true)
+	state.queued = 8
+	assert(start(state) == nil and state.whileQueued == "return 'old'" and string.find(state.atStart, "return 'new'", 1, true))
+
+	state = newWorld(true)
+	state.queued = 1
+	task.delay(0.5, function()
+		state.typed = "return 'old' -- half a thought"
+	end)
+	local problem = start(state)
+	assert(problem and string.find(problem, "has edits in the script editor", 1, true) and state.writes == 0 and state.starts == 0, problem)
 end
 
 Spec["a test that never starts leaves the original"] = function()
@@ -302,8 +339,9 @@ local function fixer(syncs: boolean?, onInvoke: (() -> ())?, answers: { [string]
 				ReadSource = function(): string
 					return if syncs == false then "return 1\n-- \"old\"" else source
 				end,
-				Start = function(_: any, _: any, extra: any)
-					assert(extra == nil, "something was put in the edit place")
+				Launch = function(replacements: any): any
+					assert(#replacements == 0, "something was put in the edit place")
+					return { open = true }
 				end,
 			},
 			Bridge = {
@@ -463,7 +501,7 @@ end
 Spec["one script given twice is refused before anything is written"] = function()
 	local state = newWorld(true)
 	local twice = { { instance = state.instance, source = "return 'a'" }, { instance = state.instance, source = "return 'b'" } }
-	local problem = state.Swap.Start(twice, {})
+	local problem = state.Swap.Launch(twice, {}).problem
 	assert(problem == "ServerScriptService.Shop is given twice", problem)
 	assert(state.fields.Source == "return 'old'" and state.starts == 0 and next(state.tagged) == nil)
 end
@@ -505,7 +543,7 @@ Spec["when one script can't be replaced, none is and no test starts"] = function
 	}
 	for expected, replacements in cases do
 		local state = newWorld(true)
-		local problem = state.Swap.Start(replacements(state), {})
+		local problem = state.Swap.Launch(replacements(state), {}).problem
 		assert(problem and string.find(problem, expected, 1, true), `{expected}: {problem}`)
 		assert(state.fields.Source == "return 'old'" and next(state.tagged) == nil and state.starts == 0, expected)
 		assert(state.writes == 0, "a script was written before all were known to fit")

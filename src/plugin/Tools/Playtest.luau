@@ -1,8 +1,10 @@
 --!strict
 
 local Arguments = require(script.Parent.Parent.Exec.Arguments)
+local Replacement = require(script.Parent.Parent.Playtest.Replacement)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 local Session = require(script.Parent.Parent.Playtest.Session)
+local Swap = require(script.Parent.Parent.Playtest.Swap)
 
 local MAX_PLAYERS = 8
 local MAX_LAG_MS = 2000
@@ -13,24 +15,35 @@ local Tool = {}
 
 Tool.Definition = {
 	name = "playtest",
-	description = "Starts, stops or reports on a live playtest, and leaves it running between "
-		.. "calls. While one is open, run_luau with context server or client runs in it, and "
-		.. "run_timeline uses it too. One player gets Play Solo, much "
-		.. "quicker to start; two or more a real multiplayer test. start returns once the "
-		.. "game can be played on every side. One playtest per Studio window.",
+	description = "Starts, stops or reports on a live playtest, one per Studio window, which stays open between calls: "
+		.. "run_luau with context server or client, and run_timeline, run in it. One player gets Play Solo, much "
+		.. "quicker to start; more a real multiplayer test. start returns once the game can be played on every side.",
 	inputSchema = {
 		type = "object",
 		properties = {
 			action = {
 				type = "string",
-				description = "start opens a playtest, stop ends it, status says what's running.",
 				enum = { "start", "stop", "status" },
 			},
 			players = {
 				type = "integer",
-				description = "How many test clients to launch. Defaults to 1, max 8.",
+				description = "Test clients. Defaults to 1.",
 				minimum = 1,
 				maximum = MAX_PLAYERS,
+			},
+			scripts = {
+				type = "array",
+				description = "{script, edits: [{old, new}] | source}, changed for this test only. Each `old` is in it once. "
+					.. "The place keeps the originals. start restarts a running test, as it was but for what you pass.",
+				items = {
+					type = "object",
+					properties = {
+						script = { type = "string" },
+						source = { type = "string" },
+						edits = { type = "array", items = Arguments.edits.items },
+					},
+					required = { "script" },
+				},
 			},
 			variables = {
 				type = "boolean",
@@ -56,7 +69,17 @@ Tool.Definition = {
 	timeoutMs = 120000,
 }
 
-function Tool.Run(arguments: { action: string?, players: number?, variables: boolean?, lag: number?, device: string?, ready: boolean? }): Result
+function Tool.Run(arguments: {
+	action: string?,
+	players: number?,
+	scripts: { any }?,
+	variables: boolean?,
+	lag: number?,
+	device: string?,
+	ready: boolean?,
+	-- The start is part of a run, which stops its test again.
+	_run: boolean?,
+}): Result
 	local action = arguments.action
 
 	if action == "status" then
@@ -78,20 +101,29 @@ function Tool.Run(arguments: { action: string?, players: number?, variables: boo
 		return Reply.Fail(`action must be start, stop or status -- got "{tostring(action)}"`)
 	end
 
-	local players = math.clamp(arguments.players or 1, 1, MAX_PLAYERS)
-	local launched = Session.Launch({
-		players = players,
+	local launch: Session.Launch = {
+		players = arguments.players,
 		wanted = { lag = arguments.lag, device = arguments.device },
 		variables = arguments.variables,
 		ready = arguments.ready,
-	})
+	}
+	local launched: Swap.Launched
+	local changed = ""
+	if arguments.scripts then
+		local replacements, unreadable = Replacement.ReadAll(arguments.scripts)
+		if not replacements then return Reply.Fail(unreadable :: string) end
+		launched = Swap.Launch(replacements, launch, arguments._run)
+		changed = ` It has {#replacements} script(s) changed; the place holds the originals.`
+	else
+		launched = Session.Launch(launch) :: any
+	end
 	local problem = launched.problem
 	local result = if not problem
-		then Reply.Text(`Playtest started. Server and {players} client(s) are connected.`)
+		then Reply.Text(`Playtest {if launched.restarted then "restarted" else "started"}. Server and {launched.players} client(s) are connected.{changed}`)
 		elseif launched.open then Reply.Fail(`{problem}. It stays open; Studio's Output has any [Tart] warnings.`)
 		else Reply.Fail(problem)
 	-- The server adds how long it took to be ready, and says it all in words: see bridge/ready.ts.
-	result.structuredContent = { open = launched.open, players = players, noVariables = launched.noVariables }
+	result.structuredContent = { open = launched.open, players = launched.players, restarted = launched.restarted, noVariables = launched.noVariables }
 	return result
 end
 

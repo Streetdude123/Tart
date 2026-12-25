@@ -132,7 +132,7 @@ test("a check is left out until something it used changes, and one that failed n
 	const ofTart = passing.filter((name) => name !== "big-frame");
 	assert.deepEqual(again({ shared: edited(now.shared, "the server") }), ofTart);
 	assert.deepEqual(again({ modules: edited(now.modules, "Bridge/init.luau") }), ofTart);
-	assert.deepEqual(again({ modules: edited(now.modules, "Tools/TryScripts.luau") }), ["swap-one"]);
+	assert.deepEqual(again({ modules: edited(now.modules, "Playtest/Replacement.luau") }), ["own-sockets", "swap-one", "stop-is-true"]);
 	assert.deepEqual(again(rewritten("connections.mjs", "await tap.frame(", "await tap.frame (")), ["big-frame"]);
 	assert.deepEqual(again(rewritten("connections.mjs", "const MB = 1024 * 1024", "const MB = 1 << 20")), passing);
 	assert.deepEqual(again(rewritten("undo.mjs", "const ", "let ")), ["undo-step"]);

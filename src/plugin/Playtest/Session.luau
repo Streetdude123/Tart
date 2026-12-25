@@ -15,23 +15,21 @@ local Scope = require(script.Parent.Parent.Exec.Scope)
 
 local Session = {}
 
-type Test = {
-	id: string,
-	players: number,
-	wanted: Conditions.Wanted,
-	-- Why Studio wouldn't start it.
-	refused: string?,
-}
+local MAX_PLAYERS = 8
 
 export type Launch = {
-	players: number,
+	-- 1 when nothing says otherwise.
+	players: number?,
 	-- What it is played under.
 	wanted: Conditions.Wanted?,
 	-- Whether errors are to come with their variables.
 	variables: boolean?,
 	-- false for a caller that doesn't need the game to be playable.
 	ready: boolean?,
-	-- Runs once, as soon as Studio has its copy of the place or won't take one. Returns what went wrong.
+	-- Changes the place for the test, right before Studio copies it and with no other test about to. Returns why there
+	-- is to be no test after all.
+	prepare: (() -> string?)?,
+	-- Runs once, as soon as Studio has its copy or won't take one. Returns what went wrong.
 	copied: (() -> string?)?,
 	-- Runs when the test ends, or when Studio wouldn't start it.
 	over: (() -> ())?,
@@ -40,10 +38,20 @@ export type Launch = {
 export type Launched = {
 	-- Whether the test is there, which it can be after a problem too.
 	open: boolean,
+	players: number,
 	problem: string?,
 	-- The client that a call which names none reaches.
 	player: number?,
 	noVariables: string?,
+}
+
+type Test = {
+	id: string,
+	launch: Launch,
+	players: number,
+	wanted: Conditions.Wanted,
+	-- Why Studio wouldn't start it.
+	refused: string?,
 }
 
 -- The test started here that is still going.
@@ -73,9 +81,15 @@ function Session.Await(clients: number, named: { number }?): (string?, number?)
 	return nil, peers.player
 end
 
--- What the test that is running is played under, for one that takes its place.
-function Session.Conditions(): Conditions.Wanted?
-	return if current then current.wanted else nil
+-- For a test that takes the place of the running one: whatever `launch` leaves open is as it was in that.
+function Session.Like(launch: Launch): Launch
+	local was: Launch = if current then current.launch else {}
+	local wanted, wantedThen = launch.wanted or {}, was.wanted or {}
+	local like = table.clone(launch)
+	like.players = launch.players or was.players
+	if launch.variables == nil then like.variables = was.variables end
+	like.wanted = { lag = wanted.lag or wantedThen.lag, device = wanted.device or wantedThen.device }
+	return like
 end
 
 -- Has errors in the test that was just started read with their variables, or says why not. Afterwards the break mode is
@@ -95,20 +109,21 @@ local function readVariables(test: Test): string?
 	return if current == test then "the debugger can't be used" else "the playtest ended"
 end
 
-local function begin(launch: Launch): (Test?, string?)
-	local players, wanted = launch.players, launch.wanted or {}
+local function begin(launch: Launch, players: number): (Test?, string?)
+	local wanted = launch.wanted or {}
 	local given, refused = Bridge.Test("start", { players = players, variables = launch.variables })
 	if not given then return nil, refused end
 
 	local failure = if Deadline.Passed(Scope.Deadline())
 		then "the call was over before its playtest started"
 		else Conditions.Before(players, wanted)
+	if not failure and launch.prepare then failure = launch.prepare() end
 	if failure then
 		Loans.ReturnAll()
 		Bridge.Test("ended", { id = given.id, reason = failure })
 		return nil, failure
 	end
-	local test: Test = { id = given.id, players = players, wanted = wanted }
+	local test: Test = { id = given.id, launch = launch, players = players, wanted = wanted }
 	current = test
 	Bridge.SetTest(test.id)
 	Scope.SetTest(test.id)
@@ -177,10 +192,14 @@ end
 
 -- Starts a playtest and returns once it can be played, or why it can't be. The one way to start one.
 function Session.Launch(launch: Launch): Launched
-	local test, refused = begin(launch)
-	local problem = if test and launch.copied then untilCopied() else nil
-	problem = (if launch.copied then launch.copied() else nil) or problem
-	if not test then return { open = false, problem = problem or refused } end
+	local players = math.clamp(launch.players or 1, 1, MAX_PLAYERS)
+	local test, refused = begin(launch, players)
+	local problem: string? = nil
+	if launch.copied then
+		if test then problem = untilCopied() end
+		problem = launch.copied() or problem
+	end
+	if not test then return { open = false, players = players, problem = problem or refused } end
 
 	local player: number?, noVariables: string? = nil, nil
 	if not problem then
@@ -191,9 +210,9 @@ function Session.Launch(launch: Launch): Launched
 		Session.Stop()
 		problem = problem or "the call was cancelled"
 	end
-	if not problem then return { open = true, player = player, noVariables = noVariables } end
-	if test.refused then return { open = false, problem = test.refused } end
-	return { open = Session.IsRunning(), problem = `the playtest started, but {problem}`, noVariables = noVariables }
+	if not problem then return { open = true, players = players, player = player, noVariables = noVariables } end
+	if test.refused then return { open = false, players = players, problem = test.refused } end
+	return { open = Session.IsRunning(), players = players, problem = `the playtest started, but {problem}`, noVariables = noVariables }
 end
 
 function Session.Stop(): string?

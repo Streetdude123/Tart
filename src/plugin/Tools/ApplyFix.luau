@@ -50,7 +50,7 @@ Tool.Definition = {
 				type = "integer",
 				minimum = 1,
 				maximum = 8,
-				description = "Players for the playtest. Defaults to 1.",
+				description = "Players for the playtest. Defaults to those of the one it restarts, else 1.",
 			},
 			ready = Arguments.ready,
 		},
@@ -127,7 +127,7 @@ function Tool.Run(arguments: { script: string?, source: string?, edits: { any }?
 	end
 
 	restartedAt = os.clock()
-	local failure = Swap.Start({}, { players = arguments.players, ready = arguments.ready })
+	local failure = Swap.Launch({}, { players = arguments.players, ready = arguments.ready }).problem
 	if failure then
 		return revert(failure)
 	end

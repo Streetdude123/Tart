@@ -294,7 +294,7 @@ offer. If you found a bug on the way — even one you didn't fix — it goes in 
 The Step 11 report goes out first. Then, in the same reply, start the playtest that runs the fix:
 
 ```json
-{ "scripts": [ { "script": "ServerScriptService.Combat", "source": "...the whole module with the fix..." } ] }
+{ "action": "start", "scripts": [ { "script": "ServerScriptService.Combat", "source": "...the whole module with the fix..." } ] }
 ```
 
 Every script the fix touches goes in the one call. Only the playtest runs the new version; the place
@@ -306,7 +306,7 @@ say so, and you call `playtest { action = "stop" }`) when they're done — that'
 
 - **They say it's fine** → Step 13, `apply_fix`. Only now is anything changed.
 - **They find a break** → the playtest gets stopped, the original is everywhere, and you have a
-  bug report against the candidate. Fix it, back to Step 10, new `try_scripts`.
+  bug report against the candidate. Fix it, back to Step 10, new playtest with `scripts`.
 
 ## Step 13 — apply, re-measure, keep or revert
 
@@ -355,7 +355,7 @@ After the ledger write, one of three things, and say which:
 - **Ask** where to go next when what's left measures within noise, the target is met, or the
   baseline says the cost is engine-side (physics, rendering, replication) and a script pass won't
   move it.
-- **Pause** after every Step 8 proposal, every `try_scripts` and every `apply_fix`. Always. The
+- **Pause** after every Step 8 proposal, every playtest with `scripts` and every `apply_fix`. Always. The
   checks are not a substitute for a human deciding on a large change or playing the game with the
   new code in.
 

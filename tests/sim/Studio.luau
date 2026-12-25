@@ -53,7 +53,7 @@ local function say(event: { [string]: any })
 	stdio.write(serde.encode("json", event) .. "\n")
 end
 
-type Life = { dead: boolean, lastOpen: number, opens: number, edit: boolean, close: any, streams: { open: number }, explained: any, debugger: any, held: any }
+type Life = { dead: boolean, lastOpen: number, edit: boolean, close: any, streams: { open: number }, explained: any, debugger: any, held: any }
 
 local function transport(life: Life): (options: any) -> any
 	return function(options: any): any
@@ -89,7 +89,6 @@ local function transport(life: Life): (options: any) -> any
 			end
 			socket = opened
 			life.lastOpen = os.clock()
-			life.opens += 1
 			client.Opened.Fire()
 			while true do
 				local message = socket:next()
@@ -97,6 +96,7 @@ local function transport(life: Life): (options: any) -> any
 					break
 				end
 				if not life.dead then
+					if string.find(message, '"again":', 1, true) then say({ event = "asked again" }) end
 					client.MessageReceived.Fire(message)
 				end
 			end
@@ -136,7 +136,7 @@ local function replyTool(number: number): any
 end
 
 local function boot(window: any, role: string, test: any?, extraTools: { any }, links: any, number: number?): any
-	local life: Life = { dead = false, edit = role == "edit", close = nil, lastOpen = os.clock(), opens = 0, streams = { open = 0 } }
+	local life: Life = { dead = false, edit = role == "edit", close = nil, lastOpen = os.clock(), streams = { open = 0 } }
 	local world = World.new(window, role, test, number, life)
 	-- What Snippets.Tools gives snippets, once it has been called.
 	local forSnippets: { [string]: any } = { task = task }

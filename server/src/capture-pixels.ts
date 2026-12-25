@@ -142,3 +142,63 @@ export function stitchTiles(tiles: { angle: string; frame: Frame }[], maxSide: n
 	});
 	return sheet;
 }
+
+interface Cell {
+	angle: string;
+	frame: Frame;
+	width: number;
+	height: number;
+}
+interface Placed extends Cell {
+	x: number;
+	y: number;
+}
+
+const GAP = 8;
+const LABEL_HEIGHT = 22;
+
+/**
+ * Tiles of different shapes in a small rectangle, each under its label so that none of its UI is covered. A model sees
+ * a sheet longer than `maxSide` shrunk, so there that costs as much as the pixels it would take to make up for it.
+ */
+export function packTiles(tiles: { angle: string; frame: Frame }[], maxSide: number): Surface {
+	const side = tiles.length === 1 ? maxSide : Math.floor(maxSide / 2);
+	const cells = tiles.map(({ angle, frame }): Cell => {
+		const scale = Math.min(1, maxSide / Math.max(frame.width, frame.height), (side * 0.75) / Math.sqrt(frame.width * frame.height));
+		return { angle, frame, width: Math.max(1, Math.floor(frame.width * scale)), height: Math.max(1, Math.floor(frame.height * scale)) };
+	});
+
+	let best = { cost: Infinity, width: 0, height: 0, placed: [] as Placed[] };
+	const place = (left: Cell[], placed: Placed[]): void => {
+		const width = Math.max(0, ...placed.map((at) => at.x + at.width));
+		const height = Math.max(0, ...placed.map((at) => at.y + at.height));
+		const cost = width * height * Math.max(1, width / maxSide, height / maxSide) ** 2;
+		if (cost >= best.cost) return;
+		if (left.length === 0) {
+			best = { cost, width, height, placed };
+			return;
+		}
+		const corners = placed.length === 0 ? [{ x: 0, y: LABEL_HEIGHT }] : placed.flatMap((at) => [
+			{ x: at.x + at.width + GAP, y: at.y },
+			{ x: at.x, y: at.y + at.height + LABEL_HEIGHT },
+		]);
+		for (const cell of left) {
+			for (const { x, y } of corners) {
+				const isFree = placed.every(
+					(at) => x >= at.x + at.width + GAP || at.x >= x + cell.width + GAP || y >= at.y + at.height + LABEL_HEIGHT || at.y >= y + cell.height + LABEL_HEIGHT,
+				);
+				if (isFree && x + cell.width <= maxSide) place(left.filter((other) => other !== cell), [...placed, { ...cell, x, y }]);
+			}
+		}
+	};
+	place(cells, []);
+
+	const sheet = new Surface(best.width, best.height);
+	fill(sheet, 0, 0, sheet.width, sheet.height, [24, 26, 30], 1);
+	for (const { angle, frame, x, y, width, height } of best.placed) {
+		drawScaled(sheet, frame, x, y, width, height);
+		const top = y - LABEL_HEIGHT;
+		label(sheet, angle, x, top + 4, textWidth(angle, 2) <= width ? 2 : 1, [255, 255, 255], 1, { x, y: top, w: width, h: LABEL_HEIGHT });
+	}
+	return sheet;
+}

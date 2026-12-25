@@ -6,10 +6,11 @@
 -- "stop" is how a playtest ends: EndTest only works from inside the test server, which the edit
 -- session isn't. "watch" and then "break" have the debugger read the variables of errors here, see
 -- Playtest/Crashes. "conditions" is Playtest/Conditions in a client, and "put back" undoes what a Studio that died
--- left of either in the person's settings.
+-- left of either in the person's settings. "watch device" and "device is back" are for Capture/DeviceLoan.
 
 local Conditions = require(script.Parent.Parent.Playtest.Conditions)
 local Crashes = require(script.Parent.Parent.Playtest.Crashes)
+local DeviceLoan = require(script.Parent.Parent.Capture.DeviceLoan)
 local Errors = require(script.Parent.Parent.Log.Errors)
 local Breakpoints = require(script.Parent.Parent.Playtest.Breakpoints)
 local Loans = require(script.Parent.Parent.Playtest.Loans)
@@ -25,7 +26,7 @@ Tool.Definition = {
 	inputSchema = {
 		type = "object",
 		properties = {
-			action = { type = "string", enum = { "stop", "watch", "break", "conditions", "put back" } },
+			action = { type = "string", enum = { "stop", "watch", "break", "conditions", "put back", "watch device", "device is back" } },
 			context = { type = "string", enum = { "plugin", "server", "client" } },
 			player = { type = "integer", minimum = 1 },
 			lag = { type = "number" },
@@ -51,6 +52,14 @@ function Tool.Run(arguments: { action: string?, lag: number?, device: string?, n
 	if arguments.action == "conditions" then
 		local problem = Conditions.Set(arguments)
 		return if problem then Reply.Fail(problem) else Reply.Text("set")
+	end
+	if arguments.action == "watch device" then
+		DeviceLoan.Watch()
+		return Reply.Text("watching")
+	end
+	if arguments.action == "device is back" then
+		DeviceLoan.Returned()
+		return Reply.Text("done")
 	end
 	Crashes.Stop()
 	Errors.Flush()

@@ -79,7 +79,7 @@ const CORE: { name: string; note: string; omit?: string[] }[] = [
 	},
 	{ name: "query", note: "reads without Luau. data:{total,rows|counts}" },
 	{ name: "playtest", omit: ["variables", "lag", "device", "format"], note: "run: start, server then client Luau, logs, stop. data:{server:{value,logs},client}" },
-	{ name: "capture_view", note: "camera {name,pos,lookAt,fov?}; client default: player view" },
+	{ name: "capture_view", omit: ["devices"], note: "camera {name,pos,lookAt,fov?}; client default: player view" },
 ];
 
 /** What `help` tells of and the text every session starts with leaves out. */

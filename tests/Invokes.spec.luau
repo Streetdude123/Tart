@@ -524,7 +524,7 @@ Spec["both ends of a stop take every breakpoint of ours out before the test ends
 		end },
 	} }).Stop()
 	studio.Breakpoints.new().Set(container("Shop", SCRIPT), { Line = 1, LogMessage = "", ContinueExecution = true })
-	loadPlugin("Tools/Peer", { modules = { Conditions = {}, Loans = {}, Breakpoints = studio.Breakpoints, Errors = { Flush = function() end }, Crashes = { Stop = function() end } }, globals = { game = { GetService = function(): any
+	loadPlugin("Tools/Peer", { modules = { Conditions = {}, DeviceLoan = {}, Loans = {}, Breakpoints = studio.Breakpoints, Errors = { Flush = function() end }, Crashes = { Stop = function() end } }, globals = { game = { GetService = function(): any
 		return { EndTest = function()
 			table.insert(before, studio.count())
 		end }

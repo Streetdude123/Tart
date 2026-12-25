@@ -20,6 +20,15 @@ function Loans.Undo(name: string, undo: () -> ())
 	out[name] = undo
 end
 
+function Loans.Has(name: string): boolean
+	return out[name] ~= nil
+end
+
+-- For an undo that somebody else has done. A later one stays.
+function Loans.Forget(name: string, undo: () -> ())
+	if out[name] == undo then out[name] = nil end
+end
+
 -- Before the setting is changed. False when no note can be kept, and then it must stay as it is.
 function Loans.Take(name: string, was: any): boolean
 	out[name] = was

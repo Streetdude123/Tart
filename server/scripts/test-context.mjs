@@ -119,3 +119,14 @@ test("a window that is back before its old connection has gone keeps its playtes
 	await gone;
 	assert.ok(registry.get("window").tests.get(PLAYTEST), "it ended with the old connection");
 });
+
+test("a capture on devices goes to the client unless it names a context", { timeout: 5000 }, async t => {
+	const { registry, box } = await serveHere(t);
+	const edit = await connectPlugin(box);
+	const peer = await edit.playtest({ role: "server", alsoClient: true });
+	const service = localService(registry);
+	await service.call("capture_view", { devices: ["phone"] });
+	await service.call("capture_view", { devices: ["phone"], context: "plugin" });
+	await service.call("capture_view", {});
+	assert.deepEqual([peer.calls.length, edit.calls.length], [1, 2]);
+});

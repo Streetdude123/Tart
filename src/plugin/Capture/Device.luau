@@ -51,16 +51,25 @@ function Device.Named(name: string): (Chosen?, string?)
 	return { id = id, orientation = if isUpright then Enum.ScreenOrientation.Portrait else Enum.ScreenOrientation.LandscapeLeft }, nil
 end
 
--- Returns once the view has the device's size, with what undoes it. Every device keeps how it was last turned.
+-- What puts back the device that is chosen now, and which that is.
+function Device.Keep(): (() -> (), Chosen)
+	local service = simulator()
+	local id, orientation = service:GetDeviceAsync(), service:GetOrientationAsync()
+	return function()
+		service:SetDeviceAsync(id)
+		turn(orientation)
+	end, { id = id, orientation = orientation }
+end
+
+-- Returns what undoes it. The view can take a moment longer to get its size. Every device keeps how it was last turned.
 function Device.Use(chosen: Chosen): () -> ()
 	local service = simulator()
-	local wasId, wasTurned = service:GetDeviceAsync(), service:GetOrientationAsync()
+	local putBack = Device.Keep()
 	service:SetDeviceAsync(chosen.id)
 	local had = service:GetOrientationAsync()
 	local function undo()
 		turn(had)
-		service:SetDeviceAsync(wasId)
-		turn(wasTurned)
+		putBack()
 	end
 	local isTurned, why = turn(chosen.orientation)
 	if not isTurned and chosen.orientation == Enum.ScreenOrientation.Portrait then

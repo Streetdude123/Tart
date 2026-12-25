@@ -15,9 +15,13 @@ export interface Routed {
 
 const NO_PLAYTEST = 'no playtest is running. Start one with playtest({action:"start"}), or use run_timeline, which starts and stops its own.';
 
+/** On devices it is a player's view that is wanted, and only a client has one. */
+export const contextOf = (args: Record<string, unknown>): unknown => args.context ?? (args.devices ? "client" : undefined);
+
 /** `about` is the playtest it is for, when that isn't whichever is current. Finds nothing, and no problem either, when the window's connection drops meanwhile. */
 export async function routeFor(plugin: Session, args: Record<string, unknown>, signal?: AbortSignal, about?: string): Promise<Routed> {
-	const { context, player } = args;
+	const { player } = args;
+	const context = contextOf(args);
 	if (context === undefined || context === "plugin" || context === "edit") return { target: plugin };
 	if (context !== "server" && context !== "client") return { problem: `context must be plugin, server or client — got "${String(context)}"` };
 	const test = plugin.tests.about(about);

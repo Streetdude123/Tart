@@ -1,7 +1,8 @@
-import { existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { replaceFile } from "./own-files.js";
 import { findProject } from "./rojo.js";
 
 const OWN_FOLDER = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -78,13 +79,7 @@ function putBlock({ path, text, block }: AgentsFile): boolean {
 
 	// An agent that starts right now may be reading it, and it can be a link to the real one.
 	const file = existsSync(path) ? realpathSync(path) : path;
-	const staged = `${file}.${process.pid}.new`;
-	try {
-		writeFileSync(staged, after);
-		renameSync(staged, file);
-	} finally {
-		rmSync(staged, { force: true });
-	}
+	replaceFile(file, after);
 	return true;
 }
 

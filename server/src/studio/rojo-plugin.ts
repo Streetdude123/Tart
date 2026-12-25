@@ -1,12 +1,13 @@
 // Rojo's plugin has no way in for other plugins, so Tart puts one ahead of its start script: src/rojo/Door.luau. The rest of the file stays as it is, byte for byte.
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { config, log } from "../config.js";
+import { replaceFile } from "../own-files.js";
 import { pluginsFolder } from "../plugin-update.js";
-import { HEADER_BYTES, Reader, unpack } from "./place-reader.js";
+import { chunksOf } from "./place-reader.js";
 
 const SOURCE = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "src", "rojo", "Door.luau");
 /** In the state folder: the door somebody has let Tart put in. */
@@ -22,17 +23,8 @@ export const doorHash = () => hashOf(door());
 
 /** Rojo's start script in the bytes of its plugin: what it says, and those bytes with other words in its place. */
 function startScript(bytes: Buffer): { source: string; saying: (source: string) => Buffer } | undefined {
-	const file = new Reader(bytes);
-	if (file.take(HEADER_BYTES).toString("latin1", 0, 8) !== "<roblox!") return undefined;
-	for (;;) {
-		const from = file.at;
-		const name = file.take(4).toString("latin1");
-		const [packed, size] = [file.size(), file.size()];
-		file.take(4);
-		const body = file.take(packed || size);
-		if (name === "END\0") return undefined;
+	for (const { name, chunk, from, to } of chunksOf(bytes)) {
 		if (name !== "PROP") continue;
-		const chunk = new Reader(packed === 0 ? body : unpack(body, size));
 		chunk.size();
 		if (chunk.string().toString() !== "Source") continue;
 		chunk.byte();
@@ -54,10 +46,11 @@ function startScript(bytes: Buffer): { source: string; saying: (source: string) 
 				start.write("PROP", "latin1");
 				// Packed size 0 is how the format says that it isn't.
 				start.writeUInt32LE(next.length, 8);
-				return Buffer.concat([bytes.subarray(0, from), start, next, bytes.subarray(file.at)]);
+				return Buffer.concat([bytes.subarray(0, from), start, next, bytes.subarray(to)]);
 			},
 		};
 	}
+	return undefined;
 }
 
 /** Rojo's plugin with the door in it, in place of any older one. */
@@ -104,9 +97,7 @@ export function pendingDoor(): DoorOffer | undefined {
 }
 
 function install({ destination }: DoorOffer): void {
-	const staged = `${destination}.${process.pid}.tmp`;
-	writeFileSync(staged, withDoor(readFileSync(destination)));
-	renameSync(staged, destination);
+	replaceFile(destination, withDoor(readFileSync(destination)));
 	log(`put Tart's way in into ${destination}`);
 }
 
@@ -116,8 +107,7 @@ export function applyDoor(approvedSha: string): string {
 	if (!offer) throw new Error("nothing to add -- Rojo's plugin has it, or isn't installed");
 	if (offer.sha256 !== approvedSha) throw new Error("what goes into Rojo's plugin changed since it was offered; check again and approve the new one");
 	install(offer);
-	mkdirSync(config.stateDir, { recursive: true });
-	writeFileSync(join(config.stateDir, APPROVED), approvedSha);
+	replaceFile(join(config.stateDir, APPROVED), approvedSha);
 	return offer.destination;
 }
 

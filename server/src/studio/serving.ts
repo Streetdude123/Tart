@@ -2,12 +2,14 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, openSync, closeSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync } from "node:fs";
 import { get } from "node:http";
 import { createServer } from "node:net";
 import { basename, dirname, join, resolve } from "node:path";
 import { config, log } from "../config.js";
-import { CREATE, isAlive, isSame, isStudio, listProcesses, powershell, processesConnectedTo, quoted, sleep, type Started } from "./processes.js";
+import { StateFile } from "../own-files.js";
+import { nameOf, readProject } from "./place-files.js";
+import { START, isAlive, isSame, isStudio, listProcesses, pathKey, powershell, processesConnectedTo, quoted, readStarted, samePath, sleep, startedAt, type Started } from "./processes.js";
 
 const ROGEN = "default.rogen.json";
 const ROJO = "default.project.json";
@@ -15,7 +17,7 @@ const ROJO = "default.project.json";
 const ROJO_PORT = 34872;
 /** In the state folder: the servers Tart started. */
 const RECORD = "serving.json";
-const outputOf = (project: string) => join(config.stateDir, `serving-${createHash("sha256").update(key(project)).digest("hex").slice(0, 8)}.log`);
+const outputOf = (project: string) => join(config.stateDir, `serving-${createHash("sha256").update(pathKey(project)).digest("hex").slice(0, 8)}.log`);
 const LOOK_EVERY_MS = 50;
 const ANSWERS_WITHIN_MS = 1_000;
 
@@ -39,11 +41,17 @@ interface Server extends Serving, Started {
 	windows: string[];
 }
 
-export const key = (path: string) => resolve(path).replaceAll("\\", "/").toLowerCase();
-export const folderOf = (project: string) => dirname(project);
+/** A linked worktree has the name of the project it was cut from, and other files. */
+export function isWorktree(project: string): boolean {
+	for (let at = dirname(project); ; at = dirname(at)) {
+		const git = join(at, ".git");
+		if (existsSync(git)) return statSync(git).isFile();
+		if (at === dirname(at)) return false;
+	}
+}
 
 /** The project that `asked` means to a client in `folder`, or the nearest one there or above. Its files may never have been written: Rogen does that as it serves. */
-export function findServable(asked?: string, folder = process.env.TART_PROJECT ? dirname(process.env.TART_PROJECT) : process.cwd()): Project | undefined {
+export function findServable(asked?: string, folder = process.cwd()): Project | undefined {
 	const inFolder = (at: string) => [ROGEN, ROJO].map((name) => join(at, name)).find((path) => existsSync(path));
 	const tools = process.env.PATH;
 	if (asked !== undefined) {
@@ -53,24 +61,13 @@ export function findServable(asked?: string, folder = process.env.TART_PROJECT ?
 		if (!found) throw new Error(`There is no Rojo or Rogen project at ${path}`);
 		return { config: found, tools };
 	}
+	const named = process.env.TART_PROJECT && resolve(process.env.TART_PROJECT);
+	// Rogen writes that one itself.
+	if (named) return { config: (basename(named) === ROJO && inFolder(dirname(named))) || named, tools };
 	for (let at = resolve(folder); ; at = dirname(at)) {
 		const found = inFolder(at);
 		if (found) return { config: found, tools };
 		if (at === dirname(at)) return undefined;
-	}
-}
-
-/** What a project's own file calls it, before anything serves it. */
-export function nameOf(project: string): string | undefined {
-	return (readConfig(project).name as string | undefined) ?? undefined;
-}
-
-function readConfig(project: string): Record<string, unknown> {
-	try {
-		return JSON.parse(readFileSync(project, "utf8")) as Record<string, unknown>;
-	} catch {
-		// It may have comments in it, or be wrong, which its own tool says better.
-		return {};
 	}
 }
 
@@ -122,21 +119,15 @@ async function startApart(command: string, folder: string, output: string, tools
 	const answer = await powershell(`$variables = [string[]](Get-ChildItem env: | Where-Object Name -notin 'Path', 'TART_SAYS' | ForEach-Object { $_.Name + '=' + $_.Value }) + ${quoted(`Path=${tools ?? process.env.PATH ?? ""}`)} + ${quoted(`TART_SAYS=${output}`)}
 $hidden = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0; CreateFlags = [uint32]16; EnvironmentVariables = [string[]]$variables }
 $with = @{ CommandLine = ${quoted(`cmd /d /c ${command} > "%TART_SAYS%" 2>&1`)}; CurrentDirectory = ${quoted(folder)}; ProcessStartupInformation = $hidden }
-$id = & { ${CREATE} }
-$process = Get-CimInstance Win32_Process -Filter "ProcessId=$id"
-"$id " + $(if ($process) { ([DateTimeOffset]$process.CreationDate).ToUnixTimeMilliseconds() } else { 0 })`);
-	const [id, started] = answer.trim().split(/\s+/).map(Number);
-	return { id: id!, started: started! };
+${START}`);
+	return readStarted(answer);
 }
 
 /** Ends a server that Tart started, with whatever it started itself, and nothing that has its number by now. */
-async function endTree({ id, started }: Started): Promise<void> {
-	if (process.platform !== "win32") {
-		process.kill(-id);
-		return;
-	}
-	const now = Number((await powershell(`Get-CimInstance Win32_Process -Filter "ProcessId=${id}" | ForEach-Object { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() }`)).trim());
-	if (isSame({ id, started }, { id, started: now })) await powershell(`$null = taskkill /PID ${id} /T /F`);
+async function endTree(server: Started): Promise<void> {
+	const { id } = server;
+	if (process.platform !== "win32") process.kill(-id);
+	else if (isSame(server, { id, started: await startedAt(id) })) await powershell(`$null = taskkill /PID ${id} /T /F`);
 }
 
 /** Whether a Studio is connected to this port. Rogen is as well, for as long as it serves. */
@@ -155,109 +146,102 @@ interface Said {
 	diagnostics?: { severity: string; code: string; message: string }[];
 }
 
-function linesOf(output: string): Said[] {
-	return output.split("\n").flatMap((line) => {
+/** What has come of a server that was started, once it is known. */
+interface Outcome {
+	serving?: Serving;
+	/** It was there before, so it's somebody else's. */
+	isTheirs?: boolean;
+	isPortTaken?: boolean;
+	failure?: string;
+}
+
+function readRogen(said: string, isOver: boolean): Outcome {
+	const lines = said.split("\n").flatMap((line) => {
 		try {
 			return [JSON.parse(line) as Said];
 		} catch {
 			return [];
 		}
 	});
+	const serving = lines.find((line) => line.serving)?.serving;
+	if (serving) return { serving: { port: serving.port, name: serving.project }, isTheirs: serving.alreadyRunning };
+	if (!isOver) return {};
+	const errors = lines.flatMap(({ diagnostics }) => diagnostics ?? []).filter(({ severity }) => severity === "error");
+	return { failure: errors.map(({ message }) => message).join("\n") || said, isPortTaken: errors.some(({ code }) => code === "serve.portTaken") };
 }
 
 export class Servers {
-	private readonly path = join(config.stateDir, RECORD);
+	private readonly servers = new StateFile<Server[]>(RECORD, []);
 	private readonly starting = new Map<string, Promise<Serving>>();
 
 	constructor(private readonly on: typeof machine = machine) {}
 
-	private read(): Server[] {
-		try {
-			return JSON.parse(readFileSync(this.path, "utf8")) as Server[];
-		} catch {
-			return [];
-		}
-	}
-
-	private write(servers: Server[]): void {
-		mkdirSync(config.stateDir, { recursive: true });
-		writeFileSync(`${this.path}.new`, JSON.stringify(servers));
-		renameSync(`${this.path}.new`, this.path);
-	}
-
 	/** The server of this project: the one there is, or a new one. */
-	serve(project: Project, isApart: boolean): Promise<Serving> {
-		const own = key(project.config);
-		const work = this.starting.get(own) ?? this.find(project, isApart).finally(() => this.starting.delete(own));
+	serve(project: Project): Promise<Serving> {
+		const own = pathKey(project.config);
+		const work = this.starting.get(own) ?? this.find(project).finally(() => this.starting.delete(own));
 		this.starting.set(own, work);
 		return work;
 	}
 
-	/** `isApart` for a worktree, whose project has the name of the one it was cut from. */
-	private async find(project: Project, isApart: boolean): Promise<Serving> {
-		const mine = this.read().find((server) => key(server.config) === key(project.config));
+	private async find(project: Project): Promise<Serving> {
+		const mine = this.servers.read().find((server) => samePath(server.config, project.config));
 		if (mine && this.on.isAlive(mine.id)) {
 			const name = await this.on.askRojo(mine.port);
 			if (name !== undefined) return { port: mine.port, name };
 		}
 		// It says itself when another of its kind serves this very project.
 		if (basename(project.config).endsWith(".rogen.json")) return this.start(project, "rogen");
-		const { servePort } = readConfig(project.config);
-		const port = typeof servePort === "number" ? servePort : ROJO_PORT;
+		const { servePort: port = ROJO_PORT } = readProject(project.config);
 		const name = await this.on.askRojo(port);
-		if (name !== undefined && !isApart && name === nameOf(project.config)) return { port, name };
+		if (name === nameOf(project.config) && !isWorktree(project.config)) return { port, name };
 		return this.start(project, "rojo", name === undefined ? port : await this.on.freePort());
 	}
 
 	private async start(project: Project, tool: "rogen" | "rojo", port?: number): Promise<Serving> {
-		const folder = folderOf(project.config);
 		const file = basename(project.config);
 		if (/["%!&|<>^\n]/.test(file)) throw new Error(`Tart can't serve a project file with that name: ${file}`);
 		mkdirSync(config.stateDir, { recursive: true });
 		const output = outputOf(project.config);
 		rmSync(output, { force: true });
 		const command = `${tool} serve "${file}"${tool === "rogen" ? " --json" : ""}${port === undefined ? "" : ` --port ${port}`}`;
-		const started = await this.on.startApart(command, folder, output, project.tools);
-		const said = () => (existsSync(output) ? readFileSync(output, "utf8") : "");
-		const keep = (serving: Serving): Serving => {
-			this.write([...this.read().filter((server) => key(server.config) !== key(project.config)), { ...serving, ...started, config: project.config, windows: [] }]);
-			log(`serving ${project.config} on port ${serving.port}`);
-			return serving;
-		};
-		for (const until = Date.now() + this.on.startsWithinMs; ; await sleep(LOOK_EVERY_MS)) {
+		const started = await this.on.startApart(command, dirname(project.config), output, project.tools);
+		const look = async (): Promise<Outcome> => {
 			const isOver = !this.on.isAlive(started.id);
-			if (tool === "rogen") {
-				const lines = linesOf(said());
-				const serving = lines.find((line) => line.serving)?.serving;
-				// One that serves already is somebody else's.
-				if (serving) return serving.alreadyRunning ? { port: serving.port, name: serving.project } : keep({ port: serving.port, name: serving.project });
-				const errors = isOver ? lines.flatMap(({ diagnostics }) => diagnostics ?? []).filter(({ severity }) => severity === "error") : [];
-				if (port === undefined && errors.some(({ code }) => code === "serve.portTaken")) return this.start(project, tool, await this.on.freePort());
-				if (errors.length > 0) throw new Error(`rogen can't serve ${project.config}: ${errors.map(({ message }) => message).join("\n")}`);
-			} else {
-				const name = isOver ? undefined : await this.on.askRojo(port!);
-				if (name !== undefined) return keep({ port: port!, name });
-			}
-			if (isOver) throw new Error(`${tool} can't serve ${project.config}: ${said().trim().slice(-1_000) || "it ended without a word"}`);
-			if (Date.now() > until) {
-				await this.on.endTree(started);
-				throw new Error(`${tool} serve said nothing in ${this.on.startsWithinMs / 1_000} s: ${said().trim().slice(-1_000)}`);
-			}
+			const said = existsSync(output) ? readFileSync(output, "utf8") : "";
+			if (tool === "rogen") return readRogen(said, isOver);
+			if (isOver) return { failure: said };
+			const name = await this.on.askRojo(port!);
+			return name === undefined ? {} : { serving: { port: port!, name } };
+		};
+		for (const until = Date.now() + this.on.startsWithinMs; Date.now() < until; await sleep(LOOK_EVERY_MS)) {
+			const { serving, isTheirs, isPortTaken, failure } = await look();
+			if (serving) return isTheirs ? serving : this.keep(project, serving, started);
+			if (isPortTaken && port === undefined) return this.start(project, tool, await this.on.freePort());
+			if (failure !== undefined) throw new Error(`${tool} can't serve ${project.config}: ${failure.trim().slice(-1_000) || "it ended without a word"}`);
 		}
+		await this.on.endTree(started);
+		throw new Error(`${tool} serve didn't get ${project.config} up in ${this.on.startsWithinMs / 1_000} s`);
+	}
+
+	private keep(project: Project, serving: Serving, started: Started): Serving {
+		this.servers.write([...this.servers.read().filter((server) => !samePath(server.config, project.config)), { ...serving, ...started, config: project.config, windows: [] }]);
+		log(`serving ${project.config} on port ${serving.port}`);
+		return serving;
 	}
 
 	/** Notes that this window uses the server, if it is one of Tart's. */
 	usedBy(project: string, window: string): void {
-		const servers = this.read();
-		const mine = servers.find((server) => key(server.config) === key(project));
+		const servers = this.servers.read();
+		const mine = servers.find((server) => samePath(server.config, project));
 		if (!mine || mine.windows.includes(window)) return;
 		mine.windows.push(window);
-		this.write(servers);
+		this.servers.write(servers);
 	}
 
 	/** Ends those of Tart's whose windows have all closed, unless some other Studio uses them. */
 	async endUnused(isOpen: (window: string) => boolean): Promise<void> {
-		for (const server of this.read()) {
+		for (const server of this.servers.read()) {
 			if (server.windows.length === 0 || server.windows.some(isOpen)) continue;
 			if (this.on.isAlive(server.id)) {
 				if (await this.on.hasStudio(server.port)) continue;
@@ -265,7 +249,7 @@ export class Servers {
 				log(`stopped serving ${server.config}: its windows are closed`);
 			}
 			rmSync(outputOf(server.config), { force: true });
-			this.write(this.read().filter((each) => !isSame(each, server)));
+			this.servers.write(this.servers.read().filter((each) => !isSame(each, server)));
 		}
 	}
 }

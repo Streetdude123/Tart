@@ -55,6 +55,19 @@ if ($made.ReturnValue -ne 0) { throw "Windows couldn't start $($with.CommandLine
 $made.ProcessId`;
 
 const STARTED = "([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()";
+const startOf = (id: string) => `(Get-CimInstance Win32_Process -Filter "ProcessId=${id}" | ForEach-Object { ${STARTED} })`;
+
+/** Starts `$with` and prints it as `readStarted` reads it, without its start when it was over at once. */
+export const START = `$id = & { ${CREATE} }
+"$id " + ${startOf("$id")}`;
+
+export function readStarted(answer: string): Started {
+	const [id = 0, started = 0] = answer.trim().split(/\s+/).map(Number);
+	return { id, started };
+}
+
+/** When the process that has this number now was started, or 0 when none has it. */
+export const startedAt = async (id: number) => Number((await powershell(startOf(String(id)))).trim());
 const LIST = `$titles = @{}
 Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue | ForEach-Object { $titles[$_.Id] = $_.MainWindowTitle }
 ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process -Filter "Name='${STUDIO}' OR Name='${INSTALLER}'" | ForEach-Object {
@@ -76,19 +89,20 @@ $command = (Invoke-CimMethod -Namespace root/default -ClassName StdRegProv -Meth
 $program = if ($command -match '^"([^"]+)"') { $Matches[1] }
 if (-not $program -or -not (Test-Path -LiteralPath $program)) { return "nothing: $command" }
 $with = @{ CommandLine = '"' + $program + '" "' + ${quoted(file)} + '"' }
-$id = & { ${CREATE} }
-Get-CimInstance Win32_Process -Filter "ProcessId=$id" | ForEach-Object { "$id " + ${STARTED} }`;
+${START}`;
 
 /** Starts a Studio of its own on `file`. Only inside `oneStart`. */
 export async function openInStudio(file: string): Promise<Started> {
 	const answer = (await powershell(openPlace(file))).trim();
 	if (answer.startsWith("nothing")) throw new NotOpenedError(`no program that is there is registered for place files (${answer}); start Studio once, or install it`);
-	const [id, started] = answer.split(/\s+/).map(Number);
-	if (!id || !started) throw new NotOpenedError("Studio ended as soon as it was started");
+	const { id, started } = readStarted(answer);
+	if (!started) throw new NotOpenedError("Studio ended as soon as it was started");
 	return { id, started };
 }
 
-const samePath = (a: string, b: string) => a.replaceAll("\\", "/").toLowerCase() === b.replaceAll("\\", "/").toLowerCase();
+/** One path in all its spellings, for Windows. */
+export const pathKey = (path: string) => path.replaceAll("\\", "/").toLowerCase();
+export const samePath = (a: string, b: string) => pathKey(a) === pathKey(b);
 
 /** Whether a Studio was told to open `file`: on its command line, or by the installer once Studio has updated itself, which says it in JSON. */
 export function wasToldToOpen(command: string, file: string): boolean {

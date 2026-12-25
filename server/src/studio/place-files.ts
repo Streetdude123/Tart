@@ -34,10 +34,8 @@ export function copiesOf(file: string): { opened: string; played: string } {
 export function build(project: string, tools = process.env.PATH): Promise<PlaceFile> {
 	const folder = join(config.stateDir, PLACES);
 	mkdirSync(folder, { recursive: true });
-	const inFolder = basename(project) === "default.project.json" ? basename(dirname(project)) : basename(project).replace(/\.project\.json$/i, "");
-	const { name = inFolder } = readProject(project);
 	// A local place is known by its file's name, its saved libraries too, so each project keeps one of its own.
-	const own = `${sanitizeName(name)}-${ownHash(project)}`;
+	const own = `${sanitizeName(nameOf(project))}-${ownHash(project)}`;
 	const built = join(folder, `${own}.${randomUUID()}.new.rbxl`);
 	return new Promise((done, fail) => {
 		execFile("rojo", ["build", project, "-o", built], { cwd: dirname(project), env: { ...process.env, PATH: tools }, timeout: BUILT_WITHIN_MS, windowsHide: true }, (err, stdout, stderr) => {
@@ -49,14 +47,21 @@ export function build(project: string, tools = process.env.PATH): Promise<PlaceF
 	});
 }
 
-function readProject(project: string): { name?: string } {
+/** What a project's own file says of it. */
+export function readProject(project: string): { name?: string; servePort?: number } {
 	try {
-		const { name } = JSON.parse(readFileSync(project, "utf8")) as { name?: unknown };
-		return typeof name === "string" ? { name } : {};
+		const { name, servePort } = JSON.parse(readFileSync(project, "utf8")) as { name?: unknown; servePort?: unknown };
+		return { ...(typeof name === "string" && { name }), ...(typeof servePort === "number" && { servePort }) };
 	} catch {
-		// Rojo says better what is wrong with it.
+		// It may have comments in it, or be wrong, which its own tool says better.
 		return {};
 	}
+}
+
+/** What Rojo and Rogen call the project of this file. */
+export function nameOf(project: string): string {
+	const file = basename(project);
+	return readProject(project).name ?? (/^default\./i.test(file) ? basename(dirname(project)) : file.replace(/\.(project|rogen)\.json$/i, ""));
 }
 
 /** The place that `asked` means to a client in `folder`: a place file that exists, or a project, which is built. */

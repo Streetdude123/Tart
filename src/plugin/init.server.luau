@@ -165,42 +165,36 @@ Panel.CheckUpdatesRequested:Connect(function()
 	showUpdates()
 end)
 
-Panel.ServerUpdateRequested:Connect(function()
-	local u = updates
-	if not u or not u.server then
-		return
-	end
-	Panel.SetUpdates({ server = "Server: pulling and rebuilding...", serverAction = false, plugin = "Plugin: wait", pluginAction = false, checking = true })
-	local ok, detail = Bridge.ApplyUpdate("server", u.server.to)
-	Panel.SetStatusLine(if ok then `Server {detail}.` else `Server update failed: {detail}`)
+local function apply(kind: "server" | "plugin" | "rojo", id: string, busy: { server: string, plugin: string }, say: (ok: boolean, detail: string) -> string)
+	Panel.SetUpdates({ server = busy.server, serverAction = false, plugin = busy.plugin, pluginAction = false, checking = true })
+	Panel.SetStatusLine(say(Bridge.ApplyUpdate(kind, id)))
 	local checked, state = Bridge.CheckUpdates()
 	updates = if checked then state else updates
 	showUpdates()
+end
+
+Panel.ServerUpdateRequested:Connect(function()
+	if updates and updates.server then
+		apply("server", updates.server.to, { server = "Server: pulling and rebuilding...", plugin = "Plugin: wait" }, function(ok, detail)
+			return if ok then `Server {detail}.` else `Server update failed: {detail}`
+		end)
+	end
 end)
 
 Panel.PluginUpdateRequested:Connect(function()
-	local u = updates
-	if not u or not u.plugin then
-		return
+	if updates and updates.plugin then
+		apply("plugin", updates.plugin.sha256, { server = "Server: wait", plugin = "Plugin: installing..." }, function(ok, detail)
+			return if ok then `Plugin installed to {detail}. Restart Studio to load it.` else `Plugin update failed: {detail}`
+		end)
 	end
-	Panel.SetUpdates({ server = "Server: wait", serverAction = false, plugin = "Plugin: installing...", pluginAction = false, checking = true })
-	local ok, detail = Bridge.ApplyUpdate("plugin", u.plugin.sha256)
-	Panel.SetStatusLine(if ok then `Plugin installed to {detail}. Restart Studio to load it.` else `Plugin update failed: {detail}`)
-	local checked, state = Bridge.CheckUpdates()
-	updates = if checked then state else updates
-	showUpdates()
 end)
 
 Panel.RojoAddRequested:Connect(function()
-	local u = updates
-	if not u or not u.rojo then
-		return
+	if updates and updates.rojo then
+		apply("rojo", updates.rojo.sha256, { server = "Server: wait", plugin = "Plugin: wait" }, function(ok, detail)
+			return if ok then "Added to Rojo. Restart Studio, and Tart can connect it." else `Couldn't add it to Rojo: {detail}`
+		end)
 	end
-	local ok, detail = Bridge.ApplyUpdate("rojo", u.rojo.sha256)
-	Panel.SetStatusLine(if ok then "Added to Rojo. Restart Studio, and Tart can connect it." else `Couldn't add it to Rojo: {detail}`)
-	local checked, state = Bridge.CheckUpdates()
-	updates = if checked then state else updates
-	showUpdates()
 end)
 
 button.Click:Connect(function()

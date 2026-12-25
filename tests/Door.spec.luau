@@ -105,11 +105,11 @@ local function open(patch: Patch, options: { before: string?, lockedBy: string?,
 		studio.app = setmetatable({}, App)
 		studio.app:init()
 	end
-	studio.look = function() return door.OnInvoke("look") end
+	studio.look = function() return door.OnInvoke() end
 	studio.connect = function(to: { [string]: any }?)
 		local all = { host = "localhost", port = "34872", withinSeconds = 5 } :: any
 		for name, value in (to or {}) :: any do all[name] = value end
-		return door.OnInvoke("connect", all)
+		return door.OnInvoke(all)
 	end
 	studio.answer = function(answer: string) table.remove(answers)(answer) end
 	return studio
@@ -120,8 +120,8 @@ local function edits(): Patch return { removed = {}, updated = { EDIT }, added =
 local function deletes(): Patch return { removed = { thing("ServerStorage.Mine", "Folder") }, updated = {}, added = {} } end
 
 Spec["a place that synced with the project before is connected without a question, and says what came in"] = function()
-	local studio = open(edits(), { before = "game" })
-	local now = studio.connect()
+	local studio = open(edits())
+	local now = studio.connect({ isKnown = true })
 	assert(now.status == "Connected" and now.project == "game" and now.address == "http://localhost:34872", now.status)
 	assert(now.changes.edited == 1 and now.changes.edits[1] == "ServerStorage.Mod: Source" and now.changes.added == 1 and now.changes.deleted == 0)
 	assert(studio.asked == 0 and studio.applied == 1)
@@ -129,17 +129,17 @@ Spec["a place that synced with the project before is connected without a questio
 	assert(studio.sessions == 1, "it connected twice")
 end
 
-Spec["one that never did has Rojo ask, with what would change, and goes on once somebody is sure"] = function()
-	local studio = open(edits())
+Spec["one that Tart doesn't know has Rojo ask, also when Rojo knows the name, and goes on once somebody is sure"] = function()
+	local studio = open(edits(), { before = "game" })
 	assert(studio.connect().status == "Asking" and studio.asked == 1 and studio.applied == 0)
-	assert(studio.look().changes.edited == 1)
+	assert(studio.look().changes.edited == 1 and studio.look().before == "game")
 	assert(studio.connect({ isSure = true }).status == "Connected" and studio.applied == 1 and studio.sessions == 1)
 end
 
 Spec["what only Studio has is never deleted without a question, also where Rojo itself would ask no more"] = function()
-	local studio = open(deletes(), { before = "game" })
+	local studio = open(deletes())
 	studio.app.knownProjects.game = true
-	local now = studio.connect()
+	local now = studio.connect({ isKnown = true })
 	assert(now.status == "Asking" and now.changes.deletes[1] == "ServerStorage.Mine (Folder)" and studio.applied == 0, now.status)
 	studio.answer("Abort")
 	now = studio.look()
@@ -154,7 +154,7 @@ end
 Spec["Rojo's own reconnect beside it starts no second session"] = function()
 	local studio = open(edits(), { before = "game" })
 	task.delay(CONNECTS_AFTER / 2, function() studio.app:startSession() end)
-	assert(studio.connect().status == "Connected" and studio.sessions == 1, `{studio.sessions} sessions`)
+	assert(studio.connect({ isKnown = true }).status == "Connected" and studio.sessions == 1, `{studio.sessions} sessions`)
 end
 
 Spec["why it couldn't connect is told"] = function()

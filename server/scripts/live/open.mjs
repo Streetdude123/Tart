@@ -224,7 +224,7 @@ export const syncs = {
 			want(await say("a change on disk", luau("local p = game.ServerScriptService.Game.Prices for _ = 1, 100 do if p.Source:find('third') then return 'came' end task.wait(0.05) end return p.Source")), /came/, "a change on disk");
 
 			await machine.endTree(servers()[0]);
-			await say("something of Studio's own", luau("Instance.new('Folder', game.ServerScriptService.Game).Name = 'Mine' for _ = 1, 100 do if game.CoreGui.TartRojoDoor:Invoke('look').status == 'Disconnected' then break end task.wait(0.05) end"));
+			await say("something of Studio's own", luau("Instance.new('Folder', game.ServerScriptService.Game).Name = 'Mine' for _ = 1, 100 do if game.CoreGui.TartRojoDoor:Invoke().status == 'Disconnected' then break end task.wait(0.05) end"));
 			want(await say("a sync that would delete it", "return tart.sync();"), /isn't in sync yet[^]*1 deleted \(ServerScriptService\.Game\.Mine \(Folder\)\)/, "a sync that deletes");
 			want(await say("it is still there", luau("return tostring(game.ServerScriptService.Game:FindFirstChild('Mine'))")), /Mine/, "what only Studio has");
 			want(await say("overwrite", "return game.sync({ overwrite: true });"), /in sync with .* now[^]*1 deleted/, "overwriting");

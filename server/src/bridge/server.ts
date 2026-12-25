@@ -162,7 +162,7 @@ function attach(socket: WebSocket, origin: HttpRequest | LinkedSocket, registry:
 			return;
 		}
 
-		if (!isResponse(msg) && UPDATES.has(msg.method)) {
+		if (!isResponse(msg) && (msg.method === "updates/check" || APPLY.has(msg.method))) {
 			if (link) replyError(socket, msg, TartErrorCode.InvalidParams, "only the edit session updates Tart");
 			else await handleUpdates(socket, msg);
 			return;
@@ -443,7 +443,12 @@ async function tellUpdates(socket: WebSocket): Promise<void> {
 	socket.send(JSON.stringify({ jsonrpc: "2.0", method: "updates/state", params: state }));
 }
 
-const UPDATES: ReadonlySet<string> = new Set(["updates/check", "server/update-apply", "plugin/update-apply", "rojo/update-apply"]);
+/** By method, what the panel names of what it was shown, and what puts that in. */
+const APPLY = new Map<string, ["commit" | "sha256", (offered: string) => Record<string, unknown> | Promise<Record<string, unknown>>]>([
+	["server/update-apply", ["commit", async (commit) => ({ note: await applyServerUpdate(commit) })]],
+	["plugin/update-apply", ["sha256", (sha) => ({ destination: applyPluginUpdate(sha) })]],
+	["rojo/update-apply", ["sha256", (sha) => ({ destination: applyDoor(sha) })]],
+]);
 
 /** From an edit window with a valid token, and only with what it was shown. */
 async function handleUpdates(socket: WebSocket, msg: IncomingMessage): Promise<void> {
@@ -452,13 +457,14 @@ async function handleUpdates(socket: WebSocket, msg: IncomingMessage): Promise<v
 		replyOk(socket, msg, await updatesState());
 		return;
 	}
-	const [name, offered] = method === "server/update-apply" ? ["commit", params?.commit] : ["sha256", params?.sha256];
+	const [name, apply] = APPLY.get(method)!;
+	const offered = params?.[name];
 	if (typeof offered !== "string") {
 		replyError(socket, msg, TartErrorCode.InvalidParams, `${method} needs the offered ${name}`);
 		return;
 	}
 	try {
-		replyOk(socket, msg, name === "commit" ? { note: await applyServerUpdate(offered) } : { destination: method === "rojo/update-apply" ? applyDoor(offered) : applyPluginUpdate(offered) });
+		replyOk(socket, msg, await apply(offered));
 	} catch (err) {
 		replyError(socket, msg, TartErrorCode.InvalidParams, (err as Error).message);
 	}

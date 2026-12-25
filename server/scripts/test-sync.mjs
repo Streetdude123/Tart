@@ -3,8 +3,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 
 process.env.TART_HOME = realpathSync.native(mkdtempSync(join(tmpdir(), "tart-sync-")));
@@ -15,7 +17,7 @@ const PLUGINS = process.env.TART_PLUGINS_DIR;
 mkdirSync(PLUGINS);
 after(() => rmSync(HOME, { recursive: true, force: true, maxRetries: 5 }));
 
-const { connectPlugin, pluginTools, serveHere, textOf, until, wait } = await import("./harness.mjs");
+const { connectPlugin, pluginTools, sandbox, serveHere, startClient, textOf, until, untilOwner, wait } = await import("./harness.mjs");
 const { Servers, findServable } = await import("../dist/studio/serving.js");
 const { Syncing, syncing } = await import("../dist/studio/syncing.js");
 const { OpenedWindows } = await import("../dist/studio/opened.js");
@@ -73,27 +75,27 @@ describe("serving", () => {
 	test("Rogen says when it serves already, takes a free port when its own is taken, and what is wrong with the project", async () => {
 		const own = project();
 		const running = fakeMachine(() => ({ text: serves(34872, { alreadyRunning: true }) }));
-		assert.deepEqual(await new Servers(running).serve(own, false), { port: 34872, name: "game" });
+		assert.deepEqual(await new Servers(running).serve(own), { port: 34872, name: "game" });
 		running.isAlive = () => false;
 		await new Servers(running).endUnused(() => false);
 		assert.deepEqual(running.ended, [], "it ended a server that somebody else started");
 
 		const taken = fakeMachine((command) => (command.includes("--port") ? { text: serves(40_000) } : { ends: true, text: JSON.stringify({ diagnostics: [{ severity: "error", code: "serve.portTaken", message: "taken" }] }) }));
-		assert.equal((await new Servers(taken).serve(own, false)).port, 40_000);
+		assert.equal((await new Servers(taken).serve(own)).port, 40_000);
 		assert.deepEqual(taken.commands, ['rogen serve "default.rogen.json" --json', 'rogen serve "default.rogen.json" --json --port 40000']);
 
 		const broken = fakeMachine(() => ({ ends: true, text: JSON.stringify({ diagnostics: [{ severity: "error", code: "config.invalidSyntax", message: "invalid JSONC" }] }) }));
-		await assert.rejects(new Servers(broken).serve(project(), false), /rogen can't serve .*: invalid JSONC/);
+		await assert.rejects(new Servers(broken).serve(project()), /rogen can't serve .*: invalid JSONC/);
 		const missing = fakeMachine(() => ({ ends: true, text: "'rogen' is not recognized" }));
-		await assert.rejects(new Servers(missing).serve(project(), false), /'rogen' is not recognized/);
+		await assert.rejects(new Servers(missing).serve(project()), /'rogen' is not recognized/);
 	});
 
 	test("two that ask at once get one server, and a later bridge finds it", async () => {
 		const own = project();
 		const on = rogen();
 		const servers = new Servers(on);
-		await Promise.all([servers.serve(own, false), servers.serve(own, false)]);
-		await new Servers(on).serve(own, false);
+		await Promise.all([servers.serve(own), servers.serve(own)]);
+		await new Servers(on).serve(own);
 		assert.equal(on.commands.length, 1);
 	});
 
@@ -101,9 +103,9 @@ describe("serving", () => {
 		const on = fakeMachine((command) => ({ serves: Number(/--port (\d+)/.exec(command)[1]) }));
 		on.ports.set(34900, "game");
 		const rojo = { servePort: 34900 };
-		assert.equal((await new Servers(on).serve(project({ rojo }), false)).port, 34900);
+		assert.equal((await new Servers(on).serve(project({ rojo }))).port, 34900);
 		assert.equal(on.commands.length, 0);
-		assert.equal((await new Servers(on).serve(project({ rojo, worktree: true }), true)).port, 40_000);
+		assert.equal((await new Servers(on).serve(project({ rojo, worktree: true }))).port, 40_000);
 		assert.deepEqual(on.commands, ['rojo serve "default.project.json" --port 40000']);
 	});
 
@@ -111,7 +113,7 @@ describe("serving", () => {
 		const own = project();
 		const on = rogen();
 		const servers = new Servers(on);
-		await servers.serve(own, false);
+		await servers.serve(own);
 		await servers.endUnused(() => false);
 		assert.deepEqual(on.ended, [], "no window has used it yet");
 		servers.usedBy(own.config, "window");
@@ -152,7 +154,7 @@ async function setUp(t, doors, on = rogen()) {
 		opened: (registry) => new OpenedWindows(registry),
 		syncing: (registry, opened) => (sync = new Syncing(registry, opened, new Servers(on), { ...syncing, isAlive: (id) => chats.has(id), loadsWithinMs: 20, unusedAfterMs: 20 })),
 	});
-	const plug = (name, door, tools = pluginTools) => connectPlugin(here.box, { placeName: name, placeId: name, tools, onCall: door.onCall });
+	const plug = (name, door, tools = pluginTools) => connectPlugin(here.box, { placeName: name, placeId: `file-${name}-0`, tools, onCall: door.onCall });
 	const windows = {};
 	for (const [name, door] of Object.entries(doors)) windows[name] = await plug(name, door);
 	const say = async (code) => textOf(await here.execute({ code }));
@@ -202,6 +204,27 @@ describe("tart.sync", () => {
 		assert.match(await syncOf(project()), /hasn't synced with this project before/);
 	});
 
+	test("a place that was never saved isn't known, as all of those share an id", async (t) => {
+		const door = fakeDoor();
+		const { box, syncOf } = await setUp(t, {});
+		await connectPlugin(box, { onCall: door.onCall });
+		const own = project();
+		assert.match(await syncOf(own, ", overwrite: true"), /is in sync/);
+		door.status = "NotConnected";
+		assert.match(await syncOf(own), /hasn't synced with this project before/);
+	});
+
+	test("waits for a window that is on its way back instead of taking the only other one", async (t) => {
+		const doors = { Mine: fakeDoor({ before: "game" }), Other: fakeDoor() };
+		const { windows, syncOf, registry } = await setUp(t, doors);
+		const { back } = await windows.Mine.drop();
+		await until(() => registry.all().length === 1);
+		const reply = syncOf(project());
+		await back;
+		assert.match(await reply, /^Mine\w* is in sync/);
+		assert.deepEqual(doors.Other.asked, []);
+	});
+
 	test("leaves a window alone that is syncing with something else", async (t) => {
 		const door = fakeDoor({ before: "game", status: "Connected", address: "http://localhost:5000" });
 		const { syncOf } = await setUp(t, { Mine: door });
@@ -235,6 +258,24 @@ describe("tart.sync", () => {
 		await wait(50);
 		assert.equal(window.calls.length, 0, "the chat is gone");
 	});
+});
+
+test("a chat that starts in a game's folder has the place that knows it connected, without a call", async (t) => {
+	const rojo = createServer((_, reply) => reply.end(Buffer.from("\x81\xabprojectName\xa4game", "latin1"))).listen(0, "127.0.0.1");
+	await once(rojo, "listening");
+	const { port } = rojo.address();
+	const box = await sandbox();
+	const chat = startClient({ env: { ...box.env, TART_AUTO_SYNC: "" } }, { cwd: dirname(project({ rojo: { servePort: port } }).config) });
+	t.after(async () => {
+		await chat.stop();
+		rojo.close();
+		box.remove();
+	});
+	await untilOwner(chat);
+	const door = fakeDoor({ before: "game" });
+	await connectPlugin(box, { placeName: "Mine", placeId: "1", onCall: door.onCall });
+	await until(() => door.status === "Connected");
+	assert.deepEqual(door.asked.map(({ port, isUnasked }) => [port, isUnasked]), [[String(port), true]]);
 });
 
 describe("Rojo's plugin", () => {

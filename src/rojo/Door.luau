@@ -120,9 +120,8 @@ if plugin and game:GetService("RunService"):IsEdit() then
 		session:setConfirmCallback(function(instanceMap, patch, server)
 			local project = server.projectName
 			local changes = changesIn(instanceMap, patch)
-			local isKnown = to.isKnown or app.knownProjects[project] or app:getPriorSyncInfo().projectName == project
 			local answer = "Accept"
-			if not to.isSure and (changes.deleted > 0 or not isKnown) then
+			if not to.isSure and (changes.deleted > 0 or not to.isKnown) then
 				if to.isUnasked then
 					return "Abort"
 				end
@@ -137,8 +136,8 @@ if plugin and game:GetService("RunService"):IsEdit() then
 		end)
 	end
 
-	function door.OnInvoke(action: string, to: any): any
-		if action == "connect" and app then
+	function door.OnInvoke(to: any): any
+		if to and app then
 			if asking and to.isSure then
 				app.confirmationBindable:Fire("Accept")
 			elseif last.status == "NotConnected" or last.status == "Disconnected" then

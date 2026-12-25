@@ -11,7 +11,7 @@ export interface Item {
 	properties: Map<string, string | Item | undefined>;
 }
 
-export const HEADER_BYTES = 32;
+const HEADER_BYTES = 32;
 const ZSTD = 0xfd2f_b528;
 
 /** A block of LZ4: runs of plain bytes, each followed by a copy of earlier ones. */
@@ -44,7 +44,7 @@ function unpackLz4(from: Buffer, size: number): Buffer {
 	return to;
 }
 
-export function unpack(body: Buffer, size: number): Buffer {
+function unpack(body: Buffer, size: number): Buffer {
 	if (body.length < 4 || body.readUInt32LE() !== ZSTD) return unpackLz4(body, size);
 	// Since Node 22.15.
 	const { zstdDecompressSync } = zlib as { zstdDecompressSync?: (bytes: Buffer) => Buffer };
@@ -52,7 +52,7 @@ export function unpack(body: Buffer, size: number): Buffer {
 	return zstdDecompressSync(body);
 }
 
-export class Reader {
+class Reader {
 	at = 0;
 	constructor(readonly bytes: Buffer) {}
 
@@ -137,23 +137,28 @@ const KINDS: Readonly<Record<number, Column>> = {
 const REFERENCE = 0x13;
 const SHARED_STRING = 0x1c;
 
-/** Every instance in a .rbxl, in no order to rely on. Throws for a file, or a kind of value, that it doesn't know. */
-export function readPlace(path: string): Item[] {
-	const file = new Reader(readFileSync(path));
-	if (file.take(HEADER_BYTES).toString("latin1", 0, 8) !== "<roblox!") throw new Error("it isn't a binary place");
-
-	const classes = new Map<number, Item[]>();
-	const items = new Map<number, Item>();
-	const shared: string[] = [];
-	const inOrder: Item[] = [];
+/** The parts of a binary place or model, unpacked, and where each is in the file. */
+export function* chunksOf(bytes: Buffer): Generator<{ name: string; chunk: Reader; from: number; to: number }> {
+	const file = new Reader(bytes);
+	if (file.take(HEADER_BYTES).toString("latin1", 0, 8) !== "<roblox!") throw new Error("it isn't a binary place or model");
 	for (;;) {
+		const from = file.at;
 		const name = file.take(4).toString("latin1");
 		const [packed, size] = [file.size(), file.size()];
 		file.take(4);
 		const body = file.take(packed || size);
-		if (name === "END\0") return inOrder;
-		const chunk = new Reader(packed === 0 ? body : unpack(body, size));
+		if (name === "END\0") return;
+		yield { name, chunk: new Reader(packed === 0 ? body : unpack(body, size)), from, to: file.at };
+	}
+}
 
+/** Every instance in a .rbxl, in no order to rely on. Throws for a file, or a kind of value, that it doesn't know. */
+export function readPlace(path: string): Item[] {
+	const classes = new Map<number, Item[]>();
+	const items = new Map<number, Item>();
+	const shared: string[] = [];
+	const inOrder: Item[] = [];
+	for (const { name, chunk } of chunksOf(readFileSync(path))) {
 		if (name === "SSTR") {
 			chunk.size();
 			for (let left = chunk.size(); left > 0; left--) {
@@ -196,4 +201,5 @@ export function readPlace(path: string): Item[] {
 			}
 		}
 	}
+	return inOrder;
 }

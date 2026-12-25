@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { log, robloxFolder } from "./config.js";
+import { replaceFile } from "./own-files.js";
 
 const ASSET = "Tart.rbxmx";
 
@@ -51,11 +52,7 @@ export function applyPluginUpdate(approvedSha: string): string {
 	if (update.sha256 !== approvedSha) {
 		throw new Error("the bundled plugin changed since it was offered; reconnect and approve the new one");
 	}
-	mkdirSync(dirname(update.destination), { recursive: true });
-	// Write-then-rename so Studio never sees a half-written plugin file.
-	const staged = `${update.destination}.${process.pid}.tmp`;
-	writeFileSync(staged, update.bytes);
-	renameSync(staged, update.destination);
+	replaceFile(update.destination, update.bytes);
 	log(`installed ${ASSET} to ${update.destination} (sha256 ${update.sha256.slice(0, 12)}) on request from Studio`);
 	return update.destination;
 }

@@ -85,8 +85,10 @@ function Tool.Run(arguments: { action: string?, lag: number?, device: string?, n
 	if arguments.action == "rojo" then
 		local CoreGui, seconds = game:GetService("CoreGui"), arguments.seconds
 		local door = (if seconds then CoreGui:WaitForChild("TartRojoDoor", seconds) else CoreGui:FindFirstChild("TartRojoDoor")) :: BindableFunction?
-		local to = arguments.to
-		return { content = {}, structuredContent = { rojo = if door then door:Invoke(if to then "connect" else "look", to) else nil } }
+		return { content = {}, structuredContent = { rojo = if door then door:Invoke(arguments.to) else nil } }
+	end
+	if arguments.action and arguments.action ~= "stop" then
+		return Reply.Fail(`this plugin knows no action "{arguments.action}"; it is older than the server`)
 	end
 	Crashes.Stop()
 	Errors.Flush()

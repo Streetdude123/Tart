@@ -1,11 +1,12 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { basename, dirname } from "node:path";
 import type { SessionRegistry } from "../bridge/registry.js";
 import type { Connection, Session } from "../bridge/session.js";
-import { config, log } from "../config.js";
+import { log } from "../config.js";
 import { changesInFiles, type FilesNow } from "../bridge/ready.js";
 import { untilAborted, type CallLimits } from "../limits.js";
 import { textOf } from "../results.js";
+import { StateFile } from "../own-files.js";
 import { findTartPlugins, pluginsFolder } from "../plugin-update.js";
 import { borrowed } from "../studio-settings.js";
 import { NotConnectedError, arrive, machine } from "./arrival.js";
@@ -69,7 +70,7 @@ function isOutdated({ file, built, project }: PlaceFile, mine: OpenedWindow | un
 
 /** Opens places in Studio windows of their own, and closes those windows and no others. */
 export class OpenedWindows {
-	private readonly path = join(config.stateDir, OPENED);
+	private readonly windows = new StateFile<OpenedWindow[]>(OPENED, []);
 	/** By file, for whoever wants it opened again. */
 	private readonly closing = new Map<string, Promise<unknown>>();
 
@@ -77,28 +78,13 @@ export class OpenedWindows {
 		registry.refresh = (session) => this.refresh(session);
 	}
 
-	/** Read anew each time: what is open outlives this process, and sometimes another one of this home opened it. */
-	private read(): OpenedWindow[] {
-		try {
-			return JSON.parse(readFileSync(this.path, "utf8")) as OpenedWindow[];
-		} catch {
-			return [];
-		}
-	}
-
-	private write(windows: OpenedWindow[]): void {
-		mkdirSync(dirname(this.path), { recursive: true });
-		writeFileSync(`${this.path}.new`, JSON.stringify(windows));
-		renameSync(`${this.path}.new`, this.path);
-	}
-
 	/** Replaces what is remembered of the window of `next.file`. */
 	private remember(next: OpenedWindow): void {
-		this.write([...this.read().filter(({ file }) => file !== next.file), next]);
+		this.windows.write([...this.windows.read().filter(({ file }) => file !== next.file), next]);
 	}
 
 	private forget(gone: OpenedWindow): string | undefined {
-		this.write(this.read().filter((each) => !isSame(each, gone)));
+		this.windows.write(this.windows.read().filter((each) => !isSame(each, gone)));
 		for (const copy of Object.values(copiesOf(gone.file))) rmSync(copy, { force: true });
 		removeLock(gone.file);
 		return gone.project === undefined ? undefined : clearBuild(gone.file, gone.hash);
@@ -106,7 +92,7 @@ export class OpenedWindows {
 
 	/** For tart.status(): what each connected window was opened from, and those that aren't connected. */
 	async describe(): Promise<{ opened: Map<Session, string>; others: string[] }> {
-		const windows = this.read().filter(({ id }) => this.on.isAlive(id));
+		const windows = this.windows.read().filter(({ id }) => this.on.isAlive(id));
 		const from = ({ file, project, chats }: OpenedWindow) => `${project ?? file}${chats && !chats.some(this.on.isAlive) ? LEFT : ""}`;
 		const opened = new Map<Session, string>();
 		const others: string[] = [];
@@ -138,14 +124,14 @@ export class OpenedWindows {
 	}
 
 	private askedBy(file: string, chat: number): void {
-		const mine = this.read().find((window) => window.file === file);
+		const mine = this.windows.read().find((window) => window.file === file);
 		if (mine && !mine.chats?.includes(chat)) this.remember({ ...mine, chats: [...(mine.chats ?? []).filter(this.on.isAlive), chat] });
 	}
 
 	/** The window Tart opened for just this, if it's connected, which takes no look at all of Studio and no turn. */
 	private async asOpened(place: PlaceFile, { discard }: Asked): Promise<OpenedPlace | undefined> {
 		const { file, built } = place;
-		const mine = this.read().find((window) => window.file === file);
+		const mine = this.windows.read().find((window) => window.file === file);
 		if (!mine || lockedBy(file) !== mine.id) return undefined;
 		const session = await this.sessionOf(mine);
 		if (!session || session.isEnding) return undefined;
@@ -166,7 +152,7 @@ export class OpenedWindows {
 	async refresh(session: Session): Promise<FilesNow | undefined> {
 		if (process.platform !== "win32") return undefined;
 		const id = await this.processOf(session);
-		const mine = this.read().find((window) => window.id === id);
+		const mine = this.windows.read().find((window) => window.id === id);
 		if (!mine) return undefined;
 		const { file, project, tools } = mine;
 		const from = project ?? file;
@@ -205,12 +191,12 @@ export class OpenedWindows {
 		await this.closing.get(file);
 		const listed = (await this.on.list()).filter(isStudio);
 		let kept: string | undefined;
-		for (const window of this.read().filter((window) => !listed.some((each) => isSame(each, window)))) {
+		for (const window of this.windows.read().filter((window) => !listed.some((each) => isSame(each, window)))) {
 			const saved = this.forget(window);
 			if (window.file === file) kept = saved;
 		}
 
-		const mine = this.read().find((window) => window.file === file);
+		const mine = this.windows.read().find((window) => window.file === file);
 		const already = listed.find((each) => isWindowOf(each, file, mine));
 		if (!already) return this.start(place, putInPlace(place, mine?.hash) ?? kept, say);
 
@@ -302,7 +288,7 @@ export class OpenedWindows {
 
 	/** The project that Tart built and opened this window from, if it did. */
 	async projectOf(session: Session): Promise<string | undefined> {
-		const windows = this.read().filter(({ project }) => project);
+		const windows = this.windows.read().filter(({ project }) => project);
 		if (windows.length === 0) return undefined;
 		const id = await this.processOf(session);
 		return windows.find((window) => window.id === id)?.project;
@@ -322,7 +308,7 @@ export class OpenedWindows {
 	/** Ends a window that Tart opened, and says so. */
 	async close(session: Session, discard: boolean): Promise<string> {
 		const id = await this.processOf(session);
-		const mine = this.read().find((window) => window.id === id);
+		const mine = this.windows.read().find((window) => window.id === id);
 		const work = this.registry.whileServing(this.on.list().then((listed) => this.end(session, mine, listed.filter(isStudio), discard)));
 		if (mine) this.closing.set(mine.file, work.catch(() => {}));
 		try {

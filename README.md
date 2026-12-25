@@ -81,6 +81,11 @@ To check it, ask your agent to run `tart.status()`.
 
 **Updating:** the panel has an **Updates** section that shows when this repo has something newer. Nothing installs until you press **Update** ([how it works](docs/plugin-updates.md)).
 
+After an update:
+
+1. Start a new agent session, or restart its Tart connection. A session that is already open keeps the old version.
+2. Run `init` in your game's folder again (step 6), so its `AGENTS.md` matches the new version.
+
 **Guides:** `.claude/skills/` teaches an agent building, UI, timelines, debugging and optimization. An agent reads one from any folder with `tart.help("tart-ui")`, so there is nothing to copy. In this repo they also load as skills.
 
 ## Tools

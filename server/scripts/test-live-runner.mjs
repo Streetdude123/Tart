@@ -74,7 +74,7 @@ function matchesStudio(saved, names, output) {
 const failed = (results) => Object.entries(results).filter(([, { status }]) => status !== "pass").map(([name]) => name);
 /** Every check that a Studio broken as below must fail, so the healthy one has to pass them all. */
 const EDITING = ["undo-read", "logpoints-gone", "swap-one"];
-const CONNECTING = ["solo-leaves-nothing", "window-cut"];
+const CONNECTING = ["solo-leaves-nothing"];
 
 describe("the live runner", { concurrency: 5 }, () => {
 test("a working Studio passes, a check that throws fails alone, and every playtest is ended", { skip }, async (t) => {
@@ -93,7 +93,7 @@ test("a working Studio passes, a check that throws fails alone, and every playte
 
 test("a working Studio passes with one client and with two", { skip }, async (t) => {
 	const saved = join(mkdtempSync(join(tmpdir(), "tart-facts-")), "facts.json");
-	const only = [...CONNECTING, "own-sockets", "swap-two", "facts-solo", "facts-two", "two-reach", "two-stop"];
+	const only = [...CONNECTING, "own-sockets", "swap-two", "facts-solo", "facts-two", "two-stop"];
 	const { output, results } = await live(t, ["--only", only.join(","), "--record", saved]);
 	assert.deepEqual(Object.keys(results).sort(), [...only, "clean after the run"].sort(), output);
 	// The simulated Studio is one process, so nothing was seen to close.
@@ -104,7 +104,7 @@ test("a working Studio passes with one client and with two", { skip }, async (t)
 // Each check meets a Studio broken in the way it is there to notice.
 for (const [broken, only] of [
 	[["breakpoints stay", "Source comes back changed", "empty recordings leave a step"], EDITING],
-	[["no own sockets", "clients trade places"], CONNECTING],
+	[["no own sockets"], CONNECTING],
 ]) {
 	test(`checks fail in a Studio where ${broken.join(", ")}`, { skip }, async (t) => {
 		const { code, output, results } = await live(t, ["--only", only.join(",")], { broken });

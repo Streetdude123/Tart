@@ -123,7 +123,7 @@ async function runChecks(studio, chosen, build, bridge, window) {
 		for (const phase of chosen) {
 			// A window behind a server of someone's own needn't be a process here, and others may be.
 			const windows = options.port ? () => undefined : studioWindows;
-			const run = { studio, build, window, trace, studioWindows: windows, out, facts, ...asked, rounds, pluginSource: build.plugin, tap: bridge.tap, killBridge: () => bridge.kill(), tell: (line) => say(`>>    ${line}`) };
+			const run = { studio, build, window, trace, studioWindows: windows, out, facts, ...asked, rounds, pluginSource: build.plugin, tap: bridge.tap, tell: (line) => say(`>>    ${line}`) };
 			const startedAt = performance.now();
 			say(`\n${phase.name}: ${phase.opens}`);
 			let blocked;

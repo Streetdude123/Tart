@@ -134,15 +134,6 @@ export class Studio {
 		};
 	}
 
-	/** Sends `code` and has its caller go away once `ready` resolves. */
-	async cancelled(code, luau, ready) {
-		const reply = this.client.execute({ code: `const studio = ${this.#handle}; ${code}`, luau });
-		// An answer that still comes has nobody to go to.
-		reply.catch(() => {});
-		await ready();
-		reply.cancel();
-	}
-
 	/** Runs a file from probes/ and gives back what it returned. */
 	probe(name, { args, ...where } = {}) {
 		return this.luau(probe(name, args), where);

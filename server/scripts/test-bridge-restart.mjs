@@ -2,22 +2,13 @@
 // the next bridge as the window it was.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { connectPlugin, sandbox, startClient, textOf, until } from "./harness.mjs";
+import { connectPlugin, ownerAndSession, textOf, until } from "./harness.mjs";
 
 const ok = (code) => ({ content: [{ type: "text", text: `ended ${code}` }] });
 const run = (code) => ({ code: `return tart.run_luau({ code: ${JSON.stringify(code)}, format: "text" })` });
 
 async function withOwnerAndSession(t, plugin = {}) {
-	const box = await sandbox();
-	const owner = startClient(box);
-	const session = startClient(box, { env: { TART_CODE_TIMEOUT_MS: "8000" } });
-	t.after(async () => {
-		await Promise.all([owner.stop(), session.stop()]);
-		box.remove();
-	});
-	await owner.initialize();
-	await owner.request("tools/list");
-	await session.initialize();
+	const { box, owner, session } = await ownerAndSession(t, { TART_CODE_TIMEOUT_MS: "8000" });
 	const studio = await connectPlugin(box, {
 		onCall: ({ arguments: { code } }) => ok(code),
 		...plugin,

@@ -19,8 +19,12 @@ class Tapped {
 	/** The DataModels a window relays for, by its number for each. */
 	#peers = {};
 
-	constructor(own, down, up) {
-		Object.assign(this, { own, down, up });
+	constructor(number, own, down, up) {
+		Object.assign(this, { number, own, down, up });
+	}
+
+	get name() {
+		return `#${this.number} ${this.role ?? "?"}${this.player ? ` ${this.player}` : ""}`;
 	}
 
 	peer(number) {
@@ -49,12 +53,14 @@ export class Wiretap {
 	/** The DataModels each window connection relays for, by the address they were offered. */
 	#offered = new Map();
 	#listener;
+	#trace;
 	/** The playtest DataModels, with when each came and went. */
 	linked = [];
 
 	/** Listens where Studio expects the server, which then listens on `serverPort` instead. */
-	static async open(port) {
+	static async open(port, trace) {
 		const tap = new Wiretap();
+		tap.#trace = trace;
 		tap.port = port;
 		tap.serverPort = await freePort();
 		await tap.listen();
@@ -78,16 +84,20 @@ export class Wiretap {
 	}
 
 	#join(down, { url, up }) {
-		const tapped = new Tapped(url.startsWith("/playtest/"), down, up);
+		const tapped = new Tapped(this.#all.length + 1, url.startsWith("/playtest/"), down, up);
 		this.#all.push(tapped);
+		this.#trace?.add(tapped.name, "opened");
+		down.once("close", () => this.#trace?.add(tapped.name, "closed"));
 		const over = () => tapped.cut();
 		for (const side of [down, up]) side.on("close", over).on("error", over);
 		down.on("message", (data, isBinary) => {
 			if (!tapped.role) this.#meet(tapped, data, url);
 			if (!tapped.own && !isBinary && data.length < HELLO_BYTES) this.#introduce(tapped, data.toString());
+			this.#trace?.add(tapped.name, "->", data, isBinary);
 			up.send(data, { binary: isBinary });
 		});
 		up.on("message", (data, isBinary) => {
+			this.#trace?.add(tapped.name, "<-", data, isBinary);
 			const offer = data.length < HEAD_BYTES && OFFER.exec(data.toString());
 			if (offer && !tapped.own) this.#offered.set(offer[3], tapped.peer(offer[1]));
 			// Studio must come back through here with it.

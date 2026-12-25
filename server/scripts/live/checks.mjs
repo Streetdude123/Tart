@@ -701,6 +701,16 @@ async function startWith(run, players, start = () => run.studio.start(players > 
 	await run.start();
 }
 
+/** The test plugins that these phases need in Studio. */
+export function pluginsFor(chosen) {
+	const wanted = new Set(["this"]);
+	for (const phase of chosen) {
+		if (phase.byOriginal) wanted.add("original");
+		for (const check of phase.checks) for (const plugin of check.plugins ?? []) wanted.add(plugin);
+	}
+	return [...wanted];
+}
+
 export const phases = [
 	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherTart, ...edit, editView, ...styles.map((check) => needsDrawing(check, {})), ...editConnections] },
 	{

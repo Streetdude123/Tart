@@ -7,9 +7,9 @@ import { Wiretap } from "./wiretap.mjs";
 export class Bridge {
 	#process;
 
-	static async open({ home, port, dist }) {
+	static async open({ home, port, dist }, trace) {
 		const bridge = new Bridge();
-		bridge.tap = await Wiretap.open(port);
+		bridge.tap = await Wiretap.open(port, trace);
 		bridge.port = bridge.tap.serverPort;
 		bridge.#process = startClient({ env: serverEnv({ home, port: bridge.port }) }, { dist });
 		await bridge.#process.initialize();

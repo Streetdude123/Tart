@@ -1,6 +1,6 @@
 // How long a run should take, and what it says at its end.
 
-/** What no script can do: Studio has no way for a plugin to reload itself, and this never touches the installed plugins. */
+/** What a run leaves to a person: a Studio that is open doesn't reliably load a changed plugin file again. */
 export const BY_HAND = [
 	"plugin reload during a call: start a 10 s run_luau in edit, save the plugin file again, and see that the call is answered once or says it may have run",
 	"plugin reload during a playtest: start one, save the plugin file again, and see that run_luau reaches the server and client 1 again",

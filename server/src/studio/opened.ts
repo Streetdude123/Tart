@@ -18,6 +18,16 @@ interface OpenedWindow extends Started {
 	hash: string;
 	/** What the file was built from. Only such a file is Tart's to remove. */
 	project?: string;
+	/** The processes of the chats that asked for it. */
+	chats?: number[];
+}
+
+/** How a chat asks for a window. */
+interface Asked {
+	/** Closes an outdated one even if somebody changed it by hand. */
+	discard?: boolean;
+	/** The chat's process. */
+	by?: number;
 }
 
 export interface OpenedPlace {
@@ -42,6 +52,9 @@ export type StudioMachine = typeof studio;
 /** In the state folder: which windows Tart opened. */
 export const OPENED = "opened-windows.json";
 const STILL_THERE = "it was open already, and whatever was changed in it is still there";
+const CLOSE_IT = "close() it when you are done, unless the user is to look at it";
+// Tart can't tell a chat that ended from one that comes back, nor whether the user wants to see what was made there.
+const LEFT = "; the chat that asked for it is gone, so ask the user whether to close() it";
 const NOT_OURS = "somebody else had it open already, so Tart won't close it";
 
 /** Whether what is to be opened has changed since Tart opened its window. Only a new build says so of a project: a build that differs from what it was is somebody's save. */
@@ -87,7 +100,7 @@ export class OpenedWindows {
 	/** For tart.status(): what each connected window was opened from, and those that aren't connected. */
 	async describe(): Promise<{ opened: Map<Session, string>; others: string[] }> {
 		const windows = this.read().filter(({ id }) => this.on.isAlive(id));
-		const from = ({ file, project }: OpenedWindow) => project ?? file;
+		const from = ({ file, project, chats }: OpenedWindow) => `${project ?? file}${chats && !chats.some(this.on.isAlive) ? LEFT : ""}`;
 		const opened = new Map<Session, string>();
 		const others: string[] = [];
 		for (const window of windows) {
@@ -98,16 +111,28 @@ export class OpenedWindows {
 		return { opened, others };
 	}
 
-	async open(place: PlaceFile, discard: boolean, say: (what: string) => void, limits?: CallLimits): Promise<OpenedPlace> {
+	async open(place: PlaceFile, asked: Asked, say: (what: string) => void, limits?: CallLimits): Promise<OpenedPlace> {
 		if (process.platform !== "win32") throw new Error("Tart can open and close Studio windows on Windows only. Ask the user to open the place");
 		// Asked again after the bridge was lost: its build is where Studio opens it already.
 		if (place.built && !existsSync(place.built)) place = { ...place, built: undefined };
-		const already = await this.asOpened(place);
-		if (already) return already;
+		try {
+			return (await this.asOpened(place)) ?? (await this.openAnew(place, asked, say, limits));
+		} finally {
+			// One that failed to connect is open too.
+			if (asked.by !== undefined) this.askedBy(place.file, asked.by);
+		}
+	}
+
+	private openAnew(place: PlaceFile, { discard = false }: Asked, say: (what: string) => void, limits?: CallLimits): Promise<OpenedPlace> {
 		// Two agents that ask for the same file get the same window, as the second only looks once the first is done.
 		const work = this.registry.whileServing(this.on.oneStart(() => this.openInTurn(place, discard, say)));
 		// A Studio that has been started goes on starting, and until it's up no other may.
 		return limits ? untilAborted(work, limits.signal) : work;
+	}
+
+	private askedBy(file: string, chat: number): void {
+		const mine = this.read().find((window) => window.file === file);
+		if (mine && !mine.chats?.includes(chat)) this.remember({ ...mine, chats: [...(mine.chats ?? []).filter(this.on.isAlive), chat] });
 	}
 
 	/** The window Tart opened for just this, if it's connected, which takes no look at all of Studio and no turn. */
@@ -149,7 +174,7 @@ export class OpenedWindows {
 			throw this.stale(place, (err as Error).message);
 		}
 		const opened = await this.start(place, putInPlace(place), say);
-		return { ...opened, note: `${place.project ? "its files" : "the file"} had changed, so the window it was open in was closed for this new one, without what was changed there${opened.note ? `; ${opened.note}` : ""}` };
+		return { ...opened, note: `${place.project ? "its files" : "the file"} had changed, so the window it was open in was closed for this new one, without what was changed there; ${opened.note}` };
 	}
 
 	private stale({ file, built, project }: PlaceFile, why: string): Error {
@@ -161,7 +186,7 @@ export class OpenedWindows {
 		if (!existsSync(file)) throw new Error(`${file} is gone. Open it again`);
 		const hash = hashOf(file);
 		const handle = await this.connected(file, undefined, say, (opened) => this.remember({ ...opened, file, project, hash }));
-		return { handle, note: kept && `what somebody had saved in the last build is in ${kept} now` };
+		return { handle, note: [kept && `what somebody had saved in the last build is in ${kept} now`, CLOSE_IT].filter(Boolean).join("; ") };
 	}
 
 	/** The window's handle, once its plugin is there. */

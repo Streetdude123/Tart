@@ -5,7 +5,7 @@
 return {
 	ready = {
 		type = "boolean",
-		description = "false answers once connected, without waiting until the game has loaded and settled, or .tart/ready.*.luau says so.",
+		description = "false skips the wait for the game to load and settle, or for .tart/ready.*.luau: tart.help(\"ready\")",
 	},
 	script = { type = "string", description = 'Dotted path, like "ServerScriptService.Combat".' },
 	source = { type = "string", description = "The complete new Source. For a small change send `edits` instead." },

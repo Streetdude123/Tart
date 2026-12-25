@@ -33,7 +33,7 @@
           "type": "integer"
         },
         "ready": {
-          "description": "false answers once connected, without waiting until the game has loaded and settled, or .tart/ready.*.luau says so.",
+          "description": "false skips the wait for the game to load and settle, or for .tart/ready.*.luau: tart.help(\"ready\")",
           "type": "boolean"
         },
         "script": {
@@ -634,7 +634,7 @@
           "type": "integer"
         },
         "ready": {
-          "description": "false answers once connected, without waiting until the game has loaded and settled, or .tart/ready.*.luau says so.",
+          "description": "false skips the wait for the game to load and settle, or for .tart/ready.*.luau: tart.help(\"ready\")",
           "type": "boolean"
         },
         "variables": {
@@ -714,7 +714,7 @@
           "type": "integer"
         },
         "ready": {
-          "description": "false answers once connected, without waiting until the game has loaded and settled, or .tart/ready.*.luau says so.",
+          "description": "false skips the wait for the game to load and settle, or for .tart/ready.*.luau: tart.help(\"ready\")",
           "type": "boolean"
         },
         "sections": {
@@ -956,7 +956,7 @@
           "type": "integer"
         },
         "ready": {
-          "description": "false answers once connected, without waiting until the game has loaded and settled, or .tart/ready.*.luau says so.",
+          "description": "false skips the wait for the game to load and settle, or for .tart/ready.*.luau: tart.help(\"ready\")",
           "type": "boolean"
         }
       },
@@ -1105,7 +1105,7 @@
           "type": "integer"
         },
         "ready": {
-          "description": "false answers once connected, without waiting until the game has loaded and settled, or .tart/ready.*.luau says so.",
+          "description": "false skips the wait for the game to load and settle, or for .tart/ready.*.luau: tart.help(\"ready\")",
           "type": "boolean"
         },
         "scripts": {

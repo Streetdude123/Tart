@@ -23,6 +23,8 @@ export function nextCallId(): string {
 
 /** What a call brings along from its agent's side, for whatever is asked for while it runs. */
 export interface Origin {
+	/** The agent's own Tart, which ends with its chat. */
+	process?: number;
 	/** The Rojo project of the chat it comes from. */
 	project?: string;
 	/** What the agent's folder says about when its game can be played. */

@@ -103,9 +103,10 @@ describe("tart.open", { skip: !isWindows }, () => {
 	test("gives the place itself, which has every tool and close(), and prints as what reaches it later", async (t) => {
 		const { fake, place, run, execute } = await withStudio(t);
 		const file = place("Shop.rbxl");
-		assert.match(await run(`const game = await tart.open(${js(file)}); const said = await game.get_tree({}); return [game, String(game), JSON.stringify({ game }), said];`), /^\[<tart\.place\("(Shop_rbxl_\w{4})"\)>,\s*"\1",\s*"\{\\"game\\":\\"\1\\"\}",\s*"from \d+"/);
+		assert.match(await run(`const game = await tart.open(${js(file)}); const said = await game.get_tree({}); return [game, String(game), JSON.stringify({ game }), said];`), /^\[console\]\ntart\.open: close\(\) it when you are done.*\n\n\[<tart\.place\("(Shop_rbxl_\w{4})"\)>,\s*"\1",\s*"\{\\"game\\":\\"\1\\"\}",\s*"from \d+"/);
 		assert.deepEqual(fake.opens, [file]);
 		const [handle] = JSON.parse(await run("return tart.places()"));
+		assert.deepEqual(JSON.parse(await run(`const keys = Object.keys(tart.place(${js(handle)})); return ["close", "run_luau", "define"].map((name) => keys.includes(name));`)), [true, true, true]);
 		assert.match(await run("return tart.status()"), new RegExp(`connected: "Shop\\.rbxl".* opened by Tart from ${file.replaceAll(/[\\.]/g, "\\$&")}`));
 		assert.match(textOf(await execute({ code: `return tart.place(${js(handle)}).close()` })), /closed Shop\.rbxl/);
 		assert.deepEqual([fake.processes, records(), existsSync(`${file}.lock`), existsSync(file)], [[], [], false, true]);
@@ -200,6 +201,20 @@ describe("tart.open", { skip: !isWindows }, () => {
 		await fake.plug(fake.processes[0]);
 		assert.match(await next.run("return tart.place((await tart.places())[0]).close()"), /closed Kept\.rbxl/);
 		assert.deepEqual(records(), []);
+	});
+
+	test("status says when nobody is left who asked for a window", async (t) => {
+		const { fake, place, service, run } = await withStudio(t);
+		const file = place("Left.rbxl");
+		const isAlive = fake.machine.isAlive;
+		const running = new Set([11, 12]);
+		fake.machine.isAlive = (id) => running.has(id) || isAlive(id);
+		for (const process of [11, 12]) await service.call("open", { file }, undefined, undefined, { id: `call-${process}`, again: false, process });
+		running.delete(12);
+		assert.doesNotMatch(await run("return tart.status()"), /is gone/);
+		running.delete(11);
+		assert.match(await run("return tart.status()"), /Left\.rbxl; the chat that asked for it is gone/);
+		assert.deepEqual(fake.ended, []);
 	});
 
 	test("one that doesn't connect says why, and is found again by the next open", async (t) => {

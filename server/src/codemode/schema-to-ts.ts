@@ -50,7 +50,8 @@ function requiredOf(tool: Tool): ReadonlySet<string> {
 /** The parts of a type its name doesn't give away: choices, lists and objects. */
 function typeHint(schema: JsonSchema): string {
 	if (Array.isArray(schema.enum) && schema.enum.length <= MAX_ENUM_INLINE) {
-		return schema.enum.map((choice) => JSON.stringify(choice)).join("|");
+		// Every session loads these as JSON, where a double quote takes two characters.
+		return schema.enum.map((choice) => (typeof choice === "string" ? `'${choice}'` : JSON.stringify(choice))).join("|");
 	}
 	if (schema.type === "array") {
 		const item = typeHint((schema.items ?? {}) as JsonSchema) || String((schema.items as JsonSchema)?.type ?? "any");
@@ -76,10 +77,10 @@ const CORE: { name: string; note: string; omit?: string[] }[] = [
 	{
 		name: "run_luau",
 		omit: ["format"],
-		note: 'data:{ok,value,logs}. In Luau: tart.Find(roots?,class) Rows(list,{"Name","path"}) Count(list) Grep(script,pattern) Make(class,props,parent) state lib; Shot(label?) Film(seconds,count?) put the player\'s view in images',
+		note: 'data:{ok,value,logs}. On tart in Luau: Find(roots?,class) Rows(list,{\'Name\',\'path\'}) Count(list) Grep(script,pattern) Make(class,props,parent) state lib Shot(label?) Film(seconds,count?). Shot and Film put the player\'s view in images; Film doesn\'t wait',
 	},
 	{ name: "query", note: "reads without Luau. data:{total,rows|counts}" },
-	{ name: "playtest", omit: ["variables", "lag", "device", "format", "ready"], note: "run: start, server then client Luau, logs, stop. data:{server:{value,logs},client}" },
+	{ name: "playtest", omit: ["variables", "lag", "device", "format", "ready", "timeoutSeconds"], note: "run: start, server then client Luau, logs, stop. data:{server:{value,logs},client}" },
 	{ name: "capture_view", omit: ["devices"], note: "camera {name,pos,lookAt,fov?}; client default: player view" },
 ];
 
@@ -98,11 +99,11 @@ export function buildDeclaration(isHidden: (tool: string) => boolean): string {
 		.filter((name) => !isHidden(name) && !CORE.some((core) => core.name === name));
 
 	return [
-		"Await every tart.* call: it gives {data?,text?,images?} and throws on failure. Return an `images` entry to see it.",
+		"Await every tart.* call: it gives {text,data?,images?} and throws on failure. Return an `images` entry to see it.",
 		...lines,
 		...(isHidden("define") ? [] : ["define({name,source}) // keep a Luau module as tart.lib.<name>; libs() lists them"]),
 		"place(name).<tool>() // when several are open; places() lists them",
-		...(isHidden("open") ? [] : ["open(file) // a .rbxl or Rojo project in a new window; gives its place(), with close()"]),
+		...(isHidden("open") ? [] : ["open(file) // a .rbxl or Rojo project in a new window; gives its place(); close() it when done"]),
 		"out(id,{offset?,limit?,grep?}) // rest of a clipped reply",
 		"status()",
 		`help(name) // arguments of any tool: ${others.join(", ")}`,
@@ -150,11 +151,20 @@ export const BUILD_GUIDE = `Building in Studio
 /** For whoever has the Luau on disk already, and would otherwise type it out again. */
 const FILES_GUIDE = `Luau from a file
 - "@path/to/file.luau" works wherever Luau goes: execute's luau (alone or as {name: "@path"}), run_luau's code, playtest's server and client, a timeline event's code, define's source, try_scripts' source.
-- Two files say when the game can be played, for whatever starts a playtest: .tart/ready.server.luau and .tart/ready.client.luau. Each is a read-only body that returns true when its side is, or false and why not. Without one, that side is ready once its game has loaded and stopped building.
 - Only .luau and .lua files under the folder the agent was started in. The path is relative to that folder, and the file is read anew each time.
 - Errors name the file and its own lines. \`edits\` after it changes the copy that was sent, not the file.`;
 
-const TOPICS: Readonly<Record<string, string>> = { build: BUILD_GUIDE, building: BUILD_GUIDE, file: FILES_GUIDE, files: FILES_GUIDE };
+/** For a game that needs more than having loaded before it can be tested. */
+const READY_GUIDE = `When a playtest is ready
+- Whatever starts a playtest answers once both sides have loaded and stopped building. ready: false answers as soon as they are connected.
+- For more than that, such as a menu that is up or a round that has begun, write .tart/ready.server.luau or .tart/ready.client.luau in the folder the agent was started in. It decides for its side, for every playtest from then on.
+- Each is a read-only Luau body, run again and again in that side's DataModel for up to 30 s. It returns true when its side can be played, or false and why not, which the error then says.
+- Example, .tart/ready.client.luau:
+local menu = game.Players.LocalPlayer.PlayerGui:FindFirstChild("Menu")
+return menu ~= nil and menu.Enabled, "the menu isn't up"
+- For one call only, run_luau and playtest's action "run" take waitUntil.`;
+
+const TOPICS: Readonly<Record<string, string>> = { build: BUILD_GUIDE, building: BUILD_GUIDE, file: FILES_GUIDE, files: FILES_GUIDE, ready: READY_GUIDE };
 
 /** On-demand documentation behind `tart.help`: a tool's name, a topic, or words to look for. */
 export function searchCatalog(tools: readonly Tool[], asked = "", full = false): string {
@@ -165,7 +175,7 @@ export function searchCatalog(tools: readonly Tool[], asked = "", full = false):
 	const exact = tools.find((tool) => tool.name === name);
 	if (exact) return describeTool(exact, full);
 	if (name.length === 0) {
-		return [...tools.map((tool) => `${tool.name}: ${summarize(tool.description, MAX_PARAM_SUMMARY)}`), "build: rules for building scenes and models", "files: running Luau from a file as \"@path\"", `guides for whole jobs: ${guideNames().join(", ")}`].join("\n");
+		return [...tools.map((tool) => `${tool.name}: ${summarize(tool.description, MAX_PARAM_SUMMARY)}`), "build: rules for building scenes and models", "files: running Luau from a file as \"@path\"", "ready: when a playtest answers, and how a project says so itself", `guides for whole jobs: ${guideNames().join(", ")}`].join("\n");
 	}
 
 	const terms = asked.toLowerCase().split(/\s+/).filter(Boolean);

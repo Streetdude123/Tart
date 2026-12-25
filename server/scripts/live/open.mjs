@@ -112,7 +112,7 @@ export const openAndClose = {
 		await begin();
 		try {
 			write("one");
-			want(await say("open", 'const game = await tart.open("."); return [game, (await game.run_luau({ code: "return workspace:GetAttribute(\'Version\')" })).data.value];'), new RegExp(`tart\\.place\\("${NAME}_[\\s\\S]*one`), "the first open");
+			want(await say("open", 'const game = await tart.open("."); return [game, Object.keys(game).includes("run_luau"), (await game.run_luau({ code: "return workspace:GetAttribute(\'Version\')" })).data.value];'), new RegExp(`close\\(\\) it when you are done[\\s\\S]*tart\\.place\\("${NAME}_[\\s\\S]*true[\\s\\S]*one`), "the first open");
 			const [first] = record();
 			want(await say("open again", 'return tart.open(".")'), /open already/, "opening it again");
 			want(await say("status", "return tart.status()"), /opened by Tart from .*default\.project\.json/, "status");
@@ -137,6 +137,7 @@ export const openAndClose = {
 			// The record outlives the bridge.
 			await agent.stop();
 			await begin();
+			want(await say("status of what the last chat left", "return tart.status()"), /the chat that asked for it is gone/, "a window whose chat is gone");
 			await say("until it's back", 'await tart.open("."); return "back"');
 
 			await say("a script to type in", luau("local s = Instance.new('Script', game.ServerScriptService) s.Name = 'Typed' s.Source = 'print(1)'"));
@@ -150,7 +151,7 @@ export const openAndClose = {
 			await say("somebody drags", luau("Instance.new('Folder', game.ServerStorage).Name = 'LiveUndoSteps' game.CoreGui.TartLivePerson:Invoke('records', 0) task.wait(0.2) return game.CoreGui.TartLivePerson:Invoke('last')"));
 			await say("Tart's own work on top", luau("Instance.new('Folder', workspace).Name = 'ByTart'"));
 			want(await say("close what was dragged in", close()), /"Person" in its undo history/, "after somebody's own step");
-			want(await say("start a test", inIt('return game.playtest({ action: "start" })')), /./, "starting a test");
+			want(await say("start a test", inIt('return (await game.playtest({ action: "start" })).text')), /playtest|connect/i, "the words of a reply with data");
 			want(await say("discard it in a test", close("{ discard: true }")), /^closed /, "discarding in a test");
 
 			await say("open a last time", 'await tart.open("."); return "open"');

@@ -1,4 +1,5 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import { config } from "../config.js";
 
 /** A connected Studio window as callers name it. */
 export interface OpenWindow {
@@ -21,6 +22,13 @@ export interface Windows {
 	/** Until then a bridge that has just started may not have heard from every window yet. */
 	settlesAt: number;
 }
+
+const CONNECTS = "press Connect in the Tart panel (Plugins tab)";
+/** What to do when no place is connected, wherever that shows. */
+export const NO_PLACE =
+	process.platform === "win32" && !config.disabledTools.has("open")
+		? `No Roblox Studio place is connected. Open one yourself with tart.open(file), a .rbxl or a Rojo project. Only for a window the user has open already, ask them to ${CONNECTS}.`
+		: `No Roblox Studio place is connected. Ask the user to open the place in Studio and ${CONNECTS}.`;
 
 const MAX_NAME = 24;
 const TAG = 4;

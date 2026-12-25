@@ -242,11 +242,23 @@ describe("a reply the script never looked into", () => {
 			const { value, images, error, logs } = await shared.execute(`const r = await tart.x(); ${body}`, { deadline: new Deadline(5_000), invoke: async () => reply });
 			return { value, images, error, logs };
 		};
-		for (const body of ["return r;", "return { r, again: [r] };", "return { ...r };", "return Object.freeze(r);", "delete r.images; return r;", "r.note = 1; return r;", "r.data.a.push(3); return r;", "r.data = 5; return r;", "delete r.images; r.other = 2; return [r, Object.keys(r), JSON.stringify(r)];", "console.log(r); return r.data.a[1];"]) {
+		for (const body of ["return r;", "return { r, again: [r] };", "return { ...r };", "return Object.freeze(r);", "delete r.images; return r;", "r.note = 1; return r;", "r.data.a.push(3); return r;", "r.data = 5; return r;", "r.text = 'mine'; return r;", "return [r.text, 'text' in r, Object.keys(r), r];", "delete r.images; r.other = 2; return [r, Object.keys(r), JSON.stringify(r)];", "console.log(r); return r.data.a[1];"]) {
 			assert.deepEqual(await results(body), await results(`r.data; ${body}`), body);
 		}
 		assert.deepEqual((await results("return r;")).images, [0]);
+		assert.deepEqual((await results("return [r.text, Object.keys(r)];")).value, ['{"a":[1,{"$":"odd"}]}', ["data", "images"]]);
 		assert.deepEqual((await results("tart.x().then(() => r.data); return r;")).value, (await results("return r;")).value);
+	});
+});
+
+describe("a place", () => {
+	it("lists what it can do", async () => {
+		const { value } = await shared.execute("const game = tart.place('Game'); return [Object.keys(game), Object.keys(tart).includes('open'), 'query' in game, 'nope' in game, typeof { ...game }.query];", {
+			deadline: new Deadline(5_000),
+			tools: ["query", "run_luau"],
+			invoke: async () => ({ value: null }),
+		});
+		assert.deepEqual(value, [["close", "query", "run_luau"], true, true, false, "function"]);
 	});
 });
 

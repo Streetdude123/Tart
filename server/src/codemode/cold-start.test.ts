@@ -13,7 +13,7 @@ it("keeps nothing of the scripts it ran", async () => {
 	const run = async (code: string) => {
 		const quickJs = await newQuickJSWASMModule();
 		memories.push(new WeakRef(quickJs.getWasmMemory()));
-		const { returned, error } = await new Sandbox(quickJs, () => {}).run({ code, limit: 100, state: new RunState().buffer });
+		const { returned, error } = await new Sandbox(quickJs, () => {}).run({ code, limit: 100, tools: "", state: new RunState().buffer });
 		return returned?.packed ?? error;
 	};
 	assert.equal(await run("return 1"), "1");

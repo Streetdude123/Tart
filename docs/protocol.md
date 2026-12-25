@@ -684,6 +684,10 @@ The server asks for that with `peer`, action `others did`. A yes, or no answer, 
 `open` swaps a window that Tart opened when its file, or its project's build, differs from what the window was opened with. The
 old one has to pass everything above, and `open` fails if it doesn't, so no agent tests old code unawares.
 
+A window stays when the chat that asked for it ends, and `tart_status` says so. Tart doesn't close it by itself, because it
+can't know that nobody wants it: a chat may be picked up again by a new process, what the agent made there is unsaved, and
+the person may have asked for the window just to look at it.
+
 ## Luau gotchas
 
 **Every schema needs `type = "object"` at its root.** MCP requires it. The server checks at

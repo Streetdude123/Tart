@@ -73,8 +73,8 @@ function whatIsFree() {
 /** How many windows to share these phases out over, none for no phases. `options` are the run's. */
 export function windowsFor(phases, secondsOf, options, { memory, idle } = whatIsFree()) {
 	if (phases.length === 0) return 0;
-	// A server of someone's own has one window, elsewhere the person opens it, and there is one prompt to click Allow in.
-	if (options.port || options["allow-capture"] || process.platform !== "win32") return 1;
+	// A server of someone's own has one window, and elsewhere the person opens it.
+	if (options.port || process.platform !== "win32") return 1;
 	const most = Math.min(MOST_WINDOWS, phases.length);
 	if (options.windows) return Math.max(1, Math.min(Number(options.windows), most));
 	const isRoomFor = (count) => memory >= LEFT_TO_OTHERS + FIRST_WINDOW + (count - 1) * NEXT_WINDOW && (count < 3 || idle >= IDLE_FOR_THIRD);

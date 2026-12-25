@@ -25,6 +25,16 @@ return { active = Effects.Active, count = #Effects.Queue }
 
 `capture_view { context = "client" }` with nothing else is the player's exact view, HUD included. With `target`, `angles` or `cameras` the HUD is hidden. `devices = { "phone", "tablet" }` shows one view on each of those. For UI alone, use `screenshot_ui`.
 
+To see a moment, picture it from the code that knows when it is. `run_luau` in a client:
+
+```lua
+repeat task.wait() until rub.progress >= 0.3
+tart.Shot("30%")      -- the first frame that draws this state; goes on without waiting
+tart.Film(1.5, 12)    -- 12 pictures over the next 1.5 seconds; returns at once, and the call waits for it
+```
+
+All pictures of the call, up to 24, come back on one sheet, each with its label and the real time since the start. They also come when the code fails, so shoot before an assertion. The same works in `playtest`'s client code and in every client event of `run_timeline`; a server has no view. Studio takes one picture every three drawn frames: 20 a second with its window in front, about 5 behind another window. The sheet says when a film got fewer than you asked for or a shot came late. On a busy computer an odd shot shows the frame after its own, which nothing tells.
+
 ## Remote traffic
 
 ```lua

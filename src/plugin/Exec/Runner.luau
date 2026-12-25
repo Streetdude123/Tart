@@ -8,6 +8,10 @@ local Scope = require(script.Parent.Scope)
 local Runner = {
 	-- Begins an undo step for some code. Env sets it in the edit session, the only place with an undo history.
 	Record = nil :: ((code: string) -> Step?)?,
+	-- Told as a chunk starts, after anything it waited for. Says whether it's the call's first. Env sets both.
+	Begin = nil :: (() -> boolean)?,
+	-- Waits for the pictures the call's code asked for, while what the code made is still there to be in them.
+	Rest = nil :: ((deadline: Deadline.Deadline, hasFailed: boolean) -> ())?,
 }
 
 type Step = { Run: (chunk: Chunk, ...any) -> any, Finish: () -> (), note: string? }
@@ -32,6 +36,7 @@ function Runner.Run(chunk: Chunk, options: Options, ...: any): (boolean, any, st
 	local deadline: Deadline.Deadline = options.deadline
 	local predicate: Chunk? = options.waitUntil
 	local started: boolean, abandoned: boolean = false, false
+	local isFirst: boolean = false
 	local step: Step? = nil
 
 	-- Whether waitUntil has yet to return anything, nil included.
@@ -56,6 +61,7 @@ function Runner.Run(chunk: Chunk, options: Options, ...: any): (boolean, any, st
 		end
 		if abandoned or Deadline.Passed(deadline) then error(late(), 0) end
 		started = true
+		isFirst = Runner.Begin ~= nil and Runner.Begin()
 		step = if options.code and Runner.Record then Runner.Record(options.code) else nil
 		return if step then step.Run(chunk, ...) else (chunk(...))
 	end
@@ -70,6 +76,7 @@ function Runner.Run(chunk: Chunk, options: Options, ...: any): (boolean, any, st
 
 	-- A tight loop with no yield still hangs everything, and nothing in Luau can preempt that.
 	if finished.Wait(deadline) then
+		if isFirst and Runner.Rest then Runner.Rest(deadline, not ok) end
 		Scope.Clean(scope)
 		return ok, produced, if step then step.note else nil
 	end

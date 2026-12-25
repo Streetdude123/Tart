@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 process.env.TART_HOME = mkdtempSync(join(tmpdir(), "tart-postprocess-"));
+process.env.LOCALAPPDATA = process.env.TART_HOME;
 const { inlinePicture, settle } = await import("./postprocess.js");
 
 const { localService } = await import("./mcp.js");
@@ -13,7 +14,7 @@ const { openAnswering, openRegistry } = await import("./bridge/stand-ins.testing
 const { renderUiScene } = await import("./ui.js");
 const { encodePng, pngSize, rasterize, Surface } = await import("./image.js");
 const { encodeJpeg } = await import("./jpeg.js");
-const { receiveFrame } = await import("./capture-pixels.js");
+const { receivePictures } = await import("./capture.js");
 
 const upload = { name: "coin", file: "no-such-image-here", userId: 1 };
 
@@ -40,9 +41,12 @@ test("a picture the API would refuse is shown smaller, in the same format", () =
 });
 
 test("a sheet wider than the API takes comes back smaller, and says so", async () => {
-	const [width, height] = [4000, 100];
-	receiveFrame({ batchId: "wide", angle: "front", width, height, pixels: Buffer.alloc(width * height * 4, 90).toString("base64") });
-	const { content } = await settle("capture_view", { content: [], job: { batchId: "wide", angles: ["front"], maxSide: 8000, name: "wide" } });
+	const folder = join(process.env.LOCALAPPDATA!, "Roblox", "tmp-capture-storage");
+	mkdirSync(folder, { recursive: true });
+	const asked = Date.now();
+	writeFileSync(join(folder, "wob-7000001"), encodePng(new Surface(4000, 100)));
+	receivePictures({ batchId: "wide", frames: [{ name: "front", asked, ready: Date.now() }] });
+	const { content } = await settle("capture_view", { content: [], job: { batchId: "wide", maxSide: 8000, name: "wide" } });
 	assert.match(JSON.stringify(content[0]), /4000x100.*shown here at 3000x75/);
 	assert.equal(content[1]!.type, "image");
 });

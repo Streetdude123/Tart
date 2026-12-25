@@ -76,7 +76,7 @@ const CORE: { name: string; note: string; omit?: string[] }[] = [
 	{
 		name: "run_luau",
 		omit: ["format"],
-		note: 'data:{ok,value,logs}. In Luau: tart.Find(roots?,class) Rows(list,{"Name","path"}) Count(list) Grep(script,pattern) Make(class,props,parent) state lib',
+		note: 'data:{ok,value,logs}. In Luau: tart.Find(roots?,class) Rows(list,{"Name","path"}) Count(list) Grep(script,pattern) Make(class,props,parent) state lib; Shot(label?) Film(seconds,count?) picture the player\'s view into images',
 	},
 	{ name: "query", note: "reads without Luau. data:{total,rows|counts}" },
 	{ name: "playtest", omit: ["variables", "lag", "device", "format"], note: "run: start, server then client Luau, logs, stop. data:{server:{value,logs},client}" },

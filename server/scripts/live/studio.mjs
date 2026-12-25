@@ -154,9 +154,9 @@ export class Studio {
 	}
 
 	/** The reply exactly as an agent gets it, pictures included. */
-	async raw(code, luau) {
+	async raw(code, luau, mayFail = false) {
 		const reply = await this.client.execute({ code: `const studio = ${this.#handle}; ${code}`, luau });
-		if (reply.isError) throw new Error(reply.content.map((block) => block.text ?? "").join("\n"));
+		if (reply.isError && !mayFail) throw new Error(reply.content.map((block) => block.text ?? "").join("\n"));
 		return {
 			text: reply.content.filter((block) => block.type === "text").map((block) => block.text).join("\n"),
 			images: reply.content.filter((block) => block.type === "image").map((block) => Buffer.from(block.data, "base64")),

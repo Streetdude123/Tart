@@ -15,6 +15,7 @@ local Roblox = require("@lune/roblox")
 local serde = require("@lune/serde")
 local task = require("@lune/task")
 
+local Captures = require("./sim/Captures")
 local DataModel = require("./sim/DataModel")
 local History = require("./sim/History")
 local Scripts = require("./sim/Scripts")
@@ -29,6 +30,8 @@ export type Options = {
 	startsAfter: number?,
 	-- More services only the plugin may use, by name.
 	pluginServices: { [string]: any }?,
+	-- How many Heartbeats go by for each frame Studio draws: 1 with its window in front, 4 behind another, 0 with no display.
+	heartbeatsPerFrame: number?,
 }
 
 type Vm = { isGame: boolean, required: { [any]: any }, globals: any }
@@ -195,6 +198,22 @@ return function(options: Options?): any
 		end,
 	}
 	local replicated = new("Folder", plugin)
+	-- What the player sees: whatever the test's code last put here.
+	world.captures = Captures(function(): any
+		return world.view
+	end)
+	local isDrawing = false
+	local function draw()
+		local apart = given.heartbeatsPerFrame or 1
+		if isDrawing or apart == 0 then return end
+		isDrawing = true
+		task.spawn(function()
+			while true do
+				task.wait(apart / 60)
+				world.captures.Frame()
+			end
+		end)
+	end
 	local shared: any = setmetatable({
 		ReplicatedStorage = replicated,
 		HttpService = {
@@ -213,8 +232,17 @@ return function(options: Options?): any
 				return container
 			end,
 		} },
+		CaptureService = world.captures.service,
 		RunService = {
 			Heartbeat = heartbeat,
+			BindToRenderStep = function(...: any)
+				world.captures.Bind(...)
+				draw()
+			end,
+			UnbindFromRenderStep = world.captures.Unbind,
+			IsRunning = function(): boolean
+				return given.isEdit ~= true
+			end,
 			RenderStepped = { Connect = function(_: any, handler: () -> ()): any
 				local drawing = task.spawn(function()
 					while true do
@@ -303,6 +331,9 @@ return function(options: Options?): any
 			script = instance,
 			_G = vm.globals,
 			task = DataModel.task,
+			DateTime = { now = function(): any
+				return { UnixTimestampMillis = os.clock() * 1000 }
+			end },
 			collectgarbage = function(): number
 				return 0
 			end,
@@ -313,7 +344,8 @@ return function(options: Options?): any
 				table.insert(world.notes, text)
 			end,
 			Enum = setmetatable({}, { __index = function(_: any, enum: string): any
-				return setmetatable({}, { __index = function(_: any, item: string): string
+				return setmetatable({}, { __index = function(_: any, item: string): any
+					if enum == "RenderPriority" then return { Name = item, Value = 0 } end
 					return item
 				end })
 			end }),
@@ -386,7 +418,7 @@ return function(options: Options?): any
 		end,
 		Post = function(message: any): (boolean, string)
 			table.insert(world.bridgeCalls, message)
-			return true, "saved"
+			return true, if message.kind == "capture_frames" then "ok:1" else "saved"
 		end,
 	}
 	plugin.required[root.Bridge] = bridge

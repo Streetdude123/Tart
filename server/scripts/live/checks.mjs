@@ -9,6 +9,7 @@ import { killedServer } from "./killed.mjs";
 import { editConnections, leavesNothing, playAgain, serverOff, soloConnections, twoConnections } from "./connections.mjs";
 import { swapTwo, swapWith, toolsEngine, touch } from "./engine.mjs";
 import { withSink } from "./facts.mjs";
+import { filmChecks, filmInRun, filmTwo } from "./film.mjs";
 import { input } from "./input.mjs";
 import { otherTart, STREAMS } from "./neighbour.mjs";
 import { measurePicture } from "./pictures.mjs";
@@ -355,9 +356,8 @@ function needsView(check) {
 		...check,
 		run: (run) =>
 			check.run(run).catch((err) => {
-				if (err.message.includes(NOT_DRAWING)) return { skip: NOT_DRAWING };
-				if (!/needs the user's OK/.test(err.message)) throw err;
-				return { skip: "Studio asks before a plugin may take pictures: pass --allow-capture and accept its prompt" };
+				if (!err.message.includes(NOT_DRAWING)) throw err;
+				return { skip: NOT_DRAWING };
 			}),
 	};
 }
@@ -370,8 +370,9 @@ const screenshots = [
 		name: "player-view",
 		proves: "a capture with nothing asked is exactly the player's view, HUD included",
 		async run(run) {
-			const shot = await picture(run, "player-view", {});
+			// First, as it waits out what a starting test still moves: Studio resizes the view once more a moment after.
 			const { width, height } = await viewState(run);
+			const shot = await picture(run, "player-view", {});
 			if (shot.hud === undefined) return { skip: `saved ${shot.path}; no PowerShell here to measure it` };
 			const expected = (240 * 120) / (width * height);
 			const sameShape = Math.abs(shot.width / shot.height - width / height) < 0.02;
@@ -632,12 +633,12 @@ export const phases = [
 		opens: "Play Solo once in the fixture window",
 		prepare: (run) => startWith(run, 1),
 		checks: [
-			...solo, ...screenshots, needsDrawing(touch), needsDrawing(clicks), needsDrawing(input), ...soloConnections,
+			...solo, ...screenshots, ...filmChecks.map(needsView), needsDrawing(touch), needsDrawing(clicks), needsDrawing(input), ...soloConnections,
 			factsSolo,
 			leavesNothing("solo-leaves-nothing"),
 		],
 	},
-	{ name: "tools", alone: true, opens: "Play Solo eight times, started by Remotes.Playtest, try_scripts, profile_scripts and playtest", checks: [...toolsEngine, ...byTools, ...variableChecks, ...conditionChecks, ...leakChecks, ...deviceChecks.map((check) => needsDrawing(check)), stopTruth] },
+	{ name: "tools", alone: true, opens: "Play Solo nine times, started by Remotes.Playtest, try_scripts, profile_scripts and playtest", checks: [...toolsEngine, ...byTools, ...variableChecks, ...conditionChecks, ...leakChecks, needsView(filmInRun), ...deviceChecks.map((check) => needsDrawing(check)), stopTruth] },
 	{
 		name: "two",
 		alone: true,
@@ -649,7 +650,7 @@ export const phases = [
 			run.opened = (await run.studioWindows())?.filter((id) => !before?.includes(id)) ?? [];
 		}),
 		checks: [
-			swapTwo, ...twoClients, ...twoConnections, twoStop,
+			swapTwo, ...twoClients, needsView(filmTwo), ...twoConnections, twoStop,
 			leavesNothing("two-leaves-nothing"),
 		],
 	},

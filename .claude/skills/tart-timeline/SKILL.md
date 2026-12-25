@@ -7,6 +7,10 @@ description: Write run_timeline payloads for Tart, which run Luau across Studio,
 
 One `run_timeline` call starts a playtest, runs code everywhere, collects into a shared table and judges the result. Prefer one timeline with ten events over ten `run_luau` calls.
 
+## Before you write this yourself
+
+- A picture at a moment, or a film of an effect: `tart.Shot("hit")` and `tart.Film(1.5, 12)` in any client event, or in plain `run_luau`. They come back on one sheet timed from the start.
+
 ## Shape
 
 ```json

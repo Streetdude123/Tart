@@ -69,7 +69,7 @@ Before the first panel, read [critic-panel.md](references/critic-panel.md) for t
 
 - **Stills:** render like the main ref (tart-visual-loop says with which tool), then `pass-sheet.py compare <out> <renders...> --ref <main ref>`. It writes `<out>-gray.png`, `<out>-phone.png` (each render shrunk and blown back up) and `<out>-vs-ref.png`.
 - **Size sweep:** a whole screen is one `capture_view devices=[...]` picture already. For a component, `mount_story` at each `size`, then `pass-sheet.py strip <out>.png <files...> --vertical`.
-- **Motion:** make the effect deterministic (pass the clock in, or expose `Render(view, t)`), draw 6–10 frames, and `pass-sheet.py strip` them with `--labels 0,0.07,0.14`. Live, use `run_timeline` with screenshots at fixed delays, 0.07 s or more apart: a window in the background draws 15 times a second.
+- **Motion:** make the effect deterministic (pass the clock in, or expose `Render(view, t)`), draw 6–10 frames, and `pass-sheet.py strip` them with `--labels 0,0.07,0.14`. Live, call `tart.Film(seconds, count)` where the effect starts ([how](../tart-debugging/SKILL.md#what-the-player-sees)): one timed sheet, up to 20 pictures a second with Studio's window in front and 5 behind another.
 - Save under `refs/passes/` with the pass number.
 
 ## Lessons

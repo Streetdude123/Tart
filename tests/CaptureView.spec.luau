@@ -5,6 +5,7 @@ local luau = require("@lune/luau")
 local roblox: any = require("@lune/roblox")
 local task = require("@lune/task")
 local CameraHold = require("../src/plugin/Capture/CameraHold")
+local Captures = require("./sim/Captures")
 local loadPlugin = require("./loadPlugin")
 
 local CFrame: any = roblox.CFrame
@@ -36,9 +37,11 @@ end
 type World = {
 	Tool: any,
 	posts: { any },
+	modules: any,
 	seen: { any },
 	camera: any,
-	scales: { string },
+	-- What the pictures of the sheet are called.
+	named: () -> string,
 	selection: { any },
 	bindings: () -> number,
 	-- Every device chosen, and what the edit session was told, in order.
@@ -57,9 +60,6 @@ type Options = {
 	failShot: number?,
 	width: number?,
 	still: boolean?,
-	permission: string?,
-	-- Seconds the server takes to read a picture Studio wrote.
-	filing: number?,
 	-- Frames the UI keeps moving for after the device changed.
 	slides: number?,
 	held: string?,
@@ -73,10 +73,9 @@ local Scope = loadPlugin("Exec/Scope")
 local function studio(options: Options): World
 	local posts: { any } = {}
 	local seen: { any } = {}
-	local scales: { string } = {}
 	local selection: { any } = { "a part" }
 	local renderStepped, heartbeat = signal(), signal()
-	local bound: { [string]: { priority: number, run: () -> () } } = {}
+	local captures: any = nil
 	local width = options.width or 320
 	local chosen: { string } = {}
 	local device = "default"
@@ -129,35 +128,22 @@ local function studio(options: Options): World
 		slides = math.max(0, slides - 1)
 		resizesIn -= 1
 		if resizesIn == 0 then resize() end
-		local order: { any } = {}
-		for _, binding in bound do table.insert(order, binding) end
-		if options.running then
-			table.insert(order, { priority = 200, run = function()
-				camera.CFrame = camera.CFrame * CFrame.new(1, 0, 0)
-			end })
+		captures.Frame(if options.running then { { priority = 200, run = function()
+			camera.CFrame = camera.CFrame * CFrame.new(1, 0, 0)
+		end } } else nil)
+		for index = #seen + 1, #captures.taken do
+			seen[index] = captures.taken[index].shown
+			seen[index].ui = captures.taken[index].ui
 		end
-		table.sort(order, function(a: any, b: any): boolean return a.priority < b.priority end)
-		for _, step in order do step.run() end
 		renderStepped.Fire()
 		heartbeat.Fire()
 	end
 
-	-- Like the engine's: the picture is only there some frames after it was asked for.
-	local function picture(size: any, failure: string?): any
-		local readyAt = os.clock() + 0.005
-		return setmetatable({
-			Resolution = size,
-			GetErrors = function(): { string } return { failure :: string } end,
-			GetBuffer = function(): buffer return buffer.create(size.X * size.Y * 4) end,
-			ScaleAsync = function(_: any, _: any, newSize: any): any
-				table.insert(scales, `{newSize.X}x{newSize.Y}`)
-				return picture(newSize)
-			end,
-		}, { __index = function(_: any, key: string): any
-			if key ~= "BufferStatus" then return nil end
-			return if os.clock() < readyAt then "Pending" elseif failure then "Error" else "Ready"
-		end })
-	end
+	captures = Captures(function(): any
+		return { CFrame = camera.CFrame, FieldOfView = camera.FieldOfView, selected = #selection, slides = slides, width = viewport.X }
+	end, function(index: number): string?
+		return if options.failShot == index then "lens cap" else nil
+	end)
 
 	local services: any = {
 		Players = { LocalPlayer = { FindFirstChildOfClass = function(): any
@@ -187,40 +173,19 @@ local function studio(options: Options): World
 			end,
 		},
 		StudioTestService = studioTest,
-		CaptureService = {
-			TakeScreenshotCaptureAsync = function(_: any, done: any, how: any): ()
-				table.insert(seen, { ui = how.UICaptureMode, CFrame = camera.CFrame, FieldOfView = camera.FieldOfView, selected = #selection })
-				task.delay(0.005, done, "Success")
-			end,
-		},
-		EncodingService = {
-			Base64Encode = function(_: any, data: buffer): buffer return buffer.fromstring(tostring(buffer.len(data))) end,
-			CompressBuffer = function(_: any, data: buffer): buffer return data end,
-		},
+		CaptureService = captures.service,
 		HttpService = { GenerateGUID = function(): string return "0123-4567-89ab-cdef" end },
 		RunService = {
 			RenderStepped = renderStepped,
 			Heartbeat = { Wait = function(): () frame() task.wait() end },
 			IsRunning = function(): boolean return options.running == true end,
 			IsClient = function(): boolean return options.client ~= false end,
-			BindToRenderStep = function(_: any, name: string, priority: number, run: () -> ()): () bound[name] = { priority = priority, run = run } end,
-			UnbindFromRenderStep = function(_: any, name: string): () bound[name] = nil end,
+			BindToRenderStep = captures.Bind,
+			UnbindFromRenderStep = captures.Unbind,
 		},
 		Selection = {
 			Get = function(): { any } return selection end,
 			Set = function(_: any, parts: { any }): () selection = parts end,
-		},
-		StudioCaptureService = {
-			CanCaptureScreenshot = function(): boolean return options.permission == nil end,
-			RequestScreenshotPermissionAsync = function(): boolean
-				if options.permission == "unsupported" then error("Feature not supported yet.") end
-				if options.permission == "broken" then error("the dialog fell over") end
-				return options.permission == "granted"
-			end,
-			CaptureScreenshot = function(_: any, how: any): any
-				table.insert(seen, { ui = how.UICaptureMode, CFrame = camera.CFrame, FieldOfView = camera.FieldOfView, selected = #selection, slides = slides })
-				return picture(camera.ViewportSize, if options.failShot == #seen then "lens cap" else nil)
-			end,
 		},
 	}
 
@@ -233,16 +198,10 @@ local function studio(options: Options): World
 				return true, {}
 			end,
 			Post = function(directive: any): (boolean, string)
+				if directive.kind == "capture_ready" then return true, "ok" end
 				table.insert(posts, directive)
 				task.wait()
-				if directive.kind == "capture_method" then return true, "tiles" end
-				if directive.asked then
-					local reply = if #posts <= 2 then "again" else "ok:812"
-					task.wait(options.filing or 0)
-					directive.shotsByThen = #seen
-					return true, reply
-				end
-				return true, options.answer or "ok:"
+				return true, if options.answer and not directive.process then options.answer else "ok:812"
 			end,
 		},
 		CameraHold = CameraHold,
@@ -259,12 +218,8 @@ local function studio(options: Options): World
 	local enum: any = {
 		CameraType = { Scriptable = "Scriptable" },
 		RenderPriority = { First = { Value = 0 }, Last = { Value = 2000 } },
-		ResamplerMode = { Default = "Default" },
-		StudioCaptureScreenshotFormat = { RGBA8 = "RGBA8" },
-		StudioCaptureBufferStatus = { Ready = "Ready", Error = "Error" },
 		ScreenshotCaptureResult = { Success = "Success" },
 		UICaptureMode = { None = "none", All = "all" },
-		CompressionAlgorithm = {},
 		ScreenOrientation = { Portrait = { Name = "Portrait" }, LandscapeLeft = { Name = "LandscapeLeft" }, LandscapeRight = { Name = "LandscapeRight" } },
 	}
 
@@ -284,20 +239,25 @@ local function studio(options: Options): World
 		local source = string.gsub(fs.readFile(`src/plugin/{name}.luau`), "local FRAME_TIMEOUT = 5", "local FRAME_TIMEOUT = 0.1")
 		return (luau.load :: any)(source, { debugName = name, environment = environment })()
 	end
+	modules.Lib = folder
+	modules.Pictures = { NewId = function(): string return "0123456789ab" end }
 	modules.Drawn = run("Exec/Drawn")
+	modules.Shutter = run("Capture/Shutter")
+	modules.Filing = run("Capture/Filing")
 	modules.View = run("Capture/View")
 	modules.Device = run("Capture/Device")
 	modules.Loans = run("Playtest/Loans")
 	modules.DeviceLoan = run("Capture/DeviceLoan")
 	local Tool = run("Tools/CaptureView")
 	return {
-		Tool = Tool, posts = posts, seen = seen, camera = camera, scales = scales,
+		Tool = Tool, modules = modules, posts = posts, seen = seen, camera = camera,
 		selection = selection, chosen = chosen, loan = modules.DeviceLoan, loans = modules.Loans,
 		device = function(): string return `{device} {turned.iphone_16} {viewport.X}` end, studioTest = studioTest,
-		bindings = function(): number
-			local count = 0
-			for _ in bound do count += 1 end
-			return count
+		bindings = captures.Bound,
+		named = function(): string
+			local names = {}
+			for _, frame in posts[#posts].frames do table.insert(names, frame.name) end
+			return table.concat(names, "|")
 		end,
 	}
 end
@@ -321,7 +281,7 @@ function Spec.PosedViewsOfARunningGameLeaveTheHudOutAndGiveTheCameraBack()
 	local world = studio({ running = true })
 	local result, resultJob = world.Tool.Run({ context = "client", cameras = CAMERAS })
 	assert(not result.isError, result.content[1].text)
-	expect("repeated name", table.concat(resultJob.angles, "|"), "door|door 2")
+	expect("repeated name", world.named(), "door|door 2")
 	for index, height in { 5, 50 } do
 		expect(`shot {index} HUD`, world.seen[index].ui, "none")
 		expect(`shot {index} selection`, world.seen[index].selected, 0)
@@ -346,8 +306,8 @@ function Spec.AnErrorMidwayStillRestoresTheView()
 	expect("nothing left bound", world.bindings(), 0)
 
 	-- The view must be free for the next caller too.
-	local retry, retryJob = world.Tool.Run({ context = "client", cameras = CAMERAS })
-	expect("second run", #retryJob.angles, 2)
+	world.Tool.Run({ context = "client", cameras = CAMERAS })
+	expect("second run", world.named(), "door|door 2")
 end
 
 function Spec.ACancelledCaptureStopsBetweenShotsAndGivesTheViewBack()
@@ -376,35 +336,35 @@ function Spec.EachDeviceShowsThePlayersViewOnceItsUiIsStill()
 	assert(not result.isError, result.content[1].text)
 	local names = "desktop 1576x886, phone 735x413, phone portrait 413x735"
 	expect("what it says", result.content[1].text, `What client 1 sees on {names}.`)
-	expect("labels", table.concat(job.angles, ", "), names)
+	expect("labels", world.named(), (string.gsub(names, ", ", "|")))
 	expect("packed", job.devices, true)
-	expect("at the usual width", job.maxSide, 1568)
 	for index, shot in world.seen do
 		expect(`HUD in {index}`, shot.ui, "all")
 		expect(`UI still in {index}`, shot.slides, 0)
 	end
-	expect("only the large one is scaled", table.concat(world.scales, " "), "1568x880 784x440")
 	task.wait()
 	expect("switches", table.concat(world.chosen, " "), "hold device iphone_16 hold device LandscapeLeft Portrait iphone_16 default hold device")
 	expect("all as it was for the next call", world.device(), "default Portrait 1576")
 
 	local edit = studio({})
-	local posed, posedJob = edit.Tool.Run({ context = "plugin", devices = { "phone", "xbox" }, cameras = { CAMERAS[1] } })
+	local posed = edit.Tool.Run({ context = "plugin", devices = { "phone", "xbox" }, cameras = { CAMERAS[1] } })
 	assert(not posed.isError, posed.content[1].text)
-	expect("one camera in edit", table.concat(posedJob.angles, ", "), "phone 735x413, xbox 1920x1080")
+	expect("one camera in edit", edit.named(), "phone 735x413|xbox 1920x1080")
 	expect("HUD out", edit.seen[1].ui, "none")
 	expect("nobody told", table.concat(edit.chosen, " "), "iphone_16 LandscapeLeft xbox iphone_16 Portrait default")
 end
 
 function Spec.ADeviceIsNotShownAtTheSizeOfTheOneBefore()
 	local world = studio({ running = true, turned = "LandscapeLeft" })
-	local _, job = world.Tool.Run({ devices = { "phone portrait", "console" } })
-	expect("sizes", table.concat(job.angles, ", "), "phone portrait 413x735, console 1920x1080")
+	world.Tool.Run({ devices = { "phone portrait", "console" } })
+	expect("sizes", world.named(), "phone portrait 413x735|console 1920x1080")
+	expect("shown at them", `{world.seen[1].width} {world.seen[2].width}`, "413 1920")
 end
 
 function Spec.AUiThatNeverHoldsStillIsTakenAnyway()
 	local world = studio({ running = true, slides = 1e6 })
-	expect("taken", #select(2, world.Tool.Run({ devices = { "phone" } })).angles, 1)
+	world.Tool.Run({ devices = { "phone" } })
+	expect("taken", #world.seen, 1)
 end
 
 function Spec.DevicesRefusedChangeNothing()
@@ -497,59 +457,32 @@ function Spec.EveryAngleItKnowsIsOffered()
 	local offered = world.Tool.Definition.inputSchema.properties.angles.items.enum
 	expect("offered", table.concat(offered, " "), "back front iso left ne nw right top")
 	for _, angle in offered do
-		expect(angle, select(2, world.Tool.Run({ angles = { angle } })).angles[1], angle)
+		world.Tool.Run({ angles = { angle } })
+		expect(angle, world.named(), angle)
 	end
 end
 
 function Spec.TheEditCameraComesBackAsItWas()
 	local world = studio({})
-	local result, resultJob = world.Tool.Run({})
-	expect("four angles", table.concat(resultJob.angles, "|"), "iso|front|left|back")
-	expect("sheet width", resultJob.maxSide, 1568)
+	world.Tool.Run({})
+	expect("four angles", world.named(), "iso|front|left|back")
 	expect("camera", world.camera.CFrame, CFrame.new(1, 2, 3))
 	expect("type", world.camera.CameraType, "Custom")
 end
 
-function Spec.StudioHalvesDownToTheTileSoNoPixelIsSkipped()
-	local world = studio({ width = 2560 })
-	world.Tool.Run({ angles = { "iso" }, maxSide = 784 })
-	expect("half a sheet", table.concat(world.scales, " "), "1568x882 784x441")
-	world = studio({ width = 2560 })
-	world.Tool.Run({ angles = { "iso" }, maxSide = 384 })
-	expect("one small view", table.concat(world.scales, " "), "1536x864 768x432 384x216")
-	world = studio({ width = 320 })
-	world.Tool.Run({ angles = { "iso" } })
-	expect("never upscaled", #world.scales, 0)
-end
-
-function Spec.PermissionIsAskedForOnceAndRefusalExplained()
-	expect("granted", studio({ permission = "granted" }).Tool.Run({}).isError, nil)
-	for permission, words in { denied = "Ask them to allow it", broken = "the dialog fell over" } do
-		local world = studio({ permission = permission })
-		local result = world.Tool.Run({})
-		expect("nothing taken another way", #world.seen, 0)
-		assert(result.isError and string.find(result.content[1].text, words), result.content[1].text)
+function Spec.AStudioTakingPicturesAtTheSameMomentsIsToldApartWithAnother()
+	local world = studio({ running = true, answer = "again" })
+	local answers = { "again", "again", "ok:812", "ok:812" }
+	local post = world.modules.Bridge.Post
+	world.modules.Bridge.Post = function(directive: any): (boolean, string)
+		if directive.kind == "capture_ready" then return true, "ok" end
+		post(directive)
+		return true, table.remove(answers, 1) :: string
 	end
-end
-
-function Spec.AStudioThatCannotAskYetTakesThePictureItself()
-	local world = studio({ running = true, permission = "unsupported" })
-	local result, resultJob = world.Tool.Run({ context = "client", cameras = CAMERAS })
+	local result = world.Tool.Run({ context = "client", cameras = CAMERAS })
 	assert(not result.isError, result.content[1].text)
-	expect("both", table.concat(resultJob.angles, "|"), "door|door 2")
-	expect("one retaken, two kept", #world.seen, 3)
-	expect("HUD out", world.seen[3].ui, "none")
-	expect("from the pose", world.seen[3].CFrame.Y, 50)
-	expect("its process, once known", world.posts[4].process, "812")
-	expect("camera back", world.camera.CFrame.Y, 2)
-
-	local slow = studio({ running = true, permission = "unsupported", filing = 0.3 })
-	expect("three views", #slow.Tool.Run({ context = "client", cameras = { CAMERAS[1], CAMERAS[1], CAMERAS[1] } }).content, 1)
-	expect("the last is taken while the server still reads the one before", slow.posts[4].shotsByThen, 4)
-
-	local seen = studio({ running = true, permission = "unsupported" })
-	seen.Tool.Run({ context = "client" })
-	expect("HUD in", seen.seen[1].ui, "all")
+	expect("a second try to tell", #world.seen, 4)
+	expect("then the sheet, with the process known", `{#world.posts} {world.posts[4].process} {world.named()}`, "4 812 door|door 2")
 end
 
 function Spec.NoViewIsOneClearLine()
@@ -559,11 +492,7 @@ function Spec.NoViewIsOneClearLine()
 	assert(covered.isError and string.find(covered.content[1].text, "playtest is running"), covered.content[1].text)
 end
 
-function Spec.AFrameGoesWholeAndARefusalIsPassedOn()
-	local world = studio({ running = true, width = 1600 })
-	world.Tool.Run({ maxSide = 8000 })
-	expect("one method, one frame", #world.posts, 2)
-	expect("every byte", tonumber(world.posts[2].pixels), 1600 * 900 * 4)
+function Spec.AServersRefusalIsPassedOn()
 	local refused = studio({ running = true, answer = "the disk is full" }).Tool.Run({})
 	assert(refused.isError and string.find(refused.content[1].text, "the disk is full"), refused.content[1].text)
 end

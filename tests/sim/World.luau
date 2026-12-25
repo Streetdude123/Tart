@@ -136,6 +136,7 @@ function World.new(window: any, role: string, test: any?, number: number?, life:
 	local world: any = { process = process, debugger = debugger, place = place, player = own, game = { G = {} }, plugin = { G = {} } }
 	world.services = {
 		ScriptDebuggerService = Scripts.Debugger(debugger.service),
+		Selection = {},
 		StudioDeviceSimulatorService = Conditions.Simulator(process),
 		CollectionService = {
 			AddTag = function(_: any, instance: any, tag: string)

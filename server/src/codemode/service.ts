@@ -238,6 +238,8 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		onProgress?: (update: ProgressUpdate) => void,
 	): Promise<CallToolResult> => {
 		const collectedImages: CollectedImage[] = [];
+		/** Pictures of the call that failed last, which show why. */
+		let evidence: CollectedImage[] = [];
 		/** The last answers, for a script that forgets to return one. */
 		const given: { tool: string; reply: InvokeResult }[] = [];
 		let answered = 0;
@@ -302,7 +304,10 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 				else if (block.type === "text") textParts.push(block.text);
 			}
 			const text = textParts.join("\n");
-			if (result.isError) throw new Error(withErrorHint(text || `${base} failed`, { toolName: base, signature: signature?.() }));
+			if (result.isError) {
+				evidence = images;
+				throw new Error(withErrorHint(text || `${base} failed`, { toolName: base, signature: signature?.() }));
+			}
 
 			// Structured data replaces the text that repeats it. Text that was asked for stays text, even if it would parse.
 			const data = result.structuredContent ?? (args.format === "text" ? undefined : tryParseJson(text));
@@ -350,8 +355,9 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			sections.push(withErrorHint(execResult.error, { code, tools: pluginTools.map((tool) => tool.name) }));
 			// Those calls did what they do, and without their answers the agent would make them all again to know.
 			if (given.length > 0) sections.push(renderUnreturned("these calls had already answered", MAX_BEFORE_ERROR_CHARS));
-			// Images from a failed run are never attached: they'd cost vision tokens for nothing.
-			return errorResult(spill.cap(sections.join("\n\n"), maxReturnChars));
+			// Images of the calls that worked are never attached: they'd cost vision tokens for nothing.
+			const failure = errorResult(spill.cap(sections.join("\n\n"), maxReturnChars));
+			return { ...failure, content: [...failure.content, ...evidence] };
 		}
 
 		const { returned } = execResult;

@@ -35,7 +35,6 @@ A check is left out while its last pass here holds: neither Studio's version nor
                     others. One asks you to press Play, and one ends the fixture's Studio and opens it again
   --starts N        solo starts in boot-order (5)
   --rounds N        calls of each job in --compare (40), and plain rounds in settle-in-test (100, 500 with --all)
-  --allow-capture   ask Studio for screenshot permission first; someone has to click Allow
   --record FILE     save the facts checks' answers, with the Studio version, over the ones in FILE
                     (${FACTS_FILE} is what the offline tests read)
   --windows N       share the phases out over N windows; otherwise as many as save time and there is memory for
@@ -66,7 +65,6 @@ const { values: options } = parseArgs({
 		all: { type: "boolean", default: false },
 		starts: { type: "string", default: "5" },
 		rounds: { type: "string" },
-		"allow-capture": { type: "boolean" },
 		record: { type: "string" },
 		windows: { type: "string" },
 		keep: { type: "boolean" },
@@ -368,7 +366,6 @@ async function checkThrough(chosen, windows, passes) {
 		const bridge = await Bridge.open(build, { add });
 		return withStudio(build, async (studio) => {
 			heard?.connected();
-			if (options["allow-capture"] && window === windows[0]) say(`screenshots allowed: ${await studio.probe("ask_capture", { timeoutSeconds: 60 })}`);
 			await runPhases(session, studio, build, bridge, window, heard);
 			session.version ??= options.record && await studio.probe("version").catch(() => undefined);
 			return true;

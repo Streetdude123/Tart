@@ -3,12 +3,85 @@
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { isAlive } from "../../dist/studio/processes.js";
+import { isAlive, isTestOf, listProcesses } from "../../dist/studio/processes.js";
 import { startClient, textOf } from "../harness.mjs";
 import { FIXTURE, OPENS, preparedBuild, projectFor } from "./build.mjs";
-import { ms, serverEnv } from "./studio.mjs";
+import { ms, serverEnv, sleep } from "./studio.mjs";
 
 const NAME = `${FIXTURE}Open`;
+
+/** A project of the check's own, and agents that work in its folder with a bridge to themselves. */
+function ownProject() {
+	const build = preparedBuild("this", OPENS);
+	const folder = join(build.home, "project");
+	const recordFile = join(build.home, "opened-windows.json");
+	mkdirSync(folder, { recursive: true });
+	return {
+		build,
+		recordFile,
+		record: () => JSON.parse(readFileSync(recordFile, "utf8")),
+		write: (version) => writeFileSync(join(folder, "default.project.json"), JSON.stringify(projectFor(NAME, OPENS, version))),
+		async agent() {
+			// The real plugins folder, as it's asked whether Tart is in it.
+			const agent = startClient({ env: { ...serverEnv(build), TART_PLUGINS_DIR: undefined } }, { dist: build.dist, cwd: folder });
+			await agent.initialize();
+			return agent;
+		},
+	};
+}
+
+/** `tart.open` through one bridge and a test with two players through another, asked for a moment apart. */
+export const oneAtATime = {
+	name: "one-at-a-time",
+	seconds: 90,
+	proves: "a window that tart.open opens waits until all of a starting two-player test has connected, and the test's Studios wait until the window has",
+	async run({ studio, tap, window }) {
+		const { write, record, agent: begin } = ownProject();
+		const wrong = [];
+		const took = [];
+		const agent = await begin();
+		const ask = async (code) => textOf(await agent.execute({ code }));
+		const open = async () => {
+			const at = Date.now();
+			const said = await ask('return tart.open(".")');
+			if (!said.includes(`tart.place("${NAME}_`)) throw new Error(`open: ${said.slice(0, 300)}`);
+			took.push(`open ${ms(Date.now() - at)}`);
+			return { doneAt: Date.now(), started: record()[0].started };
+		};
+		const play = async () => {
+			await studio.start({ players: 2 });
+			const upAt = Date.now() - (performance.now() - Math.max(...tap.linked.slice(-3).map(({ cameAt }) => cameAt)));
+			const processes = (await listProcesses()).filter(({ command }) => isTestOf(command, window.file));
+			took.push(`test up ${ms(upAt - Math.min(...processes.map(({ started }) => started)))} after its first process`);
+			if (processes.length !== 3) wrong.push(`the test has ${processes.length} processes`);
+			return { upAt, started: Math.min(...processes.map(({ started }) => started)) };
+		};
+		const after = (what, late, early) => {
+			took.push(`${what} ${ms(late - early)}`);
+			// The clocks of a process's start and of what it told us differ a little.
+			if (!(late - early > -100)) wrong.push(`${what} too early`);
+		};
+		try {
+			write("one");
+			const first = play();
+			await sleep(500);
+			const opened = await open();
+			after("the window started after the test was up by", opened.started, (await first).upAt);
+			await studio.stop();
+			await ask("return tart.place((await tart.places())[0]).close()");
+
+			const again = open();
+			await sleep(500);
+			const test = await play();
+			after("the test started after the window was up by", test.started, (await again).doneAt);
+			await studio.stop();
+			await ask("return tart.place((await tart.places())[0]).close()");
+		} finally {
+			await agent.stop();
+		}
+		return { ok: wrong.length === 0, value: [...wrong, ...took].join("; ") };
+	},
+};
 
 export const openAndClose = {
 	name: "open-and-close",
@@ -16,20 +89,9 @@ export const openAndClose = {
 	plugins: ["person"],
 	proves: "tart.open builds and opens a Rojo project, opens it anew when its files changed, and close ends that window and no other: not one of another start, of another place, or that somebody edited",
 	async run({ tell }) {
-		const build = preparedBuild("this", OPENS);
-		const folder = join(build.home, "project");
-		const recordFile = join(build.home, "opened-windows.json");
-		const record = () => JSON.parse(readFileSync(recordFile, "utf8"));
-		mkdirSync(folder, { recursive: true });
-		const write = (version) => writeFileSync(join(folder, "default.project.json"), JSON.stringify(projectFor(NAME, OPENS, version)));
-
-		// The real plugins folder, as it's asked whether Tart is in it.
-		const env = { ...serverEnv(build), TART_PLUGINS_DIR: undefined };
+		const { build, recordFile, record, write, agent: start } = ownProject();
 		let agent;
-		const begin = async () => {
-			agent = startClient({ env }, { dist: build.dist, cwd: folder });
-			await agent.initialize();
-		};
+		const begin = async () => (agent = await start());
 		const wrong = [];
 		const took = [];
 		const say = async (what, code) => {

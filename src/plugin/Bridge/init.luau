@@ -344,9 +344,11 @@ local function ask(method: string, params: { [string]: any }, deadline: Deadline
 		local waiting = pending[id]
 		if not waiting then return end
 		-- What it started has no caller any more.
-		if method == "tool/invoke" or method == "test/ready" then
+		if method == "tool/invoke" or method == "test/ready" or method == "test/start" then
 			send({ jsonrpc = "2.0", method = "tool/cancel", params = { id = id } })
 		end
+		-- It may have been given its turn already, which others wait for, and only the answer says so.
+		if method == "test/start" then return end
 		waiting(false, if Deadline.Cancelled(deadline)
 			then `the call was cancelled while waiting for {method}`
 			else `the server didn't answer {method} in time`)
@@ -471,9 +473,10 @@ function Bridge.Test(action: string, params: { [string]: any }?): (any?, string?
 	local sent: { [string]: any } = table.clone(params or {})
 	sent.test = Scope.Test()
 	local left = Deadline.Send(Scope.Deadline())
-	if action == "ready" and left then sent.remainingMs = math.ceil(left.left * 1000) end
+	local isLimited = action == "ready" or action == "start"
+	if isLimited and left then sent.remainingMs = math.ceil(left.left * 1000) end
 	-- Only waits end with the call that asked for them: a cancelled call still has to stop what it started.
-	local ok, payload = request(`test/{action}`, sent, if action == "await" or action == "ready" then Scope.Deadline() else Deadline.In(nil))
+	local ok, payload = request(`test/{action}`, sent, if action == "await" or isLimited then Scope.Deadline() else Deadline.In(nil))
 	if not ok then return nil, payload end
 	return payload, nil
 end

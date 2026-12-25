@@ -2,7 +2,6 @@
 
 import { httpAlive, withSink } from "./facts.mjs";
 import { IN_PLUGIN_VM, SERVER, client, ms, problem, sleep } from "./studio.mjs";
-import { oneStart } from "../../dist/studio/starts.js";
 
 const MB = 1024 * 1024;
 
@@ -116,8 +115,6 @@ export const soloConnections = [
 	},
 ];
 
-/** How many play in each test. Only a multiplayer test lets the next one start while its server still runs. */
-const AGAIN = [2, 1];
 const SLOW_END_SECONDS = 4;
 
 /** `ask`'s answer once it's `wanted`, or the last thing it said. */
@@ -131,15 +128,10 @@ export const playAgain = {
 	name: "play-again",
 	seconds: 30,
 	proves: "a playtest started while the last one's server is still shutting down has its own server and clients, numbered from 1",
-	run: ({ studio, tap }) => oneStart(async () => {
+	async run({ studio, tap }) {
 		const from = tap.linked.length;
 		const wrong = [];
-		studio.mayBeRunning = true;
-		await studio.probe("play_again", { args: { players: AGAIN }, ...IN_PLUGIN_VM });
-		for (const [index, players] of AGAIN.entries()) {
-			const round = index + 1;
-			const server = await untilSays(tap, round, () => studio.luau('return game:GetService("StudioTestService"):GetTestArgs().round', { ...SERVER, ...IN_PLUGIN_VM }));
-			if (server !== round) return { ok: false, value: `test ${round}'s server never answered: ${server}` };
+		const played = async (round, players) => {
 			await studio.luau(`workspace:SetAttribute("LiveRound", ${round})`, SERVER);
 			for (let player = 1; player <= players; player++) {
 				const its = await untilSays(tap, round, () => studio.luau('return workspace:GetAttribute("LiveRound")', client(player)));
@@ -147,10 +139,16 @@ export const playAgain = {
 			}
 			const { text } = await studio.tool("playtest", { action: "status" });
 			if (!new RegExp(`\\b${players} clients?\\b(?! \\()`).test(text)) wrong.push(`test ${round} was "${text}"`);
-			if (round === AGAIN.length) break;
-			await studio.luau(`game:BindToClose(function() task.wait(${SLOW_END_SECONDS}) end)`, SERVER);
-			await studio.probe("end_test", { ...SERVER, ...IN_PLUGIN_VM });
-		}
+		};
+		// Only a multiplayer test lets the next one start while its server still runs, and only one that isn't Tart's: that waits for the last to go.
+		await studio.start({ players: 2 });
+		await played(1, 2);
+		await studio.luau(`game:BindToClose(function() task.wait(${SLOW_END_SECONDS}) end)`, SERVER);
+		await studio.probe("play_solo", IN_PLUGIN_VM);
+		await studio.probe("end_test", { ...SERVER, ...IN_PLUGIN_VM });
+		const server = await untilSays(tap, "by hand", () => studio.luau('return game:GetService("StudioTestService"):GetTestArgs().from', { ...SERVER, ...IN_PLUGIN_VM }));
+		if (server !== "by hand") return { ok: false, value: `the second test's server never answered: ${server}` };
+		await played(2, 1);
 		const { clean, detail } = await studio.cleanUp();
 		if (!clean) wrong.push(detail);
 		const linked = tap.linked.slice(from);
@@ -158,7 +156,7 @@ export const playAgain = {
 		const overlap = servers[0]?.wentAt - servers[1]?.cameAt;
 		if (!(overlap > 0)) wrong.push("the first test was gone before the next one came, so this proves nothing");
 		return { ok: wrong.length === 0, value: [...wrong, `the first test's server went ${ms(overlap)} after the next one's came`].join("; ") };
-	}),
+	},
 };
 
 export const twoConnections = [

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { Bridge } from "./bridge.mjs";
 import { MOST_WINDOWS, ORIGINAL, OUT, REPO, compileServer, fixtureFile, prepare, preparedBuild } from "./build.mjs";
-import { phases, pluginsFor, studioWindows } from "./checks.mjs";
+import { phases, pluginsFor } from "./checks.mjs";
 import { clearAway, compare, upfront } from "./compare.mjs";
 import { FACTS_FILE, Facts } from "./facts.mjs";
 import { SignedOutError } from "../../dist/studio/arrival.js";
@@ -167,9 +167,7 @@ async function runPhases({ summary, facts, asked, expected, work, isShared, pict
 	if (passes) studio.stops = passes.share(studio.stops);
 	try {
 		for (let phase; !window.isLost && (phase = work.take()); work.done(phase)) {
-			// A window behind a server of someone's own needn't be a process here, and others may be.
-			const listed = options.port ? async () => undefined : studioWindows;
-			const own = { studio, build, window, trace, studioWindows: listed, out: pictures, facts, ...asked, rounds, pluginSource: build.plugin, tap: bridge.tap, tell: (line) => print(`>>    ${line}`) };
+			const own = { studio, build, window, trace, out: pictures, facts, ...asked, rounds, pluginSource: build.plugin, tap: bridge.tap, tell: (line) => print(`>>    ${line}`) };
 			const run = passes?.share(own) ?? own;
 			const startedAt = performance.now();
 			say(`\n${phase.name}${here}: ${phase.opens}`);

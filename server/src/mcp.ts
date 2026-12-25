@@ -21,6 +21,7 @@ import { luauFiles } from "./luau-files.js";
 import { LIB_NAME_RE, defaultLibStore, hashSource } from "./libs.js";
 import { RETRY_KEY, type ToolDefinition, type ToolResult } from "./protocol.js";
 import { settle } from "./postprocess.js";
+import { whileTelling } from "./progress.js";
 import { storeApiKey } from "./upload.js";
 import { StdinMessages } from "./stdin-messages.js";
 import { dataResult, errorResult } from "./results.js";
@@ -34,6 +35,7 @@ import { findWindows, withWindows, withoutWindows } from "./bridge/windows.js";
 import type { ProgressUpdate, Session } from "./bridge/session.js";
 import { OpenedWindows } from "./studio/opened.js";
 import { findPlace } from "./studio/place-files.js";
+import { WAITING_FOR_ITS_TURN } from "./studio/starts.js";
 
 const EAGER_TOOLS = new Set(["run_luau", "playtest"]);
 
@@ -166,31 +168,10 @@ const CLOSE_TOOL: Tool = {
 	annotations: { title: "Close a Studio window", destructiveHint: true },
 };
 
-/** Between two signs of life of something that says nothing for long, and well within what any caller waits without one. */
-const STILL_AT_IT_MS = 5_000;
-
-async function whileTelling<T>(onProgress: ((update: ProgressUpdate) => void) | undefined, first: string, work: (say: (what: string) => void) => Promise<T>): Promise<T> {
-	let told = 0;
-	let what = first;
-	const tell = () => onProgress?.({ progress: ++told, message: what });
-	const timer = setInterval(tell, STILL_AT_IT_MS);
-	tell();
-	try {
-		return await work((next) => {
-			if (next !== what) {
-				what = next;
-				tell();
-			}
-		});
-	} finally {
-		clearInterval(timer);
-	}
-}
-
 async function handleOpen(opened: OpenedWindows, { file, built, project, discard }: Record<string, unknown>, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits): Promise<CallToolResult> {
 	const place = { file: file as string, built: built as string | undefined, project: project as string | undefined };
 	try {
-		return dataResult({ ...await whileTelling(onProgress, "waiting for its turn to start Studio", (say) => opened.open(place, discard === true, say, limits)) });
+		return dataResult({ ...await whileTelling(onProgress, WAITING_FOR_ITS_TURN, (say) => opened.open(place, discard === true, say, limits)) });
 	} catch (err) {
 		return errorResult((err as Error).message);
 	}

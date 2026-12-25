@@ -1,8 +1,8 @@
 import type { IncomingMessage as HttpRequest } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
-import { DroppedCalls, nextCallId, type AskedCall } from "./calls.js";
+import { DroppedCalls, TartError, nextCallId, type AskedCall } from "./calls.js";
 import { config, log } from "../config.js";
-import { RequestLimits } from "../limits.js";
+import { RequestLimits, untilAborted } from "../limits.js";
 import { isValidToken } from "../auth.js";
 import {
 	PROTOCOL_VERSION,
@@ -28,8 +28,11 @@ import { LinkedPeers, LinkedSocket, mayOpen, openedAt, type LinkedHello } from "
 import { CARRY } from "./peer-frames.js";
 import { PartJoiner, sendInFrames } from "./parts.js";
 import { routeFor, ownerOf } from "./routing.js";
+import { whileTelling } from "../progress.js";
+import { WAITING_FOR_ITS_TURN, oneStart } from "../studio/starts.js";
 import { borrowed, studioSettings } from "../studio-settings.js";
 import { Session, type Connection, type ProgressUpdate } from "./session.js";
+import type { Playtest } from "./playtest.js";
 import type { SessionRegistry } from "./registry.js";
 import type { ToolService } from "../mcp.js";
 import { runsLatestSource } from "../build-stamp.js";
@@ -527,6 +530,44 @@ async function updatesState(maxAgeMs?: number) {
 /** What a caller with little time left needs to say how it went. */
 const ANSWER_MS = 1_000;
 
+/**
+ * Notes a playtest that Studio is about to start. Play Solo runs in the window's own process, but each side of a test
+ * with more players is a Studio of its own, so that one waits for its turn and keeps it until they have all signed in.
+ */
+async function startTest(socket: WebSocket, window: Session, asked: unknown, { players, variables, remainingMs, call }: { players?: unknown; variables?: unknown; remainingMs?: unknown; call?: unknown }): Promise<Playtest> {
+	const { tests } = window;
+	const count = typeof players === "number" ? players : 1;
+	const refuseBeside = () => {
+		const other = tests.live.find(({ holdsStudio }) => holdsStudio);
+		if (other) throw new TartError(TartErrorCode.InvalidRequest, `a playtest is already running (${other.describe()})`);
+	};
+	const begin = () => {
+		refuseBeside();
+		const test = tests.start();
+		test.expect(count, variables === true);
+		return test;
+	};
+	if (count < 2) return begin();
+
+	refuseBeside();
+	const tell = (update: ProgressUpdate) => window.handleProgress({ id: String(call), ...update });
+	const answerWithin = typeof remainingMs === "number" ? Math.max(0, remainingMs - ANSWER_MS) : undefined;
+	return whileAsked(socket, asked, answerWithin, ({ signal }) => whileTelling(tell, WAITING_FOR_ITS_TURN, async () => {
+		const begun = new Promise<Playtest>((resolve, reject) => {
+			oneStart(async () => {
+				if (signal.aborted) return;
+				const test = begin();
+				resolve(test);
+				await test.launched();
+			}).catch(reject);
+		});
+		return untilAborted(begun, signal).catch((err: Error) => {
+			if (err !== signal.reason) throw err;
+			throw new Error("no playtest was started: Studios start one at a time, and another was still starting when this call ended");
+		});
+	}));
+}
+
 /** The edit session starting, asking about, or reporting the end of its window's playtest — see bridge/playtest.ts. */
 async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Session, registry: SessionRegistry): Promise<void> {
 	const { id: asked, method, params, call } = msg as JsonRpcRequest<{ id?: unknown; test?: string; reason?: unknown; players?: unknown; variables?: unknown; clients?: unknown; named?: unknown; name?: unknown; was?: unknown; remainingMs?: unknown }>;
@@ -542,14 +583,12 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 
 	switch (method) {
 		case "test/start":
-			const other = tests.live.find(({ holdsStudio }) => holdsStudio);
-			if (other) {
-				replyError(socket, msg, TartErrorCode.InvalidRequest, `a playtest is already running (${other.describe()})`);
-				return;
+			try {
+				const { id } = await startTest(socket, window, asked, { ...params, call });
+				replyOk(socket, msg, { id });
+			} catch (err) {
+				replyError(socket, msg, err instanceof TartError ? err.code : TartErrorCode.InternalError, (err as Error).message);
 			}
-			const started = tests.start();
-			started.expect(typeof params?.players === "number" ? params.players : 1, params?.variables === true);
-			replyOk(socket, msg, { id: started.id });
 			return;
 		case "test/ended":
 			tests.get(String(params?.id))?.finish(typeof params?.reason === "string" ? params.reason : "the playtest ended");
@@ -721,7 +760,8 @@ async function invokeTool(
 		const reply = await whileAsked(socket, msg.id, params.remainingMs, async (limits) => {
 			const { target, problem } = await routeFor(owner, args, limits.signal, about);
 			if (!target) throw new Error(problem ?? "the Studio window's connection dropped, so it didn't run");
-			return callWithLibs(owner, target, name, { ...args, __depth: depth + 1, __test: about }, undefined, limits, from);
+			const tell = (update: ProgressUpdate) => caller.handleProgress({ id: String(msg.call), ...update });
+			return callWithLibs(owner, target, name, { ...args, __depth: depth + 1, __test: about }, tell, limits, from);
 		});
 		replyOk(socket, msg, { result: await settle(name, reply) });
 	} catch (err) {

@@ -19,7 +19,7 @@ writeFileSync(PLUGIN, "");
 const { connectPlugin, serveHere, textOf, until, wait } = await import("./harness.mjs");
 const { OpenedWindows, studio } = await import("../dist/studio/opened.js");
 const { endUnchanged, isAlive, powershell, processesConnectedTo } = await import("../dist/studio/processes.js");
-const { oneStart } = await import("../dist/studio/starts.js");
+const { WAITING_FOR_ITS_TURN, oneStart } = await import("../dist/studio/starts.js");
 const { findPlace } = await import("../dist/studio/place-files.js");
 const { config } = await import("../dist/config.js");
 
@@ -249,6 +249,104 @@ describe("tart.open", { skip: !isWindows }, () => {
 		assert.match(await run("return tart.place((await tart.places())[0]).close()"), /saved in it before: .*saved .*\.rbxl/);
 		assert.deepEqual(readdirSync(places).length, 1);
 	});
+});
+
+describe("a playtest with several players", () => {
+	/** Asks for one in a window of its own. `id` is set once it may start. */
+	async function windowOf(box, placeName, onCall) {
+		const window = await connectPlugin(box, { placeName, onCall });
+		const start = (params = {}, call) => {
+			const reply = window.request("test/start", { players: 2, ...params }, call);
+			const asked = { cancel: reply.cancel, answer: reply.then(({ result, error }) => (error ? error.message : (asked.id = result.id))) };
+			return asked;
+		};
+		const arrive = async (test, ...players) => {
+			await window.playtest({ role: "server", test });
+			for (const player of players) await window.playtest({ role: "client", player, test });
+		};
+		return { ...window, start, arrive, end: (id) => window.request("test/ended", { id }) };
+	}
+
+	test("starts only when no other Studio is starting, and nothing starts until all of it is up", { skip: !isWindows }, async (t) => {
+		const { fake, place, run } = await withStudio(t);
+		const [one, two, solo] = await Promise.all(["One", "Two", "Solo"].map((name) => windowOf(fake.box, name)));
+		const first = one.start();
+		await first.answer;
+		const second = two.start();
+		const opening = run(`return tart.open(${js(place("Shop.rbxl"))})`);
+		await solo.start({ players: 1 }).answer;
+		await one.arrive(first.id, 1);
+		await wait(50);
+		assert.deepEqual([second.id, fake.opens], [undefined, []]);
+
+		fake.connects = false;
+		await one.playtest({ role: "client", player: 2, test: first.id });
+		await second.answer;
+		assert.deepEqual(fake.opens, []);
+		await two.arrive(second.id, 1, 2);
+		await until(() => fake.opens.length === 1);
+
+		await one.end(first.id);
+		const third = (await windowOf(fake.box, "Three")).start();
+		await wait(50);
+		assert.equal(third.id, undefined);
+		await fake.plug(fake.processes[0]);
+		assert.match(await opening, /tart\.place\("Shop_rbxl_/);
+		await third.answer;
+		assert.ok(third.id);
+	});
+
+	test("gives its turn back however it ends, and one that nobody waits for any more never takes it", async (t) => {
+		const { box, registry } = await serveHere(t);
+		let next;
+		const one = await windowOf(box, "One");
+		const two = await windowOf(box, "Two", async ({ id }) => void (await (next = two.start({}, id)).answer));
+		const first = one.start();
+		await first.answer;
+		assert.match(await one.start().answer, /already running/);
+
+		const cancelled = two.start();
+		await wait(20);
+		cancelled.cancel();
+		assert.match(await cancelled.answer, /another was still starting/);
+		assert.match(await two.start({ remainingMs: 1_050 }).answer, /another was still starting/);
+		const lost = await windowOf(box, "Lost");
+		lost.start();
+		await lost.close();
+
+		const told = [];
+		const called = registry.all().find(({ sessionId }) => sessionId === two.sessionId).call("playtest", {}, ({ message }) => told.push(message));
+		await until(() => told.length > 0);
+		assert.deepEqual([told, next.id], [[WAITING_FOR_ITS_TURN], undefined]);
+
+		await one.end(first.id);
+		await called;
+		assert.ok(next.id, "a start that was called off kept the turn");
+		const last = one.start();
+		await wait(20);
+		assert.equal(last.id, undefined);
+		// Two's own window closes with its test halfway up, and doesn't come back.
+		const { returnMs } = config;
+		config.returnMs = 50;
+		t.after(() => (config.returnMs = returnMs));
+		await two.close();
+		await last.answer;
+		assert.ok(last.id);
+	});
+});
+
+test("Studios start one at a time, and one that fails lets the next start", async () => {
+	const said = [];
+	const start = (name, fails) => oneStart(async () => {
+		said.push(`${name} starts`);
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		said.push(`${name} is up`);
+		if (fails) throw new Error("signed out");
+		return name;
+	});
+	const all = await Promise.allSettled([start("one"), start("two", true), start("three")]);
+	assert.deepEqual(said, ["one starts", "one is up", "two starts", "two is up", "three starts", "three is up"]);
+	assert.deepEqual(all.map(({ status }) => status), ["fulfilled", "rejected", "fulfilled"]);
 });
 
 describe("the machine's own processes", { skip: !isWindows }, () => {

@@ -37,6 +37,8 @@ async function takeTurn(): Promise<() => Promise<void>> {
 	}
 }
 
+export const WAITING_FOR_ITS_TURN = "waiting for its turn to start Studio";
+
 let starting: Promise<unknown> = Promise.resolve();
 
 /** Runs `start` when all before it are over, on the whole machine. Studios that start together can trade in the same sign-in, and Roblox then signs the person out. */

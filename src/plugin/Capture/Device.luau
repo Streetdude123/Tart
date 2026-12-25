@@ -25,6 +25,13 @@ local function turn(orientation: any): (boolean, any)
 	return pcall(simulator().SetOrientationAsync, simulator(), orientation)
 end
 
+-- How the game has its players hold a phone.
+local function held(): any
+	local player = game:GetService("Players").LocalPlayer
+	local own: any = player and player:FindFirstChildOfClass("PlayerGui")
+	return (own or game:GetService("StarterGui") :: any).ScreenOrientation
+end
+
 -- "phone", "tablet portrait", or a device's own id. Returns why not when there is none like it.
 function Device.Named(name: string): (Chosen?, string?)
 	local base, turned = string.gsub(name, " portrait$", "")
@@ -36,7 +43,12 @@ function Device.Named(name: string): (Chosen?, string?)
 	if id ~= "default" and not table.find(ids, id) then
 		return nil, `there is no device "{base}". Use desktop, phone, tablet or console, or one of {table.concat(ids, ", ")}`
 	end
-	return { id = id, orientation = if turned > 0 then Enum.ScreenOrientation.Portrait else Enum.ScreenOrientation.LandscapeLeft }, nil
+	local way = held()
+	if turned > 0 and string.find(way.Name, "^Landscape") then
+		return nil, `players can't hold this game upright: StarterGui.ScreenOrientation is {way.Name}`
+	end
+	local isUpright = turned > 0 or way == Enum.ScreenOrientation.Portrait
+	return { id = id, orientation = if isUpright then Enum.ScreenOrientation.Portrait else Enum.ScreenOrientation.LandscapeLeft }, nil
 end
 
 -- Returns once the view has the device's size, with what undoes it. Every device keeps how it was last turned.

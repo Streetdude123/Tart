@@ -14,7 +14,9 @@ import { otherTart, STREAMS } from "./neighbour.mjs";
 import { measurePicture } from "./pictures.mjs";
 import { IN_PLUGIN_VM, SERVER, client, firstLine, isAlive, median, ms, oneStart, sleep } from "./studio.mjs";
 import { runErrors } from "./run-errors.mjs";
+import { conditionChecks, conditionsTwo } from "./condition-questions.mjs";
 import { variableChecks } from "./crash-questions.mjs";
+import { leakChecks } from "./leak-questions.mjs";
 import { recovery } from "./recovery.mjs";
 import { styles } from "./styles.mjs";
 import { undo, undoEngine } from "./undo.mjs";
@@ -630,7 +632,7 @@ export const phases = [
 			leavesNothing("solo-leaves-nothing"),
 		],
 	},
-	{ name: "tools", alone: true, opens: "Play Solo four times, started by Remotes.Playtest, try_scripts and playtest", checks: [...toolsEngine, ...byTools, ...variableChecks, stopTruth] },
+	{ name: "tools", alone: true, opens: "Play Solo six times, started by Remotes.Playtest, try_scripts, profile_scripts and playtest", checks: [...toolsEngine, ...byTools, ...variableChecks, ...conditionChecks, ...leakChecks, stopTruth] },
 	{
 		name: "two",
 		alone: true,
@@ -653,6 +655,7 @@ export const phases = [
 	{ name: "undo-engine", opens: "Play Solo once, and it times and asks what the undo steps stand on", onRequest: true, prepare: ({ studio }) => studio.probe("settled"), checks: undoEngine },
 	{ name: "starts", opens: "Play Solo, started and stopped --starts times", onRequest: true, checks: [bootOrder] },
 	{ name: "by-hand", opens: "whatever you start: it asks you to press Play", onRequest: true, checks: byHand },
+	{ name: "conditions", alone: true, opens: "a multiplayer test: three extra Studio windows", onRequest: true, checks: [conditionsTwo] },
 	{ name: "recovery", alone: true, opens: "Play Solo once, and it ends the fixture's Studio in the middle and opens it again", onRequest: true, checks: [recovery] },
 	{ name: "killed", opens: "Play Solo eight times through the original's server", onRequest: true, byOriginal: true, checks: [killedServer] },
 ];

@@ -2,7 +2,7 @@
 // which the run puts it away too, however this ends.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { OPENED } from "../../dist/studio/opened.js";
 import { PLACES } from "../../dist/studio/place-files.js";
@@ -84,6 +84,88 @@ export const oneAtATime = {
 			await agent.stop();
 		}
 		return { ok: wrong.length === 0, value: [...wrong, ...took].join("; ") };
+	},
+};
+
+/** A project with scripts, whose files change while its window is open. */
+export const playsItsFiles = {
+	name: "plays-its-files",
+	seconds: 75,
+	proves: "a playtest in a window that tart.open opened runs the scripts as the files are now, without a new window, keeps what was changed there and names what it lacks, and apply_fix needs no Rojo there",
+	async run({ tell }) {
+		const { folder, record, write, agent: start } = ownProject();
+		const src = join(folder, "src");
+		const wrong = [];
+		const took = [];
+		const agent = await start();
+		const say = async (what, code) => {
+			const at = performance.now();
+			const text = textOf(await agent.execute({ code }));
+			took.push(`${what} ${ms(performance.now() - at)}`);
+			tell(`${what}: ${text.replaceAll("\n", " | ").slice(0, 500)}`);
+			return text;
+		};
+		const want = (text, expected, what) => expected.test(text) || wrong.push(`${what}: ${text.slice(0, 400)}`);
+		const put = (name, text) => {
+			mkdirSync(join(src, name, ".."), { recursive: true });
+			writeFileSync(join(src, name), text);
+		};
+		const project = (version) => {
+			write(version);
+			const file = join(folder, "default.project.json");
+			const made = JSON.parse(readFileSync(file, "utf8"));
+			made.tree.ServerScriptService = { Game: { $path: "src" } };
+			writeFileSync(file, JSON.stringify(made));
+		};
+		const inIt = (code) => `const [handle] = await tart.places(); const game = tart.place(handle); ${code}`;
+		const PLAYED = `local game_ = game.ServerScriptService.Game local names = {} for _, each in game_:GetDescendants() do table.insert(names, each.Name) end table.sort(names) return table.concat(names, " ") .. "; " .. tostring(require(game_.Prices)) .. "; " .. tostring(workspace:GetAttribute("Main"))`;
+		const play = (what) => say(what, inIt(`const reply = await game.playtest({ action: "run", server: ${JSON.stringify(PLAYED)} }); return [reply.data, reply.text];`));
+		rmSync(src, { recursive: true, force: true });
+		try {
+			project("one");
+			put("Prices.luau", "return 'first'");
+			put("Old/Gone.luau", "return 0");
+			put("Main.server.luau", "workspace:SetAttribute('Main', 'first')");
+			await say("open", 'await tart.open("."); return "open"');
+			const [first] = record();
+			want(await play("a test of the files as opened"), /Gone Main Old Prices; first; first"(?![^]*in the files)/, "the first test");
+
+			put("Prices.luau", "return 'second'");
+			put("Main.server.luau", "workspace:SetAttribute('Main', 'second')");
+			put("New/Till.luau", "return 0");
+			rmSync(join(src, "Old"), { recursive: true });
+			const second = await play("a test of changed files");
+			want(second, /Main New Prices Till; second; second"/, "the changed files");
+			want(second, /window got 6 changes in the files/, "saying so");
+
+			put("Prices.luau", "return 'third'");
+			want(await say("a timeline of a changed file", inIt(`return (await game.run_timeline({ events: [{ at: 0, context: "server", code: "print('PRICE', require(game.ServerScriptService.Game.Prices))" }] })).text;`)), /PRICE third/, "a timeline");
+			want(await say("a fix without Rojo", inIt(`return game.apply_fix({ script: "ServerScriptService.Game.Prices", edits: [{ old: "third", new: "fixed" }], check: "return require(game.ServerScriptService.Game.Prices) == 'fixed'" });`)), /applied to .*Prices\.luau[^]*check passed/, "apply_fix");
+			if (!readFileSync(join(src, "Prices.luau"), "utf8").includes("fixed")) wrong.push("the fix isn't in the file");
+			await say("stop", inIt('return game.playtest({ action: "stop" })'));
+
+			put("Prices.luau", "return 'fourth'");
+			want(await say("open it again", 'const before = await tart.places(); await tart.open("."); return [before, await tart.places()];'), /got 1 change in the files[^]*\["(\w+)"\],\s*\["\1"\]/, "the same window");
+
+			await say("a change in the window", inIt(`return (await game.run_luau({ code: "game.ServerScriptService.Game.Prices.Source = \\"return 'mine'\\"" })).data;`));
+			put("Prices.luau", "return 'fifth'");
+			project("two");
+			const last = await play("a test of what can't be brought over");
+			want(last, /; mine; second"/, "what was changed in the window");
+			want(last, /NOT as its files are now: ServerScriptService\.Game\.Prices \(changed in the window\), Workspace \(/, "naming what it lacks");
+
+			writeFileSync(join(folder, "default.project.json"), "{ nonsense");
+			want(await play("a test of a broken project"), /rojo couldn't build/, "a project that can't be built");
+			if (record()[0]?.id !== first.id) wrong.push("it isn't the window it was");
+			want(await say("close", inIt("return game.close({ discard: true })")), /^closed /, "closing");
+			const places = join(folder, "..", PLACES);
+			const left = readdirSync(places);
+			if (left.length > 0) wrong.push(`left in ${PLACES}: ${left.join(", ")}`);
+		} finally {
+			rmSync(src, { recursive: true, force: true });
+			await agent.stop();
+		}
+		return { ok: wrong.length === 0, value: [...wrong, took.join(", ")].join("; ") };
 	},
 };
 

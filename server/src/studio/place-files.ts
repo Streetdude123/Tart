@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { config } from "../config.js";
@@ -16,26 +16,35 @@ export interface PlaceFile {
 	built?: string;
 	/** The project it is built from. */
 	project?: string;
+	/** Where that chat finds its tools, for building it again. */
+	tools?: string;
 }
 
 /** In the state folder: the builds of Rojo projects that Tart opens. */
 export const PLACES = "places";
+const ownHash = (path: string) => createHash("sha256").update(path.toLowerCase()).digest("hex").slice(0, 6);
 export const hashOf = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
-function build(project: string): Promise<PlaceFile> {
+/** Where Tart keeps what the window of `file` was opened with, and what it was brought up to since. Somebody may save over the file itself. */
+export function copiesOf(file: string): { opened: string; played: string } {
+	const own = join(config.stateDir, PLACES, `${basename(file).replace(/\.rbxlx?$/i, "")}-${ownHash(file)}`);
+	return { opened: `${own}.opened`, played: `${own}.played` };
+}
+
+export function build(project: string, tools = process.env.PATH): Promise<PlaceFile> {
 	const folder = join(config.stateDir, PLACES);
 	mkdirSync(folder, { recursive: true });
 	const inFolder = basename(project) === "default.project.json" ? basename(dirname(project)) : basename(project).replace(/\.project\.json$/i, "");
 	const { name = inFolder } = readProject(project);
 	// A local place is known by its file's name, its saved libraries too, so each project keeps one of its own.
-	const own = `${sanitizeName(name)}-${createHash("sha256").update(project.toLowerCase()).digest("hex").slice(0, 6)}`;
-	const built = join(folder, `${own}.${process.pid}-${Date.now()}.new.rbxl`);
+	const own = `${sanitizeName(name)}-${ownHash(project)}`;
+	const built = join(folder, `${own}.${randomUUID()}.new.rbxl`);
 	return new Promise((done, fail) => {
-		execFile("rojo", ["build", project, "-o", built], { cwd: dirname(project), timeout: BUILT_WITHIN_MS, windowsHide: true }, (err, stdout, stderr) => {
-			if (!err && existsSync(built)) return done({ file: join(folder, `${own}.rbxl`), built, project });
+		execFile("rojo", ["build", project, "-o", built], { cwd: dirname(project), env: { ...process.env, PATH: tools }, timeout: BUILT_WITHIN_MS, windowsHide: true }, (err, stdout, stderr) => {
+			if (!err && existsSync(built)) return done({ file: join(folder, `${own}.rbxl`), built, project, tools });
 			rmSync(built, { force: true });
 			if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") return fail(new Error("There's no `rojo` on PATH to build that project with. Install Rojo, or build the place yourself and open the .rbxl"));
-			fail(new Error(`rojo couldn't build ${project}, so nothing was opened:\n${(stderr || stdout || err?.message || "it said nothing").trim()}`));
+			fail(new Error(`rojo couldn't build ${project}, so its files as they are now can't be played:\n${(stderr || stdout || err?.message || "it said nothing").trim()}`));
 		});
 	});
 }

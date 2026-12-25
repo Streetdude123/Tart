@@ -1,13 +1,16 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { SessionRegistry } from "../bridge/registry.js";
 import type { Connection, Session } from "../bridge/session.js";
 import { config, log } from "../config.js";
+import { changesInFiles, type FilesNow } from "../bridge/ready.js";
 import { untilAborted, type CallLimits } from "../limits.js";
+import { textOf } from "../results.js";
 import { findTartPlugins, pluginsFolder } from "../plugin-update.js";
 import { borrowed } from "../studio-settings.js";
 import { NotConnectedError, arrive, machine } from "./arrival.js";
-import { clearBuild, hashOf, putInPlace, type PlaceFile } from "./place-files.js";
+import { build, clearBuild, copiesOf, hashOf, putInPlace, type PlaceFile } from "./place-files.js";
+import { changesIn } from "./place-changes.js";
 import { endAll, isSame, isStudio, isTestOf, isTitleOf, isWindowOf, lockedBy, processOf, processesConnectedTo, removeLock, sleep, type Started, type StudioProcess } from "./processes.js";
 import { oneStart } from "./starts.js";
 
@@ -18,6 +21,7 @@ interface OpenedWindow extends Started {
 	hash: string;
 	/** What the file was built from. Only such a file is Tart's to remove. */
 	project?: string;
+	tools?: string;
 	/** The processes of the chats that asked for it. */
 	chats?: number[];
 }
@@ -69,7 +73,9 @@ export class OpenedWindows {
 	/** By file, for whoever wants it opened again. */
 	private readonly closing = new Map<string, Promise<unknown>>();
 
-	constructor(private readonly registry: SessionRegistry, private readonly on: StudioMachine = studio) {}
+	constructor(private readonly registry: SessionRegistry, private readonly on: StudioMachine = studio) {
+		registry.refresh = (session) => this.refresh(session);
+	}
 
 	/** Read anew each time: what is open outlives this process, and sometimes another one of this home opened it. */
 	private read(): OpenedWindow[] {
@@ -93,6 +99,7 @@ export class OpenedWindows {
 
 	private forget(gone: OpenedWindow): string | undefined {
 		this.write(this.read().filter((each) => !isSame(each, gone)));
+		for (const copy of Object.values(copiesOf(gone.file))) rmSync(copy, { force: true });
 		removeLock(gone.file);
 		return gone.project === undefined ? undefined : clearBuild(gone.file, gone.hash);
 	}
@@ -116,7 +123,7 @@ export class OpenedWindows {
 		// Asked again after the bridge was lost: its build is where Studio opens it already.
 		if (place.built && !existsSync(place.built)) place = { ...place, built: undefined };
 		try {
-			return (await this.asOpened(place)) ?? (await this.openAnew(place, asked, say, limits));
+			return (await this.asOpened(place, asked)) ?? (await this.openAnew(place, asked, say, limits));
 		} finally {
 			// One that failed to connect is open too.
 			if (asked.by !== undefined) this.askedBy(place.file, asked.by);
@@ -136,15 +143,61 @@ export class OpenedWindows {
 	}
 
 	/** The window Tart opened for just this, if it's connected, which takes no look at all of Studio and no turn. */
-	private async asOpened(place: PlaceFile): Promise<OpenedPlace | undefined> {
+	private async asOpened(place: PlaceFile, { discard }: Asked): Promise<OpenedPlace | undefined> {
 		const { file, built } = place;
 		const mine = this.read().find((window) => window.file === file);
 		if (!mine || lockedBy(file) !== mine.id) return undefined;
 		const session = await this.sessionOf(mine);
 		if (!session || session.isEnding) return undefined;
-		if (isOutdated(place, mine)) return undefined;
-		if (built) clearBuild(built, mine.hash);
-		return { handle: this.registry.handleOf(session), note: STILL_THERE };
+		const handle = this.registry.handleOf(session);
+		if (!isOutdated(place, mine)) {
+			if (built) clearBuild(built, mine.hash);
+			return { handle, note: STILL_THERE };
+		}
+		// A test that is running has the old files, and a window that is to lose what was changed in it has to go.
+		if (discard || session.tests.live.length > 0) return undefined;
+		const { updated, not, unknown } = await this.bring(session, mine, built ?? file);
+		if (not || unknown) return undefined;
+		if (built) rmSync(built, { force: true });
+		return { handle, note: updated === 0 ? STILL_THERE : `it was open already and got ${changesInFiles(updated)}. Whatever else was changed in it is still there` };
+	}
+
+	/** Before a playtest in a window: has it play its files as they are now, or gives what it won't have of them. Nothing for a window that isn't Tart's. */
+	async refresh(session: Session): Promise<FilesNow | undefined> {
+		if (process.platform !== "win32") return undefined;
+		const id = await this.processOf(session);
+		const mine = this.read().find((window) => window.id === id);
+		if (!mine) return undefined;
+		const { file, project, tools } = mine;
+		const from = project ?? file;
+		if (!existsSync(from)) return { updated: 0, unknown: `${from} is gone` };
+		const now = project ? (await build(project, tools)).built! : file;
+		try {
+			// After an update the window may still lack what couldn't be brought over, which each test has to say.
+			if (hashOf(now) === mine.hash && !existsSync(copiesOf(file).played)) return undefined;
+			return await this.bring(session, mine, now);
+		} finally {
+			if (project) rmSync(now, { force: true });
+		}
+	}
+
+	/** Has the plugin put into the window what `now` holds and it lacks, as far as that goes without opening it again. */
+	private async bring(session: Session, { file }: OpenedWindow, now: string): Promise<FilesNow> {
+		const { opened, played } = copiesOf(file);
+		let changes;
+		try {
+			changes = changesIn(opened, existsSync(played) ? played : undefined, now);
+		} catch (err) {
+			return { updated: 0, unknown: (err as Error).message };
+		}
+		const { scripts, others } = changes;
+		if (scripts.length === 0) return { updated: 0, ...(others.length > 0 && { not: others }) };
+		const reply = await this.registry.whileServing(session.call("peer", { action: "update", changes: scripts }));
+		if (reply.isError) throw new Error(textOf(reply.content));
+		const { updated, kept } = reply.structuredContent as { updated: number; kept: string[] };
+		copyFileSync(now, played);
+		const not = [...kept, ...others];
+		return { updated, ...(not.length > 0 && { not }) };
 	}
 
 	private async openInTurn(place: PlaceFile, discard: boolean, say: (what: string) => void): Promise<OpenedPlace> {
@@ -182,10 +235,13 @@ export class OpenedWindows {
 		return new Error(`${basename(file)} is open, but without what ${project ?? "the file"} holds now, and that window couldn't be closed for the new one: ${why}`);
 	}
 
-	private async start({ file, project }: PlaceFile, kept: string | undefined, say: (what: string) => void): Promise<OpenedPlace> {
+	private async start({ file, project, tools }: PlaceFile, kept: string | undefined, say: (what: string) => void): Promise<OpenedPlace> {
 		if (!existsSync(file)) throw new Error(`${file} is gone. Open it again`);
 		const hash = hashOf(file);
-		const handle = await this.connected(file, undefined, say, (opened) => this.remember({ ...opened, file, project, hash }));
+		const { opened: copy } = copiesOf(file);
+		mkdirSync(dirname(copy), { recursive: true });
+		copyFileSync(file, copy);
+		const handle = await this.connected(file, undefined, say, (opened) => this.remember({ ...opened, file, project, tools, hash }));
 		return { handle, note: [kept && `what somebody had saved in the last build is in ${kept} now`, CLOSE_IT].filter(Boolean).join("; ") };
 	}
 

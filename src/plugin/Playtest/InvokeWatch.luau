@@ -104,6 +104,9 @@ local function start(points: Breakpoints.Breakpoints, players: number?, ready: b
 	local failure = Session.Stop()
 	if failure then error(failure, 0) end
 	InvokeWatch.Remove()
+	local stale: string? = Session.Refresh()
+	if stale then error(stale, 0) end
+	launch.refreshed = true
 
 	placed = points
 	local set = setAll(points)

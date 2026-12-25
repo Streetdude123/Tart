@@ -76,7 +76,7 @@ local function putBack(): string?
 end
 
 -- Writing Source could lose what the person has typed but Studio hasn't taken over into it.
-local function hasUnsavedEdits(instance: Instance, source: string): boolean
+function Swap.HasUnsavedEdits(instance: Instance, source: string): boolean
 	local readable, shown = pcall(function(): string
 		return (game:GetService("ScriptEditorService") :: any):GetEditorSource(instance)
 	end)
@@ -95,7 +95,7 @@ local function plan(replacements: { Replacement }): ({ string }?, string?)
 		given[instance] = true
 		local current, why = Swap.ReadSource(instance)
 		if not current then return nil, why end
-		if hasUnsavedEdits(instance, current) then
+		if Swap.HasUnsavedEdits(instance, current) then
 			return nil, `{name} has edits in the script editor that aren't in its Source, so it wasn't touched. Ask the user to commit or discard them`
 		end
 		local carried, excess = Original.Attach(replacement.source, current)

@@ -136,13 +136,13 @@ const OPEN_TOOL: Tool = {
 	name: "open",
 	description:
 		"Opens a place in a Studio window of its own and answers once Tart's plugin in it is connected. `file` is a .rbxl or .rbxlx, or a Rojo project " +
-		"(.project.json or its folder), which is built as its files are now. A file that is open already gives that window, unless Tart " +
-		"opened it and the file or project has changed since: that window is closed for a new one, or this fails and says why it can't be. In `execute`: `const game = await tart.open(\"build/test.rbxl\")`, then game.<tool>() or plain tart.<tool>(), which goes there from now on, and game.close() when done, unless the user is to look at it. Windows only.",
+		"(.project.json or its folder), which is built as its files are now. A file that is open already gives that window. If Tart " +
+		"opened it and the file or project has changed since, it gets the changed scripts; when more than scripts changed, it is closed for a new one, or this fails and says why it can't be. A playtest there gets the changed scripts by itself. In `execute`: `const game = await tart.open(\"build/test.rbxl\")`, then game.<tool>() or plain tart.<tool>(), which goes there from now on, and game.close() when done, unless the user is to look at it. Windows only.",
 	inputSchema: {
 		type: "object",
 		properties: {
 			file: { type: "string", description: "Relative to the folder the agent was started in." },
-			discard: { type: "boolean", description: "Close an outdated window even if somebody changed it by hand." },
+			discard: { type: "boolean", description: "Close an outdated window for a new one, whatever was changed in it." },
 		},
 		required: ["file"],
 	},

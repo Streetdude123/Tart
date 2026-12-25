@@ -110,6 +110,9 @@ function Tool.Run(arguments: {
 	local launched: Swap.Launched
 	local changed = ""
 	if arguments.scripts then
+		local stale: string? = Session.Refresh()
+		if stale then return Reply.Fail(stale) end
+		launch.refreshed = true
 		local replacements, unreadable = Replacement.ReadAll(arguments.scripts)
 		if not replacements then return Reply.Fail(unreadable :: string) end
 		launched = Swap.Launch(replacements, launch, arguments._run)

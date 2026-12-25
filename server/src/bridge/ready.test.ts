@@ -28,6 +28,8 @@ test("a game that never settles is played all the same, and the reply names what
 	const { running, asked } = playtest([{ waited: false }], [{ waited: true, why: "a frame took 0.4s" }]);
 	assert.equal(await whenReady(running, {}, "Shop", asked), undefined);
 	assert.deepEqual(running.ready, { seconds: 0, unsettled: "a frame took 0.4s (client 1)" });
+	const [files] = launchNotes({ files: { updated: 2, not: ["A", "B", "C", "D", "E", "F", "G"] } }).slice(-1);
+	assert.match(files!, /^NOT as its files are now: A, B, C, D, E, F and 1 more\. tart\.open/);
 	assert.match(launchNotes(running)[0]!, /^Not quiet 0\.0s after connecting: a frame took 0\.4s \(client 1\)\. ready: false/);
 });
 

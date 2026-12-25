@@ -84,6 +84,8 @@ local function writeFile(instance: Instance, source: string, base: string?): (bo
 end
 
 function Tool.Run(arguments: { script: string?, source: string?, edits: { any }?, check: string?, players: number?, ready: boolean? }): Result
+	local stale: string? = Session.Refresh()
+	if stale then return Reply.Fail(stale) end
 	local replacement, problem = Replacement.Read(arguments)
 	if not replacement then
 		return Reply.Fail(problem :: string)
@@ -101,6 +103,7 @@ function Tool.Run(arguments: { script: string?, source: string?, edits: { any }?
 	local restartedAt: number? = nil
 	local function putBack(): string
 		local restored, failure = writeFile(instance, previousOnDisk)
+		if restored then Session.Refresh() end
 		local note = if restored
 			then `{file} is back to what it was`
 			else `AND the revert failed ({tostring(failure)}) -- {file} holds the candidate, restore it by hand`
@@ -118,6 +121,8 @@ function Tool.Run(arguments: { script: string?, source: string?, edits: { any }?
 		return Reply.Fail(`NOT applied: {reason}\n{putBack()}`)
 	end
 
+	-- A window that Tart opened has no Rojo to bring the change over.
+	Session.Refresh()
 	local synced = waitForSync(instance, source)
 	if Deadline.Cancelled(Scope.Deadline()) then return revert("the call was cancelled") end
 	if not synced then

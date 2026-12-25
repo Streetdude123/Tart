@@ -21,6 +21,26 @@ export interface Ready {
 	unsettled?: string;
 }
 
+/** What became of a window's files before its playtest, when they aren't what it was opened with. */
+export interface FilesNow {
+	/** How many scripts and folders the window got, had changed or lost. */
+	updated: number;
+	/** What it hasn't got, by path. */
+	not?: string[];
+	/** Why nobody can tell. */
+	unknown?: string;
+}
+
+const MOST_NAMED = 6;
+export const changesInFiles = (count: number) => `${count} change${count === 1 ? "" : "s"} in the files`;
+
+function filesNotes({ updated, not, unknown }: FilesNow): string[] {
+	const notes = updated > 0 ? [`The window got ${changesInFiles(updated)} first.`] : [];
+	if (unknown) notes.push(`This may be an OLD version of its files: ${unknown}.`);
+	if (not) notes.push(`NOT as its files are now: ${not.slice(0, MOST_NAMED).join(", ")}${not.length > MOST_NAMED ? ` and ${not.length - MOST_NAMED} more` : ""}. tart.open(file) again gives a window that is, or says why it can't.`);
+	return notes;
+}
+
 /** Until every one of `peers` has been quiet at the same time. Gives what kept it otherwise, which is no reason to fail. */
 async function settle(peers: Session[], ask: Ask, endsAt: number): Promise<string | undefined> {
 	const until = Math.min(Date.now() + SETTLE_MS, endsAt);
@@ -69,9 +89,16 @@ export async function whenReady(test: Playtest, checks: ReadyChecks, place: stri
 	return undefined;
 }
 
+export interface Launch {
+	noVariables?: string;
+	ready?: Ready;
+	files?: FilesNow;
+}
+
 /** What a reply's data says of the playtest its call started, in words. */
-export function launchNotes({ noVariables, ready }: { noVariables?: string; ready?: Ready }): string[] {
-	const notes = noVariables ? [`No variables: ${noVariables}.`] : [];
+export function launchNotes({ noVariables, ready, files }: Launch): string[] {
+	const notes = files ? filesNotes(files) : [];
+	if (noVariables) notes.push(`No variables: ${noVariables}.`);
 	if (!ready) return notes;
 	const after = `${ready.seconds.toFixed(1)}s after connecting`;
 	if (ready.unsettled) notes.push(`Not quiet ${after}: ${ready.unsettled}. ready: false skips this wait.`);
@@ -82,8 +109,8 @@ export function launchNotes({ noVariables, ready }: { noVariables?: string; read
 /** The reply to `call` with how the playtest it started came up, whichever tool that was. */
 export function withLaunch(started: Playtest | undefined, call: string, reply: ToolResult): ToolResult {
 	if (started?.by !== call) return reply;
-	const { ready } = started;
-	const data: Record<string, unknown> | undefined = reply.structuredContent && { ...reply.structuredContent, ...(ready && { ready }) };
-	const notes = launchNotes({ noVariables: data?.noVariables as string | undefined, ready });
+	const { ready, files } = started;
+	const data: Record<string, unknown> | undefined = reply.structuredContent && { ...reply.structuredContent, ...(ready && { ready }), ...(files && { files }) };
+	const notes = launchNotes({ noVariables: data?.noVariables as string | undefined, ready, files });
 	return { ...reply, content: [...reply.content, ...notes.map((text) => ({ type: "text" as const, text }))], ...(data && { structuredContent: data }) };
 }

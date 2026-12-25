@@ -26,6 +26,8 @@ export type Launch = {
 	variables: boolean?,
 	-- false for a caller that doesn't need the game to be playable.
 	ready: boolean?,
+	-- The caller has done Session.Refresh, before it read the scripts.
+	refreshed: boolean?,
 	-- Changes the place for the test, right before Studio copies it and with no other test about to. Returns why there
 	-- is to be no test after all.
 	prepare: (() -> string?)?,
@@ -109,8 +111,17 @@ local function readVariables(test: Test): string?
 	return if current == test then "the debugger can't be used" else "the playtest ended"
 end
 
+-- Has a window that Tart opened hold its files as they are now. Before anyone reads a script for the test, or its lines.
+-- Returns why the test would play old ones, when they can't be read; what couldn't be brought over the reply says.
+function Session.Refresh(): string?
+	local _, problem = Bridge.Test("refresh")
+	return problem
+end
+
 local function begin(launch: Launch, players: number): (Test?, string?)
 	local wanted = launch.wanted or {}
+	local stale: string? = if launch.refreshed then nil else Session.Refresh()
+	if stale then return nil, stale end
 	local given, refused = Bridge.Test("start", { players = players, variables = launch.variables })
 	if not given then return nil, refused end
 

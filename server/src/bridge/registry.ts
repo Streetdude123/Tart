@@ -3,6 +3,7 @@ import { config, log } from "../config.js";
 import type { Manifest } from "../manifest.js";
 import type { ToolDefinition } from "../protocol.js";
 import { Playtests } from "./playtests.js";
+import type { FilesNow } from "./ready.js";
 import { Session, type Connection } from "./session.js";
 import { handleFor, sanitizeName, type ReturningWindow, type Windows } from "./windows.js";
 
@@ -42,6 +43,8 @@ export class SessionRegistry extends EventEmitter {
 	private readonly handles = new Map<string, string>();
 	private readonly returning = new Map<string, ReturningWindow>();
 	private readonly settlesAt = Date.now() + config.returnMs;
+	/** Before a playtest in a window: brings it up to date with the files it was opened from. See studio/opened.ts. */
+	refresh: (window: Session) => Promise<FilesNow | undefined> = async () => undefined;
 	private announced = "";
 	private serving = 0;
 

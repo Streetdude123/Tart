@@ -1,5 +1,4 @@
 --!strict
---!native
 
 -- An EditableImage that writes everything down.
 --

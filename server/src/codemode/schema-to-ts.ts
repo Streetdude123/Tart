@@ -150,6 +150,7 @@ export const BUILD_GUIDE = `Building in Studio
 /** For whoever has the Luau on disk already, and would otherwise type it out again. */
 const FILES_GUIDE = `Luau from a file
 - "@path/to/file.luau" works wherever Luau goes: execute's luau (alone or as {name: "@path"}), run_luau's code, playtest's server and client, a timeline event's code, define's source, try_scripts' source.
+- Two files say when the game can be played, for whatever starts a playtest: .tart/ready.server.luau and .tart/ready.client.luau. Each is a read-only body that returns true when its side is, or false and why not. Without one, that side is ready once its game has loaded and stopped building.
 - Only .luau and .lua files under the folder the agent was started in. The path is relative to that folder, and the file is read anew each time.
 - Errors name the file and its own lines. \`edits\` after it changes the copy that was sent, not the file.`;
 

@@ -15,6 +15,8 @@ export type Scope = {
 	depth: number,
 	-- The plugin's number for this run when it is in the game's VM.
 	call: string?,
+	-- The server's id for the call it is part of.
+	asked: string?,
 	-- The playtest it is about, once it has started one or looked at the one that is open.
 	test: string?,
 	parent: Scope?,
@@ -69,6 +71,12 @@ function Scope.Depth(): number
 	return if current then current.depth else 0
 end
 
+-- The server's id for the call that whatever is running here is part of. Nothing for what a person clicked.
+function Scope.Asked(): string?
+	local current = Scope.Current()
+	return if current then current.asked else nil
+end
+
 -- The playtest that whatever is running here is about. Nothing when that is whichever is open.
 function Scope.Test(): string?
 	local scope = Scope.Current()
@@ -93,6 +101,7 @@ function Scope.Inner(deadline: Deadline): Scope
 	if parent then
 		scope.parent = parent
 		scope.test = parent.test
+		scope.asked = parent.asked
 		parent.children[scope] = true
 	end
 	return scope
@@ -243,6 +252,7 @@ function Scope.Clean(scope: Scope)
 
 	local own = create(Deadline.In(CLEANUP_SECONDS), scope.depth)
 	own.test = scope.test
+	own.asked = scope.asked
 	for index = #cleanups, 1, -1 do
 		local finished = Deadline.Gate()
 		Scope.Spawn(own, function()

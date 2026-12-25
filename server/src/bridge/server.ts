@@ -19,9 +19,10 @@ import {
 	type ToolsChangedParams,
 } from "../protocol.js";
 import { refusal, runPostProcess, settle } from "../postprocess.js";
-import { isNames, rojoMap, type ScriptHash } from "../rojo.js";
+import { isNames, isSameText, rojoMap, type ScriptHash } from "../rojo.js";
 import { readLedger, writeLedger } from "../ledger.js";
 import { readFileSync, writeFileSync } from "node:fs";
+import { whenReady } from "./ready.js";
 import { callWithLibs } from "../lib-ship.js";
 import { LinkedPeers, LinkedSocket, mayOpen, openedAt, type LinkedHello } from "./links.js";
 import { CARRY } from "./peer-frames.js";
@@ -241,7 +242,7 @@ function attach(socket: WebSocket, origin: HttpRequest | LinkedSocket, registry:
 		}
 
 		if (msg.method === "source/drift") {
-			const map = rojoMap(session.projects);
+			const map = rojoMap(session.originOf((msg as JsonRpcRequest).call).project);
 			if (typeof map === "string") {
 				replyError(socket, msg, TartErrorCode.InvalidRequest, map);
 				return;
@@ -258,12 +259,12 @@ function attach(socket: WebSocket, origin: HttpRequest | LinkedSocket, registry:
 			// Writes a script's file on disk -- the one Rojo syncs it from -- so an applied fix lands
 			// in the repo, not just in Studio. Refuses anything Rojo doesn't manage: that file is
 			// someone else's, and Studio is the only copy anyway.
-			const map = rojoMap(session.projects);
+			const map = rojoMap(session.originOf((msg as JsonRpcRequest).call).project);
 			if (typeof map === "string") {
 				replyError(socket, msg, TartErrorCode.InvalidRequest, map);
 				return;
 			}
-			const params = (msg.params ?? {}) as { path?: unknown; className?: unknown; source?: unknown };
+			const params = (msg.params ?? {}) as { path?: unknown; className?: unknown; source?: unknown; base?: unknown };
 			if (!isNames(params.path) || typeof params.className !== "string" || typeof params.source !== "string") {
 				replyError(socket, msg, TartErrorCode.InvalidParams, "source/write needs path, className and source");
 				return;
@@ -274,6 +275,10 @@ function attach(socket: WebSocket, origin: HttpRequest | LinkedSocket, registry:
 				return;
 			}
 			const previous = readFileSync(file, "utf8");
+			if (typeof params.base === "string" && !isSameText(previous, params.base)) {
+				replyError(socket, msg, TartErrorCode.InvalidRequest, `${file} isn't what Studio has, so edits to Studio's copy would undo what differs. Sync it with Rojo first`);
+				return;
+			}
 			writeFileSync(file, params.source);
 			log(`wrote ${file}`);
 			replyOk(socket, msg, { file, previous });
@@ -519,9 +524,12 @@ async function updatesState(maxAgeMs?: number) {
 	};
 }
 
+/** What a caller with little time left needs to say how it went. */
+const ANSWER_MS = 1_000;
+
 /** The edit session starting, asking about, or reporting the end of its window's playtest — see bridge/playtest.ts. */
 async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Session, registry: SessionRegistry): Promise<void> {
-	const { method, params } = msg as JsonRpcRequest<{ id?: unknown; test?: string; reason?: unknown; players?: unknown; variables?: unknown; clients?: unknown; named?: unknown; name?: unknown; was?: unknown }>;
+	const { id: asked, method, params, call } = msg as JsonRpcRequest<{ id?: unknown; test?: string; reason?: unknown; players?: unknown; variables?: unknown; clients?: unknown; named?: unknown; name?: unknown; was?: unknown; remainingMs?: unknown }>;
 	if (window.role !== "plugin") {
 		replyError(socket, msg, TartErrorCode.InvalidRequest, "only the edit session runs playtests");
 		return;
@@ -560,6 +568,18 @@ async function handleTest(socket: WebSocket, msg: IncomingMessage, window: Sessi
 				return;
 			}
 			replyOk(socket, msg, { ...await test.ready(params.clients, Array.isArray(params.named) ? params.named : []) });
+			return;
+		case "test/ready":
+			if (!test?.live) {
+				replyOk(socket, msg, { problem: test?.ended ?? "no playtest is running" });
+				return;
+			}
+			if (window.skipsReady(call)) {
+				replyOk(socket, msg);
+				return;
+			}
+			replyOk(socket, msg, { problem: await whileAsked(socket, asked, params?.remainingMs, (limits) =>
+				whenReady(test, window.originOf(call).ready ?? {}, window.placeName, (peer, tool, args) => callWithLibs(window, peer, tool, args, undefined, limits), limits.deadline - ANSWER_MS)) });
 			return;
 		case "test/breakMode":
 			replyOk(socket, msg, { mode: await studioSettings.breakMode() });
@@ -694,8 +714,7 @@ async function invokeTool(
 	}
 	// What runs inside a playtest means that one, and a call of the edit session says which it is about.
 	const about = caller.link?.test.id ?? (typeof params.test === "string" ? params.test : undefined);
-	const [project, ...others] = caller.projects;
-	const from: AskedCall = { id: nextCallId(), again: false, project: others.length > 0 ? undefined : project };
+	const from: AskedCall = { ...caller.originOf(msg.call), id: nextCallId(), again: false };
 	try {
 		// Through the same finishing pass as a direct MCP call, so a snippet that draws a Canvas
 		// gets the PNG written whichever side asked for the tool.

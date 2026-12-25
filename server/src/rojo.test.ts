@@ -36,13 +36,13 @@ test("a script Studio has as it is on disk is no drift, whatever it says and whe
 	assert.deepEqual(map.compare(scripts).filter(({ path }) => /Shop|Main/.test(path)), []);
 });
 
-test("a project that syncs no folder, or two at once, is named as the reason there are no files", () => {
+test("a project that syncs no folder is named as the reason there are no files", () => {
 	const { dir, map } = project();
 	const empty = join(dir, "empty.project.json");
 	writeFileSync(empty, JSON.stringify({ tree: {} }));
-	assert.ok(rojoMap(new Set([map.projectPath])) instanceof RojoMap);
-	assert.equal(rojoMap(new Set([empty])), `${empty} syncs no folder`);
-	assert.match(String(rojoMap(new Set([empty, map.projectPath]))), /from another project/);
+	assert.ok(rojoMap(map.projectPath) instanceof RojoMap);
+	assert.equal(rojoMap(empty), `${empty} syncs no folder`);
+	assert.match(String(rojoMap(undefined)), /started in a Rojo project/);
 });
 
 test("no name leads to a file outside the project", () => {

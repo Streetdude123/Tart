@@ -7,7 +7,7 @@
 -- session isn't. "watch" and then "break" have the debugger read the variables of errors here, see
 -- Playtest/Crashes. "conditions" is Playtest/Conditions in a client, and "put back" undoes what a Studio that died
 -- left of either in the person's settings. "hold device" is for Capture/DeviceLoan, and "find lag" for ProfileScripts.
--- "others did" is asked before a window is closed.
+-- "others did" is asked before a window is closed, and "settle" is Playtest/Ready.
 
 local Conditions = require(script.Parent.Parent.Playtest.Conditions)
 local Crashes = require(script.Parent.Parent.Playtest.Crashes)
@@ -16,6 +16,7 @@ local Errors = require(script.Parent.Parent.Log.Errors)
 local Breakpoints = require(script.Parent.Parent.Playtest.Breakpoints)
 local Lag = require(script.Parent.Parent.Lib.Lag)
 local Loans = require(script.Parent.Parent.Playtest.Loans)
+local Ready = require(script.Parent.Parent.Playtest.Ready)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 local Steps = require(script.Parent.Parent.Exec.Steps)
 
@@ -29,7 +30,7 @@ Tool.Definition = {
 	inputSchema = {
 		type = "object",
 		properties = {
-			action = { type = "string", enum = { "stop", "watch", "break", "conditions", "put back", "hold device", "find lag", "others did" } },
+			action = { type = "string", enum = { "stop", "watch", "break", "conditions", "put back", "hold device", "find lag", "others did", "settle" } },
 			context = { type = "string", enum = { "plugin", "server", "client" } },
 			player = { type = "integer", minimum = 1 },
 			lag = { type = "number" },
@@ -68,6 +69,10 @@ function Tool.Run(arguments: { action: string?, lag: number?, device: string?, n
 	end
 	if arguments.action == "others did" then
 		return { content = {}, structuredContent = { what = Steps.OthersDid() or false } }
+	end
+	if arguments.action == "settle" then
+		local waited, why = Ready.Settle(arguments.seconds or 0)
+		return { content = {}, structuredContent = { waited = waited, why = why } }
 	end
 	Crashes.Stop()
 	Errors.Flush()

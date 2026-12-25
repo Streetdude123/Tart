@@ -76,12 +76,19 @@ local function newWorld(links: boolean): any
 			end
 			return nil
 		end,
-		Await = function(): string?
+		AwaitServer = function(): string?
 			task.wait(0.3)
 			if Deadline.Cancelled(Scope.Deadline()) then return "the call was cancelled" end
 			state.atServer = state.atServer or fields.Source
 			if state.serverProblem then return state.serverProblem end
 			return if links then nil else "Studio couldn't start the playtest"
+		end,
+		-- Until the game can be played, which may take long.
+		Await = function(): string?
+			state.whileLoading = fields.Source
+			task.wait(state.loads or 0.3)
+			if Deadline.Cancelled(Scope.Deadline()) then return "the call was cancelled" end
+			return state.serverProblem
 		end,
 		EndIfCancelled = function()
 			state.ended = state.ended or Deadline.Cancelled(Scope.Deadline())
@@ -203,6 +210,42 @@ Spec["playtest and profile_scripts end a playtest whose caller has gone"] = func
 	end
 end
 
+Spec["the original is back before the wait for the game, however long that is"] = function()
+	local state = newWorld(true)
+	state.loads = 8
+	assert(start(state) == nil and state.whileLoading == "return 'old'")
+end
+
+Spec["the call that started a test waits until it can be played, once, and no other call does"] = function()
+	local asked: { string } = {}
+	local problem: string? = nil
+	local Session = loadPlugin("Playtest/Session", {
+		modules = { Conditions = {}, Crashes = { Stop = function() end }, Loans = { ReturnAll = function() end }, Breakpoints = {}, Bridge = {
+			SetTest = function() end,
+			Test = function(action: string, params: any): any
+				table.insert(asked, if action == "await" then `await {params.clients}` else action)
+				return { id = "t", ready = true, player = 1, problem = if action == "ready" then problem else nil }
+			end,
+		} },
+		globals = { game = { GetService = function(): any
+			return { ExecuteMultiplayerTestAsync = function() task.wait(60) end }
+		end } },
+	})
+	local function call(id: string, run: () -> ...any): ...any
+		local scope = Scope.Root(Deadline.In(nil), 0)
+		scope.asked = id
+		Scope.Adopt(scope)
+		return run()
+	end
+	local function await(): (string?, number?) return Session.Await(0) end
+	call("one", function() return Session.Start(3) end)
+	assert(call("two", await) == nil)
+	problem = "the server isn't ready"
+	assert(call("one", await) == problem)
+	assert(call("one", await) == nil)
+	assert(table.concat(asked, ", ") == "start, await 0, await 3, ready, await 0", table.concat(asked, ", "))
+end
+
 Spec["only a cancelled call ends the playtest it started"] = function()
 	local asked: { string } = {}
 	local Session = loadPlugin("Playtest/Session", {
@@ -256,9 +299,8 @@ end
 -- `answers` replaces what a tool replies, by its name and the VM it ran in.
 local function fixer(syncs: boolean?, onInvoke: (() -> ())?, answers: { [string]: any }?): any
 	local source, stops = "return 1\n-- \"old\"", 0
-	local calls: { any }, written: { string } = {}, {}
-	local ApplyFix = loadPlugin("Tools/ApplyFix", {
-		modules = {
+	local calls: { any }, written: { string }, bases: { any } = {}, {}, {}
+	local modules: any = {
 			Path = {
 				Names = function(): any return { "Shop" } end,
 				Resolve = function(): any
@@ -285,6 +327,7 @@ local function fixer(syncs: boolean?, onInvoke: (() -> ())?, answers: { [string]
 			},
 			Bridge = {
 				Request = function(_: any, asked: any): (boolean, any)
+					table.insert(bases, asked.base or false)
 					local previous = source
 					source = asked.source
 					table.insert(written, source)
@@ -299,10 +342,12 @@ local function fixer(syncs: boolean?, onInvoke: (() -> ())?, answers: { [string]
 					return true, { content = { { type = "text", text = reply } } }
 				end,
 			},
-		},
-	})
+		}
+	modules.Edits = loadPlugin("Exec/Edits")
+	modules.Replacement = loadPlugin("Playtest/Replacement", { modules = modules })
 	return {
-		tool = ApplyFix,
+		tool = loadPlugin("Tools/ApplyFix", { modules = modules }),
+		bases = bases,
 		calls = calls,
 		source = function(): string return source end,
 		written = written,
@@ -342,6 +387,14 @@ Spec["apply_fix leaves the new file once it says it's applied"] = function()
 	assert(not fix.tool.Run({ script = "Shop", source = "return 2" }).isError)
 	Scope.Clean(scope)
 	assert(fix.source() == "return 2" and fix.stops() == 0)
+end
+
+Spec["apply_fix writes edits over the file only if it is what they were made to"] = function()
+	local fix = fixer()
+	assert(not fix.tool.Run({ script = "Shop", edits = { { old = "return 1", new = "return 2" } } }).isError)
+	assert(fix.source() == "return 2\n-- \"old\"" and fix.bases[1] == "return 1\n-- \"old\"")
+	fix.tool.Run({ script = "Shop", source = "return 3" })
+	assert(fix.bases[2] == false, "a whole Source replaces whatever is there")
 end
 
 Spec["apply_fix reads every error since its restart, however long the check took"] = function()
@@ -491,7 +544,7 @@ end
 Spec["a server that never comes up is said once the original is back"] = function()
 	local state = newWorld(true)
 	state.serverProblem = "it crashed"
-	assert(start(state) == "the server never came up (it crashed)" and state.fields.Source == "return 'old'")
+	assert(start(state) == "the playtest started, but it crashed" and state.fields.Source == "return 'old'")
 end
 
 return Spec

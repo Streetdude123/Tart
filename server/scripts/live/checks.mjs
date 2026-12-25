@@ -22,6 +22,7 @@ import { deviceChecks } from "./device-questions.mjs";
 import { lagChecks, otherLagChecks } from "./lag-questions.mjs";
 import { leakChecks } from "./leak-questions.mjs";
 import { openAndClose } from "./open.mjs";
+import { readyChecks } from "./ready.mjs";
 import { recovery } from "./recovery.mjs";
 import { reactStory } from "./stories.mjs";
 import { styles } from "./styles.mjs";
@@ -658,6 +659,7 @@ export const phases = [
 	},
 	{ name: "lag", opens: "Play Solo four times, each with one slow or healthy game of the check's own", checks: lagChecks.map(lagDrawn) },
 	{ name: "errors", opens: "Play Solo twice, once with a script of the check's own that throws", checks: runErrors },
+	{ name: "ready", opens: "Play Solo six times, with a game of the check's own that takes a while to build", checks: readyChecks },
 	{ name: "lag-rest", opens: "Play Solo twelve times, each with one slow game of the check's own", onRequest: true, checks: otherLagChecks.map(lagDrawn) },
 	{ name: "again", alone: true, opens: "a multiplayer test that is slow to end, and Play Solo meanwhile", onRequest: true, checks: [playAgain] },
 	{ name: "server-off", opens: "Play Solo once (four times with --all), losing the server on the way", checks: [serverOff] },

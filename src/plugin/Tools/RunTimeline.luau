@@ -1,5 +1,6 @@
 --!strict
 
+local Arguments = require(script.Parent.Parent.Exec.Arguments)
 local Bridge = require(script.Parent.Parent.Bridge)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Dispatch = require(script.Parent.Parent.Bridge.Dispatch)
@@ -87,6 +88,7 @@ Tool.Definition = {
 				type = "boolean",
 				description = "Leave the playtest running afterwards instead of stopping it.",
 			},
+			ready = Arguments.ready,
 		},
 		required = { "events" },
 	},
@@ -233,7 +235,7 @@ function Tool.Run(arguments: {
 				true
 			)
 		elseif shortfall then
-			return finish(Reply.Fail(`the playtest never came up: {shortfall}`))
+			return finish(Reply.Fail(`the playtest started, but {shortfall}`))
 		end
 		default = player or 1
 	end

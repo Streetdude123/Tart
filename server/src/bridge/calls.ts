@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { config } from "../config.js";
 import type { ProgressUpdate, Session } from "./session.js";
 import type { CallLimits } from "../limits.js";
+import type { ReadyChecks } from "../luau-files.js";
 import { TartErrorCode, type ToolResult } from "../protocol.js";
 
 export class TartError extends Error {
@@ -20,20 +21,26 @@ export function nextCallId(): string {
 	return `${PROCESS}-${callsMade}`;
 }
 
+/** What a call brings along from its agent's side, for whatever is asked for while it runs. */
+export interface Origin {
+	/** The Rojo project of the chat it comes from. */
+	project?: string;
+	/** What the agent's folder says about when its game can be played. */
+	ready?: ReadyChecks;
+}
+
 /** The name a call was given where it was made, so whichever bridge ends up with it can ask Studio what became of it. */
-export interface AskedCall {
+export interface AskedCall extends Origin {
 	id: string;
 	/** It was sent before, through a bridge that is gone. */
 	again: boolean;
 	/** The DataModel it is going to is surely the one it was sent to before. */
 	here?: boolean;
-	/** The Rojo project of the chat it comes from. */
-	project?: string;
 }
 
 /** The open calls of one connection, and how to tell its other end that one is over. */
 export class OpenCalls extends Map<string, OpenCall> {
-	constructor(readonly cancel: (id: string) => void) {
+	constructor(readonly cancel: (id: string, origin: Origin) => void) {
 		super();
 	}
 }
@@ -55,7 +62,7 @@ export class OpenCall {
 		private readonly resolve: (result: ToolResult) => void,
 		private readonly reject: (err: Error) => void,
 		readonly onProgress?: (update: ProgressUpdate) => void,
-		readonly project?: string,
+		readonly origin: Origin = {},
 	) {
 		among.set(id, this);
 		limits.signal.addEventListener("abort", this.callerEnded, { once: true });
@@ -95,7 +102,7 @@ export class OpenCall {
 
 	/** Studio hears it first, so nothing of the call starts once its caller has been told it is over. */
 	private abandon(reason: Error): void {
-		if (this.sent) this.among.cancel(this.id);
+		if (this.sent) this.among.cancel(this.id, this.origin);
 		this.end();
 		this.reject(reason);
 	}
@@ -121,7 +128,7 @@ export function settleCall(session: Session, call: OpenCall, here: boolean): voi
 interface Away {
 	calls: OpenCalls;
 	/** Calls it may still be running that nobody waits for. A cancel can be lost with the connection, so each is sent again. */
-	cancelled: ReadonlySet<string>;
+	cancelled: ReadonlyMap<string, Origin>;
 	giveUp: NodeJS.Timeout;
 }
 
@@ -137,7 +144,7 @@ export class DroppedCalls {
 		if (calls.size === 0 && cancelled.size === 0) return;
 		const giveUp = setTimeout(() => {
 			for (const call of [...calls.values()]) {
-				if (call.sent) cancelled.add(call.id);
+				if (call.sent) cancelled.set(call.id, call.origin);
 				call.fail(TartErrorCode.SessionClosed, call.sent ? unsure(call.name, reason) : `${reason} before ${call.name} was sent, so it didn't run`);
 			}
 		}, config.returnMs);
@@ -151,7 +158,7 @@ export class DroppedCalls {
 		this.away.delete(session.sessionId);
 		clearTimeout(back.giveUp);
 
-		for (const id of back.cancelled) session.cancel(id);
+		for (const [id, origin] of back.cancelled) session.cancel(id, origin);
 		for (const call of [...back.calls.values()]) settleCall(session, call, true);
 	}
 }

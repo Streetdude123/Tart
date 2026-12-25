@@ -84,7 +84,7 @@ local function untilCopied(): string?
 		end)
 	end)
 	Scope.Task.spawn(function()
-		problem = Session.Await(0)
+		problem = Session.AwaitServer()
 		settled = true
 	end)
 	while not linked and not settled do
@@ -167,7 +167,7 @@ local function start(replacements: { Replacement }, players: number): (string?, 
 
 	local problem = Session.Await(0)
 	Session.EndIfCancelled()
-	return if problem then `the server never came up ({problem})` else nil, restarted
+	return if problem then `the playtest started, but {problem}` else nil, restarted
 end
 
 local isStarting = false

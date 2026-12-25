@@ -16,6 +16,9 @@ const { config } = await import("../dist/config.js");
 const { loadOrCreateToken } = await import("../dist/auth.js");
 const { CARRY, peerFrame, readPeerFrame, say } = await import("../dist/bridge/peer-frames.js");
 const { PLAYTEST, ownerAndSession, serveHere, textOf, until, wait } = await import("./harness.mjs");
+const { nextCallId } = await import("../dist/bridge/calls.js");
+const { RequestLimits } = await import("../dist/limits.js");
+const { runPlaytestOnce } = await import("../dist/playtest-run.js");
 const { borrowed, studioSettings } = await import("../dist/studio-settings.js");
 
 studioSettings.breakMode = async () => "never";
@@ -36,9 +39,10 @@ async function openStudio(t, windows, { sockets: ownSockets = true } = {}) {
 	await until(() => new Set(registry.list().map((tool) => tool.session)).size === windows.length, "the windows to connect");
 	const sessions = windows.map(({ name }) =>
 		registry.list().find((tool) => tool.session.placeName === name.replace(/\.rbxlx?$/, "")).session);
-	const call = async (index, tool, args) => {
+	/** `ready` is what the agent's own process read from its folder, see LuauFiles.readyChecks. */
+	const call = async (index, tool, args, ready, limits) => {
 		const { exposedName } = registry.list().find((entry) => entry.session === sessions[index] && entry.tool.name === tool);
-		const result = await service.call(exposedName, args);
+		const result = await service.call(exposedName, args, undefined, limits, ready && { id: nextCallId(), again: false, ready });
 		return { text: result.content.map((block) => block.text).join("\n"), isError: result.isError === true };
 	};
 	/** What Luau returned in the first window or a DataModel of its playtest. */
@@ -166,8 +170,8 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 				call(0, "playtest", { action: "start" }),
 				call(1, "playtest", { action: "start", players: 2 }),
 			]);
-			assert.equal(first.text, "Playtest started. Server and 1 client(s) are connected.");
-			assert.equal(second.text, "Playtest started. Server and 2 client(s) are connected.");
+			assert.match(first.text, /^Playtest started\. Server and 1 client\(s\) are connected\.\nReady [\d.]+s after connecting\.$/);
+			assert.match(second.text, /^Playtest started\. Server and 2 client\(s\) are connected\.\nReady/);
 			assert.deepEqual(sessions.map(attached), [2, 3]);
 			assert.notEqual(sessions[0].placeId, sessions[1].placeId);
 		});
@@ -273,6 +277,57 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 			assert.match(run.text, /said = "?player 1/);
 			assert.equal(first.live, false);
 			assert.ok(sessions[0].test.live && sessions[0].test !== first);
+		});
+
+		it("whatever starts a playtest waits until its game has built its world, unless told not to", async (t) => {
+			const { call } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
+			await call(0, "hands", { press: "build", seconds: 1.5 });
+			for (const [tool, args] of [["playtest", { action: "start", players: 2 }], ["run_timeline", { events: [server("return")], keepOpen: true }]]) {
+				const { text, isError } = await call(0, tool, args);
+				assert.equal(isError, false, text);
+				assert.ok(Number(/^Ready ([\d.]+)s after connecting\.$/m.exec(text)?.[1]) >= 1.5, text);
+				assert.doesNotMatch((await call(0, "run_timeline", { events: [server("return")] })).text, /Ready/, "one that is running isn't waited for again");
+				await call(0, "playtest", { action: "stop" });
+			}
+			assert.doesNotMatch((await call(0, "playtest", { action: "start", ready: false })).text, /Ready/);
+		});
+
+		it("a project's own file says when its side can be played", async (t) => {
+			const { call, service, sessions, registry } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
+			await call(0, "hands", { press: "build", seconds: 30 });
+			const late = "local marks = game:GetService('RunService') marks:SetAttribute('Polls', (marks:GetAttribute('Polls') or 0) + 1) return marks:GetAttribute('Polls') > 60";
+			const { text } = await call(0, "playtest", { action: "start", players: 2 }, { server: late, client: "return true" });
+			assert.match(text, /^Ready [\d.]+s after connecting, by \.tart\/ready\.server\.luau and \.tart\/ready\.client\.luau\.$/m);
+			await call(0, "playtest", { action: "stop" });
+
+			const broken = { client: "error('no such door')", server: "return true" };
+			const failed = await call(0, "playtest", { action: "start" }, broken);
+			assert.equal(failed.isError, true);
+			assert.match(failed.text, /^Playtest started, but client 1 isn't ready [\d.]+s after connecting, by \.tart\/ready\.client\.luau: .*no such door.*If "a" isn't the game this file is for, pass ready: false\. It stays open/s);
+			assert.match((await call(0, "playtest", { action: "status" })).text, /^Running/);
+			assert.equal((await call(0, "run_timeline", { events: [server("return")] }, broken)).isError, false, "only the call that started it is told");
+			await call(0, "playtest", { action: "stop" });
+
+			const { exposedName } = registry.list().find(({ session, tool }) => session === sessions[0] && tool.name === "playtest");
+			const asking = { call: (name, args, onProgress, limits) => service.call(name, args, onProgress, limits, { id: nextCallId(), again: false, ready: broken }) };
+			const run = await runPlaytestOnce(asking, exposedName, { action: "run", server: "return 1" });
+			assert.equal(run.isError, true);
+			assert.match(textOf(run), /no such door[\s\S]*Playtest stopped/);
+			assert.match((await call(0, "run_timeline", { events: [server("return")] }, broken)).text, /the playtest started, but client 1 isn't ready/);
+			assert.match((await call(0, "playtest", { action: "status" })).text, /No playtest/);
+		});
+
+		it("a call cancelled while the game gets ready ends the check and the playtest", async (t) => {
+			const { call, sessions } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
+			const caller = new AbortController();
+			const limits = new RequestLimits(caller.signal);
+			const starting = call(0, "playtest", { action: "start" }, { server: "return false, 'doors shut'" }, limits);
+			await until(() => sessions[0].peers.server?.hasPendingCalls, "the check to run");
+			const { server: peer } = sessions[0].peers;
+			caller.abort();
+			assert.match((await starting).text, /cancelled/);
+			await until(() => !sessions[0].test.live, "the playtest to end");
+			assert.equal(peer.hasPendingCalls, false);
 		});
 
 		it("each DataModel has a socket of its own, and Studio's numbers", async (t) => {
@@ -483,7 +538,7 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 			assert.equal(JSON.parse(await hands("throw", { player: 1 })).stops, 0);
 			await call(0, "playtest", { action: "stop" });
 
-			assert.match((await call(0, "playtest", { action: "start", players: 2, variables: true })).text, /are connected\. No variables: only tests with one player can show them\.$/);
+			assert.match((await call(0, "playtest", { action: "start", players: 2, variables: true })).text, /are connected\. No variables: only tests with one player can show them\.$/m);
 			assert.equal(await hands("break mode"), "Never");
 		});
 
@@ -555,7 +610,7 @@ describe("with settings of the person's own", { skip }, () => {
 		t.after(() => (studioSettings.breakMode = never));
 		const { call } = await openStudio(t, ["a.rbxl", "b.rbxl", "c.rbxl"].map((name) => ({ name, placeId: 0 })));
 		let asked = 0;
-		for (const [window, [mode, variables, says]] of [["other", true, /No variables: Studio is set to break on errors\.$/], [undefined, true, /No variables: .*can't be read here\.$/], ["never", undefined, /are connected\.$/]].entries()) {
+		for (const [window, [mode, variables, says]] of [["other", true, /No variables: Studio is set to break on errors\.$/m], [undefined, true, /No variables: .*can't be read here\.$/m], ["never", undefined, /are connected\.$/m]].entries()) {
 			studioSettings.breakMode = async () => (asked++, mode);
 			assert.match((await call(window, "playtest", { action: "start", variables })).text, says);
 			await wait(100);

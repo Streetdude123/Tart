@@ -7,24 +7,46 @@
           "description": "Luau body run in the game VM after the restart. Return true to pass; anything else (a string, an Equiv result's text) fails and reverts. `require(game.ServerStorage.__TART_Previous_<Name>)` is the old module; `tart.Equiv.Check` compares the two. Optional but strongly encouraged.",
           "type": "string"
         },
+        "edits": {
+          "description": "Changes to the Source it has now, instead of `source`. Each `old` must be in it exactly once. All apply or none.",
+          "items": {
+            "properties": {
+              "new": {
+                "type": "string"
+              },
+              "old": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "old",
+              "new"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "players": {
           "description": "Players for the playtest. Defaults to 1.",
           "maximum": 8,
           "minimum": 1,
           "type": "integer"
         },
+        "ready": {
+          "description": "false answers once connected, without waiting until the game has loaded and settled, or .tart/ready.*.luau says so.",
+          "type": "boolean"
+        },
         "script": {
           "description": "Dotted path, like \"ServerScriptService.Combat\".",
           "type": "string"
         },
         "source": {
-          "description": "The complete new Source.",
+          "description": "The complete new Source. For a small change send `edits` instead.",
           "type": "string"
         }
       },
       "required": [
-        "script",
-        "source"
+        "script"
       ],
       "type": "object"
     },
@@ -535,7 +557,8 @@
             "put back",
             "hold device",
             "find lag",
-            "others did"
+            "others did",
+            "settle"
           ],
           "type": "string"
         },
@@ -582,7 +605,7 @@
     }
   },
   {
-    "description": "Starts, stops or reports on a live playtest, and leaves it running between calls. While one is open, run_luau with context server or client runs in it, and run_timeline uses it too. One player gets Play Solo, much quicker to start; two or more a real multiplayer test. start returns once the server and every client are reachable. One playtest per Studio window.",
+    "description": "Starts, stops or reports on a live playtest, and leaves it running between calls. While one is open, run_luau with context server or client runs in it, and run_timeline uses it too. One player gets Play Solo, much quicker to start; two or more a real multiplayer test. start returns once the game can be played on every side. One playtest per Studio window.",
     "inputSchema": {
       "properties": {
         "action": {
@@ -610,6 +633,10 @@
           "minimum": 1,
           "type": "integer"
         },
+        "ready": {
+          "description": "false answers once connected, without waiting until the game has loaded and settled, or .tart/ready.*.luau says so.",
+          "type": "boolean"
+        },
         "variables": {
           "description": "Errors show locals (1 player), but breakpoints pause a line late, delta can be 0 and break on errors ends off.",
           "type": "boolean"
@@ -625,7 +652,7 @@
       "destructive": true,
       "title": "Playtest"
     },
-    "timeoutMs": 120000
+    "timeoutMs": 150000
   },
   {
     "description": "Says why the running game is laggy, or where its time goes. With no options, it measures the server and a client for a few seconds and names what is over its limit, worst first: scripts, freezes, physics, network, drawing, interface, growing memory. Start there when the cause isn't known. Two modes measure closer, usable together: `observe` watches the game run on its own for N seconds (the real-load baseline -- what actually costs frame time while someone plays), and `targets` hammer specific functions thousands of times with fake data, reporting per-call, allocation-per-call and worst-frame numbers. Both list the Luau functions that took the most time, named and with their line, whether or not you asked about them. With LibMP in the place (installLibMP inserts it) they add the top scopes by self time across every thread, the slowest frames and what filled them, the Luau heap delta, and a .gprx dump for LibMP under Lute. Each target is a `setup` Luau body that runs once in the game's own VM (so require() returns the live module with its real state) and returns the function to hammer. `autoSections` adds an exact call count for every function in a script; `sections` times line ranges inside a function. Both use breakpoints that never stop, so scripts aren't changed and a running playtest isn't restarted; one is started if there's none. Batch: put every function you want numbers for in one call's targets, and for old-vs-new comparisons or anything that also needs setup, output checks or state reads, call tart.Profile.Hammer from a run_timeline server event instead so the whole pass is one call. `memory` says which script leaks, with or without the rest. Load the tart-optimization skill before using this.",
@@ -685,6 +712,10 @@
           "maximum": 8,
           "minimum": 1,
           "type": "integer"
+        },
+        "ready": {
+          "description": "false answers once connected, without waiting until the game has loaded and settled, or .tart/ready.*.luau says so.",
+          "type": "boolean"
         },
         "sections": {
           "description": "Line ranges to time: runs, total, average, max and worst frame. Lines are 1-based and inclusive, in the script's current Source. Cover whole statements, and a whole loop rather than part of its body. Runs that yield or return early are counted, not timed.",
@@ -923,6 +954,10 @@
           "maximum": 8,
           "minimum": 1,
           "type": "integer"
+        },
+        "ready": {
+          "description": "false answers once connected, without waiting until the game has loaded and settled, or .tart/ready.*.luau says so.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -1060,7 +1095,7 @@
     "timeoutMs": 300000
   },
   {
-    "description": "Starts a playtest that runs the Source you pass in place of the named scripts -- for handing the user a candidate fix to play before anything is applied. The swap lasts only while the playtest copies the place, under a second for one player, and a crash in between is undone when Tart next loads. Stopping the playtest (playtest { action = \"stop\" }, or the user's Stop button) is the revert. A playtest already running is stopped and restarted. Batch every script the fix touches into one call; pass the whole Source, not a diff.",
+    "description": "Starts a playtest that runs the Source you pass in place of the named scripts -- for handing the user a candidate fix to play before anything is applied. The swap lasts only while the playtest copies the place, under a second for one player, and a crash in between is undone when Tart next loads. Stopping the playtest (playtest { action = \"stop\" }, or the user's Stop button) is the revert. A playtest already running is stopped and restarted. Batch every script the fix touches into one call, each as its whole `source` or as `edits` to it.",
     "inputSchema": {
       "properties": {
         "players": {
@@ -1069,21 +1104,43 @@
           "minimum": 1,
           "type": "integer"
         },
+        "ready": {
+          "description": "false answers once connected, without waiting until the game has loaded and settled, or .tart/ready.*.luau says so.",
+          "type": "boolean"
+        },
         "scripts": {
           "items": {
             "properties": {
+              "edits": {
+                "description": "Changes to the Source it has now, instead of `source`. Each `old` must be in it exactly once. All apply or none.",
+                "items": {
+                  "properties": {
+                    "new": {
+                      "type": "string"
+                    },
+                    "old": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "old",
+                    "new"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "script": {
                 "description": "Dotted path, like \"ServerScriptService.Combat\".",
                 "type": "string"
               },
               "source": {
-                "description": "The complete replacement Source.",
+                "description": "The complete new Source. For a small change send `edits` instead.",
                 "type": "string"
               }
             },
             "required": [
-              "script",
-              "source"
+              "script"
             ],
             "type": "object"
           },
@@ -1102,7 +1159,7 @@
       "destructive": true,
       "title": "Try Scripts"
     },
-    "timeoutMs": 150000
+    "timeoutMs": 180000
   },
   {
     "description": "Uploads an image as a Roblox Image asset and returns its rbxassetid, so the picture can be used at runtime without EditableImage. Give it either `file`, the name of a PNG tart.Render already wrote under ~/.tart/images, or `root`, a dotted path to an ImageLabel/ImageButton showing an EditableImage (or the EditableImage itself). `owner` is the Studio user by default; pass a group id to upload there. First-time setup: pass `apiKey` once (an Open Cloud key with the assets read/write scope for that user or group) and it's remembered in ~/.tart/roblox-api-key. Moderation runs after upload, so the id is usable at once and the picture appears a little later. Images must be 4096px on the long side (Roblox downsamples; small uploads look blurry) unless allowSmall is set. Every id is remembered in ~/.tart/images/assets.json so screenshot_ui can draw the real picture.",

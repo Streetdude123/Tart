@@ -42,6 +42,8 @@ export class Playtest {
 	readonly errors = new GameErrors();
 	/** Set once it's over, to what ended it. */
 	ended?: string;
+	/** Set once it could be played: how long that took. */
+	readyLine?: string;
 	private readonly links = new Set<LinkedSocket>();
 	/** Its server is gone or Studio says it's done, so nothing new joins it and the rest will follow. */
 	private closingSince?: number;

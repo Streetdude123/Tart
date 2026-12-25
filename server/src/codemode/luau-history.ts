@@ -19,19 +19,29 @@ function countOf(source: string, text: string): number {
 	return source.split(text).length - 1;
 }
 
-/** Applies every edit in order; each `old` must sit in exactly one place across the payload's sources. */
+/** With the line ends `source` has, since an agent sees and sends only one kind. */
+function likeIn(source: string, text: string): string {
+	const plain = text.replaceAll("\r\n", "\n");
+	return source.includes("\r\n") ? plain.replaceAll("\n", "\r\n") : plain;
+}
+
+/**
+ * Applies every edit in order; each `old` must sit in exactly one place across the payload's sources. The plugin has the
+ * same rule for a script in Studio (Exec/Edits.luau), and tests/edits.json holds both to it.
+ */
 function applyEdits(luau: LuauPayload, edits: LuauEdit[]): { ok: true; luau: LuauPayload } | { ok: false; editIndex: number; matches: number } {
 	const sources = typeof luau === "string" ? { luau } : { ...luau };
 	for (const [editIndex, edit] of edits.entries()) {
 		let matches = 0;
 		let target = "";
 		for (const [name, source] of Object.entries(sources)) {
-			const count = countOf(source, edit.old);
+			const count = countOf(source, likeIn(source, edit.old));
 			if (count > 0) target = name;
 			matches += count;
 		}
 		if (matches !== 1) return { ok: false, editIndex, matches };
-		sources[target as keyof typeof sources] = sources[target as keyof typeof sources]!.replace(edit.old, () => edit.new);
+		const source = sources[target as keyof typeof sources]!;
+		sources[target as keyof typeof sources] = source.replace(likeIn(source, edit.old), () => likeIn(source, edit.new));
 	}
 	return { ok: true, luau: typeof luau === "string" ? sources.luau! : sources };
 }

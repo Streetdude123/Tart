@@ -1,5 +1,6 @@
 --!strict
 
+local Arguments = require(script.Parent.Parent.Exec.Arguments)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 local Session = require(script.Parent.Parent.Playtest.Session)
 
@@ -16,7 +17,7 @@ Tool.Definition = {
 		.. "calls. While one is open, run_luau with context server or client runs in it, and "
 		.. "run_timeline uses it too. One player gets Play Solo, much "
 		.. "quicker to start; two or more a real multiplayer test. start returns once the "
-		.. "server and every client are reachable. One playtest per Studio window.",
+		.. "game can be played on every side. One playtest per Studio window.",
 	inputSchema = {
 		type = "object",
 		properties = {
@@ -46,12 +47,13 @@ Tool.Definition = {
 				type = "string",
 				description = 'To play on: "phone", "tablet portrait", "console" or a device\'s id.',
 			},
+			ready = Arguments.ready,
 		},
 		required = { "action" },
 	},
 	tags = { title = "Playtest", destructive = true },
 	-- Launching a server plus clients is slow enough that the default would trip on a cold start.
-	timeoutMs = 120000,
+	timeoutMs = 150000,
 }
 
 function Tool.Run(arguments: { action: string?, players: number?, variables: boolean?, lag: number?, device: string? }): Result
@@ -86,7 +88,7 @@ function Tool.Run(arguments: { action: string?, players: number?, variables: boo
 	local missing = Session.Await(players)
 	if missing then
 		Session.EndIfCancelled()
-		return Reply.Fail(`Playtest started, but {missing}. Studio's Output has any [Tart] warnings.`)
+		return Reply.Fail(`Playtest started, but {missing}. {if Session.IsRunning() then "It stays open; " else ""}Studio's Output has any [Tart] warnings.`)
 	end
 	return Reply.Text(`Playtest started. Server and {players} client(s) are connected.{if noVariables then ` No variables: {noVariables}.` else ""}`)
 end

@@ -7,9 +7,11 @@
 -- Everything before this in the loop was reversible by stopping a playtest. This is reversible
 -- by the same tool, automatically, which is what lets it run unattended.
 
+local Arguments = require(script.Parent.Parent.Exec.Arguments)
 local Bridge = require(script.Parent.Parent.Bridge)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Path = require(script.Parent.Parent.Path)
+local Replacement = require(script.Parent.Parent.Playtest.Replacement)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 local Session = require(script.Parent.Parent.Playtest.Session)
@@ -34,8 +36,9 @@ Tool.Definition = {
 	inputSchema = {
 		type = "object",
 		properties = {
-			script = { type = "string", description = 'Dotted path, like "ServerScriptService.Combat".' },
-			source = { type = "string", description = "The complete new Source." },
+			script = Arguments.script,
+			source = Arguments.source,
+			edits = Arguments.edits,
 			check = {
 				type = "string",
 				description = "Luau body run in the game VM after the restart. Return true to pass; "
@@ -49,8 +52,9 @@ Tool.Definition = {
 				maximum = 8,
 				description = "Players for the playtest. Defaults to 1.",
 			},
+			ready = Arguments.ready,
 		},
-		required = { "script", "source" },
+		required = { "script" },
 	},
 	tags = { title = "Apply Fix", destructive = true },
 	timeoutMs = 240000,
@@ -74,24 +78,20 @@ local function waitForSync(instance: Instance, wanted: string): boolean
 	return false
 end
 
-local function writeFile(instance: Instance, source: string): (boolean, any)
-	return Bridge.Request("source/write", { path = Path.Names(instance), className = instance.ClassName, source = source }, 15)
+-- With `base`, only while the file still holds that text.
+local function writeFile(instance: Instance, source: string, base: string?): (boolean, any)
+	return Bridge.Request("source/write", { path = Path.Names(instance), className = instance.ClassName, source = source, base = base }, 15)
 end
 
-function Tool.Run(arguments: { script: string?, source: string?, check: string?, players: number? }): Result
-	if type(arguments.script) ~= "string" or type(arguments.source) ~= "string" or arguments.source == "" then
-		return Reply.Fail("apply_fix needs script and source")
+function Tool.Run(arguments: { script: string?, source: string?, edits: { any }?, check: string?, players: number? }): Result
+	local replacement, problem = Replacement.Read(arguments)
+	if not replacement then
+		return Reply.Fail(problem :: string)
 	end
-	local instance, why = Path.Resolve(arguments.script :: string)
-	if not instance then
-		return Reply.Fail(why :: string)
-	end
-	local before, unreadable = Swap.ReadSource(instance)
-	if not before then
-		return Reply.Fail(unreadable :: string)
-	end
+	local instance, before, source = replacement.instance, replacement.before, replacement.source
 
-	local written, reply = writeFile(instance, arguments.source :: string)
+	-- Edits were made to Studio's copy, so they would take back whatever only the file has.
+	local written, reply = writeFile(instance, source, if replacement.isEdited then before else nil)
 	if not written then
 		return Reply.Fail(`couldn't write the file: {tostring(reply)}`)
 	end
@@ -118,7 +118,7 @@ function Tool.Run(arguments: { script: string?, source: string?, check: string?,
 		return Reply.Fail(`NOT applied: {reason}\n{putBack()}`)
 	end
 
-	local synced = waitForSync(instance, arguments.source :: string)
+	local synced = waitForSync(instance, source)
 	if Deadline.Cancelled(Scope.Deadline()) then return revert("the call was cancelled") end
 	if not synced then
 		return revert(
@@ -129,7 +129,7 @@ function Tool.Run(arguments: { script: string?, source: string?, check: string?,
 	restartedAt = os.clock()
 	local failure = Swap.Start({}, arguments.players or 1)
 	if failure then
-		return revert(`the playtest wouldn't start: {failure}`)
+		return revert(failure)
 	end
 
 	local lines = { `applied to {file}; the playtest is running it, ready for the user to play` }

@@ -31,7 +31,7 @@ Full per-kind checklists (also given to critics): `references/quality-bars.md`.
 
 | kind | must be true |
 |---|---|
-| UI / HUD | cold read names the right first thing; 3+ value steps; reads in grayscale; same look at min and max size; no generic tells (tart-visual-loop `references/ui-library.md`); motion only on change |
+| UI / HUD | cold read names the right first thing; 3+ value steps; reads in grayscale; same look at min and max size; no generic tells (`../tart-visual-loop/references/ui-library.md`); motion only on change |
 | VFX | readable at gameplay distance and low graphics; anticipation, peak, tail; contrasts with the scene; cleans itself up; within the particle budget |
 
 ## Juice

@@ -7,6 +7,7 @@ import { BridgeLink, RefusedError, type Attempt } from "./bridge-link.js";
 import { build } from "./build-stamp.js";
 import { config, log } from "./config.js";
 import { loadOrCreateToken } from "./auth.js";
+import { initProject } from "./init.js";
 import { Manifest } from "./manifest.js";
 import { SessionRegistry } from "./bridge/registry.js";
 import { startBridge } from "./bridge/server.js";
@@ -146,6 +147,15 @@ async function attachToBridge({ again, onLost }: Attempt, serveHere: () => Promi
 }
 
 async function main(): Promise<void> {
+	if (process.argv[2] === "init") {
+		try {
+			console.log(initProject(process.argv[3] ?? "."));
+		} catch (err) {
+			console.error((err as Error).message);
+			process.exitCode = 1;
+		}
+		return;
+	}
 	if (process.argv.includes("--stop-bridge")) {
 		loadOrCreateToken();
 		console.log(await stopBridge());

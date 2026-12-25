@@ -7,6 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { pluginTools as codeModeTools } from "../dist/codemode/plugin-tools.js";
 import { findArgumentProblem } from "../dist/codemode/schema-to-ts.js";
+import { AGENTS_BLOCK } from "../dist/init.js";
 import { SERVER_PARAMS } from "../dist/query.js";
 import { connectPlugin, sandbox, startClient } from "./harness.mjs";
 
@@ -27,6 +28,7 @@ const docs = [join(ROOT, "README.md"), join(ROOT, "AGENTS.md"), ...markdownUnder
 	name: relative(ROOT, path).replaceAll("\\", "/"),
 	text: readFileSync(path, "utf8").replaceAll("\r\n", "\n"),
 }));
+docs.push({ name: "init's block", text: AGENTS_BLOCK });
 
 function luauSource(path) {
 	if (existsSync(`${path}.luau`)) return readFileSync(`${path}.luau`, "utf8");

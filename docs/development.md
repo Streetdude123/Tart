@@ -52,5 +52,9 @@ another, for when a check fails only beside others. Each window has its own plac
 windows share the plugins folder, the saved break on errors and the one file multiplayer tests start from, so a phase that
 changes one of the last two is marked `alone` in `checks.mjs` and never runs beside another such phase.
 
+Studios that start together can sign you out: a start trades in the sign-in when that is 14 minutes old, two at once trade in
+the same one, and Roblox then ends it. So whatever starts a Studio process, a multiplayer test too, goes through `oneStart` in
+`studio.mjs`. A window opens once the one before has connected.
+
 A built server is picked up by itself: the background process restarts once no call is running. Open chats keep the old
 one until a new session. Copy `Tart.rbxmx` to Studio's plugins folder. Studio usually reloads it; restart Studio if it doesn't.

@@ -9,11 +9,11 @@ import { MOST_WINDOWS, ORIGINAL, OUT, REPO, compileServer, fixtureFile, prepare,
 import { phases, pluginsFor, studioWindows } from "./checks.mjs";
 import { clearAway, compare, upfront } from "./compare.mjs";
 import { FACTS_FILE, Facts } from "./facts.mjs";
-import { FixtureWindow, FixtureWindows, untilPutBack } from "./fixture-window.mjs";
+import { CLOSED, FixtureWindow, FixtureWindows, untilPutBack } from "./fixture-window.mjs";
 import { putAway } from "./guard.mjs";
 import { Passes, installedStudio, readNow } from "./passes.mjs";
 import { CodeMode } from "./products.mjs";
-import { Refused, Studio } from "./studio.mjs";
+import { Refused, SignedOut, Studio } from "./studio.mjs";
 import { Summary, estimate, spoken } from "./summary.mjs";
 import { Trace } from "./trace.mjs";
 import { Work, lasting, windowsFor } from "./work.mjs";
@@ -21,7 +21,6 @@ import { Work, lasting, windowsFor } from "./work.mjs";
 const TRACE_FILE = join(OUT, "trace.log");
 /** Of this worktree alone, as all of .local is. */
 const PASSES_FILE = join(OUT, "passes.json");
-const CLOSED = "the fixture's Studio window closed";
 /** Elsewhere the person installs the plugins and opens the place. */
 const OPENS_STUDIO = process.platform === "win32";
 
@@ -176,7 +175,7 @@ async function runPhases({ summary, facts, asked, expected, work, isShared, pict
 			const startedAt = performance.now();
 			say(`\n${phase.name}${here}: ${phase.opens}`);
 			let blocked;
-			await Promise.race([phase.prepare?.(run), lost]).catch((err) => (blocked = `the playtest didn't start: ${firstLines(err)}`));
+			await Promise.race([phase.prepare?.(run), lost]).catch((err) => (blocked = `the phase didn't start: ${firstLines(err)}`));
 			passes?.prepared();
 			for (const check of phase.checks) {
 				if (window.isLost) blocked = CLOSED;
@@ -210,8 +209,8 @@ async function runPhases({ summary, facts, asked, expected, work, isShared, pict
 	}
 }
 
-/** Connects to the fixture, does the job, and ends any playtest however the job went. */
-async function withStudio(build, job, window, { bridge, where = "", studio = new Studio(bridge ? { ...build, port: bridge.port } : build), cleanUp = () => studio.cleanUp() } = {}) {
+/** Connects to the fixture, does the job unless the window isn't `isNeeded` after all, and ends any playtest however that went. */
+async function withStudio(build, job, window, { bridge, isNeeded, where = "", studio = new Studio(bridge ? { ...build, port: bridge.port } : build), cleanUp = () => studio.cleanUp() } = {}) {
 	const interrupted = () => {
 		say("\ninterrupted: ending the playtest");
 		void cleanUp().then(({ clean, detail }) => {
@@ -223,8 +222,11 @@ async function withStudio(build, job, window, { bridge, where = "", studio = new
 	if (!window.isOwn) process.once("SIGINT", interrupted);
 	try {
 		const askedAt = performance.now();
-		const connected = studio.connect(Number(options.wait) * 1000, () => window.isOwn || say(`>>    Open ${window.file} in Studio, with the plugins installed.`));
-		const name = await Promise.race([connected, window.lost.then(() => Promise.reject(new Refused(CLOSED)))]);
+		const withinMs = Number(options.wait) * 1000;
+		const name = window.isOwn
+			? await window.arrive(() => studio.connect(Infinity), { withinMs, say, isNeeded })
+			: await studio.connect(withinMs, () => say(`>>    Open ${window.file} in Studio, with the plugins installed.`));
+		if (name === undefined) return undefined;
 		await untilPutBack(build.home);
 		say(`connected${where} to "${name}" through ${build.label} (${build.builtFrom}) after ${seconds(askedAt)}`);
 		return await job(studio);
@@ -235,10 +237,7 @@ async function withStudio(build, job, window, { bridge, where = "", studio = new
 	}
 }
 
-/**
- * Does the job in windows that are opened for it, and puts those away however the job ends. `choose` says once it's built
- * what is needed after all: which plugins, in how many windows.
- */
+/** Does the job in windows that are opened for it, and puts those away. `choose` says once it's built which plugins and how many windows are needed after all. */
 async function inOwnWindows(labels, job, choose = () => ({ labels, windows: 1 })) {
 	const windows = new FixtureWindows();
 	await windows.claim();
@@ -248,18 +247,19 @@ async function inOwnWindows(labels, job, choose = () => ({ labels, windows: 1 })
 		prepare(options.original, labels);
 		const needed = choose();
 		if (needed.windows === 0) return true;
-		const startedAt = performance.now();
-		say(`${await windows.ready(needed.labels, needed.windows)}, in ${seconds(startedAt)}`);
+		const found = await windows.ready(needed.labels, needed.windows);
+		if (found) say(found);
 		const passed = await job(windows.all.slice(0, needed.windows));
 		mayKeep = options.keep && !windows.all.some(({ isLost, isBusy }) => isLost || isBusy);
 		return passed;
 	} finally {
 		if (windows.all.length === 0) windows.release();
 		else {
+			const isOne = windows.all.filter(({ opened }) => opened).length <= 1;
+			const those = isOne ? "the window" : "the windows";
 			if (mayKeep) windows.keep();
 			else await putAway(windows, say);
-			const those = windows.all.length > 1 ? "the windows" : "the window";
-			say(mayKeep ? `${those} stay${windows.all.length > 1 ? "" : "s"} open for the next run` : `closed ${those} and removed the test plugins`);
+			say(mayKeep ? `${those} ${isOne ? "stays" : "stay"} open for the next run` : `closed ${those} and removed the test plugins`);
 		}
 	}
 }
@@ -352,6 +352,8 @@ async function main() {
 async function checkThrough(chosen, windows, passes) {
 	passes?.watch(chosen.flatMap((phase) => phase.checks));
 	const session = new Session(chosen, windows.length);
+	let isSignedOut = false;
+	const isNeeded = () => !isSignedOut && Boolean(session.work.next);
 	const inOne = async (window) => {
 		const build = chosenBuild("this", window.number);
 		const heard = passes?.inWindow();
@@ -366,12 +368,17 @@ async function checkThrough(chosen, windows, passes) {
 			if (options["allow-capture"] && window === windows[0]) say(`screenshots allowed: ${await studio.probe("ask_capture", { timeoutSeconds: 60 })}`);
 			await runPhases(session, studio, build, bridge, window, heard);
 			session.version ??= options.record && await studio.probe("version").catch(() => undefined);
-		}, window, { bridge, where });
+			return true;
+		}, window, { bridge, where, isNeeded }).catch((err) => {
+			isSignedOut ||= err instanceof SignedOut;
+			throw err;
+		});
 	};
 	// The others finish what one that never connected can't do.
-	const failed = (await Promise.allSettled(windows.map(inOne))).filter(({ reason }) => reason);
-	const passed = failed.length < windows.length && session.end();
-	if (failed.length > 0) throw failed[0].reason;
+	const ended = await Promise.allSettled(windows.map(inOne));
+	const passed = ended.some(({ value }) => value) && session.end();
+	const failed = ended.find(({ reason }) => reason);
+	if (failed) throw failed.reason;
 	return passed;
 }
 

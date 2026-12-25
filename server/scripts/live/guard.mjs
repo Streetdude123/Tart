@@ -1,5 +1,4 @@
-// Puts a run's windows away when it ended before it could. Ctrl+C under `mise run` is such an end:
-// rokit's mise dies at once and takes every process below it along, so fixture-window.mjs has Windows start this one.
+// Puts a run's windows away when it couldn't, as after Ctrl+C: rokit's mise dies at once and takes every process below it along.
 
 import { connect } from "node:net";
 import { fileURLToPath } from "node:url";
@@ -16,8 +15,7 @@ export async function putAway(windows, say) {
 		say("opening the fixture once more, to put Studio's break on errors back");
 		const studio = new Studio(preparedBuild("this", window.number));
 		try {
-			await window.open();
-			await studio.connect(CONNECTED_WITHIN_MS);
+			await window.arrive(() => studio.connect(Infinity), { withinMs: CONNECTED_WITHIN_MS });
 			await untilPutBack(window.home);
 		} catch (err) {
 			say(`${firstLine(err.message)}; the next run tries again`);

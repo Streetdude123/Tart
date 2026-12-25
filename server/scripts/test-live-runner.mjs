@@ -16,6 +16,8 @@ import { Facts, NOT_RECORDED, readFacts } from "./live/facts.mjs";
 import { canReuse, isOfFixture, removeOurs } from "./live/fixture-window.mjs";
 import { Passes, readNow } from "./live/passes.mjs";
 import { PluginGraph, readPlugin } from "./live/plugin-graph.mjs";
+import { oneStart } from "./live/studio.mjs";
+import { whyNotReady } from "./live/studio-log.mjs";
 import { Trace } from "./live/trace.mjs";
 import { GB, Work, lasting, windowsFor } from "./live/work.mjs";
 import { sandbox } from "./harness.mjs";
@@ -220,12 +222,15 @@ test("only the fixture's own Studio processes may be ended", () => {
 	const opened = { id: 7, at: 50_000 };
 	const isOurs = (process) => isOfFixture({ id: 1, started: 1_000, title: "", command: studio, ...process }, file, opened);
 	const inTest = (path) => ({ title: "Server - Roblox Studio", command: `${studio} -task StartServer -localProjectFile ${path} -placeId 0 -editpid 7` });
+	// As the installer opens a place again after an update.
+	const relaunched = (path) => ({ title: "Roblox Studio", command: `${studio} -startEvent x -launchIntentString "{\\"task\\":\\"EditFile\\",\\"localplacefile\\":\\"${path}\\"}"  -parentPid 7` });
 	for (const ours of [
 		{ title: `${file} - Roblox Studio` },
 		{ id: 7, started: 49_000, title: "Roblox Studio" },
 		{ command: `${studio} "${file}"` },
 		inTest("C:/repo/.local/live/TartLiveFixture.rbxl"),
 		inTest('"C:/repo/.local/live/TartLiveFixture.rbxl"'),
+		relaunched("C:\\\\repo\\\\.local\\\\live\\\\TartLiveFixture.rbxl"),
 	]) assert.ok(isOurs(ours), JSON.stringify(ours));
 	for (const theirs of [
 		{},
@@ -237,6 +242,7 @@ test("only the fixture's own Studio processes may be ended", () => {
 		{ id: 7, started: 49_000, title: "Burritos - Roblox Studio" },
 		{ title: "Burritos - Roblox Studio", command: `${studio} "${file}"` },
 		inTest("C:/games/Burritos.rbxl"),
+		relaunched("C:\\\\games\\\\Burritos.rbxl"),
 	]) assert.ok(!isOurs(theirs), JSON.stringify(theirs));
 });
 
@@ -260,18 +266,19 @@ const secondsOf = ({ seconds }) => seconds;
 test("windows share the phases out longest first, and never run two at once that Studio has only one place for", () => {
 	const work = new Work(PHASES, secondsOf);
 	const taken = [work.take(), work.take(), work.take()];
-	// Tools and two together are longer than solo.
-	assert.deepEqual(taken.map(({ name }) => name), ["tools", "solo", "edit"]);
+	assert.deepEqual(taken.map(({ name }) => name), ["solo", "tools", "edit"]);
 	work.done(taken[2]);
 	assert.equal(work.take().name, "errors");
+	assert.equal(work.next, undefined);
 	assert.equal(work.take(), undefined);
-	work.done(taken[0]);
+	work.done(taken[1]);
 	assert.equal(work.take().name, "two");
 	assert.deepEqual(work.left, []);
 });
 
 test("a run opens another window only when that saves time and there is room", { skip: process.platform !== "win32" }, () => {
-	assert.deepEqual([1, 2, 3].map((windows) => lasting(PHASES, secondsOf, windows)), [96, 48, 39]);
+	// The second window opens once the first has, and the third after that.
+	assert.deepEqual([1, 2, 3].map((windows) => lasting(PHASES, secondsOf, windows)), [96, 56, 47]);
 	const plenty = { memory: 64 * GB, idle: 1 };
 	const windows = (phases, options = {}, room = plenty) => windowsFor(phases, secondsOf, options, room);
 	assert.equal(windows(PHASES), MOST_WINDOWS);
@@ -424,16 +431,82 @@ test("the test plugin shares no name with another Tart in the same Studio", () =
 	assert.doesNotMatch(text, /__TART_|"Tart(_Panel|Player|ViewLend|ViewTake)"/);
 });
 
-test("the test plugin only wakes in the fixture, and keeps its own server and settings", () => {
-	const source = readFileSync(join(root, "src/plugin/init.server.luau"), "utf8").replaceAll("\r\n", "\n");
-	const entry = rewireEntry(source, 8801, "abc");
-	assert.ok(entry.indexOf("isFixture()") < entry.indexOf("require(script.Bridge)"));
-	assert.doesNotMatch(entry, /GetSetting\("(?!live_)|SetSetting\("(?!live_)/);
-	// All windows load this one file, and only their places tell them apart.
-	assert.match(entry, /8801 \+ \(workspace:GetAttribute\("TartLiveWindow"\) - 1\) \* 10/);
+test("the test plugin only wakes in the fixture, and keeps its own server and settings", { skip }, () => {
+	const script = join(mkdtempSync(join(tmpdir(), "tart-entry-")), "entry.luau");
+	const source = `print(plugin:GetSetting("port"), plugin:GetSetting("token"), plugin:GetSetting("placeGuid"), plugin:GetSetting("linkId"))
+plugin:SetSetting("linkId", "9")
+print(plugin:GetSetting("linkId"), plugin.Unloading, plugin:CreateToolbar("Tart"))`;
+	const run = (label, place) => {
+		writeFileSync(script, `
+local saved = { port = "the person's", token = "the person's", linkId = "the person's" }
+local studio = { Unloading = "event" }
+function studio:GetSetting(key) assert(self == studio) return saved[key] end
+function studio:SetSetting(key, value) assert(self == studio) saved[key] = value end
+function studio:CreateToolbar(name) assert(self == studio) return "toolbar " .. name end
+local clock = 0
+local service = { IsEdit = function() return ${place.isEdit} end, GetAttribute = function() end, SetAttribute = function() end }
+local standIns = {
+	plugin = studio,
+	game = { Name = "${place.name}", GetService = function() return service end },
+	workspace = { GetAttribute = function(_, name) return (${place.attributes})[name] end },
+	task = { wait = function() clock += 1 end, defer = function() end },
+	os = { clock = function() return clock end },
+}
+local entry = [==[${rewireEntry(source, label, "abc")}]==]
+require("@lune/luau").load(entry, { environment = setmetatable(standIns, { __index = getfenv() }) })()
+print("saved", saved.linkId, saved.live_linkId)
+`);
+		const { stdout, stderr } = spawnSync("lune", ["run", script], { encoding: "utf8" });
+		assert.equal(stderr, "");
+		return stdout.trim().split(/\r?\n/);
+	};
+	const second = { isEdit: true, name: "TartLiveFixture2.rbxl", attributes: "{ TartLivePort_this = 8811, TartLivePort_original = 8812 }" };
+	assert.deepEqual(run("this", second), ["8811 abc TartLiveFixture nil", "9 event toolbar Tart", "saved the person's 9"]);
+	assert.match(run("original", second)[0], /^8812 /);
+	const asleep = ["saved the person's nil"];
+	assert.deepEqual(run("this", { isEdit: true, name: "Burritos", attributes: "{}" }), asleep);
+	// The build to compare with stays out of a playtest until it's asked for.
+	assert.deepEqual(run("original", { ...second, isEdit: false }), asleep);
+	assert.equal(run("original", { ...second, isEdit: false, attributes: `{ TartLivePort_original = 8812, ${COMPARING} = true }` }).length, 3);
 	assert.deepEqual([1, 2, 3].map((window) => fixtureFile(window).split(/[\\/]/).at(-1)), ["TartLiveFixture.rbxl", "TartLiveFixture2.rbxl", "TartLiveFixture3.rbxl"]);
-	const compared = rewireEntry(source, 8802, "abc", true);
-	assert.ok(!entry.includes(COMPARING) && compared.indexOf(COMPARING) < compared.indexOf("require(script.Bridge)"));
-	assert.throws(() => rewireEntry(source.replaceAll('"token"', '"key"'), 8801, "abc"), /update rewireEntry/);
+});
+
+test("Studios start one at a time, and one that fails lets the next start", async () => {
+	const said = [];
+	const start = (name, fails) => oneStart(async () => {
+		said.push(`${name} starts`);
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		said.push(`${name} is up`);
+		if (fails) throw new Error("signed out");
+		return name;
+	});
+	const all = await Promise.allSettled([start("one"), start("two", true), start("three")]);
+	assert.deepEqual(said, ["one starts", "one is up", "two starts", "two is up", "three starts", "three is up"]);
+	assert.deepEqual(all.map(({ status }) => status), ["fulfilled", "rejected", "fulfilled"]);
+});
+
+test("a window that will never connect says why, by the log of the Studio that was started for it", () => {
+	const folder = mkdtempSync(join(tmpdir(), "tart-logs-"));
+	const file = "C:\\repo\\.local\\live\\TartLiveFixture.rbxl";
+	const since = Date.UTC(2026, 11, 25, 2, 0, 0);
+	const write = (time, id, command, ...lines) => writeFileSync(join(folder, `0.751.0.7511605_20261225T${time}Z_Studio_${id}_last.log`), ["[FLog::StudioMain] ", "", "Command line:", `C:\\Studio.exe ${command}`, "", ...lines].join("\r\n"));
+	const why = () => whyNotReady(file, since, folder);
+	const [failure, success, dialog] = ["login [end][failure]", "login [end][success]", "show login dialog [start]"].map((event) => `[FLog::StudioKeyEvents] ${event}`);
+	assert.equal(why(), undefined);
+	write("015900", "00001", file, failure);
+	write("020500", "00002", "C:\\games\\Burritos.rbxl", failure);
+	write("020501", "00003", `-task StartServer -localProjectFile ${file} -placeId 0`, failure);
+	assert.equal(why(), undefined);
+	write("020100", "00004", file);
+	assert.equal(why(), undefined);
+	write("020100", "00004", file, "[FLog::Output] About to exit application due to update.");
+	assert.equal(why(), "updating");
+	const relaunched = `-launchIntentString ${JSON.stringify({ task: "EditFile", localplacefile: file })} -parentPid 7`;
+	write("020200", "00005", relaunched, dialog);
+	assert.equal(why(), "signed out");
+	write("020200", "00005", relaunched, dialog, success);
+	assert.equal(why(), undefined);
+	write("020300", "00006", file, failure, dialog);
+	assert.equal(why(), "signed out");
 });
 });

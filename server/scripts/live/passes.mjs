@@ -75,7 +75,7 @@ const joined = (root, files, change = (text) => text) => files.map((path) => `${
 /** Everything a check can use, as it is now. */
 export function readNow({ dist = join(REPO, "server", "dist"), plugin = join(REPO, "src", "plugin"), findStudio = installedStudio } = {}) {
 	const modules = readPlugin(plugin);
-	modules.set("init.server.luau", rewireEntry(modules.get("init.server.luau"), 0, ""));
+	modules.set("init.server.luau", rewireEntry(modules.get("init.server.luau"), "this", ""));
 	const asked = [...filesIn(join(HERE, "probes"), (name) => name.endsWith(".luau")), ...filesIn(SCRIPTS, (name) => /^check-.*\.luau$/.test(name)), join(REPO, "tests", "studio-facts.json"), join(REPO, TOOLS)];
 	return {
 		studio: findStudio(),
@@ -109,12 +109,46 @@ class Use {
 	}
 }
 
+/** `now`, and what is worked out from it once for all windows. */
+class Known {
+	#runsIn = new Map();
+	#stripped = new Map();
+	#hashes = new Map();
+
+	constructor(now) {
+		this.now = now;
+		this.graph = new PluginGraph(now.modules);
+		this.mentions = new RegExp(`\\b(?:${[...this.graph.words].join("|")})\\b`, "g");
+		this.plugin = hash([...now.modules].flat().join("\n"));
+	}
+
+	/** A file of the live checks without what only other checks run. */
+	scriptFor(file, names) {
+		const { text } = this.now.scripts.get(file);
+		if (!this.#runsIn.has(file)) this.#runsIn.set(file, this.now.runs.filter(([, source]) => text.includes(source)).sort(([, a], [, b]) => b.length - a.length));
+		const own = this.now.runs.filter(([name]) => names.includes(name)).map(([, source]) => source);
+		const others = this.#runsIn.get(file).filter(([, source]) => !own.some((each) => each.includes(source)));
+		const key = [file, ...others.map(([name]) => name)].join("\n");
+		if (!this.#stripped.has(key)) this.#stripped.set(key, withoutComments(others.reduce((left, [, source]) => left.replaceAll(source, ""), text)));
+		return this.#stripped.get(key);
+	}
+
+	/** What `what` is now, to a check that called `tools` and used what the checks in `names` run. */
+	hashOf(what, { tools, names }) {
+		const { shared, scripts, modules, data } = this.now;
+		// A tool's definition only matters to who called it.
+		const text = scripts.has(what) ? this.scriptFor(what, names)
+			: what === TOOLS ? JSON.stringify(JSON.parse(data.get(what)).filter(({ name }) => tools.includes(name)))
+			: shared.get(what) ?? data.get(what) ?? modules.get(what.slice(PLUGIN.length)) ?? "";
+		if (!this.#hashes.has(text)) this.#hashes.set(text, hash(text));
+		return this.#hashes.get(text);
+	}
+}
+
 export class Passes {
 	#file;
-	#now;
-	#graph;
+	#known;
 	#passes;
-	#mentions;
 	#heard = new Use();
 	#always = new Use();
 	#phase = new Use();
@@ -122,59 +156,37 @@ export class Passes {
 	#current;
 
 	/** `file` belongs to one worktree; what is in it is compared with `now` by content, so another build's pass never fits. */
-	constructor(file, now = readNow(), passes = undefined) {
+	constructor(file, now = readNow(), shared = undefined) {
 		this.#file = file;
-		this.#now = now;
-		this.#graph = new PluginGraph(now.modules);
-		this.#mentions = new RegExp(`\\b(?:${[...this.#graph.words].join("|")})\\b`, "g");
-		const saved = passes || !existsSync(file) ? {} : JSON.parse(readFileSync(file, "utf8"));
-		this.#passes = passes ?? (saved.format === format && now.studio ? saved.passes : {});
+		this.#known = shared?.known ?? new Known(now);
+		const saved = shared || !existsSync(file) ? {} : JSON.parse(readFileSync(file, "utf8"));
+		this.#passes = shared?.passes ?? (saved.format === format && now.studio ? saved.passes : {});
 	}
 
 	/** The same passes, for another window of the run: what is heard in one says nothing of a check in the next. */
 	inWindow() {
-		return new Passes(this.#file, this.#now, this.#passes);
+		return new Passes(this.#file, this.#known.now, { known: this.#known, passes: this.#passes });
 	}
 
 	/** Why `name` has to run, or undefined while its last pass holds. */
 	why(name) {
 		const pass = this.#passes[name];
 		if (!pass) return "hasn't passed here";
-		if (pass.studio !== this.#now.studio) return "another Studio version";
-		const changed = Object.entries(pass.used).find(([what, before]) => this.#hash(what, pass) !== before);
+		if (pass.studio !== this.#known.now.studio) return "another Studio version";
+		const changed = Object.entries(pass.used).find(([what, before]) => this.#known.hashOf(what, pass) !== before);
 		return changed && `${changed[0]} changed`;
 	}
 
 	/** The phases with only what has to run, and { check name: why }. */
 	choose(phases) {
 		const why = new Map(phases.flatMap((phase) => phase.checks).map(({ name }) => [name, this.why(name)]).filter(([, reason]) => reason));
-		const isNew = Object.values(this.#passes).every(({ plugin }) => plugin !== this.#pluginHash());
+		const isNew = Object.values(this.#passes).every(({ plugin }) => plugin !== this.#known.plugin);
 		// Every module is loaded with the plugin, so one that no check uses can still keep it from starting, in the game's VM too.
 		if (isNew && ![...why.keys()].some((name) => this.#passes[name]?.inTest)) {
 			const loads = phases.flatMap((phase) => phase.checks).find(({ name }) => this.#passes[name]?.inTest);
 			if (loads) why.set(loads.name, "the plugin changed, and something has to load it");
 		}
 		return { why, phases: phases.map((phase) => ({ ...phase, checks: phase.checks.filter(({ name }) => why.has(name)) })).filter(({ checks }) => checks.length > 0) };
-	}
-
-	#pluginHash() {
-		return hash([...this.#now.modules].flat().join("\n"));
-	}
-
-	/** What `what` is now, to a check that called `tools` and used what the checks in `names` run. */
-	#hash(what, { tools, names }) {
-		const { shared, scripts, modules, data } = this.#now;
-		if (scripts.has(what)) return hash(this.#scriptFor(what, names));
-		// A tool's definition only matters to who called it.
-		if (what === TOOLS) return hash(JSON.stringify(JSON.parse(data.get(what)).filter(({ name }) => tools.includes(name))));
-		return hash(shared.get(what) ?? data.get(what) ?? modules.get(what.slice(PLUGIN.length)) ?? "");
-	}
-
-	/** A file of the live checks without what only other checks run. */
-	#scriptFor(file, names) {
-		const own = this.#now.runs.filter(([name]) => names.includes(name)).map(([, source]) => source);
-		const others = this.#now.runs.map(([, source]) => source).filter((source) => !own.some((each) => each.includes(source)));
-		return withoutComments(others.sort((a, b) => b.length - a.length).reduce((text, source) => text.replaceAll(source, ""), this.#now.scripts.get(file).text));
 	}
 
 	/** Before any server is started. What is about to run has no pass until it passes again, so an interrupted run leaves none. */
@@ -186,7 +198,7 @@ export class Passes {
 	/** Takes what the wiretap hands a Trace: every message there is. */
 	add(_who, way, data = "", isBinary = false) {
 		if (way === "->" && data.length < 2_000) this.#heard.inTest ||= data.toString().includes('"role":"server"');
-		if (way === "<-" && !isBinary) for (const [word] of data.toString().matchAll(this.#mentions)) this.#heard.words.add(word);
+		if (way === "<-" && !isBinary) for (const [word] of data.toString().matchAll(this.#known.mentions)) this.#heard.words.add(word);
 	}
 
 	#take() {
@@ -232,7 +244,8 @@ export class Passes {
 		this.#uses.set(check.name, use);
 		this.#current = undefined;
 		// Studio may have updated itself as it opened.
-		if (!passed || !this.#now.studio || this.#now.findStudio() !== this.#now.studio) return;
+		const { studio, findStudio } = this.#known.now;
+		if (!passed || !studio || findStudio() !== studio) return;
 		this.#passes[check.name] = this.#remember(check, new Use().add(this.#always, this.#phase, use));
 		this.#save();
 	}
@@ -244,24 +257,25 @@ export class Passes {
 	}
 
 	#remember({ asksStudio }, { words, names: borrowed, inTest }) {
+		const { now, graph, plugin } = this.#known;
 		const names = [...borrowed];
-		const scripts = [...this.#now.scripts].filter(([, { checks }]) => !checks || checks.some((name) => borrowed.has(name))).map(([file]) => file);
-		const said = scripts.map((file) => this.#scriptFor(file, names)).join("\n");
-		const modules = this.#graph.named(said);
+		const scripts = [...now.scripts].filter(([, { checks }]) => !checks || checks.some((name) => borrowed.has(name))).map(([file]) => file);
+		const said = scripts.map((file) => this.#known.scriptFor(file, names)).join("\n");
+		const modules = graph.named(said);
 		const used = [FIXTURE, ...scripts, ...this.#dataIn(said)];
 		// Studio's own behaviour doesn't change with Tart, only with what the check asks.
 		if (!asksStudio) {
-			used.push(...this.#now.shared.keys(), TOOLS);
-			modules.push(...this.#graph.used(words));
+			used.push(...now.shared.keys(), TOOLS);
+			modules.push(...graph.used(words));
 		}
 		used.push(...modules.map((file) => PLUGIN + file));
-		const asked = { tools: this.#graph.tools.filter((tool) => words.has(tool)), names };
-		return { studio: this.#now.studio, ...asked, used: Object.fromEntries(used.map((what) => [what, this.#hash(what, asked)])), plugin: this.#pluginHash(), inTest };
+		const asked = { tools: graph.tools.filter((tool) => words.has(tool)), names };
+		return { studio: now.studio, ...asked, used: Object.fromEntries(used.map((what) => [what, this.#known.hashOf(what, asked)])), plugin, inTest };
 	}
 
 	/** Data files that code reads: it says their name, and a probe's or a check script's also without what is around it. */
 	#dataIn(code) {
-		return [...this.#now.data.keys()].filter((path) => {
+		return [...this.#known.now.data.keys()].filter((path) => {
 			const name = basename(path);
 			const short = name.replace(/\.luau$/, "").replace(/^check-/, "");
 			return path !== TOOLS && (code.includes(name) || (name.endsWith(".luau") && [`"${short}"`, `'${short}'`, `\`${short}\``].some((quoted) => code.includes(quoted))));

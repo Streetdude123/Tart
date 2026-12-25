@@ -7,7 +7,7 @@
 
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { IN_PLUGIN_VM, SERVER as GAME_SERVER, client as gameClient } from "./studio.mjs";
+import { IN_PLUGIN_VM, SERVER as GAME_SERVER, client as gameClient, sleep } from "./studio.mjs";
 
 const SERVER = { ...GAME_SERVER, ...IN_PLUGIN_VM };
 const client = (player) => ({ ...gameClient(player), ...IN_PLUGIN_VM });
@@ -52,6 +52,8 @@ export const variableChecks = [
 			const fail = `game:GetService("RunService"):SetAttribute("LiveCrash", nil) task.wait() game:GetService("RunService"):SetAttribute("LiveCrash", true) task.wait(0.2)`;
 			const { text: unasked } = await studio.tool("playtest", { action: "run", format: "text", server: fail });
 			await studio.start({ variables: true });
+			// The mode reached the test's server up to 0.1 s later in Studio 0.751, and nothing there says when.
+			await sleep(250);
 			const { ok, told } = await errorVariables(studio);
 			await studio.stop();
 			const [wasTold, isPlain, isKept] = [unasked.split(HINT).length === 2, !unasked.includes("locals:"), (await breakMode(build)) === "never"];

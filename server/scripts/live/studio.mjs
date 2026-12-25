@@ -20,6 +20,21 @@ export const firstLine = (text) => text.split("\n")[0];
 export const problem = (err) => firstLine(err.message).slice(0, 200);
 export const ms = (value) => `${Math.round(value)} ms`;
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+export const isAlive = (id) => {
+	try {
+		return process.kill(id, 0);
+	} catch {
+		return false;
+	}
+};
+
+let starting = Promise.resolve();
+/** Runs `start` when all before it are over. Studios that start together can trade in the same sign-in, and Roblox then signs the person out. */
+export function oneStart(start) {
+	const mine = starting.then(start);
+	starting = mine.catch(() => {});
+	return mine;
+}
 
 /** The smallest sample that `share` of them don't exceed. */
 export function percentile(samples, share) {
@@ -46,6 +61,7 @@ export function probe(name, args = {}) {
 }
 
 export class Refused extends Error {}
+export class SignedOut extends Refused {}
 
 /** A bridge that outlives this run would hold its port, and git must not mistake .local for a checkout. */
 export function serverEnv({ home, port, product = "Tart" }) {

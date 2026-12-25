@@ -1,4 +1,5 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import { guideNames, readGuide } from "../guides.js";
 import { pluginTools } from "./plugin-tools.js";
 
 type JsonSchema = Record<string, unknown>;
@@ -156,13 +157,13 @@ const TOPICS: Readonly<Record<string, string>> = { build: BUILD_GUIDE, building:
 /** On-demand documentation behind `tart.help`: a tool's name, a topic, or words to look for. */
 export function searchCatalog(tools: readonly Tool[], asked = "", full = false): string {
 	const name = asked.trim().replace(/^tart\./, "").replace(/^tart_/, "").replace(/\(.*$/, "");
-	const topic = TOPICS[name.toLowerCase()];
+	const topic = TOPICS[name.toLowerCase()] ?? readGuide(asked.trim());
 	if (topic) return topic;
 
 	const exact = tools.find((tool) => tool.name === name);
 	if (exact) return describeTool(exact, full);
 	if (name.length === 0) {
-		return [...tools.map((tool) => `${tool.name}: ${summarize(tool.description, MAX_PARAM_SUMMARY)}`), "build: rules for building scenes and models", "files: running Luau from a file as \"@path\""].join("\n");
+		return [...tools.map((tool) => `${tool.name}: ${summarize(tool.description, MAX_PARAM_SUMMARY)}`), "build: rules for building scenes and models", "files: running Luau from a file as \"@path\"", `guides for whole jobs: ${guideNames().join(", ")}`].join("\n");
 	}
 
 	const terms = asked.toLowerCase().split(/\s+/).filter(Boolean);
@@ -170,7 +171,7 @@ export function searchCatalog(tools: readonly Tool[], asked = "", full = false):
 		const text = `${tool.name} ${tool.description ?? ""} ${JSON.stringify(tool.inputSchema ?? {})}`.toLowerCase();
 		return terms.every((term) => text.includes(term));
 	});
-	if (matches.length === 0) return `No tool matches "${asked}". Tools: ${tools.map((tool) => tool.name).join(", ")}`;
+	if (matches.length === 0) return `No tool matches "${asked}". Tools: ${tools.map((tool) => tool.name).join(", ")}. Guides: ${guideNames().join(", ")}`;
 	if (matches.length === 1) return describeTool(matches[0]!, full);
 	return matches.map((tool) => `${signatureOf(tool)}\n  ${summarize(tool.description, MAX_PARAM_SUMMARY)}`).join("\n");
 }

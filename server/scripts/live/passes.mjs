@@ -113,7 +113,7 @@ export class Passes {
 	#file;
 	#now;
 	#graph;
-	#passes = {};
+	#passes;
 	#mentions;
 	#heard = new Use();
 	#always = new Use();
@@ -122,13 +122,18 @@ export class Passes {
 	#current;
 
 	/** `file` belongs to one worktree; what is in it is compared with `now` by content, so another build's pass never fits. */
-	constructor(file, now = readNow()) {
+	constructor(file, now = readNow(), passes = undefined) {
 		this.#file = file;
 		this.#now = now;
 		this.#graph = new PluginGraph(now.modules);
 		this.#mentions = new RegExp(`\\b(?:${[...this.#graph.words].join("|")})\\b`, "g");
-		const saved = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
-		if (saved.format === format && now.studio) this.#passes = saved.passes;
+		const saved = passes || !existsSync(file) ? {} : JSON.parse(readFileSync(file, "utf8"));
+		this.#passes = passes ?? (saved.format === format && now.studio ? saved.passes : {});
+	}
+
+	/** The same passes, for another window of the run: what is heard in one says nothing of a check in the next. */
+	inWindow() {
+		return new Passes(this.#file, this.#now, this.#passes);
 	}
 
 	/** Why `name` has to run, or undefined while its last pass holds. */
@@ -232,7 +237,7 @@ export class Passes {
 		this.#save();
 	}
 
-	/** Drops every pass of this run: any of its checks may be the one that left something behind. */
+	/** Drops every pass this window gave: any of its checks may be the one that left something behind. */
 	forget() {
 		for (const name of this.#uses.keys()) delete this.#passes[name];
 		this.#save();

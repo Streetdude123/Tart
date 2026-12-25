@@ -1,6 +1,5 @@
 // Studio's process is ended in the middle of a test that reads variables, and the place opened again.
 
-import { FIXTURE_FILE } from "./build.mjs";
 import { NOT_HERE, breakMode } from "./crash-questions.mjs";
 import { ms, sleep } from "./studio.mjs";
 
@@ -16,7 +15,7 @@ export const recovery = {
 		if ((await breakMode(build)) !== "never") return { skip: NOT_HERE };
 		await studio.start({ variables: true });
 		await sleep(SAVED_MS);
-		if ((await window.end()) === 0) throw new Error(`no Studio window has ${FIXTURE_FILE} in its title, so none was ended`);
+		if ((await window.end()) === 0) throw new Error(`no Studio window has ${window.file} in its title, so none was ended`);
 		const reopenedAt = performance.now();
 		const left = await breakMode(build);
 		await window.open();

@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -15,8 +15,12 @@ export const REPO = join(HERE, "..", "..", "..");
 export const OUT = join(REPO, ".local", "live");
 export const FIXTURE = "TartLiveFixture";
 /** The whole name of a window that may be touched, with what Studio adds for a saved file. */
-export const IS_FIXTURE = new RegExp(`^${FIXTURE}(Bench)?(\\.rbxlx?)?$`);
-export const FIXTURE_FILE = join(OUT, `${FIXTURE}.rbxl`);
+export const IS_FIXTURE = new RegExp(`^${FIXTURE}(Bench|\\d)?(\\.rbxlx?)?$`);
+/** A fourth would save nothing: a run is never shorter than its longest phase. */
+export const MOST_WINDOWS = 3;
+const WINDOWS = Array.from({ length: MOST_WINDOWS }, (_, index) => index + 1);
+/** A place of its own for each window of a run, as Studio locks one it has open and names what it saves after it. */
+export const fixtureFile = (window = 1) => join(OUT, `${FIXTURE}${window > 1 ? window : ""}.rbxl`);
 /** The same with LibMP in it, for the agent benchmark: both products profile better with it, and neither may have to fetch it. */
 export const BENCH_FILE = join(OUT, `${FIXTURE}Bench.rbxl`);
 const LIBMP = join(REPO, ".claude", "skills", "tart-optimization", "LibMP.luau");
@@ -24,6 +28,12 @@ export const ORIGINAL = join(homedir(), "Gizmo");
 /** On the place while the build to compare with has a server to reach. Its plugin stays out of playtests otherwise. */
 export const COMPARING = "TartLiveComparing";
 const PORTS = { this: 8801, original: 8802 };
+/** Every window loads the same plugin file, so the place says which window it is, and that which server is its own. */
+const WINDOW = "TartLiveWindow";
+const PORTS_APART = 10;
+const portOf = (label, window) => PORTS[label] + (window - 1) * PORTS_APART;
+/** What a server notes there is about its window alone. */
+export const homeOf = (label, window = 1) => join(OUT, label, window > 1 ? `home${window}` : "home");
 
 const WAKE_ONLY_IN_FIXTURE = `
 -- Added by server/scripts/live/build.mjs: marks when the plugin ran, and stops here in any other place.
@@ -33,6 +43,8 @@ do
 		RunService:SetAttribute("LivePluginAt", os.clock())
 	end
 	local function isFixture(): boolean
+		-- The name is there before the place is.
+		if RunService:IsEdit() then return workspace:GetAttribute("${WINDOW}") ~= nil end
 		return string.find(game.Name, "^${FIXTURE}") ~= nil or workspace:GetAttribute("${FIXTURE}") == true
 	end
 	local deadline = os.clock() + 20
@@ -67,9 +79,10 @@ export function rewireEntry(source, port, token, onlyCompared = false) {
 	};
 	let entry = replace(source, "--!strict\n", `--!strict\n${WAKE_ONLY_IN_FIXTURE}${onlyCompared ? WAKE_ONLY_COMPARED : ""}`);
 	entry = replace(entry, INIT, INIT + SHOW_DISPATCH);
-	entry = replace(entry, 'plugin:GetSetting("port")', `"${port}"`);
+	entry = replace(entry, 'plugin:GetSetting("port")', `string.format("%d", ${port} + (workspace:GetAttribute("${WINDOW}") - 1) * ${PORTS_APART})`);
 	entry = replace(entry, 'plugin:GetSetting("token")', `"${token}"`);
-	// The rest are its own keys, in case Studio files settings for both copies together.
+	// Every local plugin of every window saves in one file, so nothing is written there that a run doesn't need.
+	entry = replace(entry, 'plugin:GetSetting("placeGuid")', `"${FIXTURE}"`);
 	return entry.replaceAll('plugin:GetSetting("', 'plugin:GetSetting("live_').replaceAll('plugin:SetSetting("', 'plugin:SetSetting("live_');
 }
 
@@ -111,16 +124,18 @@ function buildRepo(label, repo) {
 	const server = join(dir, "server");
 	rmSync(server, { recursive: true, force: true });
 	rmSync(join(dir, "plugin"), { recursive: true, force: true });
-	mkdirSync(join(dir, "home"), { recursive: true });
 
 	compileServer(repo, join(server, "dist"));
 	for (const name of ["package.json", "plugin-tools.json"]) {
 		if (existsSync(join(repo, "server", name))) cpSync(join(repo, "server", name), join(server, name));
 	}
 
-	const tokenPath = join(dir, "home", "token");
-	if (!existsSync(tokenPath)) writeFileSync(tokenPath, randomBytes(32).toString("hex"));
-	const token = readFileSync(tokenPath, "utf8").trim();
+	const tokenPath = join(homeOf(label), "token");
+	const token = existsSync(tokenPath) ? readFileSync(tokenPath, "utf8").trim() : randomBytes(32).toString("hex");
+	for (const window of WINDOWS) {
+		mkdirSync(homeOf(label, window), { recursive: true });
+		writeFileSync(join(homeOf(label, window), "token"), token);
+	}
 	const entry = join(dir, "plugin", "init.server.luau");
 	cpSync(join(repo, "src", "plugin"), join(dir, "plugin"), { recursive: true });
 	writeFileSync(entry, rewireEntry(readFileSync(entry, "utf8").replaceAll("\r\n", "\n"), PORTS[label], token, label === "original"));
@@ -137,14 +152,16 @@ function buildRepo(label, repo) {
 	writeFileSync(join(dir, "built-from"), `${git("log", "-1", "--format=%h %s")}${edited}`);
 }
 
-function buildBenchPlace() {
+function buildPlace(file, window, change = () => {}) {
 	const fixture = join(HERE, "fixture");
 	const withFullPaths = (node) => Object.fromEntries(Object.entries(node).map(([name, value]) => [name, name === "$path" ? join(fixture, value) : value?.constructor === Object ? withFullPaths(value) : value]));
 	const { tree } = withFullPaths(JSON.parse(readFileSync(join(fixture, "default.project.json"), "utf8")));
-	tree.ReplicatedStorage.LibMP = { $path: LIBMP };
-	const project = join(OUT, "bench.project.json");
-	writeFileSync(project, JSON.stringify({ name: `${FIXTURE}Bench`, tree }));
-	execFileSync("rojo", ["build", project, "-o", BENCH_FILE], { stdio: "ignore" });
+	tree.Workspace.$properties.Attributes[WINDOW] = { Float64: window };
+	change(tree);
+	const name = basename(file, ".rbxl");
+	const project = join(OUT, `${name}.project.json`);
+	writeFileSync(project, JSON.stringify({ name, tree }));
+	execFileSync("rojo", ["build", project, "-o", file], { stdio: "ignore" });
 }
 
 export const PLUGINS = ["this", "original", "person"];
@@ -158,23 +175,23 @@ function buildPlugin(label, original) {
 /** The place and the plugins for these labels, or everything, the benchmark's place too, without the original where there's none. */
 export function prepare(original, labels) {
 	mkdirSync(join(OUT, "plugins"), { recursive: true });
-	execFileSync("rojo", ["build", join(HERE, "fixture", "default.project.json"), "-o", FIXTURE_FILE], { stdio: "ignore" });
-	if (!labels) buildBenchPlace();
+	for (const window of WINDOWS) buildPlace(fixtureFile(window), window);
+	if (!labels) buildPlace(BENCH_FILE, 1, (tree) => (tree.ReplicatedStorage.LibMP = { $path: LIBMP }));
 	else if (labels.includes("original") && !hasPlugin(original)) throw new Error(`there's no repo to compare with in ${original}; name one with --original`);
 	const wanted = labels ?? PLUGINS.filter((label) => label !== "original" || hasPlugin(original));
 	for (const label of wanted) buildPlugin(label, original);
 	return wanted.map(pluginFile);
 }
 
-/** How to reach a build, or undefined before `prepare` made one. */
-export function preparedBuild(label) {
+/** How to reach a build in one of a run's windows, or undefined before `prepare` made one. */
+export function preparedBuild(label, window = 1) {
 	const dir = join(OUT, label);
 	if (!existsSync(join(dir, "built-from"))) return undefined;
 	return {
 		label,
 		product: readFileSync(join(dir, "product"), "utf8"),
-		port: PORTS[label],
-		home: join(dir, "home"),
+		port: portOf(label, window),
+		home: homeOf(label, window),
 		dist: join(dir, "server", "dist"),
 		plugin: join(dir, "plugin"),
 		builtFrom: readFileSync(join(dir, "built-from"), "utf8"),

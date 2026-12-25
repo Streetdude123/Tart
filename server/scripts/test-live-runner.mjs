@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { COMPARING, renameShared, rewireEntry } from "./live/build.mjs";
+import { COMPARING, MOST_WINDOWS, fixtureFile, renameShared, rewireEntry } from "./live/build.mjs";
 import { phases, pluginsFor } from "./live/checks.mjs";
 import { editConnections, soloConnections } from "./live/connections.mjs";
 import { toolsEngine } from "./live/engine.mjs";
@@ -17,6 +17,7 @@ import { canReuse, isOfFixture, removeOurs } from "./live/fixture-window.mjs";
 import { Passes, readNow } from "./live/passes.mjs";
 import { PluginGraph, readPlugin } from "./live/plugin-graph.mjs";
 import { Trace } from "./live/trace.mjs";
+import { GB, Work, lasting, windowsFor } from "./live/work.mjs";
 import { sandbox } from "./harness.mjs";
 import { root, simulate, skip } from "./simulate.mjs";
 
@@ -239,16 +240,67 @@ test("only the fixture's own Studio processes may be ended", () => {
 	]) assert.ok(!isOurs(theirs), JSON.stringify(theirs));
 });
 
-test("a kept window is used again only by the build it has loaded, and only alone", () => {
-	const left = { id: 7, kept: true, files: { place: "a", this: "b" } };
-	assert.equal(canReuse(left, { place: "a", this: "b" }, [{ id: 7 }]), true);
-	assert.equal(canReuse(left, { place: "a" }, [{ id: 7 }]), true);
-	assert.equal(canReuse(left, { place: "a", this: "c" }, [{ id: 7 }]), false);
-	assert.equal(canReuse(left, { place: "a", person: "d" }, [{ id: 7 }]), false);
-	assert.equal(canReuse(left, { place: "a" }, [{ id: 7 }, { id: 8 }]), false);
-	assert.equal(canReuse(left, { place: "a" }, []), false);
-	assert.equal(canReuse({ ...left, kept: false }, { place: "a" }, [{ id: 7 }]), false);
-	assert.equal(canReuse(undefined, {}, []), false);
+test("kept windows are used again only by the build they have loaded, only alone, and only when they are enough", () => {
+	const left = { kept: true, files: { place: "a", this: "b" }, windows: [{ id: 7 }, { id: 9 }] };
+	const both = [{ id: 9 }, { id: 7 }];
+	assert.equal(canReuse(left, { place: "a", this: "b" }, both, 2), true);
+	assert.equal(canReuse(left, { place: "a" }, both, 1), true);
+	assert.equal(canReuse(left, { place: "a" }, both, 3), false);
+	assert.equal(canReuse(left, { place: "a", this: "c" }, both, 2), false);
+	assert.equal(canReuse(left, { place: "a", person: "d" }, both, 2), false);
+	assert.equal(canReuse(left, { place: "a" }, [...both, { id: 8 }], 2), false);
+	assert.equal(canReuse(left, { place: "a" }, [{ id: 7 }], 1), false);
+	assert.equal(canReuse({ ...left, kept: false }, { place: "a" }, both, 2), false);
+	assert.equal(canReuse(undefined, {}, [], 1), false);
+});
+
+const PHASES = [["solo", 37], ["tools", 20, true], ["two", 19, true], ["edit", 11], ["errors", 9]].map(([name, seconds, alone]) => ({ name, seconds, alone }));
+const secondsOf = ({ seconds }) => seconds;
+
+test("windows share the phases out longest first, and never run two at once that Studio has only one place for", () => {
+	const work = new Work(PHASES, secondsOf);
+	const taken = [work.take(), work.take(), work.take()];
+	// Tools and two together are longer than solo.
+	assert.deepEqual(taken.map(({ name }) => name), ["tools", "solo", "edit"]);
+	work.done(taken[2]);
+	assert.equal(work.take().name, "errors");
+	assert.equal(work.take(), undefined);
+	work.done(taken[0]);
+	assert.equal(work.take().name, "two");
+	assert.deepEqual(work.left, []);
+});
+
+test("a run opens another window only when that saves time and there is room", { skip: process.platform !== "win32" }, () => {
+	assert.deepEqual([1, 2, 3].map((windows) => lasting(PHASES, secondsOf, windows)), [96, 48, 39]);
+	const plenty = { memory: 64 * GB, idle: 1 };
+	const windows = (phases, options = {}, room = plenty) => windowsFor(phases, secondsOf, options, room);
+	assert.equal(windows(PHASES), MOST_WINDOWS);
+	assert.equal(windows([]), 0);
+	assert.equal(windows(PHASES.slice(0, 1)), 1);
+	// They would only wait for each other.
+	assert.equal(windows(PHASES.slice(1, 3)), 1);
+	assert.equal(windows(PHASES, { windows: "1" }), 1);
+	assert.equal(windows(PHASES, { port: "8801" }), 1);
+	assert.equal(windows(PHASES, {}, { ...plenty, memory: 8 * GB }), 1);
+	assert.equal(windows(PHASES, {}, { ...plenty, memory: 15 * GB }), 2);
+	assert.equal(windows(PHASES, {}, { ...plenty, idle: 0.1 }), 2);
+});
+
+test("what one window hears is no other window's, and all keep their passes in one file", () => {
+	const file = join(mkdtempSync(join(tmpdir(), "tart-passes-")), "passes.json");
+	const now = readNow({ findStudio: () => "one" });
+	const passes = new Passes(file, now);
+	const [one, two] = [passes.inWindow(), passes.inWindow()];
+	one.begin({ name: "paused" });
+	two.begin({ name: "touch" });
+	two.add("", "<-", '{"tool":"capture_view"}');
+	one.end({ name: "paused" }, true);
+	two.end({ name: "touch" }, true);
+	const due = (now) => ["paused", "touch"].filter((name) => new Passes(file, now).why(name));
+	assert.deepEqual(due(now), []);
+	assert.deepEqual(due({ ...now, modules: new Map(now.modules).set("Tools/CaptureView.luau", "") }), ["touch"]);
+	two.forget();
+	assert.deepEqual(due(now), ["touch"]);
 });
 
 test("clearing up takes the run's own files and leaves the person's", () => {
@@ -377,6 +429,9 @@ test("the test plugin only wakes in the fixture, and keeps its own server and se
 	const entry = rewireEntry(source, 8801, "abc");
 	assert.ok(entry.indexOf("isFixture()") < entry.indexOf("require(script.Bridge)"));
 	assert.doesNotMatch(entry, /GetSetting\("(?!live_)|SetSetting\("(?!live_)/);
+	// All windows load this one file, and only their places tell them apart.
+	assert.match(entry, /8801 \+ \(workspace:GetAttribute\("TartLiveWindow"\) - 1\) \* 10/);
+	assert.deepEqual([1, 2, 3].map((window) => fixtureFile(window).split(/[\\/]/).at(-1)), ["TartLiveFixture.rbxl", "TartLiveFixture2.rbxl", "TartLiveFixture3.rbxl"]);
 	const compared = rewireEntry(source, 8802, "abc", true);
 	assert.ok(!entry.includes(COMPARING) && compared.indexOf(COMPARING) < compared.indexOf("require(script.Bridge)"));
 	assert.throws(() => rewireEntry(source.replaceAll('"token"', '"key"'), 8801, "abc"), /update rewireEntry/);

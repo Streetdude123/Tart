@@ -43,9 +43,14 @@ A pass holds until Studio's version or something the check used changes. The ser
 does code the checks share. The plugin counts by the tools a check called, so a change to the bridge brings back nearly every
 check. The checks marked `asksStudio` pass over both. `--list` says which would run and why.
 
-It builds, opens a test place in a Studio window of its own, and leaves nothing behind, also after Ctrl+C. Your own windows and
-plugins stay as they are. `--keep` leaves the window open, which saves the next run opening it. `--trace` writes down every
+It builds, opens a test place in Studio windows of its own, and leaves nothing behind, also after Ctrl+C. Your own windows and
+plugins stay as they are. `--keep` leaves the windows open, which saves the next run opening them. `--trace` writes down every
 message between Studio and the server. On a Mac it says what to install and open.
+
+The phases are shared out over up to three windows, as many as save time and there is memory for; `--windows 1` runs one after
+another, for when a check fails only beside others. Each window has its own place file, server and home folder. All Studio
+windows share the plugins folder, the saved break on errors and the one file multiplayer tests start from, so a phase that
+changes one of the last two is marked `alone` in `checks.mjs` and never runs beside another such phase.
 
 A built server is picked up by itself: the background process restarts once no call is running. Open chats keep the old
 one until a new session. Copy `Tart.rbxmx` to Studio's plugins folder. Studio usually reloads it; restart Studio if it doesn't.

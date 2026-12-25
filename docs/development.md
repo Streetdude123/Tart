@@ -18,6 +18,11 @@ one shared runner or limit, and Node's compile cache made no difference that cou
 
 ## Rules
 
+- Keep development time minimal and iterations fast. Get each answer from the quickest thing that can give it: `quick`, then
+  `check`, then one Studio check with `--only`, and the full Studio run once before a release. Test a new behaviour offline
+  where the simulator can show it. When Studio does something the simulator doesn't, teach the simulator.
+- A change that makes `quick`, `check` or `live` slower needs a reason in its commit. When a step is slow or has to be repeated
+  by hand, fix the step. Never get faster by dropping a check that can still catch something.
 - Tart's edge is speed and few tokens. No new tool, runtime dependency or up-front text without a measured gain;
   `test-upfront.mjs` holds the size down.
 - After changing a tool's `Definition`, run `lune run server/scripts/snapshot-tools write`: the server lists tools from

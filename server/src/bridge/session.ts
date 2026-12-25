@@ -24,6 +24,14 @@ export interface ProgressUpdate {
 	message?: string;
 }
 
+/** A connection by its ports, both on this computer. */
+export interface Connection {
+	/** Its other end's own, which no other connection to us has meanwhile. */
+	port: number;
+	to: number;
+	process?: number;
+}
+
 /** One connected Studio window. */
 export class Session {
 	private pending = this.openCalls();
@@ -31,6 +39,10 @@ export class Session {
 	/** Calls that were cancelled and haven't answered yet, so their code may still be running here. */
 	readonly cancelled = new Set<string>();
 
+	/** Set on an edit session: the ports of its connection, and the process at its other end once somebody asked. */
+	from?: Connection;
+	/** Tart is closing its window, so it isn't coming back. */
+	isEnding = false;
 	role: SessionRole = "plugin";
 	/** Set on a peer: the sessionId of the edit session whose playtest it belongs to. */
 	linkId?: string;

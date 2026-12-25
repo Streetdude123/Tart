@@ -28,7 +28,7 @@ import { CARRY } from "./peer-frames.js";
 import { PartJoiner, sendInFrames } from "./parts.js";
 import { routeFor, ownerOf } from "./routing.js";
 import { borrowed, studioSettings } from "../studio-settings.js";
-import { Session, type ProgressUpdate } from "./session.js";
+import { Session, type Connection, type ProgressUpdate } from "./session.js";
 import type { SessionRegistry } from "./registry.js";
 import type { ToolService } from "../mcp.js";
 import { runsLatestSource } from "../build-stamp.js";
@@ -340,6 +340,8 @@ function attach(socket: WebSocket, origin: HttpRequest | LinkedSocket, registry:
 	});
 }
 
+const connectionOf = ({ socket }: HttpRequest): Connection => ({ port: socket.remotePort ?? 0, to: socket.localPort ?? config.port });
+
 /** `accept` runs before the reply goes out, so the socket's owner is settled by the time anything follows it. */
 async function handleHello(
 	socket: WebSocket,
@@ -368,7 +370,7 @@ async function handleHello(
 			return;
 		}
 		accept("updates");
-		registry.refused.set(socket, detail);
+		registry.refused.set(socket, { why: detail, from: connectionOf(request) });
 		socket.once("close", () => registry.refused.delete(socket));
 		await tellUpdates(socket);
 		return;
@@ -403,6 +405,7 @@ async function handleHello(
 		params.placeName || params.placeId,
 		tools,
 	);
+	session.from = connectionOf(request);
 	if (typeof params.testId === "string") session.testId = params.testId;
 
 	accept(session);

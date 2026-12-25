@@ -7,6 +7,7 @@
 -- session isn't. "watch" and then "break" have the debugger read the variables of errors here, see
 -- Playtest/Crashes. "conditions" is Playtest/Conditions in a client, and "put back" undoes what a Studio that died
 -- left of either in the person's settings. "hold device" is for Capture/DeviceLoan, and "find lag" for ProfileScripts.
+-- "others did" is asked before a window is closed.
 
 local Conditions = require(script.Parent.Parent.Playtest.Conditions)
 local Crashes = require(script.Parent.Parent.Playtest.Crashes)
@@ -16,6 +17,7 @@ local Breakpoints = require(script.Parent.Parent.Playtest.Breakpoints)
 local Lag = require(script.Parent.Parent.Lib.Lag)
 local Loans = require(script.Parent.Parent.Playtest.Loans)
 local Reply = require(script.Parent.Parent.Exec.Reply)
+local Steps = require(script.Parent.Parent.Exec.Steps)
 
 type Result = Reply.Result
 
@@ -27,7 +29,7 @@ Tool.Definition = {
 	inputSchema = {
 		type = "object",
 		properties = {
-			action = { type = "string", enum = { "stop", "watch", "break", "conditions", "put back", "hold device", "find lag" } },
+			action = { type = "string", enum = { "stop", "watch", "break", "conditions", "put back", "hold device", "find lag", "others did" } },
 			context = { type = "string", enum = { "plugin", "server", "client" } },
 			player = { type = "integer", minimum = 1 },
 			lag = { type = "number" },
@@ -63,6 +65,9 @@ function Tool.Run(arguments: { action: string?, lag: number?, device: string?, n
 	end
 	if arguments.action == "find lag" then
 		return { content = {}, structuredContent = Lag.Measure(arguments.seconds or 1, arguments.startsAt) }
+	end
+	if arguments.action == "others did" then
+		return { content = {}, structuredContent = { what = Steps.OthersDid() or false } }
 	end
 	Crashes.Stop()
 	Errors.Flush()

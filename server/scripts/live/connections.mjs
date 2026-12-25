@@ -1,7 +1,8 @@
 // Whether playtests stay reachable while their connections fail in the ways a run can cause: cut sockets, full slots, a server that goes away.
 
 import { httpAlive, withSink } from "./facts.mjs";
-import { IN_PLUGIN_VM, SERVER, client, ms, oneStart, problem, sleep } from "./studio.mjs";
+import { IN_PLUGIN_VM, SERVER, client, ms, problem, sleep } from "./studio.mjs";
+import { oneStart } from "../../dist/studio/starts.js";
 
 const MB = 1024 * 1024;
 

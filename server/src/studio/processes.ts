@@ -1,0 +1,170 @@
+// Studio's processes, as Windows tells of them. The person's own windows are among them, so whatever ends one says exactly which it means.
+
+import { execFile } from "node:child_process";
+import { readFileSync, rmSync } from "node:fs";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
+const STUDIO = "RobloxStudioBeta.exe";
+const INSTALLER = "RobloxStudioInstaller.exe";
+/** Windows gives the same moment in microseconds to one question and in finer steps to another. */
+const SAME_MOMENT_MS = 2;
+/** One that has just started trades in the sign-in, at most 5 s on in 91 logs, and ended before it saved the new one it could leave none. */
+const SIGNED_IN_MS = 8_000;
+const ENDED_WITHIN_MS = 15_000;
+
+/** A process by what no other ever shares: its number goes to another once it is gone, its start doesn't. */
+export interface Started {
+	id: number;
+	/** In epoch ms. */
+	started: number;
+}
+
+export interface StudioProcess extends Started {
+	name: string;
+	/** Of its window, which is empty while it shows none. */
+	title: string;
+	command: string;
+}
+
+export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export function isAlive(id: number): boolean {
+	try {
+		return process.kill(id, 0);
+	} catch (err) {
+		return (err as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
+export const isSame = (a: Started, b: Started) => a.id === b.id && Math.abs(a.started - b.started) <= SAME_MOMENT_MS;
+
+export async function powershell(script: string): Promise<string> {
+	const whole = `$ErrorActionPreference = 'Stop'\n[Console]::OutputEncoding = [Text.Encoding]::UTF8\n${script}`;
+	return (await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", whole], { windowsHide: true, maxBuffer: 1 << 24 })).stdout;
+}
+
+export const quoted = (text: string) => `'${text.replaceAll("'", "''")}'`;
+
+/** Has Windows start `$with`: whatever an MCP client, mise or rokit started ends when they do, and a window must not. */
+export const CREATE = `$made = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments $with
+if ($made.ReturnValue -ne 0) { throw "Windows couldn't start $($with.CommandLine): $($made.ReturnValue)" }
+$made.ProcessId`;
+
+const STARTED = "([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()";
+const LIST = `$titles = @{}
+Get-Process RobloxStudioBeta -ErrorAction SilentlyContinue | ForEach-Object { $titles[$_.Id] = $_.MainWindowTitle }
+ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process -Filter "Name='${STUDIO}' OR Name='${INSTALLER}'" | ForEach-Object {
+	@{ id = $_.ProcessId; name = $_.Name; started = ${STARTED}; title = [string]$titles[[int]$_.ProcessId]; command = [string]$_.CommandLine }
+})`;
+
+/** Every Studio, and its installer. */
+export const listProcesses = async (): Promise<StudioProcess[]> => JSON.parse(await powershell(LIST)) as StudioProcess[];
+export const isStudio = ({ name }: StudioProcess) => name === STUDIO;
+export const isInstaller = ({ name }: StudioProcess) => name === INSTALLER;
+
+export class NotInstalledError extends Error {}
+
+/** Opens a file with the program Windows opens places with. Prints the new process, or what is registered instead of a program. */
+// Asked of Windows itself: an app from the Store, the Claude desktop app included, gives whatever it runs an older copy of the registry.
+const openPlace = (file: string) => `$user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$command = (Invoke-CimMethod -Namespace root/default -ClassName StdRegProv -MethodName GetStringValue -Arguments @{ hDefKey = [uint32]2147483651; sSubKeyName = "$user\\Software\\Classes\\Roblox.Place\\shell\\Open\\command"; sValueName = '' }).sValue
+$program = if ($command -match '^"([^"]+)"') { $Matches[1] }
+if (-not $program -or -not (Test-Path -LiteralPath $program)) { return "nothing: $command" }
+$with = @{ CommandLine = '"' + $program + '" "' + ${quoted(file)} + '"' }
+$id = & { ${CREATE} }
+Get-CimInstance Win32_Process -Filter "ProcessId=$id" | ForEach-Object { "$id " + ${STARTED} }`;
+
+/** Starts a Studio of its own on `file`. Only inside `oneStart`. */
+export async function openInStudio(file: string): Promise<Started> {
+	const answer = (await powershell(openPlace(file))).trim();
+	if (answer.startsWith("nothing")) throw new NotInstalledError(`no program that is there is registered for place files (${answer}); start Studio once, or install it`);
+	const [id, started] = answer.split(/\s+/).map(Number);
+	if (!id || !started) throw new Error("Studio ended as soon as it was started");
+	return { id, started };
+}
+
+const samePath = (a: string, b: string) => a.replaceAll("\\", "/").toLowerCase() === b.replaceAll("\\", "/").toLowerCase();
+
+/** Whether a Studio was told to open `file`: on its command line, or by the installer once Studio has updated itself, which says it in JSON. */
+export function wasToldToOpen(command: string, file: string): boolean {
+	const [, inJson] = /"localplacefile\\?":\s*\\?"(.+?)\\?"/i.exec(command) ?? [];
+	return inJson ? samePath(inJson.replaceAll("\\\\", "\\"), file) : command.endsWith(`"${file}"`) || command.endsWith(` ${file}`);
+}
+
+/** Whether the server or a client of a playtest of `file` is meant. Undefined for a Studio that is neither. */
+export function isTestOf(command: string, file: string): boolean | undefined {
+	const [, inQuotes, plain] = /-localProjectFile (?:"([^"]*)"|(\S+))/.exec(command) ?? [];
+	const path = inQuotes ?? plain;
+	return path === undefined ? undefined : samePath(path, file);
+}
+
+/** Whether a window's title says that it shows `file`. */
+export const isTitleOf = (title: string, file: string) => title.toLowerCase().startsWith(file.toLowerCase()) && !/^\w/.test(title.slice(file.length));
+
+/** Whether it is a window with `file` open, or on its way there. One that shows another place by now is not. `opened` is the process that was started for it. */
+export function isWindowOf(studio: StudioProcess, file: string, opened?: Started): boolean {
+	const { title, command } = studio;
+	if (isTestOf(command, file) !== undefined) return false;
+	if (isTitleOf(title, file)) return true;
+	return (wasToldToOpen(command, file) || (opened !== undefined && isSame(studio, opened))) && !title.endsWith(" - Roblox Studio");
+}
+
+/** The same, or the server or a client of its tests, which outlive the window. */
+export const isOfPlace = (studio: StudioProcess, file: string, opened?: Started) => isTestOf(studio.command, file) ?? isWindowOf(studio, file, opened);
+
+/** Ends one only while it is what it was when it was listed: held open, a process keeps its number. */
+export const endUnchanged = (wanted: readonly (Started & { title: string })[]) => powershell(`Add-Type -AssemblyName System.Core
+foreach ($each in (ConvertFrom-Json ${quoted(JSON.stringify(wanted.map(({ id, started, title }) => ({ id, started, title }))))})) {
+	try {
+		$process = [Diagnostics.Process]::GetProcessById($each.id)
+		$null = $process.Handle
+		$started = ([DateTimeOffset]$process.StartTime).ToUnixTimeMilliseconds()
+		if ([Math]::Abs($started - $each.started) -le ${SAME_MOMENT_MS} -and $process.MainWindowTitle -ceq $each.title) { $process.Kill() }
+	} catch [ArgumentException], [InvalidOperationException] {}
+}`);
+
+/**
+ * Ends every Studio that `isWanted`, and gives how many processes that was. Each is judged as Windows lists it and
+ * ended only if it still is just that, or else judged again. `running` is what was just listed, which takes a second.
+ */
+export async function endAll(isWanted: (studio: StudioProcess) => boolean, running?: StudioProcess[]): Promise<number> {
+	const list = async () => (await listProcesses()).filter((each) => isStudio(each) && isWanted(each));
+	const ended = new Set<number>();
+	const deadline = Date.now() + ENDED_WITHIN_MS;
+	// A server that is still starting its clients adds to them meanwhile.
+	for (running ??= await list(); running.length > 0; running = await list()) {
+		if (Date.now() > deadline + SIGNED_IN_MS) throw new Error(`Studio won't end: process ${running.map(({ id }) => id).join(", ")}`);
+		await sleep(Math.max(0, ...running.map(({ started }) => started + SIGNED_IN_MS - Date.now())));
+		await endUnchanged(running);
+		for (const { id } of running) ended.add(id);
+		for (const soon = Date.now() + 1_000; running.some(({ id }) => isAlive(id)) && Date.now() < soon; ) await sleep(20);
+	}
+	return ended.size;
+}
+
+/** Which process is at the other end of each connection to `port` here, by that end's own port. */
+export async function processesConnectedTo(port: number): Promise<Map<number, number>> {
+	const { stdout } = await run("netstat", ["-ano", "-p", "TCP"], { windowsHide: true, maxBuffer: 1 << 24 });
+	const found = new Map<number, number>();
+	// What a connection's state is called depends on the language of Windows. One that is over belongs to process 0.
+	for (const [, own, id] of stdout.matchAll(new RegExp(`127\\.0\\.0\\.1:(\\d+)\\s+127\\.0\\.0\\.1:${port}\\s.*?(\\d+)\\s*$`, "gm"))) {
+		if (Number(id) > 0) found.set(Number(own), Number(id));
+	}
+	return found;
+}
+
+/** The process that says in the lock file Studio keeps beside a place that it has it open. */
+export function lockedBy(file: string): number | undefined {
+	try {
+		return Number.parseInt(readFileSync(`${file}.lock`, "utf8"), 10) || undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Studio takes whoever has the number in a lock next for another editor, so one that is ended mustn't leave its own. */
+export function removeLock(file: string): void {
+	const id = lockedBy(file);
+	if (id === undefined || !isAlive(id)) rmSync(`${file}.lock`, { force: true });
+}

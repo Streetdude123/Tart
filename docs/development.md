@@ -60,7 +60,8 @@ changes one of the last two is marked `alone` in `checks.mjs` and never runs bes
 
 Studios that start together can sign you out: a start trades in the sign-in when that is 14 minutes old, two at once trade in
 the same one, and Roblox then ends it. So whatever starts a Studio process, a multiplayer test too, goes through `oneStart` in
-`studio.mjs`. A window opens once the one before has connected.
+`server/src/studio/starts.ts`, which holds across every Tart process on the machine, so
+`tart.open` waits its turn too. A window opens once the one before has connected.
 
 A built server is picked up by itself: the background process restarts once no call is running. Open chats keep the old
 one until a new session. Copy `Tart.rbxmx` to Studio's plugins folder. Studio usually reloads it; restart Studio if it doesn't.

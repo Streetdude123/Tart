@@ -9,11 +9,12 @@ import { MOST_WINDOWS, ORIGINAL, OUT, REPO, compileServer, fixtureFile, prepare,
 import { phases, pluginsFor, studioWindows } from "./checks.mjs";
 import { clearAway, compare, upfront } from "./compare.mjs";
 import { FACTS_FILE, Facts } from "./facts.mjs";
+import { SignedOutError } from "../../dist/studio/arrival.js";
 import { CLOSED, FixtureWindow, FixtureWindows, untilPutBack } from "./fixture-window.mjs";
 import { putAway } from "./guard.mjs";
 import { Passes, installedStudio, readNow } from "./passes.mjs";
 import { CodeMode } from "./products.mjs";
-import { Refused, SignedOut, Studio } from "./studio.mjs";
+import { Refused, Studio } from "./studio.mjs";
 import { Summary, estimate, spoken } from "./summary.mjs";
 import { Trace } from "./trace.mjs";
 import { Work, lasting, windowsFor } from "./work.mjs";
@@ -373,7 +374,7 @@ async function checkThrough(chosen, windows, passes) {
 			session.version ??= options.record && await studio.probe("version").catch(() => undefined);
 			return true;
 		}, window, { bridge, where, isNeeded }).catch((err) => {
-			isSignedOut ||= err instanceof SignedOut;
+			isSignedOut ||= err.cause instanceof SignedOutError;
 			throw err;
 		});
 	};

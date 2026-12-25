@@ -12,13 +12,16 @@ import { withSink } from "./facts.mjs";
 import { input } from "./input.mjs";
 import { otherTart, STREAMS } from "./neighbour.mjs";
 import { measurePicture } from "./pictures.mjs";
-import { IN_PLUGIN_VM, SERVER, client, firstLine, isAlive, median, ms, oneStart, sleep } from "./studio.mjs";
+import { IN_PLUGIN_VM, SERVER, client, firstLine, median, ms, sleep } from "./studio.mjs";
+import { isAlive } from "../../dist/studio/processes.js";
+import { oneStart } from "../../dist/studio/starts.js";
 import { runErrors } from "./run-errors.mjs";
 import { conditionChecks, conditionsTwo } from "./condition-questions.mjs";
 import { variableChecks } from "./crash-questions.mjs";
 import { deviceChecks } from "./device-questions.mjs";
 import { lagChecks, otherLagChecks } from "./lag-questions.mjs";
 import { leakChecks } from "./leak-questions.mjs";
+import { openAndClose } from "./open.mjs";
 import { recovery } from "./recovery.mjs";
 import { reactStory } from "./stories.mjs";
 import { styles } from "./styles.mjs";
@@ -664,5 +667,6 @@ export const phases = [
 	{ name: "by-hand", opens: "whatever you start: it asks you to press Play", onRequest: true, checks: byHand },
 	{ name: "conditions", alone: true, opens: "a multiplayer test: three extra Studio windows", onRequest: true, checks: [conditionsTwo] },
 	{ name: "recovery", alone: true, opens: "Play Solo once, and it ends the fixture's Studio in the middle and opens it again", onRequest: true, checks: [recovery] },
+	{ name: "open", opens: "a Rojo project four times through tart.open, in a window beside the fixture's", checks: [openAndClose] },
 	{ name: "killed", opens: "Play Solo eight times through the original's server", onRequest: true, byOriginal: true, checks: [killedServer] },
 ];

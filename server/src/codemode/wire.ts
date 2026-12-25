@@ -32,7 +32,7 @@ export interface Unpacked {
  */
 export const PACK_JS = `
 const envelopes = new WeakMap();
-const handles = new WeakSet();
+const handles = new WeakMap();
 const settled = new Map();
 /** Gives a reply's id while the script hasn't looked into it. */
 const unopened = new WeakMap();
@@ -63,7 +63,7 @@ function pack(value, waiting, parents = []) {
 	}
 	if (value === null) return null;
 	if (Array.isArray(value) && !parents.includes(value)) return packItems(value, waiting, parents);
-	if (handles.has(value)) return label("tart");
+	if (handles.has(value)) return label(handles.get(value));
 	if (parents.includes(value)) return label("circular");
 	if (value instanceof Promise) {
 		if (settled.has(value)) return pack(settled.get(value), waiting, parents);

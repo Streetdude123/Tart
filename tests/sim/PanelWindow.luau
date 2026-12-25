@@ -88,7 +88,7 @@ function PanelWindow.open(options: Options): any
 
 	local widget: any = roblox.Instance.new("DockWidgetPluginGui")
 	local overrides: { [string]: any } = {
-		["Exec/Steps"] = { IsUndoNoise = function(): boolean return false end },
+		["Exec/Steps"] = { IsUndoNoise = function(): boolean return false end, Listen = function() end },
 		["Playtest/Crashes"] = { Stop = function() end },
 		["Playtest/Loans"] = { ReturnAll = function() end },
 		["Playtest/Swap"] = { Recover = function(): any return {}, nil end },

@@ -1,0 +1,290 @@
+// tart.open and close: which windows are opened, which are never closed, and what a script gets of them.
+
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, connect } from "node:net";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { describe, test } from "node:test";
+
+process.env.TART_HOME = realpathSync.native(mkdtempSync(join(tmpdir(), "tart-open-")));
+process.env.TART_GIT = "off";
+process.env.TART_PLUGINS_DIR = join(process.env.TART_HOME, "Plugins");
+mkdirSync(process.env.TART_PLUGINS_DIR);
+const PLUGIN = join(process.env.TART_PLUGINS_DIR, "Tart.rbxmx");
+writeFileSync(PLUGIN, "");
+
+const { connectPlugin, serveHere, textOf, until, wait } = await import("./harness.mjs");
+const { OpenedWindows, studio } = await import("../dist/studio/opened.js");
+const { endUnchanged, isAlive, powershell, processesConnectedTo } = await import("../dist/studio/processes.js");
+const { oneStart } = await import("../dist/studio/starts.js");
+const { findPlace } = await import("../dist/studio/place-files.js");
+const { config } = await import("../dist/config.js");
+
+const RECORD = join(config.stateDir, "opened-windows.json");
+const records = () => (existsSync(RECORD) ? JSON.parse(readFileSync(RECORD, "utf8")) : []);
+const titleOf = (file) => `${file} - Roblox Studio`;
+const isWindows = process.platform === "win32";
+let nextId = 4_000_000;
+
+/** The Studios of a machine that has none: each process that opens connects a plugin, as the real one does. */
+class FakeStudio {
+	processes = [];
+	opens = [];
+	ended = [];
+	ports = new Map();
+	/** What the plugin answers when it's asked for what others did. */
+	hands = false;
+	connects = true;
+
+	run(file, { title = titleOf(file), command = `"C:\\RobloxStudioBeta.exe" "${file}"` } = {}) {
+		const studio = { id: ++nextId, started: Date.now(), name: "RobloxStudioBeta.exe", title, command, file };
+		this.processes.push(studio);
+		writeFileSync(`${file}.lock`, `${studio.id}\nRobloxStudioBeta\n`);
+		return studio;
+	}
+
+	async plug(process, name = basename(process.file)) {
+		const onCall = ({ name: tool, arguments: args }) => (tool === "peer" && args.action === "others did" ? { structuredContent: { what: this.hands } } : { content: [{ type: "text", text: `from ${process.id}` }] });
+		process.window = await connectPlugin(this.box, { placeName: name, placeId: name, onCall });
+		this.ports.set(process.window.localPort(), process.id);
+		return process;
+	}
+
+	machine = {
+		...studio,
+		list: async () => this.processes.map((each) => ({ ...each })),
+		open: async (file) => {
+			const process = this.run(file);
+			this.opens.push(file);
+			if (this.connects) setTimeout(() => this.plug(process), 5);
+			return process;
+		},
+		isAlive: (id) => this.processes.some((each) => each.id === id),
+		whyNotReady: () => this.trouble,
+		connectedTo: async () => this.ports,
+		endAll: async (isWanted) => {
+			const wanted = this.processes.filter(isWanted);
+			this.processes = this.processes.filter((each) => !wanted.includes(each));
+			for (const each of wanted) {
+				this.ended.push(each.id);
+				await each.window?.close();
+			}
+			return wanted.length;
+		},
+		lookEveryMs: 10,
+		connectWithinMs: 400,
+		noPluginMs: 30,
+	};
+}
+
+async function withStudio(t) {
+	rmSync(RECORD, { force: true });
+	const fake = new FakeStudio();
+	const serve = async () => {
+		const served = await serveHere(t, { opened: (registry) => new OpenedWindows(registry, fake.machine) });
+		fake.box = served.box;
+		return Object.assign(served, { run: async (code) => textOf(await served.execute({ code })) });
+	};
+	const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "tart-places-")));
+	t.after(() => rmSync(folder, { recursive: true, force: true }));
+	const place = (name, text = "place") => {
+		const file = join(folder, name);
+		writeFileSync(file, text);
+		return file;
+	};
+	return { fake, serve, folder, place, ...(await serve()) };
+}
+const js = JSON.stringify;
+
+describe("tart.open", { skip: !isWindows }, () => {
+	test("gives the place itself, which has every tool and close(), and prints as what reaches it later", async (t) => {
+		const { fake, place, run, execute } = await withStudio(t);
+		const file = place("Shop.rbxl");
+		assert.match(await run(`const game = await tart.open(${js(file)}); const said = await game.get_tree({}); return [game, String(game), JSON.stringify({ game }), said];`), /^\[<tart\.place\("(Shop_rbxl_\w{4})"\)>,\s*"\1",\s*"\{\\"game\\":\\"\1\\"\}",\s*"from \d+"/);
+		assert.deepEqual(fake.opens, [file]);
+		const [handle] = JSON.parse(await run("return tart.places()"));
+		assert.match(await run("return tart.status()"), new RegExp(`connected: "Shop\\.rbxl".* opened by Tart from ${file.replaceAll(/[\\.]/g, "\\$&")}`));
+		assert.match(textOf(await execute({ code: `return tart.place(${js(handle)}).close()` })), /closed Shop\.rbxl/);
+		assert.deepEqual([fake.processes, records(), existsSync(`${file}.lock`), existsSync(file)], [[], [], false, true]);
+		assert.match(await run("return tart.close()"), /close\(\) is a method of a place/);
+	});
+
+	test("a file that is open stays whose it was, and two that ask for one file share a window", async (t) => {
+		const { fake, place, run } = await withStudio(t);
+		const theirs = place("Theirs.rbxl");
+		await fake.plug(fake.run(theirs));
+		assert.match(await run(`const game = await tart.open(${js(theirs)}); return game.close()`), /somebody else had it open[\s\S]*Tart didn't open this window/);
+		assert.deepEqual([fake.opens, fake.ended], [[], []]);
+		const file = place("Mine.rbxl");
+		const both = await run(`const [a, b] = await Promise.all([tart.open(${js(file)}), tart.open(${js(file)})]); return String(a) === String(b);`);
+		assert.match(both, /true/);
+		assert.deepEqual(fake.opens, [file]);
+		writeFileSync(file, "newer");
+		assert.match(await run(`return tart.open(${js(file)})`), /the file has changed since/);
+	});
+
+	test("only the window that Tart opened, still showing its file, is ever closed", async (t) => {
+		const { fake, place, run } = await withStudio(t);
+		const file = place("Game.rbxl");
+		await run(`await tart.open(${js(file)})`);
+		const [mine] = fake.processes;
+		const close = () => run("return tart.place((await tart.places())[0]).close({ discard: true })");
+
+		// The process number went to another Studio since.
+		mine.started += 60_000;
+		assert.match(await close(), /is gone, and this is another one/);
+		mine.started -= 60_000;
+
+		// The person opened another place in the same window.
+		mine.title = titleOf("C:\\games\\Burritos.rbxl");
+		assert.match(await close(), /shows C:\\games\\Burritos\.rbxl - Roblox Studio by now/);
+		mine.title = titleOf(file);
+
+		writeFileSync(`${file}.lock`, "17\nRobloxStudioBeta\n");
+		assert.match(await close(), /by now, and not/);
+		writeFileSync(`${file}.lock`, `${mine.id}\nRobloxStudioBeta\n`);
+
+		// Nobody can say whose connection it is.
+		const ports = fake.ports;
+		fake.ports = new Map();
+		await mine.window.drop().then(({ back }) => back);
+		assert.match(await close(), /Tart didn't open this window/);
+		assert.deepEqual(fake.ended, []);
+		fake.ports = ports.set(mine.window.localPort(), mine.id);
+		assert.match(await close(), /closed Game\.rbxl/);
+	});
+
+	test("what somebody else did in the window keeps it open unless the agent says to discard it", async (t) => {
+		const { fake, place, run } = await withStudio(t);
+		const file = place("Edited.rbxl");
+		await run(`await tart.open(${js(file)})`);
+		const close = (options = "") => run(`return tart.place((await tart.places())[0]).close(${options})`);
+		fake.hands = 'the step "Move Door" in its undo history';
+		assert.match(await close(), /Move Door.*ask the user first/);
+		fake.hands = undefined;
+		assert.match(await close(), /didn't answer whether/);
+		fake.hands = false;
+		const theirs = await fake.processes[0].window.playtest({ role: "server", onCall: ({ arguments: { action } }) => void (action === "stop" && setTimeout(() => theirs.close())) });
+		assert.match(await close(), /Somebody is playtesting in it/);
+		assert.deepEqual(fake.ended, []);
+		assert.match(await close("{ discard: true }"), /closed Edited\.rbxl/);
+	});
+
+	test("another bridge still knows which windows are Tart's", async (t) => {
+		const { fake, place, run, serve, bridge } = await withStudio(t);
+		const file = place("Kept.rbxl");
+		await run(`await tart.open(${js(file)})`);
+		for (const client of bridge.clients) client.terminate();
+		const next = await serve();
+		assert.match(await next.run("return tart.status()"), /opened by Tart, not connected: .*Kept\.rbxl/);
+		await fake.plug(fake.processes[0]);
+		assert.match(await next.run("return tart.place((await tart.places())[0]).close()"), /closed Kept\.rbxl/);
+		assert.deepEqual(records(), []);
+	});
+
+	test("one that doesn't connect says why, and is found again by the next open", async (t) => {
+		const { fake, place, run } = await withStudio(t);
+		const file = place("Slow.rbxl");
+		const open = () => run(`return tart.open(${js(file)})`);
+		fake.connects = false;
+		assert.match(await open(), /didn't connect within .*press Connect in its Tart panel/);
+		rmSync(PLUGIN);
+		assert.match(await open(), /plugin isn't in .*Ask the user to install it/);
+		writeFileSync(PLUGIN, "");
+		fake.trouble = "signed out";
+		assert.match(await open(), /signed out: sign in to Studio once/);
+		fake.trouble = undefined;
+		await fake.plug(fake.processes[0]);
+		assert.match(await open(), /tart\.place\("Slow_rbxl_/);
+		assert.equal(fake.opens.length, 1);
+		fake.connects = false;
+		const gone = place("Gone.rbxl");
+		setTimeout(() => (fake.processes = fake.processes.filter(({ file }) => file !== gone)), 60);
+		assert.match(await run(`return tart.open(${js(gone)})`), /Gone\.rbxl closed/);
+	});
+
+	test("takes files of this computer that Studio opens, and nothing else", async (t) => {
+		const { folder, place, run, fake } = await withStudio(t);
+		place("notes.txt");
+		for (const [asked, said] of [["\\\\server\\share\\a.rbxl", /on the network/], [join(folder, "none.rbxl"), /There is no /], [join(folder, "notes.txt"), /neither/], [folder, /no default\.project\.json/], ["", /takes a \.rbxl/]]) {
+			assert.match(await run(`return tart.open(${js(asked)})`), said);
+		}
+		assert.deepEqual(fake.opens, []);
+		place("Here.rbxl");
+		assert.equal((await findPlace("./Here.rbxl", folder)).file, join(folder, "Here.rbxl"));
+	});
+
+	test("a Rojo project is built, and one whose files changed takes the place of its older window", async (t) => {
+		const { fake, folder, run } = await withStudio(t);
+		// So rokit's rojo runs there, as in anybody's project.
+		writeFileSync(join(folder, "rokit.toml"), readFileSync(new URL("../../rokit.toml", import.meta.url)));
+		const project = join(folder, "default.project.json");
+		const write = (value) => writeFileSync(project, js({ name: "Burrito Shop", tree: { $className: "DataModel", Workspace: { Door: { $className: "StringValue", $properties: { Value: value } } } } }));
+		const open = () => run(`return tart.open(${js(folder)})`);
+		const places = join(config.stateDir, "places");
+		write("one");
+		assert.match(await open(), /^<?tart\.place\("Burrito_Shop_/m);
+		const [file] = fake.opens;
+		assert.equal(dirname(file), places);
+		assert.match(await open(), /open already/);
+		assert.equal(fake.opens.length, 1);
+
+		write("two");
+		fake.hands = 'the step "Move Door" in its undo history';
+		assert.match(await open(), /open from an older build .*Move Door/);
+		assert.deepEqual([fake.ended.length, readdirSync(places).filter((name) => name.includes(".new"))], [0, []]);
+		fake.hands = false;
+		assert.match(await open(), /files had changed, so the window it was open in was closed/);
+		assert.deepEqual([fake.opens, fake.ended.length], [[file, file], 1]);
+
+		writeFileSync(project, "{ nonsense");
+		assert.match(await open(), /rojo couldn't build[\s\S]*default\.project\.json/);
+		assert.equal(fake.processes.length, 1);
+
+		// What somebody saved over the build is theirs.
+		writeFileSync(file, "saved by hand");
+		assert.match(await run("return tart.place((await tart.places())[0]).close()"), /saved in it before: .*saved .*\.rbxl/);
+		assert.deepEqual(readdirSync(places).length, 1);
+	});
+});
+
+describe("the machine's own processes", { skip: !isWindows }, () => {
+	test("one is ended only as the process it was when it was judged", async (t) => {
+		const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { windowsHide: true });
+		t.after(() => child.kill());
+		await once(child, "spawn");
+		const started = Date.now();
+		await endUnchanged([{ id: child.pid, started: started - 60_000, title: "" }]);
+		assert.ok(isAlive(child.pid), "it has the number of one that is gone");
+		const exact = Number(await powershell(`([DateTimeOffset](Get-Process -Id ${child.pid}).StartTime).ToUnixTimeMilliseconds()`));
+		await endUnchanged([{ id: child.pid, started: exact, title: "Burritos - Roblox Studio" }]);
+		assert.ok(isAlive(child.pid), "its window shows something else by now");
+		await endUnchanged([{ id: child.pid, started: exact, title: "" }]);
+		await until(() => !isAlive(child.pid));
+	});
+
+	test("a connection's other end is known by its process", async (t) => {
+		const server = createServer().listen(0, "127.0.0.1");
+		await once(server, "listening");
+		const { port } = server.address();
+		const socket = connect(port, "127.0.0.1");
+		t.after(() => (socket.destroy(), server.close()));
+		await once(socket, "connect");
+		assert.equal((await processesConnectedTo(port)).get(socket.localPort), process.pid);
+	});
+
+	test("a start waits for one in another program, however that ends", async () => {
+		const starts = new URL("../dist/studio/starts.js", import.meta.url).href;
+		const other = spawn(process.execPath, ["--input-type=module", "-e", `import { oneStart } from ${js(starts)}; oneStart(() => { console.log("in"); return new Promise((done) => setTimeout(done, 60_000)); });`]);
+		await once(other.stdout, "data");
+		let isIn = false;
+		const mine = oneStart(() => (isIn = true));
+		await wait(200);
+		assert.equal(isIn, false);
+		other.kill();
+		await mine;
+	});
+});

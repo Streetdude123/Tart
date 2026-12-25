@@ -3,7 +3,7 @@ import { config, log } from "../config.js";
 import type { Manifest } from "../manifest.js";
 import type { ToolDefinition } from "../protocol.js";
 import { Playtests } from "./playtests.js";
-import { Session } from "./session.js";
+import { Session, type Connection } from "./session.js";
 import { handleFor, sanitizeName, type ReturningWindow, type Windows } from "./windows.js";
 
 export interface ExposedTool {
@@ -37,7 +37,7 @@ const REMEMBERED_SHOWN = 3;
 export class SessionRegistry extends EventEmitter {
 	private readonly sessions = new Map<string, Session>();
 	/** Why each open connection of a plugin of another version was refused. */
-	readonly refused = new Map<object, string>();
+	readonly refused = new Map<object, { why: string; from: Connection }>();
 	private exposed = new Map<string, ExposedTool>();
 	/** By sessionId, and kept once given, so a window that reconnects is still called the same. */
 	private readonly handles = new Map<string, string>();
@@ -53,6 +53,11 @@ export class SessionRegistry extends EventEmitter {
 
 	get(sessionId: string): Session | undefined {
 		return this.sessions.get(sessionId);
+	}
+
+	/** Every connected window. */
+	all(): Session[] {
+		return [...this.sessions.values()];
 	}
 
 	add(session: Session): void {
@@ -82,7 +87,7 @@ export class SessionRegistry extends EventEmitter {
 	remove(session: Session): void {
 		if (this.sessions.get(session.sessionId) !== session) return;
 		const window = this.windows().open.find((open) => open.handle === this.handleOf(session));
-		if (window) this.returning.set(session.sessionId, { ...window, until: Date.now() + config.returnMs });
+		if (window && !session.isEnding) this.returning.set(session.sessionId, { ...window, until: Date.now() + config.returnMs });
 		this.sessions.delete(session.sessionId);
 		log(`${session.placeName} disconnected`);
 		this.rebuild();
@@ -123,14 +128,16 @@ export class SessionRegistry extends EventEmitter {
 	}
 
 	/** One line per live Studio session, then the few most recently seen remembered places, for tart_status. */
-	describe(): string[] {
+	describe(openedByTart: (session: Session) => string | undefined = () => undefined): string[] {
 		const lines: string[] = [];
 		if (this.sessions.size === 0) lines.push("connected Studio sessions: none");
 		for (const session of this.sessions.values()) {
 			const peers = [session.peers.server ? "server" : "", ...session.peers.clients.map(({ player }) => `client${player}`)].filter(Boolean);
+			const file = openedByTart(session);
 			lines.push(
 				`connected: "${session.placeName}" placeId=${session.placeId} session=${windowTag(session)} ` +
-					`tools=${session.tools.length}` + (peers.length ? ` playtest=[${peers.join(", ")}]` : ""),
+					`tools=${session.tools.length}` + (peers.length ? ` playtest=[${peers.join(", ")}]` : "") +
+					(file ? ` opened by Tart from ${file}` : ""),
 			);
 		}
 		const connectedPlaces = new Set([...this.sessions.values()].map((session) => session.placeId));
@@ -182,7 +189,7 @@ export class SessionRegistry extends EventEmitter {
 		return [...this.sessions.values()].find((session) => this.handleOf(session) === handle);
 	}
 
-	private handleOf({ sessionId, placeName }: Session): string {
+	handleOf({ sessionId, placeName }: Session): string {
 		const known = this.handles.get(sessionId);
 		if (known) return known;
 		const taken = new Set(this.handles.values());

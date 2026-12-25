@@ -13,7 +13,7 @@ import { connectPlugin, sandbox, startClient } from "./harness.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PLUGIN = join(ROOT, "src", "plugin");
-const CODE_MODE_ONLY = ["status", "help", "search", "out", "place", "places"];
+const CODE_MODE_ONLY = ["status", "help", "search", "out", "place", "places", "open"];
 const TAKES_ANY_KEY = ["Style.Apply", "Style.Check"];
 const served = (...options) => ({ inputSchema: { properties: Object.fromEntries(options.map((option) => [option, {}])) } });
 const tools = new Map(codeModeTools.map((tool) => [tool.name, tool]));
@@ -148,7 +148,8 @@ test("the JavaScript examples in the docs run", async (t) => {
 	);
 	assert.ok(examples.length > 3, "found no examples");
 	const box = await sandbox();
-	const client = startClient(box);
+	// An example must not open the real Studio.
+	const client = startClient(box, { env: { TART_DISABLED_TOOLS: "open" } });
 	t.after(async () => {
 		await client.stop();
 		box.remove();
@@ -156,7 +157,7 @@ test("the JavaScript examples in the docs run", async (t) => {
 	await client.initialize();
 	await connectPlugin(box, { placeName: "My_Game" });
 	for (const { name, code } of examples) {
-		const script = `const [name, source, id, root] = ["Loft", "return {}", "none", "Workspace"]; return await ${code};`;
+		const script = `const [name, source, id, root, file] = ["Loft", "return {}", "none", "Workspace", "none.rbxl"]; return await ${code};`;
 		const result = await client.execute({ code: script });
 		const text = result.content.map((block) => block.text ?? "").join("\n");
 		assert.ok(!/is not a function|is not defined|SyntaxError|has no "|needs "/.test(text), `${name}: ${code}\n${text}`);

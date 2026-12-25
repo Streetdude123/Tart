@@ -7,6 +7,10 @@ description: Write run_timeline payloads for Tart, which run Luau across Studio,
 
 One `run_timeline` call starts a playtest, runs code everywhere, collects into a shared table and judges the result. Prefer one timeline with ten events over ten `run_luau` calls.
 
+## Before you write this yourself
+
+- A window to test in: `const game = await tart.open("default.project.json")` in `execute` builds and opens it, then `game.run_timeline({...})` and `game.close()`. Leave the user's own window alone.
+
 ## Shape
 
 ```json

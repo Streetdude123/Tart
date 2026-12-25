@@ -31,6 +31,8 @@ import { contextOf, routeFor } from "./bridge/routing.js";
 import { errorsDuring } from "./bridge/game-errors.js";
 import { findWindows, withWindows, withoutWindows } from "./bridge/windows.js";
 import type { ProgressUpdate, Session } from "./bridge/session.js";
+import { OpenedWindows } from "./studio/opened.js";
+import { findPlace } from "./studio/place-files.js";
 
 const EAGER_TOOLS = new Set(["run_luau", "playtest"]);
 
@@ -130,6 +132,79 @@ const LIBS_TOOL: Tool = {
 	annotations: { title: "List Luau libraries", readOnlyHint: true, idempotentHint: true },
 };
 
+const OPEN_TOOL: Tool = {
+	name: "open",
+	description:
+		"Opens a place in a Studio window of its own and answers once Tart's plugin in it is connected. `file` is a .rbxl or .rbxlx, or a Rojo project " +
+		"(.project.json or its folder), which is built as its files are now. A window that is open from an older build is closed for the new one. " +
+		"A file that is open already gives that window. In `execute`: `const game = await tart.open(\"build/test.rbxl\")`, then game.<tool>() and game.close(). Windows only.",
+	inputSchema: {
+		type: "object",
+		properties: {
+			file: { type: "string", description: "Relative to the folder the agent was started in." },
+			discard: { type: "boolean", description: "Close an older build's window even if somebody changed it by hand." },
+		},
+		required: ["file"],
+	},
+	annotations: { title: "Open a place in Studio", idempotentHint: true },
+};
+
+const CLOSE_TOOL: Tool = {
+	name: "close",
+	description:
+		"Closes a Studio window that `open` opened, with its playtests, and saves nothing. Refuses any other window, and one that somebody changed by hand. " +
+		"In `execute` it is a method of a place: `tart.place(handle).close()`. tart.status() says which windows Tart opened.",
+	inputSchema: {
+		type: "object",
+		properties: {
+			place: { type: "string", description: "The window's handle." },
+			discard: { type: "boolean", description: "Close it although somebody changed it by hand. Ask the user first." },
+		},
+		required: ["place"],
+	},
+	annotations: { title: "Close a Studio window", destructiveHint: true },
+};
+
+/** Between two signs of life of something that says nothing for long, and well within what any caller waits without one. */
+const STILL_AT_IT_MS = 5_000;
+
+async function whileTelling<T>(onProgress: ((update: ProgressUpdate) => void) | undefined, first: string, work: (say: (what: string) => void) => Promise<T>): Promise<T> {
+	let told = 0;
+	let what = first;
+	const tell = () => onProgress?.({ progress: ++told, message: what });
+	const timer = setInterval(tell, STILL_AT_IT_MS);
+	tell();
+	try {
+		return await work((next) => {
+			if (next !== what) {
+				what = next;
+				tell();
+			}
+		});
+	} finally {
+		clearInterval(timer);
+	}
+}
+
+async function handleOpen(opened: OpenedWindows, { file, built, project, discard }: Record<string, unknown>, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits): Promise<CallToolResult> {
+	const place = { file: file as string, built: built as string | undefined, project: project as string | undefined };
+	try {
+		return dataResult({ ...await whileTelling(onProgress, "waiting for its turn to start Studio", (say) => opened.open(place, discard === true, say, limits)) });
+	} catch (err) {
+		return errorResult((err as Error).message);
+	}
+}
+
+async function handleClose(registry: SessionRegistry, opened: OpenedWindows, { place, discard }: Record<string, unknown>, onProgress?: (update: ProgressUpdate) => void, asked?: AskedCall): Promise<CallToolResult> {
+	const session = typeof place === "string" ? registry.windowNamed(place) : undefined;
+	if (!session) return errorResult(asked?.again ? unsure("close", "Tart's bridge was lost") : `close needs a window's own handle, and none is called ${JSON.stringify(place)}`);
+	try {
+		return { content: [{ type: "text", text: await whileTelling(onProgress, "closing Studio", () => opened.close(session, discard === true)) }] };
+	} catch (err) {
+		return errorResult((err as Error).message);
+	}
+}
+
 function resolveEditSession(registry: SessionRegistry, place?: string): { session?: Session; error?: string } {
 	const { open } = registry.windows();
 	if (open.length === 0) {
@@ -219,10 +294,11 @@ function handleLibs(registry: SessionRegistry, args: Record<string, unknown>): C
 	return dataResult({ place: session.placeName, libs: defaultLibStore.list(session.placeId) });
 }
 
-function statusReport(registry: SessionRegistry): CallToolResult {
-	const lines = [`tart pid ${process.pid} on port ${config.port}`, ...registry.describe()];
+async function statusReport(registry: SessionRegistry, opened: OpenedWindows): Promise<CallToolResult> {
+	const { of, others } = await opened.describe();
+	const lines = [`tart pid ${process.pid} on port ${config.port}`, ...registry.describe(of), ...others];
 	const [refused] = registry.refused.values();
-	if (!registry.hasSessions() && refused) lines.push(`a Studio window was refused: ${refused}`);
+	if (!registry.hasSessions() && refused) lines.push(`a Studio window was refused: ${refused.why}`);
 	else if (!registry.hasSessions()) {
 		lines.push(
 			`token: ${config.tokenPath} (the Tart panel's Token field must hold this file's contents)`,
@@ -233,14 +309,16 @@ function statusReport(registry: SessionRegistry): CallToolResult {
 	return { content: [{ type: "text", text: lines.join("\n") }] };
 }
 
-export function localService(registry: SessionRegistry): ToolService {
+export function localService(registry: SessionRegistry, opened = new OpenedWindows(registry)): ToolService {
 	const retries = new RetryCache();
 	return {
-		list: () => [withWindows(STATUS_TOOL, registry.windows()), DEFINE_TOOL, LIBS_TOOL, ...registry.list().map(advertise)],
+		list: () => [withWindows(STATUS_TOOL, registry.windows()), DEFINE_TOOL, LIBS_TOOL, OPEN_TOOL, CLOSE_TOOL, ...registry.list().map(advertise)],
 		call: (name, args, onProgress, limits, asked) => {
-			if (name === STATUS_TOOL.name) return Promise.resolve(statusReport(registry));
+			if (name === STATUS_TOOL.name) return statusReport(registry, opened);
 			if (name === DEFINE_TOOL.name) return handleDefine(registry, args, limits);
 			if (name === LIBS_TOOL.name) return Promise.resolve(handleLibs(registry, args));
+			if (name === OPEN_TOOL.name) return handleOpen(opened, args, onProgress, limits);
+			if (name === CLOSE_TOOL.name) return handleClose(registry, opened, args, onProgress, asked);
 			return registry.whileServing(callLocal(registry, retries, name, args, onProgress, limits, asked));
 		},
 		onChanged: (listener) => void registry.on("changed", listener),
@@ -264,6 +342,14 @@ export function enhancedService(service: ToolService): ToolService {
 				args = luauFiles.fill(name.replace(/^.*__/, ""), given);
 			} catch (err) {
 				return errorResult((err as Error).message);
+			}
+			if (name === OPEN_TOOL.name) {
+				try {
+					const place = await whileTelling(onProgress, "building the place", () => findPlace(args.file));
+					return await service.call(name, { ...place, discard: args.discard }, onProgress, limits);
+				} catch (err) {
+					return errorResult((err as Error).message);
+				}
 			}
 			if (/(^|__)playtest$/.test(name) && args.action === "run") {
 				return runPlaytestOnce(service, name, args, onProgress, limits);

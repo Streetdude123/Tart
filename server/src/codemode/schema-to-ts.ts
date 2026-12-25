@@ -102,6 +102,7 @@ export function buildDeclaration(isHidden: (tool: string) => boolean): string {
 		...lines,
 		...(isHidden("define") ? [] : ["define({name,source}) // keep a Luau module for this place as tart.lib.<name>; libs() lists them"]),
 		"place(name).<tool>() // needed when several places are open; places() lists them",
+		...(isHidden("open") ? [] : ["open(file) // a .rbxl or Rojo project in a Studio window of its own; gives its place(), which has close()"]),
 		"out(id,{offset?,limit?,grep?}) // rest of a clipped reply",
 		"status()",
 		`help(name) // arguments of any tool: ${others.join(", ")}`,

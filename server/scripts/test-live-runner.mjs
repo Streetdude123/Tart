@@ -13,11 +13,12 @@ import { toolsEngine } from "./live/engine.mjs";
 import { styles } from "./live/styles.mjs";
 import { encodePng, Surface } from "../dist/image.js";
 import { Facts, NOT_RECORDED, readFacts } from "./live/facts.mjs";
-import { canReuse, isOfFixture, removeOurs } from "./live/fixture-window.mjs";
+import { canReuse, removeOurs } from "./live/fixture-window.mjs";
 import { Passes, readNow } from "./live/passes.mjs";
 import { PluginGraph, readPlugin } from "./live/plugin-graph.mjs";
-import { oneStart } from "./live/studio.mjs";
-import { whyNotReady } from "./live/studio-log.mjs";
+import { isOfPlace } from "../dist/studio/processes.js";
+import { oneStart } from "../dist/studio/starts.js";
+import { whyNotReady } from "../dist/studio/log.js";
 import { Trace } from "./live/trace.mjs";
 import { GB, Work, lasting, windowsFor } from "./live/work.mjs";
 import { sandbox } from "./harness.mjs";
@@ -219,14 +220,14 @@ for (const [broken, only] of [
 test("only the fixture's own Studio processes may be ended", () => {
 	const file = "C:\\repo\\.local\\live\\TartLiveFixture.rbxl";
 	const studio = '"C:\\Roblox\\RobloxStudioBeta.exe"';
-	const opened = { id: 7, at: 50_000 };
-	const isOurs = (process) => isOfFixture({ id: 1, started: 1_000, title: "", command: studio, ...process }, file, opened);
+	const opened = { id: 7, started: 50_000 };
+	const isOurs = (process) => isOfPlace({ id: 1, started: 1_000, title: "", command: studio, ...process }, file, opened);
 	const inTest = (path) => ({ title: "Server - Roblox Studio", command: `${studio} -task StartServer -localProjectFile ${path} -placeId 0 -editpid 7` });
 	// As the installer opens a place again after an update.
 	const relaunched = (path) => ({ title: "Roblox Studio", command: `${studio} -startEvent x -launchIntentString "{\\"task\\":\\"EditFile\\",\\"localplacefile\\":\\"${path}\\"}"  -parentPid 7` });
 	for (const ours of [
 		{ title: `${file} - Roblox Studio` },
-		{ id: 7, started: 49_000, title: "Roblox Studio" },
+		{ id: 7, started: 50_001, title: "Roblox Studio" },
 		{ command: `${studio} "${file}"` },
 		inTest("C:/repo/.local/live/TartLiveFixture.rbxl"),
 		inTest('"C:/repo/.local/live/TartLiveFixture.rbxl"'),
@@ -239,7 +240,7 @@ test("only the fixture's own Studio processes may be ended", () => {
 		{ title: "D:\\other\\TartLiveFixture.rbxl - Roblox Studio" },
 		// The number of a process that is gone goes to another one, and a window can go on to another place.
 		{ id: 7, started: 90_000 },
-		{ id: 7, started: 49_000, title: "Burritos - Roblox Studio" },
+		{ id: 7, started: 50_000, title: "Burritos - Roblox Studio" },
 		{ title: "Burritos - Roblox Studio", command: `${studio} "${file}"` },
 		inTest("C:/games/Burritos.rbxl"),
 		relaunched("C:\\\\games\\\\Burritos.rbxl"),

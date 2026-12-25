@@ -632,6 +632,23 @@ because Studio takes in a message only once the lines printed before it are deli
 Only an MCP client's own `upload_image` call can set it. The server stores it and doesn't pass it to Studio, and
 nothing on the plugin's connection can carry it.
 
+## 12. Windows that Tart opens
+
+`open` and `close` are the server's own tools (`studio/opened.ts`). The client's process resolves the path and builds a Rojo
+project, since only it has the agent's folder and `PATH`. The bridge does the rest, one start at a time on the whole
+machine (`studio/starts.ts`): Studios that start together can sign the person out.
+
+Closing ends a process, and the person's own windows are processes of the same program. So `opened-windows.json` in the
+state folder keeps the process id *and start time* of each window Tart opened, and a window is ended only if all of these agree:
+
+- the socket this session came over belongs to that process, by Windows' own list of connections
+- the process with that id started when Tart started it
+- its title and Studio's `.lock` file still name the file it was opened with
+
+Studio can't be asked whether there is something to save: it says yes to every place a plugin has been in. Instead the
+plugin notes what others did (`Exec/Hands.luau`): steps in the undo history that aren't Tart's, and text typed in a script.
+The server asks for that with `peer`, action `others did`. A yes, or no answer, keeps the window open unless the agent passes `discard`.
+
 ## Luau gotchas
 
 **Every schema needs `type = "object"` at its root.** MCP requires it. The server checks at

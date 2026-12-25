@@ -82,6 +82,7 @@ function load(path: string, standIns: StandIns?): any
 			if found == nil and target.name == "Styled" then
 				found = load("Capture/Styled", { drawn = given.drawn, globals = { game = EDIT } })
 			end
+			if found == nil and target.name == "Hands" then found = load("Exec/Hands", { globals = given.globals }) end
 			assert(found ~= nil, `{path} requires {target.name}, which the test doesn't stand in for`)
 			return found
 		end,

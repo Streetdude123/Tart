@@ -31,7 +31,7 @@ const HYBRID_USAGE = "For two or more steps; direct tools suit one. ";
 
 const HYBRID_DIRECT_TOOLS = new Set(["run_luau", "query", "playtest"]);
 /** Served by the Tart server itself, so they are listed even while no Studio is connected. */
-export const SERVER_TOOLS = new Set(["tart_status", "define", "libs"]);
+export const SERVER_TOOLS = new Set(["tart_status", "define", "libs", "open", "close"]);
 const answersAsData = (base: string, args: Record<string, unknown>) => base === "run_luau" || base === "query" || (base === "playtest" && args.action === "run");
 
 /** Replies shown when a script forgets to return, each cut to an equal share. */
@@ -262,6 +262,9 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			if (base === "tart_places") return { value: (await readLive()).windows.open.map((window) => window.handle) };
 			if (disabled.has(base)) throw new Error(`Tool "${base}" is disabled.`);
 			if (base === "tart_status") return callTool(base, base, args, limits);
+
+			if (base === "open") return { value: ((await callTool(base, base, args, limits)).value as { data: unknown }).data };
+			if (base === "close" && place === undefined) throw new Error('close() is a method of a place: tart.place("<handle>").close(), or of what tart.open() gave. tart.status() says which windows Tart opened');
 
 			// Said before looking for a window: no plugin, however new, names a tool almost like one of these.
 			const known = pluginTools.map((tool) => tool.name);

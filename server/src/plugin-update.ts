@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -15,12 +15,18 @@ export interface PluginUpdate {
 	fresh: boolean;
 }
 
-function pluginsFolder(): string {
+export function pluginsFolder(): string {
 	if (process.env.TART_PLUGINS_DIR) return process.env.TART_PLUGINS_DIR;
 	if (process.platform === "win32") {
 		return join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Roblox", "Plugins");
 	}
 	return join(homedir(), "Documents", "Roblox", "Plugins");
+}
+
+/** Whatever in Studio's own folder may be Tart's plugin, under any name it was given there. */
+export function findTartPlugins(): string[] {
+	const folder = pluginsFolder();
+	return existsSync(folder) ? readdirSync(folder).filter((name) => /tart.*\.rbxmx?$/i.test(name)) : [];
 }
 
 /**

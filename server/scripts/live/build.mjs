@@ -19,6 +19,8 @@ export const IS_FIXTURE = new RegExp(`^${FIXTURE}(Bench|\\d)?(\\.rbxlx?)?$`);
 /** A fourth would save nothing: a run is never shorter than its longest phase. */
 export const MOST_WINDOWS = 3;
 const WINDOWS = Array.from({ length: MOST_WINDOWS }, (_, index) => index + 1);
+/** The number of the server that opens windows by itself, for the checks of tart.open. None of a run's own windows has it. */
+export const OPENS = MOST_WINDOWS + 1;
 /** A place of its own for each window of a run, as Studio locks one it has open and names what it saves after it. */
 export const fixtureFile = (window = 1) => join(OUT, `${FIXTURE}${window > 1 ? window : ""}.rbxl`);
 /** The same with LibMP in it, for the agent benchmark: both products profile better with it, and neither may have to fetch it. */
@@ -136,7 +138,7 @@ function buildRepo(label, repo) {
 
 	const tokenPath = join(homeOf(label), "token");
 	const token = existsSync(tokenPath) ? readFileSync(tokenPath, "utf8").trim() : randomBytes(32).toString("hex");
-	for (const window of WINDOWS) {
+	for (const window of [...WINDOWS, OPENS]) {
 		mkdirSync(homeOf(label, window), { recursive: true });
 		writeFileSync(join(homeOf(label, window), "token"), token);
 	}
@@ -154,6 +156,12 @@ function buildRepo(label, repo) {
 	const edited = git("status", "--porcelain") ? " with uncommitted edits" : "";
 	writeFileSync(join(dir, "built-from"), `${git("log", "-1", "--format=%h %s")}${edited}`);
 }
+
+/** A small place for tart.open to build, whose windows reach the server of that number. */
+export const projectFor = (name, window, version) => ({
+	name,
+	tree: { $className: "DataModel", Workspace: { $properties: { Attributes: { [FIXTURE]: { Bool: true }, [portAttribute("this")]: { Float64: portOf("this", window) }, Version: { String: version } } } } },
+});
 
 function buildPlace(file, window, change = () => {}) {
 	const fixture = join(HERE, "fixture");

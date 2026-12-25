@@ -17,10 +17,16 @@ hands.Name = "TartLivePerson"
 hands.Archivable = false
 local last: any = nil
 
--- "records" as the dragger does, "doesn't" as a careless plugin does.
+-- "records" as the dragger does, "doesn't" as a careless plugin does, and "types" in a script's editor.
 hands.OnInvoke = function(how: string, seconds: number): any
 	if how == "last" then return last end
 	last = nil
+	if how == "types" then
+		local editor: any = game:GetService("ScriptEditorService")
+		local target = (game:GetService("ServerScriptService") :: any).Typed
+		editor:OpenScriptDocumentAsync(target)
+		return { editor:FindScriptDocument(target):EditTextAsync("-- typed\n", 1, 1, 1, 1) }
+	end
 	task.delay(seconds, function()
 		local home: any = game:GetService("ServerStorage"):FindFirstChild("LiveUndoSteps")
 		local id = if how == "records" then History:TryBeginRecording("Person") else nil

@@ -117,6 +117,11 @@ In a script, every tool is `await tart.<name>(args)`.
 | `define`, `libs` | Keep a Luau module for this place, so later calls can use it as `tart.lib.<Name>`. |
 | `export_rbxm` | Saves part of the place to `~/.tart/files/<name>.rbxm`. |
 
+| Studio windows (Windows only) | |
+|---|---|
+| `open` | Opens a `.rbxl` file or a Rojo project in a Studio window of its own. |
+| `close` | Closes a window that `open` opened, and never another one. |
+
 | Test | |
 |---|---|
 | `playtest` | Starts, stops or checks a playtest, or does a whole run in one call. It can add network lag, or play on a phone, tablet or console. |
@@ -142,6 +147,7 @@ In a script, every tool is `await tart.<name>(args)`.
 Some more that the names don't tell you:
 
 - **Several windows:** pick one with `tart.place("My_Game_3f2a")`. `await tart.places()` lists them.
+- **A window to test in:** `const game = await tart.open("default.project.json")` builds the project, opens it and gives you the place, so `game.playtest(...)` and `game.close()` go on from there. Asked again after the files changed, it swaps the window for a new build. If somebody edited in the window by hand, Tart leaves it open and says so. `tart.status()` lists the windows Tart opened.
 - **Building:** `tart.Scene.Lint(root)` in Luau finds floating and buried parts, overlapping surfaces that flicker, and collision mistakes. Tart builds with parts, and asks before it makes and uploads meshes.
 - **Errors:** a one-player `playtest` started with `variables: true` also shows the local variables where an error happened. This works on Windows, with Studio set to never break on errors.
 - **Icons:** `node server/scripts/icons.mjs spec.json` draws SVG icons as large PNGs, ready for `upload_image`. Run `npm --prefix openpencil-headless install` once before the first one.

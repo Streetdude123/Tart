@@ -534,7 +534,8 @@
             "conditions",
             "put back",
             "hold device",
-            "find lag"
+            "find lag",
+            "others did"
           ],
           "type": "string"
         },

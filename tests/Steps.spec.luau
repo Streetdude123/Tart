@@ -5,6 +5,7 @@
 local task = require("@lune/task")
 
 local History = require("./sim/History")
+local PluginLinks = require("./sim/PluginLinks")
 local Scripts = require("./sim/Scripts")
 local expectContains = require("./expectContains")
 local loadPlugin = require("./loadPlugin")
@@ -16,8 +17,11 @@ local function open(isDeferred: boolean?): any
 	local place = Scripts.new("DataModel", "game")
 	local folder = Scripts.new("Folder", "Folder", place)
 	local service = History.new(place, isDeferred)
+	local typed = PluginLinks.signal()
+	local later = 0
 	service.IsEdit = function() return true end
 	local game: any = { GetService = function(_: any, name: string): any
+		if name == "ScriptEditorService" then return { TextDocumentDidChange = typed } end
 		return if string.find(name, "Gui") then {} else service
 	end }
 	for _, name in { "ItemChanged", "DescendantAdded", "DescendantRemoving" } do
@@ -27,6 +31,7 @@ local function open(isDeferred: boolean?): any
 	local Steps = loadPlugin("Exec/Steps", { globals = {
 		game = game,
 		Instance = service.Instance,
+		os = { clock = function() return os.clock() + later end },
 		warn = function(text: string) table.insert(warned, text) end,
 		Enum = { FinishRecordingOperation = { Commit = "Commit" } },
 	}, modules = { Scope = loadPlugin("Exec/Scope") } })
@@ -53,6 +58,16 @@ local function open(isDeferred: boolean?): any
 		local names = table.concat(service.names(), " | ")
 		assert(names == table.concat(expected, " | "), `the undo steps are: {names}`)
 		assert(not service:IsRecordingInProgress(), "a recording was left open")
+	end
+	-- As the editor tells of any change of an open script's text.
+	function studio.typed(name: string, isCommandBar: boolean?)
+		local document: any = {}
+		function document.IsCommandBar() return isCommandBar == true end
+		function document.GetScript() return { GetFullName = function() return name end } end
+		typed.fire(document)
+	end
+	function studio.pass(seconds: number)
+		later += seconds
 	end
 	studio.printed = {}
 	function service.warned(text: string)
@@ -391,6 +406,34 @@ Spec["what a call leaves running is one more step once it ends"] = function()
 	end)
 	task.wait(0.1)
 	studio.steps({ "Start", "Tart 1: later", "Tart 1: later" })
+end
+
+Spec["what others did in the place is told from Tart's own work, even under Tart's later steps"] = function()
+	local function fresh(): any
+		local studio = open()
+		studio.history:Undo()
+		studio.Steps.Listen()
+		studio.run("-- Build\nlocal x", function() studio.part("Mine") end)
+		studio.run('game:GetService("ScriptEditorService")', function() studio.typed("Mine") end)
+		studio.typed("CommandBar", true)
+		-- What Studio changes by itself, which has no step of its own.
+		studio.part("Loose")
+		assert(studio.Steps.OthersDid() == nil, `it says {studio.Steps.OthersDid()}`)
+		return studio
+	end
+	local moved = fresh()
+	moved.person("Move Door")
+	moved.run("-- Paint\nlocal x", function() moved.part("After") end)
+	assert(moved.Steps.OthersDid() == 'the step "Move Door" in its undo history')
+
+	local wrote = fresh()
+	wrote.pass(2)
+	wrote.run("return 1", function() wrote.typed("ServerScriptService.Shop") end)
+	expectContains(wrote.Steps.OthersDid(), "ScriptService.Shop")
+
+	local before = open()
+	before.Steps.Listen()
+	expectContains(before.Steps.OthersDid(), "before Tart's plugin was loaded")
 end
 
 return Spec

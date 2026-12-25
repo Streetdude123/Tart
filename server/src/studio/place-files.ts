@@ -1,0 +1,88 @@
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { config } from "../config.js";
+import { sanitizeName } from "../bridge/windows.js";
+
+const TAKES = "tart.open takes a .rbxl or .rbxlx file, or a Rojo project (.project.json or its folder)";
+const BUILT_WITHIN_MS = 5 * 60_000;
+
+/** What a client's own process makes of the path it was given, for the bridge, which knows neither its folder nor its tools. */
+export interface PlaceFile {
+	/** Where Studio opens it. */
+	file: string;
+	/** A project's build as it is now, on its way to `file`. */
+	built?: string;
+	/** The project it is built from. */
+	project?: string;
+}
+
+const placesFolder = () => join(config.stateDir, "places");
+export const hashOf = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
+
+function build(project: string): Promise<PlaceFile> {
+	const folder = placesFolder();
+	mkdirSync(folder, { recursive: true });
+	const inFolder = basename(project) === "default.project.json" ? basename(dirname(project)) : basename(project).replace(/\.project\.json$/i, "");
+	const { name = inFolder } = readProject(project);
+	// A local place is known by its file's name, its saved libraries too, so each project keeps one of its own.
+	const own = `${sanitizeName(name)}-${createHash("sha256").update(project.toLowerCase()).digest("hex").slice(0, 6)}`;
+	const built = join(folder, `${own}.${process.pid}-${Date.now()}.new.rbxl`);
+	return new Promise((done, fail) => {
+		execFile("rojo", ["build", project, "-o", built], { cwd: dirname(project), timeout: BUILT_WITHIN_MS, windowsHide: true }, (err, stdout, stderr) => {
+			if (!err && existsSync(built)) return done({ file: join(folder, `${own}.rbxl`), built, project });
+			rmSync(built, { force: true });
+			if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") return fail(new Error("There's no `rojo` on PATH to build that project with. Install Rojo, or build the place yourself and open the .rbxl"));
+			fail(new Error(`rojo couldn't build ${project}, so nothing was opened:\n${(stderr || stdout || err?.message || "it said nothing").trim()}`));
+		});
+	});
+}
+
+function readProject(project: string): { name?: string } {
+	try {
+		const { name } = JSON.parse(readFileSync(project, "utf8")) as { name?: unknown };
+		return typeof name === "string" ? { name } : {};
+	} catch {
+		// Rojo says better what is wrong with it.
+		return {};
+	}
+}
+
+/** The place that `asked` means to a client in `folder`: a place file that exists, or a project, which is built. */
+export async function findPlace(asked: unknown, folder = process.cwd()): Promise<PlaceFile> {
+	if (typeof asked !== "string" || asked.trim() === "") throw new Error(TAKES);
+	let path = resolve(folder, asked);
+	// Before the disk is touched: only looking at a network path already signs in to it.
+	if (/^[\\/]{2}/.test(path)) throw new Error(`"${asked}" is on the network, and tart.open takes files of this computer`);
+	if (!existsSync(path)) throw new Error(`There is no ${path}. ${TAKES}`);
+	if (statSync(path).isDirectory()) {
+		path = join(path, "default.project.json");
+		if (!existsSync(path)) throw new Error(`There is no default.project.json in ${dirname(path)}. ${TAKES}`);
+	}
+	// Studio goes by the real name, in its title and in its lock.
+	const file = realpathSync.native(path);
+	if (/\.project\.json$/i.test(file)) return build(file);
+	if (!/\.rbxlx?$/i.test(file) || !statSync(file).isFile()) throw new Error(`"${asked}" is neither. ${TAKES}`);
+	return { file };
+}
+
+/** Puts a build where Studio opens it, and gives where it kept what somebody had saved there. */
+export function putInPlace({ file, built }: PlaceFile, was?: string): string | undefined {
+	if (!built) return undefined;
+	const kept = clearBuild(file, was);
+	renameSync(built, file);
+	return kept;
+}
+
+/** Removes a build that is as it was made, by its hash. Any other is kept under a name of its own, and that is given back. */
+export function clearBuild(file: string, was: string | undefined): string | undefined {
+	if (!existsSync(file)) return undefined;
+	if (hashOf(file) === was) {
+		rmSync(file, { force: true });
+		return undefined;
+	}
+	const kept = file.replace(/\.rbxl$/i, ` saved ${new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-")}.rbxl`);
+	renameSync(file, kept);
+	return kept;
+}

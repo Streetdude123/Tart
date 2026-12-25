@@ -16,6 +16,7 @@ local RunService = game:GetService("RunService")
 local hasAnswer: boolean, isEdit: boolean = pcall(RunService.IsEdit, RunService)
 local History: any = if hasAnswer and isEdit then game:GetService("ChangeHistoryService") else nil
 
+local Hands = require(script.Parent.Hands)
 local Scope = require(script.Parent.Scope)
 
 local Steps = { CanRecord = History ~= nil }
@@ -43,6 +44,7 @@ type Open = {
 	-- Tells whether anything changed, when an empty recording would cost the person their redo.
 	changed: (() -> boolean)?,
 	hearing: Hearing,
+	mayType: boolean,
 }
 
 -- What an undo of a run so far wouldn't bring back.
@@ -63,6 +65,9 @@ local MOST_REMOVALS = 200
 -- Hearing of them makes setting any property half as slow again.
 local WAYS_TO_UNTRACKED = { "Source", "Archivable", ".lib", "require", ".state" }
 local MOST_REMEMBERED = 10
+-- Code with none of these can't change the text in an open script's editor as typing does: setting its Source isn't heard there.
+local WAYS_TO_TYPE = { "ScriptEditorService", ".lib", "require", ".state" }
+local HEARD_WITHIN_SECONDS = 1
 
 local count = 0
 -- In the order they began.
@@ -75,6 +80,7 @@ local undoneHere: string? = nil
 local lostBy: { [string]: () -> string? } = {}
 local remembered: { string } = {}
 local undoing = 0
+local typedUntil = 0
 
 local function top(): string?
 	local can: boolean, name: string? = History:GetCanUndo()
@@ -82,6 +88,7 @@ local function top(): string?
 end
 
 local function cut(name: string): Cut
+	Hands.Look(top())
 	local id: string? = History:TryBeginRecording(name)
 	if not id then return "refused" end
 	local ok: boolean, problem: any = pcall(History.FinishRecording, History, id, Enum.FinishRecordingOperation.Commit)
@@ -154,6 +161,13 @@ local function isDestroyed(instance: Instance): boolean
 	return string.find(tostring(problem), "is locked", 1, true) ~= nil
 end
 
+local function mentions(code: string, ways: { string }): boolean
+	for _, way in ways do
+		if string.find(code, way, 1, true) then return true end
+	end
+	return false
+end
+
 -- Hears what leaves the place and what the history doesn't follow, except of what came during the run: an undo removes
 -- that.
 local function hear(code: string): Hearing
@@ -175,8 +189,7 @@ local function hear(code: string): Hearing
 			if not gone[instance] then isNew[instance] = true end
 		end),
 	}
-	for _, way in WAYS_TO_UNTRACKED do
-		if not string.find(code, way, 1, true) then continue end
+	if mentions(code, WAYS_TO_UNTRACKED) then
 		table.insert(connections, (game :: any).ItemChanged:Connect(function(instance: Instance, property: string)
 			if property == "Source" then
 				if not isNew[instance] then rewritten[instance] = true end
@@ -184,7 +197,6 @@ local function hear(code: string): Hearing
 				wasArchivable[instance] = not instance.Archivable
 			end
 		end))
-		break
 	end
 
 	local hearing: Hearing = {} :: any
@@ -262,6 +274,25 @@ local function undoTop(): (boolean, any)
 	return ok, problem
 end
 
+-- Whether text that changed in a script's editor just now may be code's doing.
+local function mayHaveTyped(): boolean
+	for _, open in running do
+		if open.mayType then return true end
+	end
+	return os.clock() < typedUntil
+end
+
+-- From the plugin's first moment, or what the person did before it would count as nobody's.
+function Steps.Listen()
+	Hands.Listen(mayHaveTyped)
+end
+
+-- What somebody other than Tart did in the place, or nil if nothing of that was seen.
+function Steps.OthersDid(): string?
+	Hands.Look(top())
+	return Hands.Seen()
+end
+
 -- Whether a line in Studio's output is only an undo saying what it couldn't put back.
 function Steps.IsUndoNoise(text: string): boolean
 	return undoing > 0 and string.find(text, LOCKED) ~= nil
@@ -301,6 +332,7 @@ function Steps.Begin(code: string): Step?
 		ok = false,
 		left = false,
 		refused = false,
+		mayType = mentions(code, WAYS_TO_TYPE),
 	}
 	-- Whatever changed before now is the run's that was last at work, or nobody's here.
 	local latest: Open? = nil
@@ -327,6 +359,7 @@ function Steps.Begin(code: string): Step?
 		if isOver then return end
 		isOver = true
 		table.remove(running, table.find(running, open))
+		if open.mayType then typedUntil = os.clock() + HEARD_WITHIN_SECONDS end
 		finishCut(open)
 		if open.ok then
 			-- Behind the signals of its last changes, and after the reply.

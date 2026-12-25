@@ -125,8 +125,16 @@ function openLater(id, names, isSnippet, text) {
 	return reply;
 }
 
-async function invoke(name, options = {}, place = "") {
-	const id = callHost(name, encodeOptions(name, options), place);
+// Not async: that would keep the interrupt that ends a script which never awaits, as a rejection nobody looks at.
+function invoke(name, options = {}, place = "") {
+	try {
+		return answerOf(callHost(name, encodeOptions(name, options), place));
+	} catch (err) {
+		return Promise.reject(err);
+	}
+}
+
+async function answerOf(id) {
 	const [kind, names, text] = await answerTo(id);
 	if (kind === "error") throw new Error(text);
 	return kind === "" ? parse(text) : openLater(id, names, kind === "snippet", text);
@@ -139,18 +147,26 @@ const builtins = {
 	out: (id, options) => invoke("tart_out", typeof id === "object" && id ? id : { id: String(id ?? ""), ...optionsOf(options) }),
 	places: () => invoke("tart_places"),
 	place: (name) => bind(String(name)),
+	open: async (file, options) => {
+		const { handle, note } = await invoke("open", typeof file === "object" && file ? file : { file, ...optionsOf(options) });
+		// Whatever else the script returns, what became of an older window is said.
+		if (note) console.info("tart.open: " + note);
+		return bind(handle);
+	},
 };
 builtins.search = builtins.help;
 
 function bind(place) {
+	const named = () => place || "tart";
 	const handle = new Proxy({}, {
 		get(_target, prop) {
+			if (prop === Symbol.toPrimitive || prop === "toString" || prop === "toJSON") return named;
 			if (typeof prop !== "string" || prop === "then") return undefined;
 			if (Object.hasOwn(builtins, prop)) return builtins[prop];
 			return (options) => invoke(prop, options, place);
 		},
 	});
-	handles.add(handle);
+	handles.set(handle, place ? "tart.place(" + stringify(place) + ")" : "tart");
 	return handle;
 }
 globalThis.tart = bind("");

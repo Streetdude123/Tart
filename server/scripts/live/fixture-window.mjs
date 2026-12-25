@@ -7,7 +7,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { BREAK_MODE_NOTE } from "../../dist/studio-settings.js";
+import { BORROWED } from "../../dist/studio-settings.js";
 import { REPO, fixtureFile, homeOf, pluginFile } from "./build.mjs";
 import { Refused, SignedOut, isAlive, oneStart, sleep } from "./studio.mjs";
 import { isTestOf, wasToldToOpen, whyNotReady } from "./studio-log.mjs";
@@ -100,13 +100,13 @@ function recordFile() {
 
 const hash = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
-/** A test that has Studio's break mode leaves a note, and only a window that connects can put the mode back. */
-const noteIn = (home) => join(home, BREAK_MODE_NOTE);
-export const isBreakModeLeft = (home) => Boolean(home) && existsSync(noteIn(home));
+/** What a test borrowed of Studio's settings is noted, and only a window that connects can put it back. */
+const noteIn = (home) => join(home, BORROWED);
+export const isAnythingBorrowed = (home) => Boolean(home) && existsSync(noteIn(home));
 
 /** The plugin does it as it connects. */
 export async function untilPutBack(home) {
-	for (const deadline = Date.now() + PUT_BACK_WITHIN_MS; isBreakModeLeft(home) && Date.now() < deadline; ) await sleep(50);
+	for (const deadline = Date.now() + PUT_BACK_WITHIN_MS; isAnythingBorrowed(home) && Date.now() < deadline; ) await sleep(50);
 }
 
 const processes = async () => JSON.parse(await powershell(PROCESSES));
@@ -294,7 +294,7 @@ export class FixtureWindows {
 			return `reusing the ${left.windows.length > 1 ? "windows that were" : "window that was"} kept`;
 		}
 		const ended = await endAll(this.#isOurs, running);
-		const notes = (left?.windows ?? []).map(({ home }) => home).filter((home) => home !== this.all[0].home && isBreakModeLeft(home));
+		const notes = (left?.windows ?? []).map(({ home }) => home).filter((home) => home !== this.all[0].home && isAnythingBorrowed(home));
 		for (const home of notes) renameSync(noteIn(home), noteIn(this.all[0].home));
 		this.#clear();
 		mkdirSync(pluginsFolder(), { recursive: true });

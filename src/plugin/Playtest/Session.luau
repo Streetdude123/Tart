@@ -7,14 +7,16 @@
 
 local Breakpoints = require(script.Parent.Breakpoints)
 local Bridge = require(script.Parent.Parent.Bridge)
+local Conditions = require(script.Parent.Conditions)
 local Crashes = require(script.Parent.Crashes)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
+local Loans = require(script.Parent.Loans)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 
 local Session = {}
 
--- The test started here that is still going.
-local current: {}? = nil
+-- The test started here that is still going. `isSet` once all it's to be played under is.
+local current: { players: number, wanted: Conditions.Wanted, isSet: boolean }? = nil
 
 local function service(): any
 	return game:GetService("StudioTestService")
@@ -32,13 +34,27 @@ function Session.IsRunning(): boolean
 end
 
 -- Waits for the server, `clients` clients and every client in `named`. Returns why not when they never came up, else the
--- number of the client that a call which names none reaches.
+-- number of the client that a call which names none reaches. The first to wait has the test's conditions set.
 function Session.Await(clients: number, named: { number }?): (string?, number?)
-	local peers, problem = Bridge.Test("await", { clients = clients, named = named })
-	if not peers then
-		return problem, nil
+	local test = current
+	local unset = if test and not test.isSet then test else nil
+	local peers, problem = Bridge.Test("await", { clients = if unset then math.max(clients, unset.players) else clients, named = named })
+	if not peers then return problem, nil end
+	if not peers.ready then return peers.reason, nil end
+	if unset and not unset.isSet then
+		unset.isSet = true
+		problem = Conditions.After(unset.players, unset.wanted)
+		if problem then
+			Session.Stop()
+			return `{problem}, so it was stopped`, nil
+		end
 	end
-	return if peers.ready then nil else peers.reason, peers.player
+	return nil, peers.player
+end
+
+-- What the test that is running is played under, for one that takes its place.
+function Session.Conditions(): Conditions.Wanted?
+	return if current then current.wanted else nil
 end
 
 -- Has errors in the test that was just started read with their variables, or says why not. Afterwards the break mode is
@@ -60,14 +76,19 @@ function Session.ReadVariables(players: number): string?
 end
 
 -- `over` runs when the test ends, or when Studio wouldn't start it.
-function Session.Start(players: number, over: (() -> ())?, variables: boolean?): string?
+function Session.Start(players: number, over: (() -> ())?, variables: boolean?, wanted: Conditions.Wanted?): string?
 	local test, refused = Bridge.Test("start", { players = players, variables = variables })
 	if not test then
 		return refused
 	end
 
-	local failure: string? = nil
-	current = {}
+	local failure = if wanted then Conditions.Before(players, wanted) else nil
+	if failure then
+		Loans.ReturnAll()
+		Bridge.Test("ended", { id = test.id, reason = failure })
+		return failure
+	end
+	current = { players = players, wanted = wanted or {}, isSet = not wanted or not Conditions.HasAfter(players, wanted) }
 	Bridge.SetTest(test.id)
 	Scope.SetTest(test.id)
 	task.spawn(function()
@@ -89,6 +110,7 @@ function Session.Start(players: number, over: (() -> ())?, variables: boolean?):
 		end
 		current = nil
 		Crashes.Stop()
+		Loans.ReturnAll()
 		if over then over() end
 		Bridge.SetTest(nil)
 		-- Anyone still waiting for this test to come up hears it now rather than timing out.

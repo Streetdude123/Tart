@@ -4,6 +4,7 @@ local Reply = require(script.Parent.Parent.Exec.Reply)
 local Session = require(script.Parent.Parent.Playtest.Session)
 
 local MAX_PLAYERS = 8
+local MAX_LAG_MS = 2000
 
 type Result = Reply.Result
 
@@ -35,6 +36,16 @@ Tool.Definition = {
 				description = "Errors show locals (1 player), but breakpoints pause a line late, delta can be 0 and break on "
 					.. "errors ends off.",
 			},
+			lag = {
+				type = "number",
+				description = "ms added to each round trip once all are in. Mobile data: 100, bad: 330.",
+				minimum = 0,
+				maximum = MAX_LAG_MS,
+			},
+			device = {
+				type = "string",
+				description = 'To play on: "phone", "tablet portrait", "console" or a device\'s id.',
+			},
 		},
 		required = { "action" },
 	},
@@ -43,7 +54,7 @@ Tool.Definition = {
 	timeoutMs = 120000,
 }
 
-function Tool.Run(arguments: { action: string?, players: number?, variables: boolean? }): Result
+function Tool.Run(arguments: { action: string?, players: number?, variables: boolean?, lag: number?, device: string? }): Result
 	local action = arguments.action
 
 	if action == "status" then
@@ -66,7 +77,7 @@ function Tool.Run(arguments: { action: string?, players: number?, variables: boo
 	end
 
 	local players = math.clamp(arguments.players or 1, 1, MAX_PLAYERS)
-	local failure = Session.Start(players, nil, arguments.variables)
+	local failure = Session.Start(players, nil, arguments.variables, { lag = arguments.lag, device = arguments.device })
 	if failure then
 		return Reply.Fail(failure)
 	end

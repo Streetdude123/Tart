@@ -15,7 +15,7 @@ import { luauFiles } from "../luau-files.js";
 import { isPluginTool, limitOf, pluginTools } from "./plugin-tools.js";
 import { printReturn, renderReturn } from "./render.js";
 import { asReply } from "./wire.js";
-import { baseNameOf, buildDeclaration, findArgumentProblem, parseCatalog, searchCatalog, signatureOf, type Catalog } from "./schema-to-ts.js";
+import { baseNameOf, buildDeclaration, findArgumentProblem, omittedFrom, parseCatalog, searchCatalog, signatureOf, type Catalog } from "./schema-to-ts.js";
 import {
 	DEFAULT_MAX_RETURN_CHARS,
 	MAX_ALLOWED_RETURN_CHARS,
@@ -116,7 +116,9 @@ const EXECUTE_SCHEMA: Tool["inputSchema"] = {
 };
 
 function withPlace(tool: Tool): Tool {
-	return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, place: { type: "string" } } } };
+	const omitted = omittedFrom(tool.name);
+	const listed = Object.entries(tool.inputSchema.properties ?? {}).filter(([name]) => !omitted.includes(name));
+	return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...Object.fromEntries(listed), place: { type: "string" } } } };
 }
 
 /** Everything an MCP client loads. Fixed for the life of the process: see plugin-tools.ts. */

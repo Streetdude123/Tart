@@ -90,7 +90,7 @@ Must be your **first** message, within 5 seconds of connecting, or the socket cl
   "method": "session/hello",
   "params": {
     "token": "…the token you pasted…",
-    "protocolVersion": 5,
+    "protocolVersion": 6,
     "sessionId": "b1e7…",
     "placeId": "1234567890",
     "placeName": "My Game",
@@ -102,14 +102,14 @@ Must be your **first** message, within 5 seconds of connecting, or the socket cl
 The server replies:
 
 ```json
-{ "jsonrpc": "2.0", "id": 1, "result": { "ok": true, "protocolVersion": 5, "maxMessageBytes": 67108864 } }
+{ "jsonrpc": "2.0", "id": 1, "result": { "ok": true, "protocolVersion": 6, "maxMessageBytes": 67108864 } }
 ```
 
 `maxMessageBytes` is the largest message this server takes. Past 8 MB it must be sent in pieces. Send the pieces in order, each as its own
 frame: `part <name> <index> <count> <text>`, with a `name` of up to 32 letters and digits that no other unfinished message
 uses, and `index` counting from 1. The texts joined are the message. The server sends messages past 4 MB the same way.
 
-**`protocolVersion` is required and must be `5`.** The plugin and the server ship together, so any other version is
+**`protocolVersion` is required and must be `6`.** The plugin and the server ship together, so any other version is
 refused at the handshake, with an error that names both and says to update both from the same clone. An edit window's
 connection stays open after that error, for `updates/check` and the two `update-apply` methods only. The server refuses
 anything else it sends. What this takes stays the same across versions; `server/src/protocol.ts` lists it.
@@ -376,7 +376,8 @@ Stopping "the current one" at the end of a timeline could otherwise end a person
 | `test/status` | — | `running`: its age and clients as text, and how many other playtests are open. Absent when there isn't one. `id`: which one that is |
 | `test/await` | `clients`: how many, `named?`: which numbers | `ready`, `reason` when it isn't, and `player`, the client that a call naming none reaches. The playtest knows how long its DataModels may take |
 | `test/breakMode` | nothing | `mode`: `never` or `other`, what the person has Studio do on errors, and nothing when that can't be told. An error's variables are only read for `never` |
-| `test/noteBreakMode` | `ours`: whether Tart has changed that | nothing. While it is noted, the next window that connects is asked to put it back |
+| `test/borrow` | `name`, `was` | nothing. A test is about to change that setting of the person's, which was `was`. While it is noted, the next window that connects is asked to put it back |
+| `test/return` | `name` | nothing. It is put back, which is noted until Studio has saved it, 3 s later |
 | `test/stop` | — | once the current one is over: `problem` when it couldn't be ended. Others stay open |
 
 A playtest's own DataModels send one of these, `test/errors`, as a notification: `total`, how many errors the game's

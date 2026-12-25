@@ -1,6 +1,6 @@
 ---
 name: tart-optimization
-description: Profile and verify performance changes in Roblox Studio with Tart. Use for frame spikes, slow scripts, stutter, or a request to measure and optimize a live place.
+description: Profile and verify performance changes in Roblox Studio with Tart. Use for a laggy game, frame spikes, slow scripts, stutter, or a request to measure and optimize a live place.
 ---
 
 # Optimize a Roblox game with Tart
@@ -10,10 +10,14 @@ Find the workload that misses the target, measure it, and compare the smallest u
 ## Focused pass
 
 1. **Workload and target.** Use the place, flow, device or client count the user named. Ask only when a missing detail changes the load or the success condition. Read `optimization_ledger { action = "read" }` to reuse measurements and skip rejected fixes.
-2. **Baseline under that load.** Idle measures idle cost. `profile_scripts` with `observe` when the flow is already running. If it needs setup, input or coordination, schedule those plus `tart.Profile.Observe` in one `run_timeline`, capturing once players and controllers are ready. Record flow, client count and capture settings. Unknown hotspots or startup problems: [full-game sweep](references/full-game-sweep.md).
-3. **Rank and measure.** Self time, p95, worst frames. Check what else ran in a slow frame before blaming the named function. `count_lines` and `lint_hotpaths` shortlist scripts; the baseline says what's worth fixing. Read Rojo source from disk and trace every affected caller. Both modes list the busiest Luau functions unasked; `autoSections` adds exact call counts; `targets` and `sections` when you know what to measure.
-4. **One candidate.** Prefer cutting how often or how much work runs. Trace return shapes, state, side-effect order, timing and errors. Changes crossing functions or files, altering data shapes or replacing a system get explained and agreed before writing. Compare in one `run_timeline`: stage in the playtest, warm both, `tart.Profile.Hammer` and `Compare`, check `tart.Equiv.Check`, drift and server errors. Same inputs and load for both. Report any difference.
-5. **Hand over, then verify the real workload.** Report cost, change, before/after numbers, behavior and risk. All replacement scripts go in one `try_scripts` call for the user. Once approved, `apply_fix` with a game-VM check comparing old and new; it rolls back if anything fails. Re-observe at the same load. Revert a candidate whose gain disappears under real load, and write the outcome to the ledger.
+2. **Cause, when it isn't known.** Call `profile_scripts {}` while the laggy flow runs; a playtest it starts itself has only an idle player. It checks the server and one client and lists what is over its limit, worst first. Its numbers are Studio's on this computer, drawing is judged against phone guidance, and finding what draws briefly hides parts on the test client. UI layout and animation time aren't in it, so finding no cause doesn't clear those. Next, by cause:
+   - Scripts: `observe` with `autoSections` on the script it names, or `targets` for a known function. Freezes: `observe`, then shape 9 in [the scan checklist](references/scan.md#what-makes-code-slow).
+   - Network: shape 6 there, and [antipatterns 13 and 14](references/antipatterns.md). Physics: shape 8.
+   - Drawing: simplify, merge or stream the models it names. Memory: the first readout below.
+3. **Baseline under that load.** Idle measures idle cost. `profile_scripts` with `observe` when the flow is already running. If it needs setup, input or coordination, schedule those plus `tart.Profile.Observe` in one `run_timeline`, capturing once players and controllers are ready. Record flow, client count and capture settings. Startup problems, or many systems at once: [full-game sweep](references/full-game-sweep.md).
+4. **Rank and measure.** Self time, p95, worst frames. Check what else ran in a slow frame before blaming the named function. `count_lines` and `lint_hotpaths` shortlist scripts; the baseline says what's worth fixing. Read Rojo source from disk and trace every affected caller. Both modes list the busiest Luau functions unasked; `autoSections` adds exact call counts; `targets` and `sections` when you know what to measure.
+5. **One candidate.** Prefer cutting how often or how much work runs. Trace return shapes, state, side-effect order, timing and errors. Changes crossing functions or files, altering data shapes or replacing a system get explained and agreed before writing. Compare in one `run_timeline`: stage in the playtest, warm both, `tart.Profile.Hammer` and `Compare`, check `tart.Equiv.Check`, drift and server errors. Same inputs and load for both. Report any difference.
+6. **Hand over, then verify the real workload.** Report cost, change, before/after numbers, behavior and risk. All replacement scripts go in one `try_scripts` call for the user. Once approved, `apply_fix` with a game-VM check comparing old and new; it rolls back if anything fails. Re-observe at the same load. Revert a candidate whose gain disappears under real load, and write the outcome to the ledger.
 
 ## Batching
 
@@ -48,6 +52,7 @@ Find the workload that misses the target, measure it, and compare the smallest u
 
 ## Readouts and prerequisites
 
+- Growing memory: `profile_scripts { memory = 10 }` ranks scripts by growth, with the removed instances they still hold. Fix `steady` rows first; `only in the 1st half` is usually a one-time load. Slow leaks need a longer window, and the leaking flow has to run during it.
 - Collect worst frame, p95, per-call time, allocation per call and heap growth as relevant. `Profile.Compare` needs >15% better per-call time or worst frame, or >25% allocation, within its regression limits. Confirm the observed workload got better before keeping. Borderline results: [candidate verification](references/candidate-workflow.md#keep-it-only-if-the-game-feels-it).
 - Check the target actually ran. Missing labels, errors or implausibly small timings mean setup or an early return broke the capture. Realistic inputs, reset mutated state, no external service calls in a hammer loop (profile local work alone or stub the effect).
 - Named functions, `sections` and `autoSections` need nothing in the place. Frames, scopes and heap need LibMP; `installLibMP = true` inserts it (a place edit). `try_scripts` needs Studio's script injection permission. `apply_fix` needs Rojo syncing the target file.

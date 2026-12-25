@@ -41,6 +41,7 @@
     "HttpService": { "$properties": { "HttpEnabled": true } },
     "ServerScriptService": { "Fixture": { "$path": "server" } },
     "StarterGui": {
+      "$properties": { "ScreenOrientation": "Sensor" },
       "HUD": {
         "$className": "ScreenGui",
         "$properties": { "ResetOnSpawn": false, "IgnoreGuiInset": true },

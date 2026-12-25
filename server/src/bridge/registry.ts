@@ -99,6 +99,10 @@ export class SessionRegistry extends EventEmitter {
 		return [...this.exposed.values()];
 	}
 
+	isTesting(): boolean {
+		return [...this.sessions.values()].some(({ tests }) => tests.live.length > 0);
+	}
+
 	hasSessions(): boolean {
 		return this.sessions.size > 0;
 	}
@@ -115,9 +119,7 @@ export class SessionRegistry extends EventEmitter {
 
 	/** True while a call is in flight or a playtest is running, when dropping the sockets would lose work. */
 	isBusy(): boolean {
-		return this.serving > 0 || [...this.sessions.values()].some((session) => {
-			return session.hasPendingCalls || session.tests.live.length > 0;
-		});
+		return this.serving > 0 || this.isTesting() || [...this.sessions.values()].some(({ hasPendingCalls }) => hasPendingCalls);
 	}
 
 	/** One line per live Studio session, then the few most recently seen remembered places, for tart_status. */

@@ -92,12 +92,12 @@ In a script, every tool is `await tart.<name>(args)`.
 
 | Test | |
 |---|---|
-| `playtest` | Starts, stops or checks a playtest, or does a whole run in one call. |
+| `playtest` | Starts, stops or checks a playtest, or does a whole run in one call. It can add network lag, or play on a phone, tablet or console. |
 | `run_timeline` | Runs steps on Studio, the server and the clients on one clock, with real input and assertions. |
 
 | Look | |
 |---|---|
-| `capture_view` | Puts one to six camera views on one labeled picture. In a playtest it can show exactly what the player sees. |
+| `capture_view` | Puts one to six camera views on one labeled picture. In a playtest it can show exactly what the player sees, also on several devices at once. |
 | `mount_story` | Shows a UI Labs story in Studio. |
 | `screenshot_ui` | Draws a `ScreenGui` or one of its parts to a PNG. |
 | `audit_ui` | Checks spacing, strokes, corners, type and alignment. |
@@ -106,7 +106,7 @@ In a script, every tool is `await tart.<name>(args)`.
 
 | Speed up | |
 |---|---|
-| `profile_scripts` | Measures which functions take the frame time. |
+| `profile_scripts` | Says why the game is laggy, or times the functions and scripts you name. |
 | `lint_hotpaths` | Finds code that tends to be slow, without running it. |
 | `try_scripts` | Playtests a changed script without saving it. |
 | `apply_fix` | Writes a fix to the Rojo file, runs your check and takes the fix back if it fails. |

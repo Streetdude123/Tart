@@ -58,10 +58,12 @@ local function newWorld(links: boolean): any
 	state.instance, state.fields = instance, fields
 
 	local Session = {
+		Conditions = function(): any return state.conditions end,
 		IsRunning = function(): boolean
 			return false
 		end,
-		Start = function(): string?
+		Start = function(_: number, _: any, _: any, conditions: any): string?
+			state.playedUnder = conditions
 			state.atStart = fields.Source
 			state.starts += 1
 			if state.onStart then state.onStart() end
@@ -162,6 +164,12 @@ Spec["the test starts on the replacement, and Studio has the original back befor
 	assert(#state.told == 2 and string.find(state.told[1], "'new'", 1, true) and state.told[2] == "return 'old'", table.concat(state.told, " | "))
 end
 
+Spec["a test that takes another's place is played under the same lag and device"] = function()
+	local state = newWorld(true)
+	state.conditions = { lag = 330 }
+	assert(start(state) == nil and state.playedUnder == state.conditions)
+end
+
 Spec["a test that never starts leaves the original"] = function()
 	local state = newWorld(false)
 	assert(start(state) == "Studio couldn't start the playtest")
@@ -186,7 +194,7 @@ Spec["playtest and profile_scripts end a playtest whose caller has gone"] = func
 		Await = function(): string return "the call was cancelled" end,
 		EndIfCancelled = function() state.ended = true end,
 	}
-	local modules: any = { Session = Session, Bridge = {}, Env = {}, Marker = {}, Profile = {} }
+	local modules: any = { Session = Session, Bridge = {}, Conditions = {}, Env = {}, Marker = {}, Memory = {}, Profile = {}, Verdict = {} }
 	local globals = { game = { GetService = function(): any return { IsEdit = function(): boolean return true end } end } }
 	for name, arguments in { Playtest = { action = "start" }, ProfileScripts = { observe = {} } } :: any do
 		state = {}
@@ -198,7 +206,7 @@ end
 Spec["only a cancelled call ends the playtest it started"] = function()
 	local asked: { string } = {}
 	local Session = loadPlugin("Playtest/Session", {
-		modules = { Crashes = {}, Breakpoints = { ClearAll = function() end }, Bridge = { Test = function(action: string): any
+		modules = { Conditions = {}, Crashes = {}, Loans = {}, Breakpoints = { ClearAll = function() end }, Bridge = { Test = function(action: string): any
 			table.insert(asked, action)
 			return {}
 		end } },

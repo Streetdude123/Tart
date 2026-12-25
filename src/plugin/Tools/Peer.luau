@@ -5,11 +5,16 @@
 --
 -- "stop" is how a playtest ends: EndTest only works from inside the test server, which the edit
 -- session isn't. "watch" and then "break" have the debugger read the variables of errors here, see
--- Playtest/Crashes, and "put back" undoes what that left in a Studio that died.
+-- Playtest/Crashes. "conditions" is Playtest/Conditions in a client, and "put back" undoes what a Studio that died
+-- left of either in the person's settings. "hold device" is for Capture/DeviceLoan, and "find lag" for ProfileScripts.
 
+local Conditions = require(script.Parent.Parent.Playtest.Conditions)
 local Crashes = require(script.Parent.Parent.Playtest.Crashes)
+local DeviceLoan = require(script.Parent.Parent.Capture.DeviceLoan)
 local Errors = require(script.Parent.Parent.Log.Errors)
 local Breakpoints = require(script.Parent.Parent.Playtest.Breakpoints)
+local Lag = require(script.Parent.Parent.Lib.Lag)
+local Loans = require(script.Parent.Parent.Playtest.Loans)
 local Reply = require(script.Parent.Parent.Exec.Reply)
 
 type Result = Reply.Result
@@ -22,16 +27,22 @@ Tool.Definition = {
 	inputSchema = {
 		type = "object",
 		properties = {
-			action = { type = "string", enum = { "stop", "watch", "break", "put back" } },
+			action = { type = "string", enum = { "stop", "watch", "break", "conditions", "put back", "hold device", "find lag" } },
 			context = { type = "string", enum = { "plugin", "server", "client" } },
 			player = { type = "integer", minimum = 1 },
+			lag = { type = "number" },
+			device = { type = "string" },
+			noted = { type = "object" },
+			way = { type = "array" },
+			seconds = { type = "number" },
+			startsAt = { type = "number" },
 		},
 		required = { "action" },
 	},
 	tags = { title = "Peer", internal = true },
 }
 
-function Tool.Run(arguments: { action: string? }): Result
+function Tool.Run(arguments: { action: string?, lag: number?, device: string?, noted: { [string]: any }?, way: { any }?, seconds: number?, startsAt: number? }): Result
 	if arguments.action == "watch" then
 		if not Crashes.Listen() then return Reply.Fail("this Studio's debugger can't be used") end
 		return Reply.Text("watching")
@@ -40,7 +51,18 @@ function Tool.Run(arguments: { action: string? }): Result
 		return if Crashes.Break() then Reply.Text("breaking") else Reply.Fail("nobody listens here")
 	end
 	if arguments.action == "put back" then
-		return if Crashes.PutBack() then Reply.Text("put back") else Reply.Fail("a test needs it")
+		return if Loans.PutBack(arguments.noted or {}) then Reply.Text("put back") else Reply.Fail("a test needs it")
+	end
+	if arguments.action == "conditions" then
+		local problem = Conditions.Set(arguments)
+		return if problem then Reply.Fail(problem) else Reply.Text("set")
+	end
+	if arguments.action == "hold device" then
+		DeviceLoan.Hold(arguments.way)
+		return Reply.Text("done")
+	end
+	if arguments.action == "find lag" then
+		return { content = {}, structuredContent = Lag.Measure(arguments.seconds or 1, arguments.startsAt) }
 	end
 	Crashes.Stop()
 	Errors.Flush()

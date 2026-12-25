@@ -40,7 +40,7 @@ export function queryCall(args: Record<string, unknown>): Record<string, unknown
 	return { code: queryCode(withoutServerParams(rest)), _quiet: true, ...compact({ context, player, format }) };
 }
 
-function compact(fields: Record<string, unknown>): Record<string, unknown> {
+export function compact(fields: Record<string, unknown>): Record<string, unknown> {
 	return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
 }
 

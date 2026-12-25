@@ -48,6 +48,23 @@ Spec["own time, time with calls, recursion and the caller of an engine call"] = 
 	assert(samples.windowMs == 500 and samples.everyMs == 1)
 end
 
+Spec["own time that ran for a picture is told apart from the same function's in Heartbeat"] = function()
+	for phase, drawnMs in { PreRender = 2, RenderStepped = 2, ["RunService.BindToRenderStep"] = 2, PreSimulation = 0 } do
+		local samples = Samples.Read({
+			Categories = { { Name = "Heartbeat", NodeId = 1 }, { Name = phase, NodeId = 2 } },
+			Nodes = {
+				{ TotalDuration = 5000, FunctionIds = { 1 }, NodeIds = { 3 } },
+				{ TotalDuration = 2000, FunctionIds = { 1 }, NodeIds = { 4 } },
+				{ TotalDuration = 5000 },
+				{ TotalDuration = 2000 },
+			},
+			Functions = { { Source = "S.Hud", Name = "update", Line = 4 } },
+		}, 1000)
+		local update = named(samples, "update")
+		assert(update.ownMs == 7 and update.drawnMs == drawnMs, `{phase}: {update.drawnMs} of {update.ownMs}`)
+	end
+end
+
 Spec["plugins' time is said, and kept out of the game's"] = function()
 	local samples = Samples.Read(DOCUMENTED, 1000)
 	assert(samples.pluginMs == 3 and samples.luauMs == 7 and #samples.functions == 3)

@@ -2,6 +2,7 @@ import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { hintIn, isErrorLine } from "./bridge/game-errors.js";
 import type { ProgressUpdate } from "./bridge/session.js";
 import { RequestLimits, cleanupLimits, type CallLimits } from "./limits.js";
+import { compact } from "./query.js";
 import { errorResult } from "./results.js";
 
 export interface ToolCaller {
@@ -80,7 +81,7 @@ export async function runPlaytestOnce(
 	onProgress?: (update: ProgressUpdate) => void,
 	limits: CallLimits = new RequestLimits(),
 ): Promise<CallToolResult> {
-	const { server, client, waitUntil, logs, players, variables, format, timeoutSeconds = DEFAULT_RUN_TIMEOUT_SECONDS } = args;
+	const { server, client, waitUntil, logs, format, timeoutSeconds = DEFAULT_RUN_TIMEOUT_SECONDS, ...forStart } = args;
 	if (server !== undefined && (typeof server !== "string" || !server)) {
 		return errorResult("server must be a non-empty string");
 	}
@@ -99,9 +100,7 @@ export async function runPlaytestOnce(
 	}
 
 	const prefix = playtestName.replace(/playtest$/, "");
-	const startArgs: Record<string, unknown> = { action: "start" };
-	if (players !== undefined) startArgs.players = players;
-	if (variables !== undefined) startArgs.variables = variables;
+	const startArgs = { ...compact(forStart), action: "start" };
 
 	const cleanup = cleanupLimits(limits);
 	const startResult = await service.call(playtestName, startArgs, onProgress, limits);

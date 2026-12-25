@@ -1,23 +1,30 @@
 --!strict
 
--- Says where the running game's time goes. Three measurements over the same window: the script profiler
--- names every Luau function, LibMP reads the MicroProfiler's frames, and breakpoints that never stop count
--- calls and time line ranges. None of them writes to a script or restarts a playtest.
+-- Says why the running game is laggy, which is Lib/Lag and Lib/Verdict, or where its time goes. The second is three
+-- measurements over the same window: the script profiler names every Luau function, LibMP reads the MicroProfiler's
+-- frames, and breakpoints that never stop count calls and time line ranges. None of them writes to a script or restarts
+-- a playtest.
 --
 -- The edit session makes sure there's a playtest and passes the call on; the live context does the rest.
 
 local RunService = game:GetService("RunService")
 
 local Bridge = require(script.Parent.Parent.Bridge)
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Env = require(script.Parent.Parent.Env)
 local Marker = require(script.Parent.Parent.Lib.Marker)
+local Memory = require(script.Parent.Parent.Lib.Memory)
 local Profile = require(script.Parent.Parent.Lib.Profile)
 local Reply = require(script.Parent.Parent.Exec.Reply)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 local Session = require(script.Parent.Parent.Playtest.Session)
+local Verdict = require(script.Parent.Parent.Lib.Verdict)
 
 local DEFAULT_SECONDS = 2
 local MAX_TARGETS = 8
 local MAX_TOTAL_SECONDS = 120
+local LAG_SECONDS = 4
+local LAG_SETUP_MS = 400
 
 type Result = Reply.Result
 
@@ -25,7 +32,10 @@ local Tool = {}
 
 Tool.Definition = {
 	name = "profile_scripts",
-	description = "Says where the running game's time goes. Two modes, usable together: `observe` "
+	description = "Says why the running game is laggy, or where its time goes. With no options, it measures the "
+		.. "server and a client for a few seconds and names what is over its limit, worst first: scripts, freezes, "
+		.. "physics, network, drawing, interface, growing memory. Start there when the cause isn't known. "
+		.. "Two modes measure closer, usable together: `observe` "
 		.. "watches the game run on its own for N seconds (the real-load baseline -- what actually "
 		.. "costs frame time while someone plays), and `targets` hammer specific functions thousands of "
 		.. "times with fake data, reporting per-call, allocation-per-call and worst-frame numbers. Both "
@@ -40,6 +50,7 @@ Tool.Definition = {
 		.. "there's none. Batch: put every function you want numbers for in one call's targets, and for "
 		.. "old-vs-new comparisons or anything that also needs setup, output checks or state reads, call "
 		.. "tart.Profile.Hammer from a run_timeline server event instead so the whole pass is one call. "
+		.. "`memory` says which script leaks, with or without the rest. "
 		.. "Load the tart-optimization skill before using this.",
 	inputSchema = {
 		type = "object",
@@ -55,6 +66,13 @@ Tool.Definition = {
 						minimum = 0.5,
 					},
 				},
+			},
+			memory = {
+				type = "number",
+				description = "Which scripts' memory, and removed instances they still hold, grow over this many "
+					.. "seconds. 0 ranks them by size now. Runs before the rest.",
+				minimum = 0,
+				maximum = MAX_TOTAL_SECONDS,
 			},
 			autoSections = {
 				type = "array",
@@ -177,17 +195,31 @@ Tool.Definition = {
 	timeoutMs = 240000,
 }
 
-local function checkTargets(targets: any, observing: boolean): (string?, number)
-	if targets == nil and observing then
-		return nil, 0
+local function wantsVerdict(arguments: any): boolean
+	for _, load in { "observe", "memory", "targets", "sections", "autoSections" } do
+		if arguments[load] ~= nil then return false end
+	end
+	return true
+end
+
+-- The seconds are those of the targets and `memory` together.
+local function checkLoad(arguments: any): (string?, number)
+	if wantsVerdict(arguments) then return nil, 0 end
+	local targets, memory = arguments.targets, arguments.memory
+	if memory ~= nil and (type(memory) ~= "number" or not (memory >= 0 and memory <= MAX_TOTAL_SECONDS)) then
+		return `memory is a number of seconds, 0 to {MAX_TOTAL_SECONDS}`, 0
+	end
+	local total: number = memory or 0
+	local hasSections = arguments.sections ~= nil or arguments.autoSections ~= nil
+	if targets == nil and (arguments.observe or (memory and not hasSections)) then
+		return nil, total
 	end
 	if type(targets) ~= "table" or #targets == 0 then
-		return "targets must be a non-empty array (or pass observe)", 0
+		return "targets must be a non-empty array (or pass observe, or memory without sections)", 0
 	end
 	if #targets > MAX_TARGETS then
 		return `at most {MAX_TARGETS} targets per call`, 0
 	end
-	local total = 0
 	for index, target in targets do
 		if type(target.label) ~= "string" or target.label == "" then
 			return `target {index} needs a label`, 0
@@ -198,7 +230,7 @@ local function checkTargets(targets: any, observing: boolean): (string?, number)
 		total += target.seconds or DEFAULT_SECONDS
 	end
 	if total > MAX_TOTAL_SECONDS then
-		return `the targets add up to {total}s of load; keep it under {MAX_TOTAL_SECONDS}s per call`, 0
+		return `the targets and memory add up to {total}s; keep them under {MAX_TOTAL_SECONDS}s per call`, 0
 	end
 	return nil, total
 end
@@ -207,6 +239,11 @@ local function measure(arguments: any, marker: Profile.Marker?): ({ string }, bo
 	local observe = arguments.observe
 	local parts: { string } = {}
 	local failed = false
+	if arguments.memory then
+		local grew, unread = Memory.Watch(arguments.memory)
+		table.insert(parts, grew)
+		failed = unread
+	end
 	if observe then
 		local watched = Profile.Observe(observe.seconds, {
 			frameLimit = arguments.frameLimit,
@@ -228,9 +265,9 @@ local function measure(arguments: any, marker: Profile.Marker?): ({ string }, bo
 			marker = marker,
 		})
 		table.insert(parts, body)
-		failed = hammerFailed
+		failed = failed or hammerFailed
 	end
-	if Profile.LastBuffer then
+	if Profile.LastBuffer and (observe or arguments.targets) then
 		table.insert(
 			parts,
 			'The last capture is still held here: run_luau with vm = "plugin" in this context can reopen it with '
@@ -243,7 +280,8 @@ end
 -- The playtest half. Everything real is Profile.Hammer, so a timeline event can do the same thing
 -- without a tool call per target.
 local function capture(arguments: any): Result
-	local problem = checkTargets(arguments.targets, arguments.observe ~= nil)
+	if wantsVerdict(arguments) then return Reply.Fail("why the game is laggy takes both sides, so ask from edit, or pass observe or targets here") end
+	local problem = checkLoad(arguments)
 	if problem then
 		return Reply.Fail(problem)
 	end
@@ -263,8 +301,36 @@ local function capture(arguments: any): Result
 	return Reply.Text(body, failed or not ran)
 end
 
+-- The server and a client over the same seconds, since what one sends the other gets.
+local function findLag(player: number): (string, boolean)
+	local sides: { [string]: any } = {}
+	local problem: string? = nil
+	local left = 2
+	local both = Deadline.Gate()
+	local startsAt = DateTime.now().UnixTimestampMillis + LAG_SETUP_MS
+	for _, context in { "server", "client" } do
+		Scope.Task.spawn(function()
+			local reached, result = Bridge.Invoke("peer", {
+				action = "find lag", context = context, player = if context == "client" then player else nil,
+				seconds = LAG_SECONDS, startsAt = startsAt,
+			}, LAG_SECONDS + 60)
+			if reached and not result.isError then
+				sides[context] = result.structuredContent
+			else
+				problem = `couldn't measure the {context}: {if reached then Reply.Texts(result)[1] else tostring(result)}`
+			end
+			left -= 1
+			if left == 0 then both.Open() end
+		end)
+	end
+	if not both.Wait(Scope.Deadline()) then return `it stopped {Deadline.Spent(Scope.Deadline())}`, true end
+	if problem then return problem, true end
+	return Verdict.Describe(sides.server, sides.client), false
+end
+
 local function orchestrate(arguments: any): Result
-	local problem, totalSeconds = checkTargets(arguments.targets, arguments.observe ~= nil)
+	local isVerdict = wantsVerdict(arguments)
+	local problem, totalSeconds = checkLoad(arguments)
 	if problem then
 		return Reply.Fail(problem)
 	end
@@ -281,7 +347,7 @@ local function orchestrate(arguments: any): Result
 	end
 
 	local context = arguments.where or "server"
-	local onClient = context == "client"
+	local onClient = isVerdict or context == "client"
 	local player: number? = if onClient then arguments.player else nil
 	local notes: { string } = {}
 	local started = false
@@ -291,14 +357,20 @@ local function orchestrate(arguments: any): Result
 			return Reply.Fail(failure)
 		end
 		started = true
-		table.insert(notes, 'the playtest is still open -- stop it with playtest { action = "stop" } when you\'re done')
+		table.insert(notes, 'the playtest is still open: stop it with playtest { action = "stop" }')
 	elseif installed then
 		table.insert(notes, "LibMP is in the place now, but the playtest that was already running started without it")
 	end
-	local notUp = Session.Await(if onClient then 1 else 0, if player then { player } else nil)
+	local notUp, reachable = Session.Await(if onClient then 1 else 0, if player then { player } else nil)
 	if notUp then
 		if started then Session.EndIfCancelled() end
 		return Reply.Fail(`the {context} never came up ({notUp})`)
+	end
+
+	if isVerdict then
+		local verdict, hasFailed = findLag(player or reachable or 1)
+		if started and hasFailed then Session.EndIfCancelled() end
+		return Reply.Text(table.concat({ verdict, table.unpack(notes) }, "\n-- "), hasFailed)
 	end
 
 	local reached, result = Bridge.Invoke("profile_scripts", {
@@ -308,6 +380,7 @@ local function orchestrate(arguments: any): Result
 		sections = arguments.sections,
 		autoSections = arguments.autoSections,
 		observe = arguments.observe,
+		memory = arguments.memory,
 		vm = arguments.vm,
 		frameLimit = arguments.frameLimit,
 		top = arguments.top,

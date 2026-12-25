@@ -313,8 +313,8 @@ How to read it:
 - **Frame ids**: `frame N` is the index in the capture, `abs M` is the engine's frame number. Use
   both when you tell the user; abs is what the MicroProfiler UI shows.
 - **Physics/Render/Network groups** in the top list that have nothing to do with your load are
-  the baseline cost of the place. Note them but don't chase them in a script pass; if
-  `Physics/stepWorld` is 40% of every frame, that's a separate conversation about the map.
+  the baseline cost of the place. Don't chase them in a script pass; `profile_scripts {}` says
+  whether they're too high and names the parts or remotes behind them.
 - `n=` is closed scope instances; scopes still open at a frame boundary count their time in that
   frame but not in `n`.
 - `errored` in the load line means your fake data hit an error path — you profiled the error

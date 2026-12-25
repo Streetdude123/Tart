@@ -78,9 +78,12 @@ const CORE: { name: string; note: string; omit?: string[] }[] = [
 		note: 'data:{ok,value,logs}. In Luau: tart.Find(roots?,class) Rows(list,{"Name","path"}) Count(list) Grep(script,pattern) Make(class,props,parent) state lib',
 	},
 	{ name: "query", note: "reads without Luau. data:{total,rows|counts}" },
-	{ name: "playtest", omit: ["variables", "format"], note: "run: start, server then client Luau, logs, stop. data:{server:{value,logs},client}" },
-	{ name: "capture_view", note: "camera {name,pos,lookAt,fov?}; client default: player view" },
+	{ name: "playtest", omit: ["variables", "lag", "device", "format"], note: "run: start, server then client Luau, logs, stop. data:{server:{value,logs},client}" },
+	{ name: "capture_view", omit: ["devices"], note: "camera {name,pos,lookAt,fov?}; client default: player view" },
 ];
+
+/** What `help` tells of and the text every session starts with leaves out. */
+export const omittedFrom = (tool: string): readonly string[] => CORE.find(({ name }) => name === tool)?.omit ?? [];
 
 /** The API as the agent first sees it. Built from the snapshot, so it is the same text in every session. */
 export function buildDeclaration(isHidden: (tool: string) => boolean): string {

@@ -11,6 +11,8 @@ export type Function = {
 	ownMs: number,
 	-- With everything it called.
 	totalMs: number,
+	-- The part of its own that ran because a frame was drawn.
+	drawnMs: number,
 	-- The function that spent the most of this one's own time by calling it.
 	caller: string?,
 }
@@ -28,6 +30,7 @@ export type Samples = {
 local PLUGIN_FLAG = 2
 local ENGINE_SOURCE = "[C]"
 local DEFAULT_LIMIT = 8
+local DRAWING: { [string]: boolean } = { PreRender = true, RenderStepped = true, ["RunService.BindToRenderStep"] = true }
 
 local Samples = {}
 
@@ -46,6 +49,7 @@ local function describe(raw: any): Function
 		line = if written then line else nil,
 		ownMs = 0,
 		totalMs = 0,
+		drawnMs = 0,
 	}
 end
 
@@ -68,7 +72,7 @@ function Samples.Read(profile: any, frequency: number): Samples
 	local callers: { [number]: { [number]: number } } = {}
 	local open: { [number]: number } = {}
 
-	local function walk(nodeId: number, id: number?, parent: number?)
+	local function walk(nodeId: number, id: number?, parent: number?, isDrawing: boolean)
 		local node = nodes[nodeId]
 		if id and bit32.btest(profile.Functions[id].Flags or 0, PLUGIN_FLAG) then
 			pluginUs += node.TotalDuration
@@ -84,6 +88,7 @@ function Samples.Read(profile: any, frequency: number): Samples
 			local row = functions[id]
 			luauUs += ownUs
 			row.ownMs += ownUs / 1000
+			if isDrawing then row.drawnMs += ownUs / 1000 end
 			-- A call inside the same function's own call is already in the outer one's total.
 			if (open[id] or 0) == 0 then row.totalMs += node.TotalDuration / 1000 end
 			if parent then
@@ -94,12 +99,12 @@ function Samples.Read(profile: any, frequency: number): Samples
 			open[id] = (open[id] or 0) + 1
 		end
 		for index, child in children do
-			walk(child, node.FunctionIds[index], id)
+			walk(child, node.FunctionIds[index], id, isDrawing)
 		end
 		if id then open[id] -= 1 end
 	end
 	for _, category in profile.Categories or {} do
-		walk(category.NodeId, nil, nil)
+		walk(category.NodeId, nil, nil, DRAWING[category.Name] == true)
 	end
 
 	for id, from in callers do

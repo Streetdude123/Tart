@@ -9,6 +9,7 @@ local task = require("@lune/task")
 
 local Attributes = require("./Attributes")
 local DataModel = require("./DataModel")
+local Conditions = require("./Conditions")
 local Debugger = require("./Debugger")
 local History = require("./History")
 local PluginLinks = require("./PluginLinks")
@@ -37,6 +38,7 @@ function World.place(root: string, isFixture: boolean): any
 	for _, name in CONTAINERS do
 		Scripts.new(name, name, place)
 	end
+	place.StarterGui.ScreenOrientation = roblox.Enum.ScreenOrientation.Sensor
 	if not isFixture then return place end
 	local function add(parent: any, className: string, path: string)
 		local name = string.match(path, "/(%w+)[%w%.]*$") :: string
@@ -57,13 +59,13 @@ end
 local function player(number: number, isNumbered: boolean): any
 	local made = Scripts.new("Player", `Player{number}`)
 	made.UserId = if isNumbered then -number else 1
-	Scripts.new("PlayerGui", "PlayerGui", made)
+	Scripts.new("PlayerGui", "PlayerGui", made).ScreenOrientation = roblox.Enum.ScreenOrientation.Sensor
 	return made
 end
 
 -- What one playtest's DataModels share. The scripts are as they are in the edit place right now.
 function World.test(window: any, players: number, isMultiplayer: boolean): any
-	local test: any = { place = Scripts.copy(window.place), players = {}, handlers = {} }
+	local test: any = { isMultiplayer = isMultiplayer, place = Scripts.copy(window.place), players = {}, handlers = {} }
 	for number = 1, players do
 		test.players[number] = player(number, isMultiplayer)
 	end
@@ -129,9 +131,12 @@ function World.new(window: any, role: string, test: any?, number: number?, life:
 	local debugger = Debugger.new(window.debugging, function(isHeld: boolean)
 		if life.held then life.held(isHeld) end
 	end, number ~= nil)
-	local world: any = { debugger = debugger, place = place, player = own, game = { G = {} }, plugin = { G = {} } }
+	window.process = window.process or Conditions.Process()
+	local process = if test and test.isMultiplayer then Conditions.Process() else window.process
+	local world: any = { process = process, debugger = debugger, place = place, player = own, game = { G = {} }, plugin = { G = {} } }
 	world.services = {
 		ScriptDebuggerService = Scripts.Debugger(debugger.service),
+		StudioDeviceSimulatorService = Conditions.Simulator(process),
 		CollectionService = {
 			AddTag = function(_: any, instance: any, tag: string)
 				instance:AddTag(tag)

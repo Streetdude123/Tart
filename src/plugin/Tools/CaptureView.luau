@@ -1,7 +1,7 @@
 --!strict
 
--- Takes 1-6 pictures of the 3D view, in edit or in a running test client, and has the Tart server
--- stitch them into one contact sheet: far fewer vision tokens than separate screenshots.
+-- Takes 1-6 pictures of the 3D view, or one on each of 1-6 devices, in edit or in a running test client, and
+-- has the Tart server stitch them into one contact sheet: far fewer vision tokens than separate screenshots.
 --
 -- StudioCaptureService hands over the pixels of whichever view is being drawn, so edit and every test
 -- client go through the same steps: aim, shoot, scale to the size on the sheet, send. The last two
@@ -11,10 +11,13 @@
 local CaptureService = game:GetService("CaptureService")
 local EncodingService = game:GetService("EncodingService")
 local HttpService = game:GetService("HttpService")
+local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
 local Bridge = require(script.Parent.Parent.Bridge)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
+local Device = require(script.Parent.Parent.Capture.Device)
+local DeviceLoan = require(script.Parent.Parent.Capture.DeviceLoan)
 local Path = require(script.Parent.Parent.Path)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 local Session = require(script.Parent.Parent.Playtest.Session)
@@ -41,6 +44,8 @@ table.sort(ANGLES)
 
 local FRAME_TIMEOUT = 5
 local PERMISSION_TIMEOUT = 25
+-- For a UI that never holds still.
+local UI_TIMEOUT = 0.5
 local FILE_TRIES = 6
 -- 1568 px is 56 vision patches of 28 px: two columns stay readable for 42% fewer tokens than 2048.
 local DEFAULT_MAX_SIDE = 1568
@@ -82,6 +87,11 @@ Tool.Definition = {
 					},
 					required = { "name", "pos", "lookAt" },
 				},
+			},
+			devices = {
+				type = "array",
+				description = 'One view, the player\'s or one camera, on each of 1-6 devices: desktop, phone, tablet, console, "phone portrait" or a Studio device id. context defaults to client.',
+				items = { type = "string" },
 			},
 			maxSide = {
 				type = "integer",
@@ -127,6 +137,23 @@ local function computeBounds(target: Instance): (Vector3, Vector3)
 		return Vector3.zero, Vector3.new(40, 40, 40)
 	end
 	return (minV + maxV) * 0.5, maxV - minV
+end
+
+-- A game may move its UI to a new size over some frames. Returns false for one that is still moving.
+local function awaitStillUi(seconds: number): boolean
+	local gui = (Players.LocalPlayer :: Player):FindFirstChildOfClass("PlayerGui") :: PlayerGui
+	local deadline = Deadline.Within(Scope.Deadline(), seconds)
+	local before, now: number? = nil, nil
+	repeat
+		if not Drawn.Frames(1) then error(Drawn.FROZEN, 0) end
+		local sum: number = 0
+		for _, item: any in gui:QueryDescendants("GuiObject") do
+			local at, size = item.AbsolutePosition, item.AbsoluteSize
+			sum = (sum * 31 + at.X + at.Y * 3 + size.X * 5 + size.Y * 7) % 1e9
+		end
+		before, now = now, sum
+	until now == before or Deadline.Passed(deadline)
+	return now == before
 end
 
 local function waitUntil(seconds: number, ready: () -> boolean): boolean
@@ -245,6 +272,13 @@ local function tileSize(native: Vector2, views: number, maxSide: number): (numbe
 	return width, math.max(1, math.round(width * native.Y / native.X))
 end
 
+-- Every device gets as many pixels as a 16:9 tile, by the same rule as the server's packTiles.
+local function deviceTileSize(native: Vector2, views: number, maxSide: number): (number, number)
+	local side = if views == 1 then maxSide else maxSide // 2
+	local scale = math.min(1, maxSide / math.max(native.X, native.Y), side * 0.75 / math.sqrt(native.X * native.Y))
+	return math.max(1, math.floor(native.X * scale)), math.max(1, math.floor(native.Y * scale))
+end
+
 -- Bilinear reads four pixels, so past a halving it would skip some. Halving down to the last step
 -- averages them all.
 local function scaled(capture: any, width: number, height: number): any
@@ -292,6 +326,7 @@ type ShotPlan = {
 	pos: Vector3?,
 	lookAt: Vector3?,
 	fov: number?,
+	device: Device.Chosen?,
 }
 
 local function toVec3(raw: any): Vector3?
@@ -311,7 +346,7 @@ local function problem(text: string): { [string]: any }
 	return { content = { { type = "text", text = text } }, isError = true }
 end
 
-type Arguments = { target: string?, angles: { string }?, cameras: { CameraSpec }?, maxSide: number?, name: string? }
+type Arguments = { target: string?, angles: { string }?, cameras: { CameraSpec }?, devices: { string }?, maxSide: number?, name: string? }
 
 -- The views asked for and a line about their subject, or what is wrong with the request.
 local function planShots(arguments: Arguments, camera: Camera): ({ ShotPlan }?, string)
@@ -373,6 +408,19 @@ local function planShots(arguments: Arguments, camera: Camera): ({ ShotPlan }?, 
 	return shots, ` of {target:GetFullName()} (size {math.floor(size.X)}x{math.floor(size.Y)}x{math.floor(size.Z)})`
 end
 
+local function onDevices(names: { string }, shots: { ShotPlan }): ({ ShotPlan }?, string)
+	if #names < 1 or #names > 6 then return nil, "capture_view: devices takes 1 to 6 names." end
+	if #shots ~= 1 then return nil, "capture_view: devices shows one view, the player's in a running client or one camera." end
+	local each: { ShotPlan } = {}
+	for index, name in names do
+		local device, why = Device.Named(tostring(name))
+		if not device then return nil, `capture_view: {why}` end
+		each[index] = table.clone(shots[1])
+		each[index].name, each[index].device = tostring(name), device
+	end
+	return each, ""
+end
+
 function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 	if RunService:IsRunning() and not RunService:IsClient() then
 		return problem("The test server has no view to capture; use context client.")
@@ -382,6 +430,10 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 		return problem("No CurrentCamera in Workspace.")
 	end
 	local shots, subject = planShots(arguments, camera)
+	local devices = arguments.devices
+	if shots and devices then
+		shots, subject = onDevices(devices, shots)
+	end
 	if not shots then
 		return problem(subject)
 	end
@@ -397,7 +449,7 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 
 	local asSeen = shots[1].pos == nil
 	local maxSide = math.clamp(
-		math.floor(arguments.maxSide or if #shots > 4 then DEFAULT_MAX_SIDE_THREE_COLUMNS else DEFAULT_MAX_SIDE), 384, 8000)
+		math.floor(arguments.maxSide or if #shots > 4 and not devices then DEFAULT_MAX_SIDE_THREE_COLUMNS else DEFAULT_MAX_SIDE), 384, 8000)
 	local batchId = string.gsub(HttpService:GenerateGUID(false), "-", ""):sub(1, 12)
 	local problems: { [number]: string? } = {}
 	local taken = 0
@@ -417,7 +469,7 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 		if handsOver then
 			local picture = shoot(asSeen)
 			deliver(index, function()
-				local width, height = tileSize(picture.Resolution, #shots, maxSide)
+				local width, height = (if devices then deviceTileSize else tileSize)(picture.Resolution, #shots, maxSide)
 				return send(batchId, shot.name, scaled(picture, width, height), zstd)
 			end)
 		elseif not studioProcess then
@@ -429,8 +481,15 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 		end
 	end
 
-	local okRun, runErr = View.With(camera, function(aim)
+	-- UI that never rests costs that time once, not on every device.
+	local patience = UI_TIMEOUT
+	local function takeAll(aim: View.Aim, use: ((chosen: Device.Chosen) -> ())?)
 		for index, shot: ShotPlan in shots do
+			if use and shot.device then
+				use(shot.device)
+				shot.name ..= ` {math.round(camera.ViewportSize.X)}x{math.round(camera.ViewportSize.Y)}`
+				if asSeen and not awaitStillUi(patience) then patience = 0 end
+			end
 			if shot.pos and shot.lookAt then
 				aim(shot.pos, shot.lookAt, shot.fov)
 				-- CaptureService shoots a frame after it's asked, so it needs one fewer here.
@@ -444,6 +503,12 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 			capture(index, shot)
 			taken = index
 		end
+	end
+	local okRun, runErr = View.With(camera, function(aim)
+		if not devices then return takeAll(aim) end
+		DeviceLoan.With(function(use)
+			takeAll(aim, use)
+		end)
 	end)
 	while sending > 0 and not Deadline.Passed(Scope.Deadline()) do
 		RunService.Heartbeat:Wait()
@@ -459,13 +524,14 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 		end
 	end
 	if not okRun then
-		table.insert(errors, `{shots[taken + 1].name}: {runErr}`)
+		local failed = shots[taken + 1]
+		table.insert(errors, if failed then `{failed.name}: {runErr}` else tostring(runErr))
 	end
 	if #captured == 0 then
 		return problem(`capture_view captured nothing. {table.concat(errors, "; ")}`)
 	end
 
-	local summary = if asSeen then `What client {Bridge.Connection().player} sees.` else `Captured {table.concat(captured, ", ")}{subject}.`
+	local summary = if asSeen then `What client {Bridge.Connection().player} sees{if devices then ` on {table.concat(captured, ", ")}` else ""}.` else `Captured {table.concat(captured, ", ")}{subject}.`
 	if #errors > 0 then
 		summary ..= ` Errors: {table.concat(errors, "; ")}`
 	end
@@ -477,6 +543,7 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 		maxSide = maxSide,
 		name = arguments.name,
 		plain = asSeen,
+		devices = devices ~= nil,
 	}
 end
 

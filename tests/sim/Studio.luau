@@ -11,6 +11,7 @@ local stdio = require("@lune/stdio")
 local task = require("@lune/task")
 local luau = require("@lune/luau")
 
+local Conditions = require("./Conditions")
 local DataModel = require("./DataModel")
 local Attributes = require("./Attributes")
 local PluginLinks = require("./PluginLinks")
@@ -53,7 +54,7 @@ local function say(event: { [string]: any })
 	stdio.write(serde.encode("json", event) .. "\n")
 end
 
-type Life = { dead: boolean, lastOpen: number, edit: boolean, close: any, streams: { open: number }, explained: any, debugger: any, held: any }
+type Life = { dead: boolean, lastOpen: number, edit: boolean, close: any, streams: { open: number }, explained: any, debugger: any, process: any, held: any }
 
 local function transport(life: Life): (options: any) -> any
 	return function(options: any): any
@@ -153,7 +154,7 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 	services.Players = { LocalPlayer = world.player }
 	-- What the errors in this DataModel were explained with.
 	local explained: { [string]: string } = {}
-	life.explained, life.debugger = explained, world.debugger
+	life.explained, life.debugger, life.process = explained, world.debugger, world.process
 	services.PluginConnectionService = links
 	services.CoreGui = Attributes({})
 	services.TestService = if test then test.marks else Attributes({})
@@ -168,6 +169,7 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 		streams = life.streams,
 		services = services,
 		globals = world.game.G,
+		engine = { settings = Conditions.Settings(world.process) },
 		tasks = { Bridge = DIALS_SOON },
 		age = 5,
 		overrides = {
@@ -367,6 +369,12 @@ for _, spec in config.windows do
 					end
 					return serde.encode("json", { isHeld = debugger.isHeld, stops = debugger.stops, locals = link.life.explained.boom })
 				end
+			elseif arguments.press == "conditions" then
+				local process = window.process
+				for _, link in window.linked do
+					if arguments.player and link.number == arguments.player then process = link.life.process end
+				end
+				return serde.encode("json", { lag = process.InboundNetworkMinDelayMs + process.OutboundNetworkMinDelayMs, device = `{process.device} {process.turned[process.device] or "LandscapeLeft"}` })
 			elseif arguments.press == "break mode" then
 				return window.debugging.mode
 			end

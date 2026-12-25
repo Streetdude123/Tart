@@ -20,7 +20,7 @@ are different passes. Ask it with AskUserQuestion, one call, all four at once:
    `try_scripts`.
 
 Don't wait on a long answer. "Don't know, find it" is the common one and it's a real answer:
-it means the pass starts with **exploration**, below. If they name a moment ("when a lot of
+it means the pass starts with `profile_scripts {}`, then **exploration**, below. If they name a moment ("when a lot of
 enemies are alive"), that moment is your load and everything else is context.
 
 Then:
@@ -220,7 +220,7 @@ Read the baseline the way "Reading the report" in the howto describes. What you'
 labels or `$Script` in the top rows (script work), a `Lua/GC` row with a heap climbing (allocation),
 and whether the worst frames are script-shaped or engine-shaped (`Physics/stepWorld`,
 `Render`, `MegaReplicator`). If the top of the list is engine work your scripts don't drive,
-say so now — a script pass won't fix a map with 40k parts.
+say so now, and name the parts or remotes behind it with `profile_scripts {}` under the same load.
 
 ## Step 5 — rank: big wins first
 

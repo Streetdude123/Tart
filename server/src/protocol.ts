@@ -9,7 +9,7 @@
  * Two that differ can still update each other, so what that takes must stay the same in every version: the hello's `token` and
  * `protocolVersion`, the error code -32004, `updates/state`, `updates/check`, `server/update-apply` and `plugin/update-apply`.
  */
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 
 /**
  * Hints about what a tool does. Mapped onto MCP's annotations at advertise time —

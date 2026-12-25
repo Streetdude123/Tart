@@ -45,7 +45,7 @@ local WebSocket = require(script.Transport.WebSocket)
 local Wire = require(script.Wire)
 
 -- The same as in the server's protocol.ts.
-local PROTOCOL_VERSION = 5
+local PROTOCOL_VERSION = 6
 local WRONG_VERSION = -32004
 local BACKOFF_START = 1
 -- A server that isn't there costs a try next to nothing, and an agent is waiting for the window to come back.

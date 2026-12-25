@@ -110,4 +110,5 @@ Events normally fire and move on. `"blocking": true` makes the schedule wait. Us
 - 200 events, 8 players, and 60 seconds of `duration`. Make it cover the slowest event, because the report is taken when it ends.
 - All events compile before the clock starts, so a syntax error stops the run up front.
 - The report cuts a string in `ctx` at 400 characters, so store the few numbers you need.
-- Network delay, or frame-exact repeats: use a [tart-headless](../tart-headless/SKILL.md) playtest if r-engine is installed.
+- Network delay: start the test with `playtest { action = "start", lag = 100 }` first (ms per round trip; 100 is mobile data, 330 a bad one), and the timeline runs in it. `device = "phone"` plays it on one. `try_scripts` keeps both when it restarts the test, and Studio's own settings come back afterwards.
+- Frame-exact repeats: use a [tart-headless](../tart-headless/SKILL.md) playtest if r-engine is installed.

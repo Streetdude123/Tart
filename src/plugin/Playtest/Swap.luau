@@ -111,6 +111,7 @@ local function start(replacements: { Replacement }, players: number): (string?, 
 	end
 
 	local restarted = false
+	local conditions = Session.Conditions()
 	if Session.IsRunning() then
 		local failure: string? = Session.Stop()
 		if failure then
@@ -158,7 +159,7 @@ local function start(replacements: { Replacement }, players: number): (string?, 
 
 	passing.Made()
 
-	local failure = Session.Start(math.clamp(players, 1, 8))
+	local failure = Session.Start(math.clamp(players, 1, 8), nil, nil, conditions)
 	if not failure and #replacements > 0 then failure = untilCopied() end
 	left = restore()
 	Session.EndIfCancelled()

@@ -15,7 +15,7 @@ local function attach(role: "server" | "client" | "both", services: { [string]: 
 	services.HttpService = { GenerateGUID = function() return "made up" end }
 	local Attach = loadPlugin("Playtest/Attach", {
 		modules = {
-			Bridge = { Join = function(as: any) said.who = as.transport() end },
+			Bridge = { Join = function(as: any) said.who = table.concat({ as.transport() }, " ") end },
 			Links = { supported = true, CanReach = function() return true end },
 			Link = { For = function(whoIs: any) return whoIs end },
 			Errors = {},
@@ -31,11 +31,11 @@ Spec["a playtest's DataModels all give it the name its server has: Tart's, or on
 		local marks = Attributes({ TartTest = "saved in the place" })
 		local tests = { GetTestArgs = function() return case.args end }
 		local own = Attributes({})
-		assert(attach("server", { TestService = marks, CoreGui = own, StudioTestService = tests }).who == ` {case.name}`)
-		assert(attach("client", { TestService = marks, CoreGui = Attributes({}) }).who == ` {case.name} 0 2`)
-		assert(attach("both", { TestService = marks, CoreGui = Attributes({}), StudioTestService = tests }).who == ` {case.name} 0 2`)
+		assert(attach("server", { TestService = marks, CoreGui = own, StudioTestService = tests }).who == case.name)
+		assert(attach("client", { TestService = marks, CoreGui = Attributes({}) }).who == `{case.name} 0 2`)
+		assert(attach("both", { TestService = marks, CoreGui = Attributes({}), StudioTestService = tests }).who == `{case.name} 0 2`)
 		own:SetAttribute("TartTest", "from before the reload")
-		assert(attach("server", { TestService = marks, CoreGui = own }).who == " from before the reload")
+		assert(attach("server", { TestService = marks, CoreGui = own }).who == "from before the reload")
 	end
 end
 
@@ -47,7 +47,7 @@ Spec["a client whose server hasn't named the playtest yet waits for it"] = funct
 	assert(not client.who, "it attached to no playtest")
 	marks:SetAttribute("TartTest", "late")
 	task.wait()
-	assert(client.who == " late 0 2", client.who or "it never attached")
+	assert(client.who == "late 0 2", client.who or "it never attached")
 end
 
 return Spec

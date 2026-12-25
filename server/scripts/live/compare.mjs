@@ -1,9 +1,9 @@
 // The same jobs on Tart, the original it came from and Roblox's own Studio MCP server, each used the way its own text asks.
 
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { toolsOf } from "../agent-bench/sim/window.mjs";
 import { sandbox, startClient } from "../harness.mjs";
 import { COMPARING, FIXTURE, FIXTURE_FILE, OUT, REPO, preparedBuild } from "./build.mjs";
 import { TARGET, measureAll, printJobs } from "./jobs.mjs";
@@ -62,8 +62,7 @@ export async function upfront(original) {
 	const dist = join(original, "server", "dist");
 	await inSandbox("gizmo, never connected", "Gizmo", dist);
 	// The original's list grows by a place's tools once one connects, so it is told of one, and to list what isn't open.
-	const tools = execFileSync("lune", ["run", join(REPO, "server", "scripts", "agent-bench", "tools.luau")], { cwd: original, encoding: "utf8" });
-	await inSandbox("gizmo, place connected", "Gizmo", dist, { place: { placeName: FIXTURE, tools: JSON.parse(tools), updatedAt: new Date().toISOString() } });
+	await inSandbox("gizmo, place connected", "Gizmo", dist, { place: { placeName: FIXTURE, tools: toolsOf({ repo: original }), updatedAt: new Date().toISOString() } });
 	const roblox = new Roblox();
 	try {
 		await roblox.open();

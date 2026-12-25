@@ -6,7 +6,6 @@ import { randomBytes } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { COMPARING, renameShared, rewireEntry } from "./live/build.mjs";
 import { phases, pluginsFor } from "./live/checks.mjs";
 import { editConnections, soloConnections } from "./live/connections.mjs";
@@ -20,9 +19,7 @@ import { PluginGraph, readPlugin } from "./live/plugin-graph.mjs";
 import { entryOf, holds, parse, slice } from "./live/slices.mjs";
 import { Trace } from "./live/trace.mjs";
 import { sandbox } from "./harness.mjs";
-
-const root = fileURLToPath(new URL("../..", import.meta.url)).replace(/\\/g, "/").replace(/\/$/, "");
-const skip = spawnSync("lune", ["--version"]).status === 0 ? false : "lune isn't installed";
+import { root, simulate, skip } from "./simulate.mjs";
 
 /** Runs the runner with `args` against one simulated window. */
 async function live(t, args, { name = "TartLiveFixture.rbxl", broken } = {}) {
@@ -30,9 +27,9 @@ async function live(t, args, { name = "TartLiveFixture.rbxl", broken } = {}) {
 	const token = randomBytes(32).toString("hex");
 	writeFileSync(join(box.home, "token"), token);
 	const runner = spawn(process.execPath, [join(root, "server/scripts/live/run.mjs"), "--port", String(box.port), "--home", box.home, ...args]);
-	let studio;
+	let close;
 	t.after(() => {
-		studio?.kill();
+		close?.();
 		runner.kill();
 		box.remove();
 	});
@@ -49,11 +46,10 @@ async function live(t, args, { name = "TartLiveFixture.rbxl", broken } = {}) {
 
 	// It says this once its server is up; a window that dials sooner waits a second before it tries again.
 	await Promise.race([asked, exited]);
-	const setup = { root, port: String(box.port), token, patience: 20, broken, windows: [{ name, placeId: 0 }] };
-	studio = spawn("lune", ["run", "tests/sim/Studio", JSON.stringify(setup)], { cwd: root });
+	const setup = { port: String(box.port), token, patience: 20, broken, windows: [{ name, placeId: 0 }] };
 	// The plugin's own warnings say why a connection dropped, such as this machine being out of ports.
 	let warnings = "";
-	studio.stdout.on("data", (chunk) => (warnings += String(chunk).split("\n").filter((line) => line.includes('"warn"')).join("\n")));
+	close = simulate(setup, (event) => event.event === "warn" && (warnings += `${JSON.stringify(event)}\n`));
 	const code = await exited;
 	const results = Object.fromEntries([...output.matchAll(/^(pass|FAIL|skip) {2}([\w-]+(?: \w+)*) {2,}(.*)$/gm)].map(([, status, check, value]) => [check, { status, value }]));
 	return { code, output: `${output}\n${warnings}`, results };

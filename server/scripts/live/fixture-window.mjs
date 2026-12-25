@@ -8,6 +8,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { BREAK_MODE_NOTE } from "../../dist/studio-settings.js";
 import { FIXTURE_FILE, REPO, pluginFile } from "./build.mjs";
 import { Refused, sleep } from "./studio.mjs";
 
@@ -106,8 +107,8 @@ const isAlive = (id) => {
 };
 
 /** A test that has Studio's break mode leaves a note, and only a window that connects can put the mode back. */
-const breakModeNote = (home) => join(home, "break-mode-is-ours");
-export const isBreakModeLeft = (home) => Boolean(home) && existsSync(breakModeNote(home));
+const noteIn = (home) => join(home, BREAK_MODE_NOTE);
+export const isBreakModeLeft = (home) => Boolean(home) && existsSync(noteIn(home));
 
 /** The plugin does it as it connects. */
 export async function untilPutBack(home) {
@@ -174,15 +175,16 @@ export class FixtureWindow {
 		const files = Object.fromEntries([FIXTURE_FILE, ...labels.map(pluginFile)].map((path) => [path, hash(path)]));
 		const left = (this.#record = this.#read());
 		await this.#guard;
-		if (canReuse(left, files, await this.#running())) {
+		const running = await this.#running();
+		if (canReuse(left, files, running)) {
 			// Until this run has ended well, too, it's only a window to clear away.
 			this.#save({ ...left, run: this.#run, kept: false });
 			this.#watchOver(left.id);
 			return "reusing the window that was kept";
 		}
-		const ended = await this.end();
+		const ended = await this.end(running);
 		const isLeft = Boolean(left) || ended > 0;
-		if (left && left.home !== home && isBreakModeLeft(left.home)) renameSync(breakModeNote(left.home), breakModeNote(home));
+		if (left && left.home !== home && isBreakModeLeft(left.home)) renameSync(noteIn(left.home), noteIn(home));
 		this.#clear();
 		mkdirSync(pluginsFolder(), { recursive: true });
 		for (const label of labels) copyFileSync(pluginFile(label), join(pluginsFolder(), `${OURS}-${label}.rbxmx`));
@@ -219,13 +221,14 @@ export class FixtureWindow {
 		return processes.filter((each) => [...files].some((file) => ofFixture([each], file, this.#record).length > 0));
 	}
 
-	/** Ends the fixture's Studio and its tests', and gives how many processes that was. */
-	async end() {
+	/** Ends the fixture's Studio and its tests', and gives how many processes that was. `running` is what was just listed, which takes a second. */
+	async end(running) {
 		clearInterval(this.#watch);
 		const deadline = Date.now() + ENDED_WITHIN_MS;
 		let ended = 0;
 		// A server that is still starting its clients adds to them meanwhile.
-		for (let running; (running = await this.#running()).length > 0; ended += running.length) {
+		for (running ??= await this.#running(); running.length > 0; running = await this.#running()) {
+			ended += running.length;
 			for (const { id } of running) if (isAlive(id)) process.kill(id);
 			while (running.some(({ id }) => isAlive(id))) {
 				if (Date.now() > deadline) throw new Error(`the fixture's Studio won't end: process ${running.map(({ id }) => id).join(", ")}`);

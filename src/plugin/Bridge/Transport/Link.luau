@@ -19,7 +19,9 @@ local OPEN_SECONDS = 3
 
 local Link = {}
 
-local function dial(whoIs: () -> string, handlers: Transport.Handlers): (Transport.Connection?, string?)
+type WhoIs = () -> (string, number?, number?)
+
+local function dial(whoIs: WhoIs, handlers: Transport.Handlers): (Transport.Connection?, string?)
 	local link: Links.Link? = nil
 	local binding: { Disconnect: (self: any) -> () }? = nil
 	local socket: Transport.Connection? = nil
@@ -120,11 +122,11 @@ local function dial(whoIs: () -> string, handlers: Transport.Handlers): (Transpo
 				task.defer(function()
 					if offered == url then openSocket(url) end
 				end)
-			elseif string.sub(text, 1, 3) == "up " then
+			elseif PeerFrames.IsUp(text) then
 				leave()
-				found:SendMessage(text .. whoIs())
+				found:SendMessage(PeerFrames.Answer(text, whoIs()))
 				begin()
-			elseif text == "down" then
+			elseif text == PeerFrames.DOWN then
 				leave()
 			elseif text == PeerFrames.MOVED then
 				local waiting: { string } = early or {}
@@ -141,9 +143,8 @@ local function dial(whoIs: () -> string, handlers: Transport.Handlers): (Transpo
 	return connection, nil
 end
 
--- `whoIs` says what the window needs to know of this DataModel: the playtest it is part of, and for a client the number
--- it has and the one Studio gave its player, each 0 when there is none.
-function Link.For(whoIs: () -> string): Transport.Transport
+-- `whoIs` gives what PeerFrames.Answer needs of this DataModel.
+function Link.For(whoIs: WhoIs): Transport.Transport
 	return {
 		returns = true,
 		Dial = function(_: string, handlers: Transport.Handlers): (Transport.Connection?, string?)

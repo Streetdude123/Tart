@@ -221,10 +221,8 @@ class Studio {
 		const { dropped } = this;
 		this.tell = relayFor(window, relay, 1, (link) => {
 			link.once("message", () => this.greet(link, link as unknown as FakeSocket));
-			// As attach() in server.ts: a DataModel's calls stay with it until its link goes.
 			link.on("close", () => {
-				if (link.lost) link.peer?.dispose("the playtest DataModel it ran in closed");
-				else if (link.peer) dropped.hold(link.peer, "the Studio connection closed");
+				if (link.peer) link.part(link.peer, dropped, "the Studio connection closed");
 			});
 		}).hear;
 		dropped.giveBack(window);
@@ -258,15 +256,11 @@ class Studio {
 		}, this.roll() * 40);
 	}
 
-	/** As handleLinkedHello() in server.ts. */
 	private greet(link: LinkedSocket, over: FakeSocket): void {
 		// Closing the link closed that socket too, and a hello on a closed one is ignored.
 		if (link.readyState === link.CLOSED) return;
-		if (link.peer) this.dropped.hold(link.peer, "its own socket dropped");
 		const session = Object.assign(this.open(link.number, over, `peer ${link.number}`), { role: "client", player: link.player });
-		link.window.tests.join(link, session);
-		session.notify(JSON.stringify({ id: "", method: "welcome", params: { player: session.player } }));
-		this.dropped.giveBack(session);
+		link.greet(session, this.dropped, () => session.notify(JSON.stringify({ id: "", method: "welcome", params: { player: session.player } })));
 	}
 
 	/** As Transport/Link.luau: a socket if Studio gives it one, else the link. */

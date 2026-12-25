@@ -43,7 +43,7 @@ async function startLune(build) {
 }
 
 /** The tools the product's plugin offers, read from its source. */
-function toolsOf(build) {
+export function toolsOf(build) {
 	return JSON.parse(execFileSync("lune", ["run", join(HERE, "..", "tools")], { cwd: build.repo, encoding: "utf8", maxBuffer: 1 << 26 }));
 }
 

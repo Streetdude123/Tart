@@ -82,7 +82,7 @@ export class Wiretap {
 	}
 
 	#join(down, { url, up }) {
-		const tapped = new Tapped(this.#all.length + 1, url.startsWith("/playtest/"), down, up);
+		const tapped = new Tapped(this.#all.length + 1, this.#offered.has(url), down, up);
 		this.#all.push(tapped);
 		this.#trace?.add(tapped.name, "opened");
 		down.once("close", () => this.#trace?.add(tapped.name, "closed"));

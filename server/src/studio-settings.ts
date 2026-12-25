@@ -17,7 +17,8 @@ $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 (Get-ItemProperty 'HKCU:\\${KEY}').${NAME}
 (Invoke-CimMethod -Namespace root/default -ClassName StdRegProv -MethodName GetDWORDValue -Arguments @{ hDefKey = [uint32]2147483651; sSubKeyName = "$user\\${KEY}"; sValueName = '${NAME}' }).uValue`;
 
-const notePath = join(config.stateDir, "break-mode-is-ours");
+export const BREAK_MODE_NOTE = "break-mode-is-ours";
+const notePath = join(config.stateDir, BREAK_MODE_NOTE);
 
 /** Which of Tart's changes to the break mode may still be saved as the person's choice. */
 export const breakModeNote = {

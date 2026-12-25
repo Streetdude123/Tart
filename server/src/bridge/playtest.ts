@@ -97,7 +97,14 @@ export class Playtest {
 
 	unlink(socket: LinkedSocket): void {
 		if (!this.links.delete(socket)) return;
-		if (socket.lost && socket.peer?.role === "server") this.closingSince ??= Date.now();
+		const { peer, lost } = socket;
+		if (peer && this.server === peer) this.server = undefined;
+		if (lost && peer?.role === "server") this.closingSince ??= Date.now();
+		const index = peer ? this.clients.indexOf(peer) : -1;
+		if (index >= 0) {
+			this.clients.splice(index, 1);
+			if (lost) this.left.add(peer!.player!);
+		}
 		this.settle();
 	}
 
@@ -148,16 +155,6 @@ export class Playtest {
 			this.clients.sort((a, b) => a.player! - b.player!);
 		}
 		this.changed();
-	}
-
-	leave(peer: Session, isGone = false): void {
-		if (this.server === peer) this.server = undefined;
-		const index = this.clients.indexOf(peer);
-		if (index >= 0) this.clients.splice(index, 1);
-		if (index >= 0 && isGone) this.left.add(peer.player!);
-		// One that is linked says hello again only after a new link, which moves the deadline itself.
-		if (this.links.size === 0) this.upBy = Math.max(this.upBy, Date.now() + REJOIN_MS);
-		this.settle();
 	}
 
 	/** Its server, or client `player`, or the lowest open client. Waits while it may still come, then says why it isn't there. */

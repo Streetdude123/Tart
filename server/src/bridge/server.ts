@@ -332,8 +332,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 
 	const teardown = (reason: string) => {
 		if (!session) return;
-		// A DataModel that is gone answers nothing, but one that only lost its connection may be back in a moment.
-		if (link?.lost) session.dispose("the playtest DataModel it ran in closed");
+		if (link) link.part(session, dropped, reason);
 		else dropped.hold(session, reason);
 		if (session.role !== "plugin") return;
 		// An edit session going away takes its playtest with it -- those DataModels die with the
@@ -380,8 +379,8 @@ async function handleHello(
 	const params = (msg.params ?? {}) as HelloParams;
 	if (origin instanceof LinkedSocket) {
 		await origin.introduced;
-		// Its window went first. It comes back with another address, and an error would make the plugin give up.
-		if (origin.readyState !== origin.OPEN) {
+		// Its window or its own socket went first. It says hello again, and an error would make the plugin give up.
+		if (origin.readyState !== origin.OPEN || socket.readyState !== socket.OPEN) {
 			socket.close();
 			return;
 		}
@@ -496,18 +495,12 @@ function handleLinkedHello(
 	session.alsoClient = params.alsoClient === true;
 	session.linkId = window.sessionId;
 	if (isClient) session.player = link.player;
-	// It had a socket and lost it, so what that one was asked is this one's to settle.
-	if (link.peer) dropped.hold(link.peer, "its own socket dropped");
-	window.tests.join(link, session, typeof params.uptime === "number" ? params.uptime : 0);
-	log(`playtest ${session.role === "server" ? "server" : `client ${session.player}`} attached to ${window.placeName}`);
-	if (socket.readyState !== socket.OPEN) {
-		link.test.leave(session);
-		return;
-	}
-	accept(session);
-	replyOk(socket, msg, { ...welcome(), player: session.player });
-	catchUp(session, window);
-	dropped.giveBack(session);
+	link.greet(session, dropped, () => {
+		log(`playtest ${session.role === "server" ? "server" : `client ${session.player}`} attached to ${window.placeName}`);
+		accept(session);
+		replyOk(socket, msg, { ...welcome(), player: session.player });
+		catchUp(session, window);
+	}, typeof params.uptime === "number" ? params.uptime : 0);
 }
 
 /**

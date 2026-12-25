@@ -32,6 +32,7 @@ Most changes need no Studio. For what only Studio can answer:
 node server/scripts/live/run.mjs --prepare        # once: builds a test place and plugins, and says what to install
 node server/scripts/live/run.mjs --only undo      # one phase or check; --list names them
 node server/scripts/live/run.mjs                  # the default run, before a release
+node server/scripts/live/compare.mjs              # times the same jobs on Tart, the original and Roblox's own server
 ```
 
 Use only the test window it asks for. The plugin connects to every open window, someone's real game included.

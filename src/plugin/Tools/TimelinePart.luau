@@ -54,9 +54,9 @@ Bridge.OnContext(function(key: string)
 	if partsInGame > 0 then news.Push(key) end
 end)
 
-local function runInGame(request: Part.Request, prepare: Deadline.Deadline): (boolean, string)
+local function runInGame(request: Part.Request, prepare: Deadline.Deadline): (boolean, string, any)
 	partsInGame += 1
-	local ok: boolean, succeeded: any, report: any = pcall(function(): ...any
+	local ok: boolean, succeeded: any, report: any, returned: any = pcall(function(): ...any
 		GameVm.Call(prepare, "Seed", Bridge.CtxValues())
 		news.Drained()
 		request.prepare = Deadline.Send(prepare)
@@ -64,7 +64,7 @@ local function runInGame(request: Part.Request, prepare: Deadline.Deadline): (bo
 	end)
 	partsInGame -= 1
 	if not ok then error(succeeded, 0) end
-	return succeeded, report
+	return succeeded, report, returned
 end
 
 type Arguments = { events: any, duration: number?, parts: number?, origin: string? }
@@ -87,12 +87,12 @@ local function runEvents(arguments: Arguments): Result
 		Bridge.CtxNote(`[{request.origin}] {text}`)
 	end
 
-	local outcome, logged, gone = Settle.Run(function(): { succeeded: boolean, report: string }
-		local called: boolean, succeeded: any, report: any =
+	local outcome, logged, gone = Settle.Run(function(): { succeeded: boolean, report: string, returned: any }
+		local called: boolean, succeeded: any, report: any, returned: any =
 			pcall(if RunService:IsEdit() then Part.Run else runInGame, request, prepare)
 		return if called
-			then { succeeded = succeeded, report = report }
-			else { succeeded = false, report = tostring(succeeded) }
+			then { succeeded = succeeded, report = report, returned = returned }
+			else { succeeded = false, report = tostring(succeeded), returned = nil }
 	end)
 
 	-- Output goes back as context notes rather than in this reply, because run_timeline reads the
@@ -106,7 +106,9 @@ local function runEvents(arguments: Arguments): Result
 		note(`[{entry.severity}] {entry.text}{if entry.locals then `\n    {entry.locals}` else ""}`)
 	end
 
-	return Reply.Text(outcome.report, not outcome.succeeded)
+	local result = Reply.Text(outcome.report, not outcome.succeeded)
+	result.structuredContent = { returned = outcome.returned }
+	return result
 end
 
 function Tool.Run(arguments: Arguments & Libs.Shipped): Result

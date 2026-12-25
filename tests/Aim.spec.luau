@@ -7,6 +7,9 @@ local roblox: any = require("@lune/roblox")
 local task = require("@lune/task")
 local loadPlugin = require("./loadPlugin")
 
+local EitherWay = require("../src/plugin/Exec/EitherWay")
+local Deadline, Scope = loadPlugin("Exec/Deadline"), loadPlugin("Exec/Scope")
+
 local Spec: { [string]: () -> () } = {}
 
 local Vector2, Rect = roblox.Vector2, roblox.Rect
@@ -143,6 +146,7 @@ local function client(drawn: any?): any
 	local services: { [string]: any } = {
 		Players = { LocalPlayer = player },
 		UserInputService = input,
+		RunService = { IsRunning = function(): boolean return true end, IsClient = function(): boolean return true end },
 		GuiService = { GetInsetArea = function(_: any, area: string): any return AREAS[area] end },
 	}
 	local globals = {
@@ -151,8 +155,17 @@ local function client(drawn: any?): any
 		typeof = function(value: any): string return if isGui(value) then "Instance" else typeof(value) end,
 		game = { GetService = function(_: any, name: string): any return services[name] end },
 	}
-	local modules: any = { Bridge = {}, Aim = loadPlugin("Timeline/Aim", { globals = globals }) }
-	local virtual = loadPlugin("Timeline/Runtime", { globals = globals, modules = modules, drawn = drawn }).Input()
+	local modules: any = { Aim = loadPlugin("Lib/Aim", { globals = globals }), EitherWay = EitherWay }
+	Scope.Adopt(Scope.Root(Deadline.In(nil), 0))
+	Scope.Begin()
+	local virtual: any = { problems = {} }
+	for name, method in loadPlugin("Lib/Input", { globals = globals, modules = modules, drawn = drawn }) do
+		virtual[name] = function(first: any, ...: any)
+			local ok, problem
+			if first == virtual then ok, problem = pcall(method, ...) else ok, problem = pcall(method, first, ...) end
+			if not ok then table.insert(virtual.problems, problem) end
+		end
+	end
 	return {
 		input = virtual, sent = sent, landed = landed, mouse = input, player = player,
 		screen = playerGui, hud = make("ScreenGui", "Hud", playerGui),
@@ -174,23 +187,12 @@ Spec["a click by name lands on the button, and the same numbers land above it"] 
 	assert(table.concat(it.landed, "|") == "Buy|nothing", table.concat(it.landed, "|"))
 end
 
-Spec["every input method takes a dot as well as a colon"] = function()
-	local it = client()
-	local button = make("TextButton", "Buy", it.hud, box(100, 10, 80, 20))
-	for name, method in it.input do
-		if type(method) ~= "function" then continue end
-		local given = if name == "Drag" then { button, button, 1 } elseif name == "Hold" or name == "Tap" or name == "Release" or name == "Type" then { "E" } else { button, 1 }
-		if name == "Click" then given[2] = "left" end
-		local function told(...: any): string
-			table.clear(it.sent)
-			table.clear(it.input.problems)
-			method(...)
-			return `{table.concat(it.sent, "|")} {table.concat(it.input.problems, "|")}`
-		end
-		local dot, colon = told(table.unpack(given)), told(it.input, table.unpack(given))
-		assert(dot == colon, `{name}: {dot} against {colon}`)
-	end
-	assert(pcall(it.input.Click, button) and it.landed[#it.landed] == "Buy")
+Spec["methods take a dot as well as a colon, and an error names the line that called"] = function()
+	local owner: any = {}
+	EitherWay(owner, { Add = function(a: number, b: number?): (number, number?) return a, b end, Fail = function() error("no", 0) end }, owner)
+	assert(select("#", owner:Add(1, nil)) == 2 and owner.Add(1) == 1 and owner:Add(1) == 1)
+	local _, problem = pcall(function() owner.Fail() end)
+	assert(string.find(problem, "Aim.spec.*:%d+: no$"), problem)
 end
 
 Spec["it waits a moment for what is coming up, and no longer than that"] = function()
@@ -269,7 +271,7 @@ Spec["what can't be clicked says why in one line, and nothing is sent"] = functi
 	it.input:Click(make("TextButton", "Row9", list, box(0, 400, 100, 20)))
 	says(it, "Hud.List.Row9 is out of view, cut off by Hud.List. Scroll it there first")
 	it.input:Click(nil)
-	says(it, "Click wants x, y or a GuiObject, not nil")
+	says(it, "Click: it wants x, y or a GuiObject, not nil")
 	it.input:Click(it.hud)
 	says(it, "is a ScreenGui, not a GuiObject")
 	it.input:Click(make("TextButton", "Buy", make("ScreenGui", "Hud", make("StarterGui", "StarterGui")), box(0, 0, 50, 50)))

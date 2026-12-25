@@ -13,6 +13,7 @@ One `run_timeline` call starts a playtest, runs code everywhere, collects into a
 - Waiting for the game to load and build before the first event: starting a playtest already does. For more, such as "the round has begun", write it once in the project's `.tart/ready.server.luau` or `.tart/ready.client.luau`, a body that returns true.
 - A picture at a moment, or a film of an effect: `tart.Shot("hit")` and `tart.Film(1.5, 12)` in any client event, or in plain `run_luau`. Neither waits, so `task.wait` for what comes next. They come back on one sheet timed from the start.
 - A run that starts when something in the game comes true: `waitUntil` in `run_luau` and `playtest`.
+- Clicks and keys without a schedule: `input` is in every client code of `run_luau` and `playtest` too ([input](#input-client-only)).
 - A changed script or value to test: `playtest { action = "run", scripts = { { script = "ServerScriptService.Pad", edits = { { old = "UP = 90", new = "UP = 115" } } } }, client = "..." }` runs with it and leaves the place and the file alone. With `action = "start"` it stays open, and a timeline runs in it.
 
 ## Shape
@@ -30,7 +31,7 @@ One `run_timeline` call starts a playtest, runs code everywhere, collects into a
 ```
 
 - `at` is seconds from start. Leave `duration` out: the run ends 1 second after every event of every context has returned, up to 60 seconds after the last one starts. Give it for a watcher that never returns: seconds held **after** the last event starts, whatever is still running.
-- Each `code` is a function body with `ctx`, `input` and `tart` in scope. What it returns is dropped, so put results in `ctx`. For code already on disk, pass `"@path/to/file.luau"`.
+- Each `code` is a function body with `ctx` and `tart` in scope. What it returns comes back by the event's `label`, or as `client 1 at 0.5s`. `ctx` is for what other events and the assertion read. For code already on disk, pass `"@path/to/file.luau"`.
 - A last line `game errors: ...` counts what the game's own scripts threw in that playtest outside the output shown, startup included. It doesn't fail the timeline.
 
 | context | runs in | for |
@@ -59,7 +60,7 @@ With several clients, every client gets every write, and the last one to reach t
 
 ## Assertion
 
-Runs in Studio **after** every context finishes, with `ctx` and `tart`. `true` passes; `false`, nil or an error fails. Any other value is neither: the reply starts with `DONE` and gives it back. In `execute` the reply is `data`: `passed`, `verdict`, `value` (what the assertion returned), `ctx` and `notes`. With no assertion, the run passes unless a context failed.
+Runs in Studio **after** every context finishes, with `ctx` and `tart`. `true` passes; `false`, nil or an error fails. Any other value is neither: the reply starts with `DONE` and gives it back. In `execute` the reply is `data`: `passed`, `value` (what the assertion returned), `returned` (what the events did), `ctx` and `notes`. With no assertion, a run is `DONE`, or `FAIL` when an event failed.
 
 ## tart library
 
@@ -68,7 +69,7 @@ Runs in Studio **after** every context finishes, with `ctx` and `tart`. `true` p
 - `tart.Render(canvas, name)` writes a Canvas to PNG (only the server has a filesystem).
 - `tart.OnEnd(x)` undoes something when the timeline (or a `run_luau` snippet) ends, times out or is cancelled: a function is called, a connection disconnected, an instance destroyed. Threads started with `task` stop too, unless it ended by itself.
 - `tart.lib.<Name>` is any library saved with `define`.
-- `tart.Load.Ready()` waits until the character has fully loaded, on either side. `tart.Load.Wander(input, { seconds = 5 })` makes a client walk and jump about, for realistic load.
+- `tart.Load.Ready()` waits until the character has fully loaded, on either side. `tart.Load.Wander(tart.input, { seconds = 5 })` makes a client walk and jump about, for realistic load.
 - To watch or attack remotes, or time one function, read [tart-debugging](../tart-debugging/SKILL.md). For `tart.Profile`, read [tart-optimization](../tart-optimization/SKILL.md).
 
 ## input (client only)
@@ -77,7 +78,7 @@ Drives the real input path, so keybinds, ContextActionService and UI see it like
 
 ```lua
 input:Tap("W", 0.4)              -- always released
-input:Hold("LeftShift")          -- released at teardown
+input:Hold("LeftShift")          -- released when the code ends
 input:Click(hud.Shop.Buy)        -- then "left" | "right" | "middle"
 input:Drag(item, slot)
 input:Touch(button)              -- tap; second argument holds
@@ -87,7 +88,9 @@ input:Type("hello")
 input:Scroll(list, -3)
 ```
 
-Each call returns once the game has seen it, so check on the next line. Pass objects: one that isn't up yet is waited for, up to a second. `x, y` counts from above the top bar, unlike `AbsolutePosition`. Failures (covered, off screen, `Escape`) go to notes and the run continues.
+Each call returns once the game has seen it, so check on the next line. Pass objects: one that isn't up yet is waited for, up to a second. `x, y` counts from above the top bar, unlike `AbsolutePosition`. A call that can't be done (covered, off screen, `Escape`) raises an error that says why; wrap it in `pcall` to go on.
+
+`tart.input` is the same thing under its full name, a dot or a colon calls its methods, and any client code has it, `run_luau` included. A client has one keyboard and one mouse. Code that runs at the same time shares them: a key is up once the last holder lets go, and mouse gestures take turns. When a call's code ends, so does everything it held.
 
 ## blocking
 

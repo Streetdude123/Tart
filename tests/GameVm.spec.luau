@@ -223,6 +223,26 @@ Spec["a client event presses real keys and lets go of them"] = function()
 	assert(table.concat(world.notes, ",") == "key W true,key W false", table.concat(world.notes, ","))
 end
 
+Spec["any client code has the player's input, which is let go of when the code ends"] = function()
+	local world = fakePlaytest({ isServer = false })
+	for _, vm in { "plugin", "game" } do
+		table.clear(world.notes)
+		assert(run(world, "tart.input.Hold('W') input:Hold('E') return tart.input == input", { vm = vm }).value == true)
+		table.sort(world.notes)
+		assert(table.concat(world.notes, ",") == "key E false,key E true,key W false,key W true", table.concat(world.notes, ","))
+	end
+	expectContains(run(fakePlaytest(), "input.Tap('W')").value, "input.Tap: only a playtest's client has")
+end
+
+Spec["what an event returns comes back by its name"] = function()
+	local world = fakePlaytest()
+	local reply = timeline(world, {
+		{ at = 0, name = "count", code = "task.wait(0.1) return { n = 3 }" }, { at = 0, name = "none", code = "ctx.x = 1" },
+	}, { duration = 0.5 })
+	local returned = reply.structuredContent.returned
+	assert(returned.count.n == 3 and returned.none == nil)
+end
+
 Spec["an event that fails or doesn't compile fails the part, and libraries are still acknowledged"] = function()
 	local world = fakePlaytest()
 	local failed = timeline(world, { { at = 0, blocking = true, label = "pay", code = "error('no money')" } })

@@ -4,7 +4,7 @@
 -- movement, animation, replication and remote traffic in it -- and with several clients doing
 -- it at once, the per-player loops that only blow up at eight players show up at eight players.
 --
--- Wander is client-side only: it drives `input`, the timeline's real input path, and fires
+-- Wander is client-side only: it drives `tart.input`, the game's real input path, and fires
 -- remotes the way the game's own UI would. Ready works on either side: it waits until the
 -- character is fully loaded, so a capture starts from the game's real idle state.
 
@@ -90,8 +90,8 @@ function Load.Ready(options: ReadyOptions?): (string, number)
 	return if os.clock() < deadline then "settled" else "timeout", os.clock() - started
 end
 
--- Walks, turns, jumps and fires remotes until `seconds` are up. `input` is the timeline's input
--- object for this client event. Returns how many steps and remote calls it made.
+-- Walks, turns, jumps and fires remotes until `seconds` are up. `input` is `tart.input`.
+-- Returns how many steps and remote calls it made.
 function Load.Wander(input: any, options: Options?): { steps: number, remoteCalls: number }
 	local settings: Options = options or {}
 	local random = Random.new(settings.seed or math.floor(os.clock() * 1000))

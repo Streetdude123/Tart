@@ -1,12 +1,21 @@
 --!strict
 
--- What run_timeline says at the end. A passing run gives its verdict, values and output, and so does one whose assertion gave a value to read (`passed` is nil); a failing
--- one adds the order things were written in, which only matters when something went wrong.
+-- What run_timeline says at the end: what the events returned, the shared values and the output. `passed` is nil when
+-- nothing judged the run. A failing one adds the order things were written in, which only matters when something went wrong.
 
 local Report = {}
 
 type Write = { at: number, from: string, key: string }
 type Snapshot = { values: { [string]: any }, writes: { Write }, notes: { string } }
+type Outcome = {
+	passed: boolean?,
+	verdict: string?,
+	-- In the order of the events.
+	returned: { { name: string, value: any } },
+	snapshot: Snapshot,
+	-- The age and size of the playtest, when it was open already.
+	reused: string?,
+}
 
 local function times(count: number): string
 	return if count > 1 then ` x{count}` else ""
@@ -32,16 +41,18 @@ local function writeLog(writes: { Write }): string
 	return table.concat(entries, ", ")
 end
 
-function Report.Render(
-	passed: boolean?,
-	verdict: string,
-	snapshot: Snapshot,
-	reused: string?,
-	render: (value: any) -> string
-): string
-	local lines = { `{if passed == nil then "DONE" elseif passed then "PASS" else "FAIL"} -- {verdict}` }
-	if reused then
-		table.insert(lines, `reused the open playtest ({reused}): scripts edited since it started aren't in it`)
+function Report.Render(outcome: Outcome, render: (value: any) -> string): string
+	local passed, snapshot = outcome.passed, outcome.snapshot
+	local word = if passed == nil then "DONE" elseif passed then "PASS" else "FAIL"
+	local lines = { if outcome.verdict then `{word} -- {outcome.verdict}` else word }
+	-- Only then may what it was before, or a script edited since, be why.
+	if passed == false and outcome.reused then
+		table.insert(lines, `ran in the playtest that was open already ({outcome.reused}), as it was and with the scripts it started with`)
+	end
+
+	if #outcome.returned > 0 then table.insert(lines, "returned:") end
+	for _, answer in outcome.returned do
+		table.insert(lines, `  {answer.name} = {render(answer.value)}`)
 	end
 
 	local keys: { string } = {}

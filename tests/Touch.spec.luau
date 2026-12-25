@@ -3,7 +3,12 @@
 local Roblox = require("@lune/roblox")
 local task = require("@lune/task")
 
+local expectContains = require("./expectContains")
 local loadPlugin = require("./loadPlugin")
+
+local EitherWay = require("../src/plugin/Exec/EitherWay")
+local Deadline, Scope = loadPlugin("Exec/Deadline"), loadPlugin("Exec/Scope")
+local Runner = loadPlugin("Exec/Runner")
 
 local Spec = {}
 
@@ -39,8 +44,8 @@ local function newInput(): (any, { string }, any)
 			table.insert(sent, `{id} {state} {at.X},{at.Y}`)
 		end,
 	}
-	local Runtime = loadPlugin("Timeline/Runtime", {
-		modules = { Bridge = {}, Aim = {} },
+	local Input = loadPlugin("Lib/Input", {
+		modules = { Aim = {}, EitherWay = EitherWay },
 		drawn = {
 			FROZEN = "Studio isn't drawing",
 			Frames = function(_: number, seconds: number): boolean
@@ -69,24 +74,38 @@ local function newInput(): (any, { string }, any)
 			game = {
 				GetService = function()
 					return {
-						CreateVirtualInput = function()
-							return virtual
-						end,
+						CreateVirtualInput = function() return virtual end,
+						IsRunning = function(): boolean return true end,
+						IsClient = function(): boolean return true end,
 					}
 				end,
 			},
 		},
 	})
-	return Runtime.Input(), sent, studio
+	return Input, sent, studio
 end
 
-Spec["a tap goes down and up where it was asked"] = function()
+-- Runs `case` as a call runs an agent's code, and lets go of what it held.
+local function code(case: () -> ()): () -> ()
+	return function()
+		local ok, problem = Runner.Run(case, { deadline = Deadline.In(nil) })
+		if not ok then error(problem, 0) end
+	end
+end
+
+local function why(method: (...any) -> ...any, ...: any): string
+	local ok, problem = pcall(method, ...)
+	assert(not ok, "it worked")
+	return problem
+end
+
+Spec["a tap goes down and up where it was asked"] = code(function()
 	local input, sent = newInput()
 	input:Touch({ 640, 400 })
 	assert(table.concat(sent, "|") == "1 Begin 640,400|1 End 640,400", table.concat(sent, "|"))
-end
+end)
 
-Spec["a pinch moves both fingers together and lifts them at their last points"] = function()
+Spec["a pinch moves both fingers together and lifts them at their last points"] = code(function()
 	local input, sent = newInput()
 	input:Touch({ { 300, 400, 200, 400 }, { 500, 400, 600, 400 } }, 0.1)
 	assert(sent[1] == "1 Begin 300,400" and sent[2] == "2 Begin 500,400")
@@ -94,36 +113,36 @@ Spec["a pinch moves both fingers together and lifts them at their last points"] 
 	local ending = { sent[#sent - 1], sent[#sent] }
 	table.sort(ending)
 	assert(ending[1] == "1 End 200,400" and ending[2] == "2 End 600,400", table.concat(sent, "|"))
-end
+end)
 
-Spec["a finger follows every point it's given"] = function()
+Spec["a finger follows every point it's given"] = code(function()
 	local input, sent = newInput()
 	input:Touch({ 0, 0, 100, 0, 100, 100 }, 0)
 	assert(sent[#sent] == "1 End 100,100", table.concat(sent, "|"))
-end
+end)
 
-Spec["a second gesture running at once gets its own finger, and teardown lifts both"] = function()
+Spec["a second touch running at once gets its own finger, and the end of the code lifts both"] = function()
 	local input, sent = newInput()
-	task.spawn(input.Touch, input, { 10, 10 }, 5)
-	task.spawn(input.Touch, input, { 20, 20, 30, 30 }, 5)
-	assert(sent[2] == "2 Begin 20,20")
-	input:ReleaseEverything()
+	code(function()
+		task.spawn(input.Touch, { 10, 10 }, 5)
+		task.spawn(input.Touch, { 20, 20, 30, 30 }, 5)
+		assert(sent[2] == "2 Begin 20,20")
+	end)()
 	local ups = 0
 	for _, line in sent do
 		if string.find(line, "End", 1, true) then ups += 1 end
 	end
-	assert(ups == 2 and #input.problems == 0, table.concat(input.problems, "|"))
+	assert(ups == 2, table.concat(sent, "|"))
 end
 
-Spec["a finger that can't go down lifts the others and is reported"] = function()
+Spec["a finger that can't go down lifts the others, and the error names the line that asked"] = code(function()
 	local input, sent = newInput()
-	input:Touch({ { 10, 10 }, { -5, 10 } }, 1)
-	assert(sent[#sent] == "1 End 10,10" and #input.problems == 1)
-	input:Touch({ 1, 2, 3 })
-	assert(#input.problems == 2)
-end
+	local problem = why(input.Touch, { { 10, 10 }, { -5, 10 } }, 1)
+	assert(sent[#sent] == "1 End 10,10" and string.find(problem, "input.Touch: .*off the screen"), problem)
+	assert(string.find(why(function() input:Touch({ 1, 2, 3 }) end), "Touch.spec.*:%d+: input.Touch: it wants x, y"), "no line")
+end)
 
-Spec["every call returns once the game has seen it"] = function()
+Spec["every call returns once the game has seen it"] = code(function()
 	local input, _, studio = newInput()
 	for name, call in {
 		Hold = function() input:Hold("W") end,
@@ -140,77 +159,105 @@ Spec["every call returns once the game has seen it"] = function()
 		call()
 		assert(#studio.unseen == 0 and #studio.frames > 0, `{name} came back before {table.concat(studio.unseen, ",")} was seen`)
 	end
-	assert(#input.problems == 0, input.problems[1])
-end
+end)
 
-Spec["a press is still down when a frame ends, however short it is"] = function()
+Spec["a press is still down when a frame ends, however short it is"] = code(function()
 	local input, _, studio = newInput()
 	input:Tap("Q", 0)
 	input:Click(5, 100)
 	input:Touch({ 5, 100 }, 0)
 	local expected = "Q down|Q up|at 5,MouseButton1 down|MouseButton1 up|1 Begin|1 End"
 	assert(table.concat(studio.frames, "|") == expected, table.concat(studio.frames, "|"))
-end
+end)
 
-Spec["a drag is seen where it ends before the button comes up"] = function()
+Spec["a drag is seen where it ends before the button comes up"] = code(function()
 	local input, _, studio = newInput()
 	input:Drag(0, 100, 9, 100, 3)
 	local expected = "at 0,MouseButton1 down|at 3,at 6,at 9|MouseButton1 up"
 	assert(table.concat(studio.frames, "|") == expected, table.concat(studio.frames, "|"))
-end
+end)
 
-Spec["a press that failed waits for nothing"] = function()
+Spec["a press that failed waits for nothing"] = code(function()
 	local input, _, studio = newInput()
 	local startedAt = os.clock()
-	input:Tap("Escape", 5)
-	input:Click(5, 10)
-	input:Drag(5, 10, 5, 100)
+	expectContains(why(input.Tap, "Escape", 5), "input.Tap: ")
+	why(input.Click, 5, 10)
+	why(input.Drag, 5, 10, 5, 100)
+	expectContains(why(input.Click, 5, 100, "thumb"), 'no mouse button is named "thumb"')
 	assert(studio.waits == 0 and os.clock() - startedAt < 1)
-	assert(#input.problems == 3, table.concat(input.problems, "|"))
-end
+	input.Click(5, 100)
+end)
 
-Spec["with the display off a run waits long only once, says so once for its pointer, and goes on when it's back"] = function()
+Spec["with the display off keys go on, pointing fails after one long wait, and works when it's back"] = code(function()
 	local input, _, studio = newInput()
 	studio.isDrawing = false
 	input:Tap("Q", 0)
-	assert(#input.problems == 0, input.problems[1])
 	local startedAt = os.clock()
 	for _ = 1, 3 do
-		input:Move(5, 100)
+		expectContains(why(input.Click, 5, 100), "input.Click: Studio isn't drawing")
 	end
 	assert(os.clock() - startedAt < 1, "a later call waited as long again")
-	assert(#input.problems == 1 and input.problems[1] == "Studio isn't drawing", table.concat(input.problems, "|"))
 	studio.isDrawing = true
 	table.clear(studio.frames)
-	input:Move(7, 100)
-	assert(string.find(studio.frames[1] or "", "at 7$"), "it still took the display for off")
-	input:ReleaseEverything()
-end
+	input:Click(7, 100)
+	assert(string.find(studio.frames[1] or "", "at 7,MouseButton1 down$"), "it still took the display for off, or left the button down")
+end)
 
-Spec["a run whose time is over during a wait isn't told the display is off"] = function()
+Spec["a run whose time is over during a wait isn't told the display is off"] = code(function()
 	local input, _, studio = newInput()
 	studio.isDrawing = false
-	local Scope, Deadline = loadPlugin("Exec/Scope"), loadPlugin("Exec/Deadline")
-	Scope.Spawn(Scope.Root(Deadline.In(0.01), 0), input.Move, input, 5, 100)
-	task.wait(0.3)
-	assert(studio.waits == 1 and #input.problems == 0, input.problems[1])
-end
+	local ok, problem = Runner.Run(function() input.Move(5, 100) end, { deadline = Deadline.In(0.01) })
+	assert(not ok and not string.find(problem, "drawing", 1, true) and studio.waits == 1, problem)
+end)
 
-Spec["teardown during a wait lets go at once, where the button was, and nothing is sent after it"] = function()
+Spec["the end of the code lets go of all at once, where the button was, and the game has seen it when the call answers"] = function()
 	local input, sent, studio = newInput()
-	task.spawn(input.Tap, input, "Q")
-	task.spawn(input.Drag, input, 5, 100, 9, 100)
-	task.spawn(input.Touch, input, { 20, 20, 30, 30 }, 0.05)
-	local waits = studio.waits
-	input:ReleaseEverything()
-	assert(studio.waits == waits, "teardown waited")
+	local waits = 0
+	code(function()
+		task.spawn(input.Tap, "Q")
+		task.spawn(input.Drag, 5, 100, 9, 100)
+		task.spawn(input.Touch, { 20, 20, 30, 30 }, 0.05)
+		waits = studio.waits
+	end)()
+	assert(studio.waits == waits + 1 and #studio.unseen == 0, "it waited for each, or for none")
 	task.wait(0.4)
 	local all = `{table.concat(studio.frames, ",")},`
 	for _, up in { "Q up", "MouseButton1 up", "1 End" } do
 		assert(select(2, string.gsub(all, up, "")) == 1, `{up}: {all}`)
 	end
-	assert(string.find(all, "1 End,+$"), all)
-	assert(#sent == 2 and #input.problems == 0, table.concat(input.problems, "|"))
+	assert(string.find(all, "1 End,+$") and #sent == 2, all)
+end
+
+Spec["code that runs at the same time shares one keyboard and one mouse"] = function()
+	local input, _, studio = newInput()
+	local walking = task.spawn(code(function()
+		input.Hold("W")
+		input.Drag(0, 100, 9, 100, 30)
+		task.wait(1)
+	end))
+	code(function()
+		input.Hold("W")
+		input.Click(50, 100)
+	end)()
+	assert(not string.find(table.concat(studio.frames, ","), "W up", 1, true), "the second one's end let go of the first one's key")
+	task.wait(3)
+	assert(coroutine.status(walking) == "dead")
+	local buttons: { string } = {}
+	for way in string.gmatch(table.concat(studio.frames, ","), "MouseButton1 (%a+)") do
+		table.insert(buttons, way)
+	end
+	assert(table.concat(buttons, ",") == "down,up,down,up", table.concat(buttons, ","))
+	assert(string.find(table.concat(studio.frames, ","), "W up", 1, true), "the first one's key stayed down")
+end
+
+Spec["code left behind when its call ended is told so, and holds nothing"] = function()
+	local input = newInput()
+	local problem = ""
+	code(function()
+		Scope.Task.delay(0.1, function() problem = why(input.Hold, "W") end)
+	end)()
+	task.wait(0.2)
+	expectContains(problem, "the call this code is from has ended")
 end
 
 return Spec

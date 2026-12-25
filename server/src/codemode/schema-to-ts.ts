@@ -82,7 +82,7 @@ const CORE: { name: string; note: string; omit?: string[] }[] = [
 	{
 		name: "run_luau",
 		omit: ["format"],
-		note: 'data:{ok,value,logs}. On tart in Luau: Find(roots?,class) Rows(list,{\'Name\',\'path\'}) Count(list) Grep(script,pattern) Make(class,props,parent) state lib Shot(label?) Film(seconds,count?). Shot and Film put the player\'s view in images; Film doesn\'t wait',
+		note: 'data:{ok,value,logs}. On tart in Luau: Find(roots?,class) Rows(list,{\'Name\',\'path\'}) input.Click(gui) input.Hold(\'W\') Make(class,props,parent) state lib Shot(label?) Film(seconds,count?). Shot and Film put the player\'s view in images; Film doesn\'t wait',
 	},
 	{ name: "query", note: "reads without Luau. data:{total,rows|counts}" },
 	{ name: "playtest", omit: ["variables", "lag", "device", "format", "ready", "timeoutSeconds"], note: "run: start, server then client Luau, logs, stop. scripts: for that test only. data:{server:{value,logs},client}" },
@@ -169,7 +169,17 @@ local menu = game.Players.LocalPlayer.PlayerGui:FindFirstChild("Menu")
 return menu ~= nil and menu.Enabled, "the menu isn't up"
 - For one call only, run_luau and playtest's action "run" take waitUntil.`;
 
-const TOPICS: Readonly<Record<string, string>> = { build: BUILD_GUIDE, building: BUILD_GUIDE, file: FILES_GUIDE, files: FILES_GUIDE, ready: READY_GUIDE };
+/** Everything a player can do, for whoever knows only the two methods named up front. */
+const INPUT_GUIDE = `A player's keys, mouse and fingers
+- tart.input, or plain input, in Luau with context client: run_luau, playtest's client and a timeline's client events. It goes the way a real press does, so keybinds, buttons and the default movement all see it.
+- input.Tap("E"), input.Hold("W"), input.Release("W"), input.Type("hello")
+- input.Click(button, "right"), input.Move(gui), input.Drag(from, to), input.Scroll(list, -3)
+- input.Touch(button, 1), or a path: input.Touch({100, 500, 300, 500}, 0.3)
+- Name a GuiObject, or x, y from the corner of the full screen. One that is only just coming up is waited for.
+- Each returns once the game has seen it, and fails with the reason if it can't be done. What is still held is let go as the code ends.
+- To walk, hold a movement key: Humanoid:Move is undone by the default controls each frame.`;
+
+const TOPICS: Readonly<Record<string, string>> = { build: BUILD_GUIDE, building: BUILD_GUIDE, file: FILES_GUIDE, files: FILES_GUIDE, ready: READY_GUIDE, input: INPUT_GUIDE };
 
 /** On-demand documentation behind `tart.help`: a tool's name, a topic, or words to look for. */
 export function searchCatalog(tools: readonly Tool[], asked = "", full = false): string {

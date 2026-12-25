@@ -858,7 +858,7 @@
     "timeoutMs": 240000
   },
   {
-    "description": "Runs Luau and returns what it returned plus anything it printed. Return plain values, not JSON: tables, Instances and datatypes print as Luau, lists of similar tables print as compact rows, and a repeated path prefix is named once (P1). context picks the DataModel: plugin is Studio's edit session, server and client are a live playtest (start one with the playtest tool first). server and client code runs in the game's own VM, so require returns the live module. Helpers on `tart`: Find(roots?, classOrPredicate?) lists descendants, of the place's services by default; Rows(instances, {\"Name\", \"path\", \"lines\", label = function(instance)}) gives one row per instance, nil where a property is missing; Count(instances) counts by ClassName; Grep(scriptOrSource, luaPattern) returns \"line: text\" matches; Tool(name, args) calls another Tart tool; Undo() takes back an agent's last edit, since each call that edits is one undo step. Example: return tart.Rows(tart.Find(nil, \"LuaSourceContainer\"), {\"path\", \"ClassName\", \"lines\"}). To get bytes onto disk without printing them, call tart.Render({ kind = \"file\", ext = \"bin\", data = <base64 string> }, \"x\"), which writes ~/.tart/files/x.bin (ext: bin, json, txt, csv, obj, glb, gltf, rbxm).",
+    "description": "Runs Luau and returns what it returned plus anything it printed. Return plain values, not JSON: tables, Instances and datatypes print as Luau, lists of similar tables print as compact rows, and a repeated path prefix is named once (P1). context picks the DataModel: plugin is Studio's edit session, server and client are a live playtest (start one with the playtest tool first). server and client code runs in the game's own VM, so require returns the live module. Helpers on `tart`: Find(roots?, classOrPredicate?) lists descendants, of the place's services by default; Rows(instances, {\"Name\", \"path\", \"lines\", label = function(instance)}) gives one row per instance, nil where a property is missing; Count(instances) counts by ClassName; Grep(scriptOrSource, luaPattern) returns \"line: text\" matches; Tool(name, args) calls another Tart tool; Undo() takes back an agent's last edit, since each call that edits is one undo step. On a client, input.Click(guiObject), Hold/Release/Tap(\"W\"), Drag, Touch, Move, Scroll and Type are the player's real keys and mouse, let go of when the code ends. Example: return tart.Rows(tart.Find(nil, \"LuaSourceContainer\"), {\"path\", \"ClassName\", \"lines\"}). To get bytes onto disk without printing them, call tart.Render({ kind = \"file\", ext = \"bin\", data = <base64 string> }, \"x\"), which writes ~/.tart/files/x.bin (ext: bin, json, txt, csv, obj, glb, gltf, rbxm).",
     "example": "tart.run_luau({code: \"return tart.Count(tart.Find(workspace))\"})",
     "inputSchema": {
       "properties": {
@@ -921,7 +921,7 @@
     "timeoutMs": 70000
   },
   {
-    "description": "Runs a batched test: one list of Luau snippets, each with a time and a context, fired on a shared clock across Studio itself, a real server and real clients, ending in an assertion. Contexts share ctx -- write ctx.thing = 1 anywhere and read ctx.thing anywhere else, or ctx:Await(\"thing\", 2) to wait for it rather than hope. Every event also gets tart: tart.Tool calls other Tart tools (from the game, only to read or run_luau in the game), tart.Game.Require reads a live module's real state, tart.Remotes watches remote traffic, tart.Exploit replays the game's own remote traffic with its arguments broken and abuses remotes you flag, tart.Bench times a function under load. Client events also get input, for real keys and clicks. Starts its own playtest if one isn't already open.",
+    "description": "Runs a batched test: one list of Luau snippets, each with a time and a context, fired on a shared clock across Studio itself, a real server and real clients, ending in an assertion. Contexts share ctx -- write ctx.thing = 1 anywhere and read ctx.thing anywhere else, or ctx:Await(\"thing\", 2) to wait for it rather than hope. Every event also gets tart: tart.Tool calls other Tart tools (from the game, only to read or run_luau in the game), tart.Game.Require reads a live module's real state, tart.Remotes watches remote traffic, tart.Exploit replays the game's own remote traffic with its arguments broken and abuses remotes you flag, tart.Bench times a function under load, tart.input presses a client's real keys and clicks. What an event returns comes back in data.returned, by its label or as \"client 1 at 0.5s\". Starts its own playtest if one isn't already open.",
     "inputSchema": {
       "properties": {
         "assertion": {
@@ -948,7 +948,7 @@
                 "type": "boolean"
               },
               "code": {
-                "description": "Luau. Runs as a function body with ctx, input and tart in scope.",
+                "description": "Luau. Runs as a function body with ctx and tart in scope, and what it returns comes back.",
                 "type": "string"
               },
               "context": {
@@ -961,7 +961,7 @@
                 "type": "string"
               },
               "label": {
-                "description": "Name for the log.",
+                "description": "Name for the log and for what it returns.",
                 "type": "string"
               },
               "player": {

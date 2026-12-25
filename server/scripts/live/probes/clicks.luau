@@ -1,7 +1,5 @@
--- A timeline event of client 1: makes one small screen per case, points at it, and leaves what came of each in
--- tart.state.clicks. "N" is how often the button was activated, followed by what the call said when it gave up.
+-- On a client: makes one small screen per case, points at it, and returns what came of each. "N" is how often the button was activated, followed by what the call said when it gave up.
 local answers: { [string]: string } = {}
-tart.state.clicks = answers
 local GuiService = game:GetService("GuiService")
 local UserInputService = game:GetService("UserInputService")
 local player = game:GetService("Players").LocalPlayer
@@ -42,19 +40,14 @@ local function case(name: string, build: (gui: any) -> any, act: ((button: any) 
 	local count = 0
 	button.Activated:Connect(function() count += 1 end)
 	tart.Drawn(2)
-	local before = #input.problems
 	local ok, problem = pcall(act or function() input:Click(button) end, button)
-	local said = if ok then table.concat(input.problems, " / ", before + 1) else `raised {problem}`
+	local said = if ok then "" else problem
 	if said == "" then
 		untilTrue(0.15, function() return count > 0 end)
 		-- A second press would come with the next frame.
 		tart.Drawn(1)
 	end
 	answers[name] = if said == "" then tostring(count) else `{count}: {said}`
-	-- What went wrong here is the answer, so it isn't the timeline's too.
-	for index = #input.problems, before + 1, -1 do
-		input.problems[index] = nil
-	end
 	UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 	gui:Destroy()
 end
@@ -160,3 +153,4 @@ case("locked", low, function(button)
 	input:Click(button)
 end)
 player.CameraMinZoomDistance = nearest
+return answers

@@ -198,7 +198,7 @@ user. Idle observation is only a baseline of the idle game. In order of preferen
    `observe` while they do. Best fidelity, but it's their time — use it for the things you
    genuinely can't script (a real fight, real UI habits), not as the default.
 4. **Scripted players, generic.** One timeline: `players = 4` (or 8), a `client` event per player running
-   `tart.Load.Wander(input, { seconds = 6, seed = <player index>, remotes = { { remote = game.ReplicatedStorage.Remotes.Swing, args = {"Sword"}, perSecond = 2 } } })`,
+   `tart.Load.Wander(tart.input, { seconds = 6, seed = <player index>, remotes = { { remote = game.ReplicatedStorage.Remotes.Swing, args = {"Sword"}, perSecond = 2 } } })`,
    and a `server` event at 1s doing `ctx.baseline = tart.Profile.Observe(4, { top = 30 })`. Real
    movement, animation, replication and remote traffic, at the player count where per-player
    loops actually hurt.

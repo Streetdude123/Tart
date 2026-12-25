@@ -1,0 +1,303 @@
+[build] sources up-to-date, skipping
+[live] $ node server/scripts/live/run.mjs --full --all
+104 checks in 2 windows, about 6 min 57 s
+connected in window 1 to "TartLiveFixture.rbxl" through this (97b050d wip lag: name causes by evidence, sample finer; ready by growth) after 10.5 s
+connected in window 2 to "TartLiveFixture2.rbxl" through this (97b050d wip lag: name causes by evidence, sample finer; ready by growth) after 19.4 s
+>>    open: [<tart.place("TartLiveFixtureOpen_412e_c429")>,"one"]
+>>    open again: [console] | tart.open: it was open already, and whatever was changed in it is still there |  | <tart.place("TartLiveFixtureOpen_412e_c429")>
+>>    status: tart pid 22760 on port 8831 | connected: "TartLiveFixtureOpen-412e19" placeId=file-TartLiveFixtureOpen-412e19-1048a5e4 session=c429 tools=21 opened by Tart from C:\Users\you\Tart\.local\wt\all\.local\live\this\home4\project\default.project.json | remembered (not connected): "JumpPad-b7118e" placeI
+>>    an edit of Tart's own: nil
+>>    a playtest: {"ready":{"seconds":1.4},"server":{"value":1}}
+>>    open the changed files: [console] | tart.open: its files had changed, so the window it was open in was closed for this new one, without what was changed there |  | two
+>>    one of another start: Error: the window Tart opened with that file is gone, and this is another one, so Tart won't close it: only the user can |  | (these calls had already answered) | places: ["TartLiveFixtureOpen_412e_1b56"]
+>>    one of another place: Error: this window shows C:\Users\you\Tart\.local\wt\all\.local\live\this\home4\places\TartLiveFixtureOpen-412e19.rbxl - Roblox Studio by now, and not C:\Users\you\Tart\.local\wt\all\.local\live\this\home4\places\TartLiveFixtureOther-412e19.rbxl, so Tart won't close it: only the user can |  | (t
+>>    a number of nobody's window: Error: Tart didn't open this window, so Tart won't close it: only the user can |  | (these calls had already answered) | places: ["TartLiveFixtureOpen_412e_1b56"]
+>>    until it's back: [console] | tart.open: it was open already, and whatever was changed in it is still there |  | back
+>>    a script to type in: nil
+>>    somebody types: [true]
+>>    close what was typed in: Error: It was changed by someone or something other than Tart: text typed in ServerScriptService.Typed. Closing would lose what isn't saved, so ask the user first. close({discard: true}) closes it anyway |  | (these calls had already answered) | places: ["TartLiveFixtureOpen_412e_1b56"]
+>>    discard it: closed TartLiveFixtureOpen-412e19.rbxl; nothing that was changed in it was saved
+>>    open once more: open
+>>    somebody drags: {"recorded":true,"top":"Person"}
+>>    Tart's own work on top: nil
+>>    close what was dragged in: Error: It was changed by someone or something other than Tart: the step "Person" in its undo history. Closing would lose what isn't saved, so ask the user first. close({discard: true}) closes it anyway |  | (these calls had already answered) | places: ["TartLiveFixtureOpen_412e_989f"]
+>>    start a test: {"players":1,"open":true,"ready":{"seconds":0.8}}
+>>    discard it in a test: closed TartLiveFixtureOpen-412e19.rbxl; nothing that was changed in it was saved
+>>    open a last time: open
+>>    an edit of Tart's own: nil
+>>    start a test: {"players":1,"open":true,"ready":{"seconds":1.2}}
+>>    close it: closed TartLiveFixtureOpen-412e19.rbxl; nothing that was changed in it was saved
+>>    open a .rbxl: three
+>>    open the rebuilt .rbxl: [console] | tart.open: the file had changed, so the window it was open in was closed for this new one, without what was changed there |  | four
+>>    close the .rbxl: closed TartLiveFixtureOpenOwn.rbxl; nothing that was changed in it was saved
+
+open in window 2: a Rojo project four times and a .rbxl twice through tart.open, in a window beside the fixture's
+pass  open-and-close        open 10434 ms, open again 149 ms, status 10 ms, an edit of Tart's own 69 ms, a playtest 6376 ms, open the changed files 10906 ms, one of another start 621 ms, one of another place 563 ms, a number of nobody's window 555 ms, until it's back 795 ms, a script to type in 12 ms, somebody types 85 ms, close what was typed in 545 ms, discard it 1758 ms, open once more 9931 ms, somebody drags 271 ms, Tart's own work on top 114 ms, close what was dragged in 616 ms, start a test 4309 ms, discard it in a test 2885 ms, open a last time 10720 ms, an edit of Tart's own 63 ms, start a test 5264 ms, close it 3111 ms, open a .rbxl 9712 ms, open the rebuilt .rbxl 10703 ms, close the .rbxl 1837 ms
+      open took 93.6 s
+
+lag-rest in window 1: Play Solo twelve times, each with one slow game of the check's own
+pass  lag-client-script     421 characters: 1. client scripts 20 ms a frame (healthy: under 8.0 ms): animateWaves Players.SomePlayer.PlayerScripts.TartLiveLaggy:3 19.6 ms
+pass  lag-engine-call       447 characters: 1. server scripts 27 ms a frame, freezing 5 times, up to 76 ms (healthy: under 8.0 ms): lookForIntruders ServerScriptService.TartLiveLaggy:18 26.3 ms
+pass  lag-freeze            427 characters: 1. freezes 3 times, up to 167 ms (healthy: under 50 ms): autosaveProfiles ServerScriptService.TartLiveLaggy:6
+pass  lag-remote-in         431 characters: 1. network from each player about 165 KB/s (healthy: under 50): ReplicatedStorage.BulletMoved fired 301 times/s with about 132 bytes, and more at 60 draws a second
+pass  lag-remote-function   440 characters: 1. network to each player 239 KB/s (healthy: under 50): pollLeaderboard Players.SomePlayer.PlayerScripts.TartLiveLaggy:3 calling a RemoteFunction
+pass  lag-moved-parts       425 characters: 1. network to each player 823 KB/s (healthy: under 50): Workspace.SpinningCoins.Coin x400 moved 24k times/s
+pass  lag-physics           477 characters: 1. physics 24 ms a frame on the server (healthy: under 5.0 ms): Workspace.CratePit.Crate x1183 moving
+FAIL  lag-rebuilt-model     the first cause lacks House, 567 characters: laggy, worst first (4s): 1. network to each player 903 KB/s (healthy: under 50): (anonymous) Players.SomePlayer.PlayerScripts.Main:1 calling a RemoteFunction; Workspace.House x4 new Part 5.6k times/s 2. freezes 17 times, up to 225 ms (healthy: under 50 ms): not a script's work fine, by share of the healthy limit: server scripts 69%, network from each player 12%, 4 more under 10% used up the events queued on ReplicatedStorage.Remotes.Odd, ReplicatedStorage.Remotes.Plain -- the playtest is still open: playtest { action = "stop" } ends it Ready 1.2s after connecting.
+                            proves: asked why a game whose server builds and removes a 6000 part house over and over lags, profile_scripts says in under 500 characters: House
+pass  lag-interface         437 characters: 1. interface 1.6k draw calls (healthy: under 150, for phones): Players.SomePlayer.PlayerGui.ShopMenu.Frame.Item.TextLabel x400 (most elements)
+pass  lag-jerky             420 characters: may look jerky, as the server moves it: Workspace.Lifts.Platform x6
+pass  lag-kept-instances    450 characters: 1. memory keeps growing: ServerScriptService.TartLiveLaggy 49 KB (+37 KB), holds 954 removed Part (+798)
+pass  lag-growing-table     373 characters: 1. memory keeps growing: ServerScriptService.TartLiveLaggy 2.3 MB (+2.0 MB)
+      lag-rest took 130.2 s
+
+turns in window 2: a multiplayer test twice, and a window beside the fixture's through tart.open meanwhile
+pass  one-at-a-time         test up 14348 ms after its first process; open 26313 ms; the window started after the test was up by 2963 ms; open 10360 ms; test up 14412 ms after its first process; the test started after the window was up by 81 ms
+      turns took 60.6 s
+
+solo in window 1: Play Solo once in the fixture window
+pass  solo-process          2 playtest sockets beside the window's, from 1 process
+pass  both-answer           up in 4546 ms, 2 links, server "Game", client "TartLiveFixture.rbxl" as SomePlayer
+pass  module-state          read 3f2847e9-4159-4274-99d6-183b47634f17, printed 3f2847e9-4159-4274-99d6-183b47634f17; without vm it's live too
+pass  game-is-a-stranger    server: saw Script, BindableFunction, got nothing; client: saw LocalScript, BindableFunction, got nothing
+pass  game-errors           print seen, error seen
+pass  captured-arguments    5 of 5 arguments (buffer, Part Workspace.Red, nil, table, string), none changed
+pass  big-string            3.00 MB intact in 225 ms
+pass  settle-in-test        server: 0 of 4200 lines lost in 600 rounds, a call takes 15.2 ms at the median, a frame is 16.5 ms; client: 0 of 4200 lines lost in 600 rounds, a call takes 14.9 ms at the median, a frame is 16.6 ms
+pass  cancel-plugin-vm      wait was stopped in 29 ms; request was stopped in 26 ms; invoke was stopped in 25 ms
+pass  cancel-game-vm        wait was stopped in 23 ms; request was stopped in 24 ms; invoke was stopped in 26 ms
+pass  paused                server's plugin VM answered in 20 ms; server's game VM answered in 13 ms; client's plugin VM answered in 16 ms; client's game VM answered in 17 ms
+pass  player-view           HUD block covers 3.0%, 2.9% expected; 1568x617 of 1576x620: C:\Users\you\Tart\.local\wt\all\.local\live\pictures\player-view.jpg
+pass  custom-camera         90.3% red wall, 0.0% HUD, 3.0% HUD in the next player view; the camera moved 0.0000 studs, Custom, fov 70 then Custom, fov 70: C:\Users\you\Tart\.local\wt\all\.local\live\pictures\custom-camera.jpg
+pass  shots                 shots-game: 6 of 6 show their own frame; shots-plugin: 6 of 6 show their own frame; shots-failed: 6 of 6 show their own frame; shots-timeline: 6 of 6 show their own frame; shots-nested: 6 of 6 show their own frame
+pass  film                  6 pictures over 2s show 0, 56, 104, 151, 192, 240 of 240, in 2688 ms; the cut one said " longer, pass timeoutSeconds (max 60).\n\nerror: the snippet was still running after 4s and was stopped\n[wrote C:\\Users\\you\\Tart\\.local\\wt\\all\\.local\\live\\this\\home\\views\\view-2eafb2b7-183.jpg (1560x654, 36 KB)] [the film ended after 3.7s of 9s, with the call]"; after it film-next: 6 of 6 show their own frame
+pass  touch                 tapped 1, long true, dragged 200, pinched 5.495400428771973, down 5, up 5
+pass  click-by-name         underInactiveButton: 0; inDisabledFrame: 0: Click: LiveClicks.Frame.TextButton is inactive: not Interactable
+pass  input-seen            slowest of 3: Type 48 ms, Move 51 ms, Scroll 51 ms, Drag 317 ms, Hold 51 ms, Tap 117 ms, Release 50 ms, Touch 183 ms, Click 167 ms
+pass  long-code-in-test     server: ran; client: ran
+pass  own-sockets           2 sockets for 2 DataModels
+pass  slots-full            3 streams held (2 before its own was cut), the call was answered, over the link, its own socket is back
+pass  facts-solo            8 as recorded, 0 not recorded before, 0 different; links gone 0.86 s after EndTest; stream limit not compared, as other plugins hold some
+pass  solo-leaves-nothing   0 of 29 playtest sockets open, 0 links, an HTTP request was answered, status "No playtest is attached to this window. game errors: 651 on the server, 650 on client 1; first: ServerScriptService.Fixture.Noisy:11: [fixture] noisy failed"
+      solo took 75.3 s
+
+tools in window 2: Play Solo nine times, started by Remotes.Playtest, try_scripts, profile_scripts and playtest
+pass  remotes-both-ways     Named {   1,   n = 1, } -> {   2,   n = 1, }, Anonymous seen, Plain seen, Ask {   1,   n = 1, } -> {   1001,   n = 1, }; 14 scripts of the place byte-identical
+pass  logpoints-gone        logpoints ran in the watched test: server yes, client yes; in the next one: server no, client no
+pass  swap-one              the candidate was in the place for 273 ms, then 14 scripts of the place byte-identical
+pass  profile-counts        17 work calls, 17 steady calls, 17 inlined loop runs, 17 steady loop runs in 2 s (11 to 22 expected), steady sampled, work's time explained
+pass  error-variables       server: locals: amount = 2, price = nil, wallet = {apiToken = <hidden>, coins = 120, owner = "Bob"}, item = "swrod"; client 1: locals: amount = 2, price = nil, wallet = {apiToken = <hidden>, coins = 120, owner = "Bob"}, item = "swrod"; unasked: none, told how once; setting kept
+pass  lag-and-phone         216 ms, 391x758 with touch, from the first line; all as it was
+pass  leaking-script        ServerScriptService.TartLiveLeaky: 11 KB (+7 KB), holds 179 removed Part (+130); steady; then 184 held
+pass  shots-in-run          shots-run: 6 of 6 show their own frame
+pass  devices               What client 1 sees on desktop 1576x620, phone 733x391, phone portrait 391x758, tablet 1179x819. 63% of the HUD expected, 994x1205 in 1279 ms, view back: C:\Users\you\Tart\.local\wt\all\.local\live\pictures\devices.jpg
+pass  devices-test-ends     the capture was cut short; default before, default 35 ms after the test
+pass  stop-is-true          8 stops, 0 with links left; answered in 1094 ms (longest 1357 ms)
+      tools took 57.0 s
+
+ready in window 1: Play Solo six times, with a game of the check's own that takes a while to build
+pass  ready-by-itself       an empty game: {"seconds":0.8} 3956 ms in all; one that builds: {"seconds":3.3} 6943 ms, with 3000 of 3000 parts and its interface; without waiting: 3520 ms, with 500
+pass  ready-by-file         {"seconds":2.5,"by":[".tart/ready.server.luau"]} | Error: the playtest started, but client 1 isn't ready 0.2s after connecting, by .tart/ready.client.luau: .tart/ready.client.luau:2: no such door. If "TartLiveFixture" isn't the game this file is for, pass ready: false. It stays open; Studio's Output has any [Tart] warnings. | Running: 4s old, 1 client. game errors: 1 on the server: ServerScriptService.Fixture.Noisy:11: [fixture] noisy failed playtest's variables: true shows its variables
+pass  ready-cancelled       gone 1374 ms after the cancel
+pass  edited-candidate      ran with 25, the place holds workspace:SetAttribute("TartLiveBuildsPrice", 10); a wrong edit: Error: ServerScriptService.TartLiveBuilds: edits[0]: old "11" was not found. Nothing ran and no edit was kept.
+      ready took 44.9 s
+
+lag in window 2: Play Solo four times, each with one slow or healthy game of the check's own
+pass  lag-server-script     410 characters: 1. server scripts 20 ms a frame (healthy: under 8.0 ms): pickTargets ServerScriptService.TartLiveLaggy:6 19.6 ms
+pass  lag-remote-out        424 characters: 1. network to each player 394 KB/s (healthy: under 50): ReplicatedStorage.EnemySnapshot fired 60 times/s with about 7.0k bytes
+pass  lag-triangles         449 characters: 1. drawing 2.6M triangles in 22 draw calls (healthy: under 500k in 500, for phones): Workspace.FlowerField.Blossom x6000 2.6M triangles in 1 draw calls
+pass  lag-healthy           415 characters: no cause of lag found in 4s
+      lag took 42.9 s
+
+server-off in window 1: Play Solo once (four times with --all), losing the server on the way
+pass  server-off-leaves-nothing  HTTP after each of 4 tests: answered, answered, answered, answered; 0 links
+pass  clean after server-off  0 playtest links, 31 ms
+      server-off took 33.1 s
+>>    Press Play (F5) in the window of C:\Users\you\Tart\.local\wt\all\.local\live\TartLiveFixture.rbxl now. Waiting 30 seconds.
+
+two in window 2: one multiplayer test: three extra Studio windows, a server and two clients
+pass  swap-two              the candidate was in the place for 5258 ms, then 14 scripts of the place byte-identical
+pass  facts-two             2 as recorded, 0 not recorded before, 0 different
+pass  two-attach            up in 18834 ms, 3 links, status "Running: 18s old, 2 clients. game errors: 1 on the server, 1 on client 1; first: ServerScriptService.Fixture.Noisy:11: [fixture] noisy failed"
+pass  two-views             client 1 posed: 98.3% red wall, 0.0% HUD; client 2 as played: 7.9% HUD: C:\Users\you\Tart\.local\wt\all\.local\live\pictures\client-1.jpg, C:\Users\you\Tart\.local\wt\all\.local\live\pictures\client-2.jpg
+pass  two-shots             client 2 at 0.3s shows 80,80,80, 80 wanted; client 1 at 1.3s 200,200,200, 200 wanted
+pass  two-sockets           3 sockets for 3 DataModels
+pass  two-stop              answered in 320 ms with 0 links left; of the 3 Studio processes it opened, 0 still run
+pass  two-leaves-nothing    0 of 33 playtest sockets open, 0 links, an HTTP request was answered, status "No playtest is attached to this window."
+      two took 26.0 s
+
+again in window 2: a multiplayer test that is slow to end, and Play Solo meanwhile
+pass  play-again            the first test's server went 3801 ms after the next one's came
+      again took 21.8 s
+
+by-hand in window 1: whatever you start: it asks you to press Play
+skip  hand-started          nobody pressed Play
+                            proves: a test a person starts attaches to its window, and stop ends it
+pass  clean after by-hand   0 playtest links, 25 ms
+      by-hand took 30.1 s
+
+conditions in window 1: a multiplayer test: three extra Studio windows
+pass  lag-and-tablet-two    212 ms, 1179x819 with touch; 233 ms, 1179x819 with touch; all as it was
+      conditions took 21.8 s
+>>    as built  emptyLeavesStep: false -> reads leave no step
+>>    as built  emptyKeepsRedo: false -> a read must not record while the person has a redo, as built
+>>    as built  stepIsOnTop: at once -> the reply can tell an edit from a read
+>>    as built  undoTakesBack: at once -> rollback is done when the reply goes out
+>>    as built  undoLeavesTop: at once -> rollback can check itself
+>>    as built  secondRecording: nil -> nobody can record while anyone does, so none is held open, as built
+>>    info      undoWhileRecording: false -> only informs: no recording is open when tart.Undo() undoes
+>>    as built  appendJoins: false -> a run that others cut in two leaves two steps, as built
+>>    as built  separatedKeptByUndo: true -> an empty recording first keeps earlier edits out of a rollback
+>>    as built  earlierKeptByUndo: false -> the separating recording is needed
+>>    as built  othersKeptByUndo: false -> code that waited must not be rolled back, as built
+>>    as built  othersKeptByCancel: false -> Cancel is no better than Undo
+>>    as built  cancelTakesBack: at once -> Cancel would do as a rollback
+>>    as built  destroyedBackAfterUndo: false -> a run that destroyed something keeps its changes, as built
+>>    as built  clearedBackAfterUndo: false -> the same goes for ClearAllChildren
+>>    as built  unparentedBackAfterUndo: true -> Parent = nil is the undoable way to remove
+>>    as built  sourceBackAfterUndo: false -> Source isn't tracked: Ctrl+Z can't bring a try_scripts replacement back, and apply_fix leaves no step
+>>    info      signals: immediate -> whether this place hears of a change at once; the other kind only the specs cover
+>>    as built  destroyedRefusesParent: true -> a destroyed instance is told by its locked Parent, as built
+>>    as built  removalsHeard: true -> each instance of a destroyed tree is heard, and where it was, as built
+>>    info      movesHeardAsRemovals: false -> either is fine: what is still in the place isn't counted
+>>    as built  sourceHeard: true -> a set Source is heard, as built
+>>    as built  archivableBackAfterUndo: false -> setting Archivable counts as lost, as built
+>>    as built  unarchivableMovedOutComesBack: false -> what isn't Archivable stays out, and counts as lost, as built
+>>    as built  unarchivableTracked: false -> a mount_story preview stays out of the history, as built
+>>    as built  tagPutBackLeavesStep: true -> try_scripts has to take its tag out of the history, as built
+>>    info      swapUnrecorded: gone -> one Undo after replacing and restoring Source; "replacement" would be the danger
+>>    as built  emptyMs: 0.004 -> a read can afford its two recordings
+
+starts in window 2: Play Solo, started and stopped --starts times
+pass  boot-order            game first in 10 of 10; the plugin came 550 748 445 391 351 ms later in the server, 947 1171 1950 1128 974 in the client; 0 stops left a link
+      starts took 29.8 s
+>>    recording, it got {"ok":true,"logs":[],"value":{"recorded":true,"top":"Person"}}; undoing: "Tart 113: for _ = 1, 1 do tart.Make("Part", { Name..." {"First":1,"Person":1,"Second":1} -> "Person" {"First":1,"Person":1} -> "Live undo setup" []
+>>    not recording, it got {"ok":true,"logs":[],"value":{"recorded":false,"top":"Live undo setup"}}; undoing: "Tart 123: for _ = 1, 1 do tart.Make("Part", { Name..." {"First":1,"Person":1,"Second":1} -> "Live undo setup" []
+
+recovery in window 2: Play Solo once, and it ends the fixture's Studio in the middle and opens it again
+pass  settings-back         lag saved as 60 when it died, then 0; break mode saved as other when it died, never once it was back after 11684 ms
+      recovery took 20.5 s
+
+edit in window 2: nothing: runs in the open fixture window
+pass  other-plugins         other plugins hold 1 of this window's 4 streams. If one is a Tart, its agents see these playtests as their own: leave them idle, since a stop from one ends this run's test
+pass  nested-prints         0 of 112 lines lost, waiting for them costs 14.1 ms
+pass  log-bad-byte          06:07:23 live byte 1798196843651 [\255] end
+pass  studio-services       25 listed, 13 of them not created, 116 services in game
+pass  query-descendants     14 found, 14 by loop, 0 differ; 0.006 ms against 0.026 ms
+pass  message-context       structured: 3 arguments, third is table; print: 3 arguments, third is table
+pass  facts-edit            23 as recorded, 0 not recorded before, 0 different
+pass  edit-view             89.9% red wall, 2046x536 in 1053 ms: C:\Users\you\Tart\.local\wt\all\.local\live\pictures\edit-view.jpg
+pass  style-unset           value: nil, ok: true, set: 7
+pass  style-nested          strong: 17, under: 0, phantom: 0, 11, class: 14, left: 15, listed: 16, child: 13, right: 15, narrow: 19, tag: 12
+pass  style-phantom         named: 4, off: false, missingCorner: raised GetStyled: Selector segment 'UICorner' not found (pseudo-instance does not exist), shadow: true, plain: 0, gradient: true, missingStroke: raised GetStyled: Selector segment 'UIStroke' not found (pseudo-instance does not exist), corner: 0, 9
+pass  style-tokens          stored: $LiveAlias, one: 21, two: 21
+pass  style-soon            there after one drawn frame, 24 ms, and in all three answers
+skip  react-story           no React here: put a wally Packages folder with React and ReactRoblox at .local/React
+                            proves: a React story is drawn with the grouped control asked for, its effects are cleaned up and nothing of it stays, and one that raises says why
+pass  refused-stream        status 400, "HttpError: ConnectFail", then Closed
+pass  big-code              9 MB: ran in 553 ms
+pass  big-frame             4 MB: answered in 30 ms
+      edit took 10.0 s
+>>    removing 10000 parts: 49.7 ms with steps, 47.9 without (3.9%)
+>>    moving 10000 parts: 83.9 ms with steps, 83.7 without (0.2%)
+>>    moving, in code that names Source, 10000 parts: 118.9 ms with steps, 90.4 without (31.5%)
+>>    making 10000 parts: 247.0 ms with steps, 256.0 without (-3.5%)
+>>    read: p50 16.71 ms with steps, 16.73 without, 200 calls each; inside Studio 0.054 and 0.008
+>>    edit: p50 16.59 ms with steps, 16.69 without, 200 calls each; inside Studio 0.181 and 0.049
+
+undo-engine in window 1: Play Solo once, and it times and asks what the undo steps stand on
+pass  undo-facts            28 answers fit the design
+pass  undo-kinds            not taken back: none
+pass  undo-try-scripts      
+pass  undo-person           
+pass  undo-cost             
+      undo-engine took 36.9 s
+
+undo in window 1: nothing, but it makes and undoes steps in the fixture window
+pass  undo-step             the step was "Tart 977: Build 50 parts"
+pass  undo-read             
+pass  undo-rollback         
+pass  undo-whole            
+pass  undo-waited           
+pass  undo-overlap          
+pass  undo-redo             
+pass  undo-late             
+pass  undo-story            
+      undo took 5.8 s
+
+pass  clean after the run in window 1  0 playtest links, 22 ms
+
+errors in window 2: Play Solo twice, once with a script of the check's own that throws
+pass  clean-run             nothing extra, 6237 ms for the run
+pass  run-says-errors       game errors: 1 on the server, 1 on client 1; first: ServerScriptService.TartLiveThrows:1: live startup
+pass  file-names            error: CoreGui.TART_Exec.src/my dir/Kit.luau:2: here / hint: The Luau didn't compile. The syntax error is in the [error] line of the output.  error: Requested module experienced an error while loading  output during the run:   [error] CoreGui.TART_Exec.sr
+      errors took 12.3 s
+
+pass  clean after the run in window 2  0 playtest links, 30 ms
+
+===== summary =====
+failed:
+      lag-rebuilt-model: the first cause lacks House, 567 characters: laggy, worst first (4s): 1. network to each player 903 KB/s (healthy: under 50): (anonymous) Players.SomePlayer.PlayerScripts.Main:1 calling a RemoteFunction; Workspace.House x4 new Part 5.6k times/s 2. freezes 17 times, up to 225 ms (healthy: under 50 ms): not a script's work fine, by share of the healthy limit: server scripts 69%, network from each player 12%, 4 more under 10% used up the events queued on ReplicatedStorage.Remotes.Odd, ReplicatedStorage.Remotes.Plain -- the playtest is still open: playtest { action = "stop" } ends it Ready 1.2s after connecting.
+skipped:
+      hand-started: nobody pressed Play
+      react-story: no React here: put a wally Packages folder with React and ReactRoblox at .local/React
+by hand, not part of this run:
+      plugin reload during a call: start a 10 s run_luau in edit, save the plugin file again, and see that the call is answered once or says it may have run
+      plugin reload during a playtest: start one, save the plugin file again, and see that run_luau reaches the server and client 1 again
+      plugin reload after a crash inside try_scripts: end Studio's process between its start and the first link, reopen the place, and see the original Source back
+      undo around a Rojo sync while a call waits, and after apply_fix: both need a synced project
+      hand-started: --only hand-started, then press Play when it asks
+time:
+      open 1 min 34 s (1 min 55 s expected)
+      lag-rest 2 min 10 s (2 min 12 s expected)
+      turns 61 s (1 min 30 s expected)
+      solo 75 s (66 s expected)
+      tools 57 s (71 s expected)
+      ready 45 s (59 s expected)
+      lag 43 s (44 s expected)
+      server-off 33 s (34 s expected)
+      two 26 s (32 s expected)
+      again 22 s (30 s expected)
+      by-hand 30 s (30 s expected)
+      conditions 22 s (25 s expected)
+      starts 30 s (28 s expected)
+      recovery 21 s (16 s expected)
+      edit 10 s (13 s expected)
+      undo-engine 37 s (24 s expected)
+      undo 6 s (5 s expected)
+      errors 12 s (11 s expected)
+      in all 12 min 33 s, done in 6 min 34 s
+slowest: open-and-close 93.6 s, one-at-a-time 60.6 s, server-off-leaves-nothing 33.0 s, hand-started 30.1 s, boot-order 29.7 s, undo-cost 25.1 s, lag-and-tablet-two 21.8 s, play-again 21.7 s, settings-back 20.5 s, shots 19.1 s
+pictures, if any were taken: C:\Users\you\Tart\.local\wt\all\.local\live\pictures
+
+101 passed, 1 failed, 2 skipped
+1 checks, about 1 min 45 s
+connected to "TartLiveFixture.rbxl" through original (f75f022 Merge pull request #2 from mattydou/macos-support) after 13.7 s
+
+killed: Play Solo eight times through the original's server
+pass  killed-server         HTTP after each of 8 tests: answered, answered, answered, answered, answered, answered, answered, answered
+FAIL  clean after killed    2 playtest links, 40281 ms, stop: Error: couldn't reach the test server to stop it: no playtest is running, so there's no live game to run this in. Start one with the playtest tool, or use run_timeline, which starts and stops its own., EndTest: Error: no playtest is running, so there's no live game to run this in. Start one with the playtest tool, or use run_timeline, which starts and stops its own.
+      killed took 398.2 s
+
+FAIL  clean after the run   2 playtest links, 40248 ms, stop: Error: couldn't reach the test server to stop it: no playtest is running, so there's no live game to run this in. Start one with the playtest tool, or use run_timeline, which starts and stops its own., EndTest: Error: no playtest is running, so there's no live game to run this in. Start one with the playtest tool, or use run_timeline, which starts and stops its own.
+
+===== summary =====
+failed:
+      clean after killed: 2 playtest links, 40281 ms, stop: Error: couldn't reach the test server to stop it: no playtest is running, so there's no live game to run this in. Start one with the playtest tool, or use run_timeline, which starts and stops its own., EndTest: Error: no playtest is running, so there's no live game to run this in. Start one with the playtest tool, or use run_timeline, which starts and stops its own.
+      clean after the run: 2 playtest links, 40248 ms, stop: Error: couldn't reach the test server to stop it: no playtest is running, so there's no live game to run this in. Start one with the playtest tool, or use run_timeline, which starts and stops its own., EndTest: Error: no playtest is running, so there's no live game to run this in. Start one with the playtest tool, or use run_timeline, which starts and stops its own.
+by hand, not part of this run:
+      plugin reload during a call: start a 10 s run_luau in edit, save the plugin file again, and see that the call is answered once or says it may have run
+      plugin reload during a playtest: start one, save the plugin file again, and see that run_luau reaches the server and client 1 again
+      plugin reload after a crash inside try_scripts: end Studio's process between its start and the first link, reopen the place, and see the original Source back
+      undo around a Rojo sync while a call waits, and after apply_fix: both need a synced project
+      hand-started: --only hand-started, then press Play when it asks
+time:
+      killed 6 min 38 s (1 min 45 s expected)
+      in all 6 min 38 s, done in 7 min 32 s
+slowest: killed-server 358.0 s
+pictures, if any were taken: C:\Users\you\Tart\.local\wt\all\.local\live\pictures
+
+1 passed, 2 failed, 0 skipped
+closed the windows and removed the test plugins
+Finished in 851.93s
+[live] ERROR task failed

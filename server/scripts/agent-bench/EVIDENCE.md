@@ -7,7 +7,7 @@
 | 1 Claim | done | Recommend Tart over the original Gizmo if it gets at least as many answers right and takes at least 15% fewer input tokens or 15% less wall time over a round of all tasks. Smallest difference that matters: 15%. |
 | 2 Axes | done | Below. |
 | 3 Cases | done | Below; expected values in `tasks.mjs`, worked out from `reset.luau` or reported by the running game itself. |
-| 4 Measure | done, but for slow-script | Three series of 7 tasks with both products, below. Raw records: `results.jsonl` and `transcripts/` in the run's folder; every number comes from `run.mjs --report DIR`. |
+| 4 Measure | done, but for slow-script | Three series of 7 tasks with both products, below. Raw records: [records](records), one folder per series, as `publish.mjs` copied them: without pictures, thinking, and what is only about the computer they were made on. Every number comes from `run.mjs --report DIR`, which says the same of these copies. |
 | 5 Red | done | `run.mjs --sim --scripted`: 8 of 8 right agents pass, 8 of 8 wrong ones fail. The four game tasks' checks are tested on made-up reports in `../test-agent-bench.mjs`; in the real Studio, `run.mjs --scripted` tells right from wrong for all 7 tasks and both products. |
 | 6 Noise floor | done | About 7%: what the unchanged original's mean cost moved between series 1 and 2. Also the spread of the three whole rounds, which the report prints beside each median. |
 | 7 Read | done | What the dearest runs had in common is below. |

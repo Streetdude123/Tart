@@ -1,0 +1,49 @@
+[build] sources up-to-date, skipping
+[live] $ node server/scripts/live/run.mjs --only lag-server-script,lag-remote-out,lag-triangles,lag-healthy,lag-client-script,lag-engine-call,lag-freeze,lag-remote-in,lag-remote-function,lag-moved-parts,lag-physics,lag-rebuilt-model,lag-interface,lag-jerky,lag-kept-instances,lag-growing-table
+16 checks in 2 windows, about 2 min 12 s
+connected in window 2 to "TartLiveFixture2.rbxl" through this (97b050d wip lag: name causes by evidence, sample finer; ready by growth with uncommitted edits) after 9.5 s
+connected in window 1 to "TartLiveFixture.rbxl" through this (97b050d wip lag: name causes by evidence, sample finer; ready by growth with uncommitted edits) after 19.9 s
+
+lag in window 1: Play Solo four times, each with one slow or healthy game of the check's own
+pass  lag-server-script     441 characters: 1. server scripts 21 ms a frame, freezing 2 times, up to 92 ms (healthy: under 8.0 ms): pickTargets ServerScriptService.TartLiveLaggy:6 20.4 ms
+pass  lag-remote-out        424 characters: 1. network to each player 394 KB/s (healthy: under 50): ReplicatedStorage.EnemySnapshot fired 61 times/s with about 7.0k bytes
+pass  lag-triangles         449 characters: 1. drawing 2.6M triangles in 22 draw calls (healthy: under 500k in 500, for phones): Workspace.FlowerField.Blossom x6000 2.6M triangles in 1 draw calls
+pass  lag-healthy           415 characters: no cause of lag found in 4s
+      lag took 45.1 s
+
+pass  clean after the run in window 1  0 playtest links, 34 ms
+
+lag-rest in window 2: Play Solo twelve times, each with one slow game of the check's own
+pass  lag-client-script     452 characters: 1. client scripts 23 ms a frame, freezing 2 times, up to 58 ms (healthy: under 8.0 ms): animateWaves Players.SomePlayer.PlayerScripts.TartLiveLaggy:3 21.9 ms
+pass  lag-engine-call       416 characters: 1. server scripts 21 ms a frame (healthy: under 8.0 ms): lookForIntruders ServerScriptService.TartLiveLaggy:18 20.8 ms
+pass  lag-freeze            427 characters: 1. freezes 2 times, up to 167 ms (healthy: under 50 ms): autosaveProfiles ServerScriptService.TartLiveLaggy:6
+pass  lag-remote-in         431 characters: 1. network from each player about 161 KB/s (healthy: under 50): ReplicatedStorage.BulletMoved fired 300 times/s with about 132 bytes, and more at 60 draws a second
+pass  lag-remote-function   440 characters: 1. network to each player 238 KB/s (healthy: under 50): pollLeaderboard Players.SomePlayer.PlayerScripts.TartLiveLaggy:3 calling a RemoteFunction
+pass  lag-moved-parts       425 characters: 1. network to each player 823 KB/s (healthy: under 50): Workspace.SpinningCoins.Coin x400 moved 24k times/s
+pass  lag-physics           477 characters: 1. physics 25 ms a frame on the server (healthy: under 5.0 ms): Workspace.CratePit.Crate x1168 moving
+pass  lag-rebuilt-model     492 characters: 1. network to each player 700 KB/s (healthy: under 50): Workspace.House x4 new Part 5.9k times/s
+pass  lag-interface         437 characters: 1. interface 1.6k draw calls (healthy: under 150, for phones): Players.SomePlayer.PlayerGui.ShopMenu.Frame.Item.TextLabel x400 (most elements)
+pass  lag-jerky             420 characters: may look jerky, as the server moves it: Workspace.Lifts.Platform x6
+pass  lag-kept-instances    430 characters: 1. memory keeps growing: ServerScriptService.TartLiveLaggy 48 KB (+37 KB), holds 927 removed Part (+795)
+pass  lag-growing-table     373 characters: 1. memory keeps growing: ServerScriptService.TartLiveLaggy 2.3 MB (+2.0 MB)
+      lag-rest took 122.5 s
+
+pass  clean after the run in window 2  0 playtest links, 29 ms
+
+===== summary =====
+by hand, not part of this run:
+      plugin reload during a call: start a 10 s run_luau in edit, save the plugin file again, and see that the call is answered once or says it may have run
+      plugin reload during a playtest: start one, save the plugin file again, and see that run_luau reaches the server and client 1 again
+      plugin reload after a crash inside try_scripts: end Studio's process between its start and the first link, reopen the place, and see the original Source back
+      undo around a Rojo sync while a call waits, and after apply_fix: both need a synced project
+      hand-started: --only hand-started, then press Play when it asks
+time:
+      lag 45 s (44 s expected)
+      lag-rest 2 min 2 s (2 min 12 s expected)
+      in all 2 min 48 s, done in 2 min 13 s
+slowest: lag-server-script 12.6 s, lag-client-script 12.0 s, lag-triangles 11.5 s, lag-engine-call 11.5 s, lag-freeze 10.9 s, lag-remote-function 10.5 s, lag-remote-out 10.5 s, lag-remote-in 10.4 s, lag-healthy 10.4 s, lag-physics 10.3 s
+pictures, if any were taken: C:\Users\you\Tart\.local\wt\all\.local\live\pictures
+
+16 passed, 0 failed, 0 skipped
+closed the windows and removed the test plugins
+Finished in 146.94s

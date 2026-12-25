@@ -1,9 +1,9 @@
 --!strict
 
 -- What code sees as `tart.Shot` and `tart.Film`: pictures of what the player sees, taken by the code that knows the moment.
--- All of one call end up on one sheet. The game's VM asks the plugin's, which holds them, within the same frame.
+-- Whatever tool runs the code, they end up on one sheet, which the server puts in the reply to the agent's own call. The
+-- game's VM asks the plugin's, which takes them, within the same frame.
 
-local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
 
 local Bridge: any = require(script.Parent.Parent.Bridge)
@@ -20,67 +20,121 @@ local MOST = 24
 local FILM_PICTURES = 12
 local LONGEST_FILM = 60
 local LONGEST_NAME = 40
-local LATE_SECONDS = 6
 -- A window behind another draws about 15 frames a second.
 local SLOW_SECONDS = 0.1
 
-type Shot = { name: string?, at: number, exposure: any, waited: boolean }
+type Shot = { name: string?, zero: number, exposure: any, isFiled: boolean, problem: string? }
+type Film = { isOver: boolean }
 
-export type Roll = {
-	id: string,
-	-- When the call's code began, on os.clock.
+-- What one call into this DataModel took. Its times count from when the code that took the first one began.
+type Roll = {
 	zero: number,
-	hasBegun: boolean,
+	scope: Scope.Scope,
 	shots: { Shot },
-	films: number,
+	films: { [Film]: boolean },
+	-- Shots that had to wait for their picture, and when they were asked for, on os.clock.
+	waited: { { name: string?, at: number, exposure: any } },
 	left: number,
 	notes: { string },
-	isOver: boolean,
-	scope: Scope.Scope?,
-	giveUp: () -> (),
 }
 
 local Pictures = {}
 
--- A closed one stays, so that code which outlives its call hears so instead of joining another's sheet.
-local byScope: { [Scope.Scope]: Roll } = setmetatable({}, { __mode = "k" }) :: any
-local open: { Roll } = {}
+local rolls: { [Scope.Scope]: Roll } = setmetatable({}, { __mode = "k" }) :: any
+local tended: { [Scope.Scope]: boolean } = setmetatable({}, { __mode = "k" }) :: any
 
-local function own(): Roll?
-	local scope = Scope.Current()
-	while scope do
-		if byScope[scope] then return byScope[scope] end
-		scope = scope.parent
+local function hold(roll: Roll)
+	for film in roll.films do
+		film.isOver = true
 	end
-	return nil
+	-- They look once a frame.
+	while next(roll.films) and not Deadline.Passed(Scope.Deadline()) do
+		RunService.Heartbeat:Wait()
+	end
 end
 
--- A handler of a signal runs on a thread that belongs to no call, so it counts for the one that is open.
-local function current(what: string): Roll
-	if RunService:IsRunning() and not RunService:IsClient() then
-		error(`tart.{what}: a server has no view to picture; call it on a client`, 0)
+local function isFiled(roll: Roll): boolean
+	for _, shot in roll.shots do
+		if not shot.isFiled then return false end
 	end
-	local roll = own() or open[#open]
-	if not roll then error(`tart.{what} works in run_luau, playtest's run and run_timeline`, 0) end
-	if roll.isOver then error(`tart.{what}: the call this code is from has ended`, 0) end
+	return true
+end
+
+-- Has every picture on the sheet before the call answers, and says there what went wrong.
+local function finish(roll: Roll)
+	hold(roll)
+	while not isFiled(roll) do
+		if Deadline.Passed(Scope.Deadline()) then return end
+		RunService.Heartbeat:Wait()
+	end
+
+	local problems: { [string]: number } = {}
+	for _, shot in roll.shots do
+		local problem = shot.problem
+		if problem then problems[problem] = (problems[problem] or 0) + 1 end
+	end
+	for problem, count in problems do
+		if problem == Drawn.FROZEN then problem = View.WhyFrozen() end
+		table.insert(roll.notes, if count > 1 then `{count} pictures failed: {problem}` else `a picture failed: {problem}`)
+	end
+	local late: { string } = {}
+	for _, asked in roll.waited do
+		local drawnAt: number? = asked.exposure.drawnAt
+		if drawnAt then table.insert(late, `{asked.name or "one"} {math.round((drawnAt - asked.at) * 1000)}ms`) end
+	end
+	if #late > 0 then
+		table.insert(roll.notes, `shown late, as Studio takes a picture every {Shutter.FRAMES_APART} frames: {table.concat(late, ", ")}`)
+	end
+	if roll.left > 0 then table.insert(roll.notes, `{roll.left} more weren't taken: a call can have {MOST}`) end
+	if #roll.notes > 0 then Bridge.Post({ kind = "picture_notes", notes = roll.notes }) end
+end
+
+local function rollOf(call: Scope.Scope, elapsed: number): Roll
+	if rolls[call] then return rolls[call] end
+	local roll: Roll = { zero = os.clock() - elapsed, scope = call, shots = {}, films = {}, waited = {}, left = 0, notes = {} }
+	rolls[call] = roll
+	Scope.Linger(call, function()
+		finish(roll)
+	end)
+	Scope.Within(call, function()
+		Scope.Cleanup(function()
+			for _, shot in roll.shots do
+				Shutter.Drop(shot.exposure)
+			end
+		end)
+	end)
 	return roll
 end
 
-local function take(roll: Roll, name: string?): Shot?
-	if #roll.shots >= MOST then
-		roll.left += 1
-		return nil
-	end
-	local exposure = Shutter.Ask(true)
-	local shot: Shot = { name = name, at = os.clock(), exposure = exposure, waited = exposure.asked == nil }
-	table.insert(roll.shots, shot)
-	return shot
+local function open(elapsed: number): Roll
+	return rollOf(Scope.Outermost() :: Scope.Scope, elapsed)
 end
 
-function Pictures.Shot(label: any?)
-	if Host.Ask then return Host.Ask("Pictures", "Shot", if label == nil then nil else tostring(label)) end
-	local roll = current("Shot")
-	local name: string? = if label == nil then nil else string.sub(tostring(label), 1, LONGEST_NAME)
+-- Returns whether there was room for it.
+local function take(roll: Roll, name: string?): boolean
+	if #roll.shots >= MOST then
+		roll.left += 1
+		return false
+	end
+	local exposure = Shutter.Ask(true)
+	if not exposure.asked then table.insert(roll.waited, { name = name, at = os.clock(), exposure = exposure }) end
+	local last: Shot? = roll.shots[#roll.shots]
+	if last and last.exposure == exposure then
+		Shutter.Drop(exposure)
+		last.name = if last.name and name then `{last.name}, {name}` else last.name or name
+		return true
+	end
+	local shot: Shot = { name = name, zero = roll.zero, exposure = exposure, isFiled = false }
+	table.insert(roll.shots, shot)
+	Scope.Spawn(roll.scope, function()
+		shot.problem = Filing.File(exposure, shot)
+		shot.isFiled = true
+	end)
+	return true
+end
+
+function Pictures.TakeShot(elapsed: number, name: string?)
+	local roll = open(elapsed)
 	if View.IsPosed() then
 		table.insert(roll.notes, `{name or "a shot"} wasn't taken: capture_view had the camera`)
 		return
@@ -88,68 +142,48 @@ function Pictures.Shot(label: any?)
 	take(roll, name)
 end
 
-local function film(roll: Roll, seconds: number, count: number)
+local function record(roll: Roll, film: Film, seconds: number, count: number)
 	local started = os.clock()
 	local step = if count > 1 then seconds / (count - 1) else 0
 	local index, taken = 0, 0
-	local first, last = nil :: Shot?, nil :: Shot?
-	while index < count and not roll.isOver do
+	local first, last = started, started
+	while index < count and not film.isOver do
 		local now = os.clock()
 		if Shutter.IsStuck() then break end
 		if now - started >= index * step and Shutter.IsFree() and not View.IsPosed() then
-			local shot = take(roll, nil)
-			if not shot then break end
-			first, last = first or shot, shot
+			if not take(roll, nil) then break end
+			if taken == 0 then first = now end
+			last = now
 			taken += 1
 			index = math.max(index + 1, if step > 0 then (now - started) // step + 1 else 0)
 		end
 		if index < count then RunService.Heartbeat:Wait() end
 	end
-	if index < count and roll.isOver then
+	if index < count and film.isOver then
 		table.insert(roll.notes, `the film ended after {string.format("%.1f", os.clock() - started)}s of {seconds}s, with the call`)
-	elseif index >= count and taken < count and first and last then
-		local apart = if taken > 1 then (last.at - first.at) / (taken - 1) else seconds
+	elseif index >= count and taken < count and taken > 0 then
+		local apart = if taken > 1 then (last - first) / (taken - 1) else seconds
 		table.insert(roll.notes, `filmed {taken} of {count}: Studio takes a picture every {Shutter.FRAMES_APART} frames, here {string.format("%.2f", apart)}s apart`
 			.. (if apart > SLOW_SECONDS then "; it draws faster with its window in front" else ""))
 	end
 end
 
-function Pictures.Film(seconds: any, count: any?)
-	if Host.Ask then return Host.Ask("Pictures", "Film", seconds, count) end
-	local roll = current("Film")
-	if type(seconds) ~= "number" or not (seconds > 0 and seconds <= LONGEST_FILM) then
-		error(`tart.Film takes how many seconds to film, up to {LONGEST_FILM}, not {seconds}`, 0)
-	end
-	local wanted: any = if count == nil then FILM_PICTURES else count
-	if type(wanted) ~= "number" or not (wanted >= 1 and wanted <= MOST) then
-		error(`tart.Film takes 1 to {MOST} pictures, not {wanted}`, 0)
-	end
-	roll.films += 1
-	local function run()
-		film(roll, seconds, math.floor(wanted))
-		roll.films -= 1
-	end
-	if roll.scope then Scope.Spawn(roll.scope, run) else task.spawn(run) end
+function Pictures.TakeFilm(elapsed: number, seconds: number, count: number)
+	local roll = open(elapsed)
+	local film: Film = { isOver = false }
+	roll.films[film] = true
+	Scope.Spawn(roll.scope, function()
+		record(roll, film, seconds, count)
+		roll.films[film] = nil :: any
+	end)
 end
 
--- The clock on the pictures starts here, the first time. Returns whether this was it.
-function Pictures.Begin(): boolean
-	if Host.Ask then return Host.Ask("Pictures", "Begin") end
-	local roll = own()
-	if not roll or roll.hasBegun then return false end
-	roll.hasBegun = true
-	roll.zero = os.clock()
-	return true
-end
-
--- Waits for the call's films, which end at once when its code failed, and until the last picture was drawn.
+-- Waits for the films, which end at once when the code failed, and until the last picture was drawn.
 function Pictures.Rest(sent: Deadline.Sent?, hasFailed: boolean)
-	if Host.Ask then return Host.Ask("Pictures", "Rest", sent, hasFailed) end
-	local roll = own()
-	if not roll then return end
-	roll.isOver = hasFailed
+	local roll = open(0)
 	local limit = Deadline.Receive(sent, Scope.Deadline())
-	while roll.films > 0 and not Deadline.Passed(limit) do
+	if hasFailed then hold(roll) end
+	while next(roll.films) and not Deadline.Passed(limit) do
 		RunService.Heartbeat:Wait()
 	end
 	for _, shot in table.clone(roll.shots) do
@@ -157,87 +191,40 @@ function Pictures.Rest(sent: Deadline.Sent?, hasFailed: boolean)
 	end
 end
 
--- Names a sheet.
-function Pictures.NewId(): string
-	return (string.sub((string.gsub(HttpService:GenerateGUID(false), "-", "")), 1, 12))
+local function ask(method: string, ...: any)
+	if Host.Ask then Host.Ask("Pictures", method, ...) else (Pictures :: any)[method](...) end
 end
 
--- For the call this runs in. `id` names a sheet that others add to.
-function Pictures.Open(id: string?): Roll
-	local roll: Roll = {
-		id = id or Pictures.NewId(),
-		zero = os.clock(),
-		hasBegun = false,
-		shots = {},
-		films = 0,
-		left = 0,
-		notes = {},
-		isOver = false,
-		scope = Scope.Current(),
-	} :: any
-	if roll.scope then byScope[roll.scope] = roll end
-	table.insert(open, roll)
-	roll.giveUp = Scope.Owe(function()
-		roll.isOver = true
-		local index = table.find(open, roll)
-		if index then table.remove(open, index) end
-		for _, shot in roll.shots do
-			Shutter.Drop(shot.exposure)
-		end
-	end)
-	return roll
+-- Has the plugin do it for the code this is called from, whose own clean-up then waits until it's in the picture.
+local function request(what: string, ...: any)
+	if RunService:IsRunning() and not RunService:IsClient() then
+		error(`tart.{what}: a server has no view to picture; call it on a client`, 0)
+	end
+	local code = Scope.Code()
+	if not code then error(`tart.{what} is for code that a call runs, and none is running any`, 0) end
+	if code.ended then error(`tart.{what}: the call this code is from has ended`, 0) end
+	if not tended[code] then
+		tended[code] = true
+		Scope.Linger(code, function(hasFailed: boolean)
+			ask("Rest", Deadline.Send(code.deadline), hasFailed)
+		end)
+	end
+	Scope.Within(code, ask, `Take{what}`, os.clock() - code.began :: number, ...)
 end
 
-local function develop(roll: Roll)
-	local frames: { any } = {}
-	local byExposure: { [any]: any } = {}
-	local problems: { [string]: number } = {}
-	local late: { string } = {}
-	local limit = Deadline.Within(Scope.Deadline(), LATE_SECONDS)
-	for _, shot in roll.shots do
-		local exposure = shot.exposure
-		local known = byExposure[exposure]
-		local problem = if known then nil else Shutter.UntilReady(exposure, limit)
-		if problem then
-			problems[problem] = (problems[problem] or 0) + 1
-			continue
-		end
-		if shot.waited then table.insert(late, `{shot.name or "one"} {math.round((exposure.drawnAt - shot.at) * 1000)}ms`) end
-		if known then
-			known.name = if known.name and shot.name then `{known.name}, {shot.name}` else known.name or shot.name
-			continue
-		end
-		byExposure[exposure] = { name = shot.name, at = exposure.drawnAt - roll.zero, asked = exposure.asked, ready = exposure.ready }
-		table.insert(frames, byExposure[exposure])
-	end
-	for problem, count in problems do
-		if problem == Drawn.FROZEN then problem = View.WhyFrozen() end
-		table.insert(roll.notes, if count > 1 then `{count} pictures failed: {problem}` else `a picture failed: {problem}`)
-	end
-	if #late > 0 then
-		table.insert(roll.notes, `shown late, as Studio takes a picture every {Shutter.FRAMES_APART} frames: {table.concat(late, ", ")}`)
-	end
-	if roll.left > 0 then table.insert(roll.notes, `{roll.left} more weren't taken: a call can have {MOST}`) end
-	if #frames == 0 and #roll.notes == 0 then return end
-	local sheet = { batchId = roll.id, notes = roll.notes, player = Bridge.Connection().player }
-	local problem = Filing.File(sheet, frames)
-	if problem then
-		table.insert(roll.notes, problem)
-		Filing.File(sheet, {})
-	end
+function Pictures.Shot(label: any?)
+	request("Shot", if label == nil then nil else string.sub(tostring(label), 1, LONGEST_NAME))
 end
 
--- Has every picture picked up, and returns the tool's `job` when there are any. A film that is still going ends here.
-function Pictures.Close(roll: Roll): { [string]: any }?
-	roll.isOver = true
-	-- They look once a frame.
-	while roll.films > 0 and not Deadline.Passed(Scope.Deadline()) do
-		RunService.Heartbeat:Wait()
+function Pictures.Film(seconds: any, count: any?)
+	if type(seconds) ~= "number" or not (seconds > 0 and seconds <= LONGEST_FILM) then
+		error(`tart.Film takes how many seconds to film, up to {LONGEST_FILM}, not {seconds}`, 0)
 	end
-	local hasAny = #roll.shots > 0 or #roll.notes > 0 or roll.left > 0
-	if hasAny and not Deadline.Passed(Scope.Deadline()) then develop(roll) end
-	roll.giveUp()
-	return if hasAny then { batchId = roll.id } else nil
+	local wanted: any = if count == nil then FILM_PICTURES else count
+	if type(wanted) ~= "number" or not (wanted >= 1 and wanted <= MOST) then
+		error(`tart.Film takes 1 to {MOST} pictures, not {wanted}`, 0)
+	end
+	request("Film", seconds, math.floor(wanted))
 end
 
 return Pictures

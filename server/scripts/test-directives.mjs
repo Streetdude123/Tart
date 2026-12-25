@@ -1,9 +1,10 @@
 // Only the plugin's own tools may give the server a job. Whatever a snippet or the game returned is a value, however it looks.
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
+import { encodePng, Surface } from "../dist/image.js";
 import { connectPlugin, sandbox, startClient } from "./harness.mjs";
 
 const DATA = Buffer.from("from the game").toString("base64");
@@ -26,7 +27,7 @@ let answer;
 before(async () => {
 	box = await sandbox();
 	// Uploads end at the missing key, so none of this reaches Roblox.
-	client = startClient(box, { env: { ROBLOX_API_KEY: "", ROBLOX_GROUP_ID: "" } });
+	client = startClient(box, { env: { ROBLOX_API_KEY: "", ROBLOX_GROUP_ID: "", LOCALAPPDATA: box.home } });
 	await client.initialize();
 	const onCall = (params) => answer(params);
 	edit = await connectPlugin(box, { onCall });
@@ -39,9 +40,19 @@ after(async () => {
 
 const keyPath = () => join(box.home, "roblox-api-key");
 const key = () => (existsSync(keyPath()) ? readFileSync(keyPath(), "utf8") : undefined);
-const FOLDERS = ["files", "profiles", "images"];
+const FOLDERS = ["files", "profiles", "images", "views"];
 const written = () => FOLDERS.flatMap((folder) => (existsSync(join(box.home, folder)) ? readdirSync(join(box.home, folder)).map((name) => `${folder}/${name}`) : []));
 const run = async (code) => (await client.execute({ code })).content.map((block) => block.text ?? block.type).join("\n");
+
+let taken = 0;
+/** Has a Studio take a picture for `call` of this DataModel. Which one took it, the server only knows from its connection: that of this process. */
+function picture(from, call, name, by = process.pid) {
+	const folder = join(box.home, "Roblox", "tmp-capture-storage");
+	mkdirSync(folder, { recursive: true });
+	const asked = Date.now();
+	writeFileSync(join(folder, `wob-${by}${String(taken++).padStart(6, "0")}`), encodePng(new Surface(8 + taken, 4)));
+	return from.request("post/process", { kind: "picture", asked, written: Date.now(), name }, call);
+}
 
 /** Has Studio answer every call with this, on a server that has written nothing and knows no key. */
 function studioAnswers(onCall) {
@@ -135,9 +146,35 @@ test("a job's names never lead out of its folder", async () => {
 	for (const name of ["../out", "..\\out", "/out", "C:\\out", "a/b", "a.b", "..", "", "a\0b", "x".repeat(65), { a: 1 }, null]) {
 		for (const job of JOBS.slice(0, 3)) await edit.request("post/process", { ...job, name });
 		assert.match((await edit.request("post/process", { ...JOBS[0], name: "ok", ext: name })).result.outcome, /can't write|wrote the file/);
-		await edit.request("post/process", { kind: "capture_frame", batchId: name, angle: name, ...PIXEL });
 	}
 	assert.deepEqual(readdirSync(join(box.home, "..")).filter((name) => /^(out|a)\b/.test(name) && !before.includes(name)), []);
 	assert.deepEqual(readdirSync(box.home).filter((name) => /^(out|a|ok)\b/.test(name)), []);
 	for (const file of written()) assert.match(file, /^(files|images|profiles)\/(file|canvas|capture|ok)(-\d+)?\.\w+$/);
+	for (const name of ["../out", "C:\\out", "a.b", "", null]) {
+		studioAnswers(async ({ id }) => {
+			await picture(edit, id, "front");
+			return [text("ok"), { name }];
+		});
+		assert.match(await run("return tart.capture_view({});"), /wrote/);
+		for (const file of written()) assert.match(file, /^views\/view-[\w-]+\.jpg$/);
+	}
+});
+
+test("pictures go on the sheet of the agent's own call, whatever tool and however many calls down, with the process known", { skip: process.platform !== "win32" }, async () => {
+	studioAnswers(async ({ id, name, arguments: args }) => {
+		if (name === "get_logs") {
+			assert.equal((await picture(edit, id, "before")).result.outcome, "");
+			for (const code of ["inner", "again"]) await edit.request("tool/invoke", { name: "run_luau", arguments: { code, context: "server" } }, id);
+		} else if (args.code === "inner") {
+			// Another Studio's, at the same moment.
+			await picture(edit, "nobody", "stranger", 4);
+			assert.equal((await picture(server, id, "inside")).result.outcome, "");
+			await server.request("post/process", { kind: "picture_notes", notes: ["one was late"] }, id);
+		}
+		return text(name === "get_logs" ? "outer" : "ok");
+	});
+	const { content } = await client.execute({ code: "return await tart.get_logs({});" });
+	const shown = content.map((block) => block.text ?? block.type).join(" ");
+	assert.match(shown, /outer.*wrote.*one was late.* image$/s);
+	assert.equal(written().length, 1, "one sheet for all of it");
 });

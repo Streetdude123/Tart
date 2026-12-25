@@ -27,6 +27,8 @@ export interface Origin {
 	project?: string;
 	/** What the agent's folder says about when its game can be played. */
 	ready?: ReadyChecks;
+	/** The agent's own call, when it is one that a tool made. */
+	outer?: string;
 }
 
 /** The name a call was given where it was made, so whichever bridge ends up with it can ask Studio what became of it. */

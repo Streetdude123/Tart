@@ -418,7 +418,7 @@ return function(options: Options?): any
 		end,
 		Post = function(message: any): (boolean, string)
 			table.insert(world.bridgeCalls, message)
-			return true, if message.kind == "capture_frames" then "ok:1" else "saved"
+			return true, if message.kind == "picture" or message.kind == "picture_notes" then "" else "saved"
 		end,
 	}
 	plugin.required[root.Bridge] = bridge
@@ -477,8 +477,10 @@ return function(options: Options?): any
 		local Scope = world.plugin("Exec/Scope")
 		local given = deadline or world.plugin("Exec/Deadline").In(nil)
 		local scope = Scope.Root(given, 1)
+		scope.asked = "a-1"
 		Scope.Adopt(scope)
 		local reply, job = world.plugin(`Tools/{name}`).Run(arguments, { deadline = given })
+		Scope.Rest(scope, false)
 		Scope.Clean(scope)
 		return reply, job
 	end

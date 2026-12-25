@@ -36,11 +36,10 @@ end
 
 type World = {
 	Tool: any,
-	posts: { any },
 	modules: any,
 	seen: { any },
 	camera: any,
-	-- What the pictures of the sheet are called.
+	-- What the pictures it gave the server since the last time are called.
 	named: () -> string,
 	selection: { any },
 	bindings: () -> number,
@@ -198,10 +197,9 @@ local function studio(options: Options): World
 				return true, {}
 			end,
 			Post = function(directive: any): (boolean, string)
-				if directive.kind == "capture_ready" then return true, "ok" end
 				table.insert(posts, directive)
 				task.wait()
-				return true, if options.answer and not directive.process then options.answer else "ok:812"
+				return true, options.answer or ""
 			end,
 		},
 		CameraHold = CameraHold,
@@ -250,13 +248,14 @@ local function studio(options: Options): World
 	modules.DeviceLoan = run("Capture/DeviceLoan")
 	local Tool = run("Tools/CaptureView")
 	return {
-		Tool = Tool, modules = modules, posts = posts, seen = seen, camera = camera,
+		Tool = Tool, modules = modules, seen = seen, camera = camera,
 		selection = selection, chosen = chosen, loan = modules.DeviceLoan, loans = modules.Loans,
 		device = function(): string return `{device} {turned.iphone_16} {viewport.X}` end, studioTest = studioTest,
 		bindings = captures.Bound,
 		named = function(): string
 			local names = {}
-			for _, frame in posts[#posts].frames do table.insert(names, frame.name) end
+			for _, picture in posts do table.insert(names, picture.name) end
+			table.clear(posts)
 			return table.concat(names, "|")
 		end,
 	}
@@ -302,6 +301,7 @@ function Spec.AnErrorMidwayStillRestoresTheView()
 	local result = world.Tool.Run({ context = "client", cameras = CAMERAS })
 	assert(not result.isError, "the first view should survive")
 	assert(string.find(result.content[1].text, "door 2: .*lens cap"), result.content[1].text)
+	expect("first run", world.named(), "door")
 	expect("camera back", world.camera.CFrame.Y, 2)
 	expect("nothing left bound", world.bindings(), 0)
 
@@ -313,7 +313,8 @@ end
 function Spec.ACancelledCaptureStopsBetweenShotsAndGivesTheViewBack()
 	local world = studio({ running = true })
 	local deadline = Deadline.In(nil)
-	Scope.Adopt(Scope.Root(deadline, 0))
+	local scope = Scope.Root(deadline, 0)
+	Scope.Adopt(scope)
 	local shots = {}
 	for index = 1, 6 do
 		shots[index] = { name = `v{index}`, pos = { 0, 5, 0 }, lookAt = { 0, 5, -10 } }
@@ -325,6 +326,7 @@ function Spec.ACancelledCaptureStopsBetweenShotsAndGivesTheViewBack()
 		Deadline.Cancel(deadline)
 	end)
 	world.Tool.Run({ context = "client", cameras = shots })
+	Scope.Clean(scope)
 	assert(#world.seen < 6, "it took every shot")
 	expect("camera back", world.camera.CFrame.Y, 2)
 	expect("nothing left bound", world.bindings(), 0)
@@ -468,21 +470,6 @@ function Spec.TheEditCameraComesBackAsItWas()
 	expect("four angles", world.named(), "iso|front|left|back")
 	expect("camera", world.camera.CFrame, CFrame.new(1, 2, 3))
 	expect("type", world.camera.CameraType, "Custom")
-end
-
-function Spec.AStudioTakingPicturesAtTheSameMomentsIsToldApartWithAnother()
-	local world = studio({ running = true, answer = "again" })
-	local answers = { "again", "again", "ok:812", "ok:812" }
-	local post = world.modules.Bridge.Post
-	world.modules.Bridge.Post = function(directive: any): (boolean, string)
-		if directive.kind == "capture_ready" then return true, "ok" end
-		post(directive)
-		return true, table.remove(answers, 1) :: string
-	end
-	local result = world.Tool.Run({ context = "client", cameras = CAMERAS })
-	assert(not result.isError, result.content[1].text)
-	expect("a second try to tell", #world.seen, 4)
-	expect("then the sheet, with the process known", `{#world.posts} {world.posts[4].process} {world.named()}`, "4 812 door|door 2")
 end
 
 function Spec.NoViewIsOneClearLine()

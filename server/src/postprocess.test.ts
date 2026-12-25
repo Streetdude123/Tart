@@ -14,12 +14,12 @@ const { openAnswering, openRegistry } = await import("./bridge/stand-ins.testing
 const { renderUiScene } = await import("./ui.js");
 const { encodePng, pngSize, rasterize, Surface } = await import("./image.js");
 const { encodeJpeg } = await import("./jpeg.js");
-const { receivePictures } = await import("./capture.js");
+const { receivePicture } = await import("./capture.js");
 
 const upload = { name: "coin", file: "no-such-image-here", userId: 1 };
 
 test("an upload that didn't happen is an error, so code that awaits it stops", async () => {
-	const reply = await settle("upload_image", { content: [], job: upload });
+	const reply = await settle("upload_image", { content: [], job: upload }, "call");
 	assert.equal(reply.isError, true);
 	assert.match(JSON.stringify(reply.content), /render it first/);
 });
@@ -45,8 +45,8 @@ test("a sheet wider than the API takes comes back smaller, and says so", async (
 	mkdirSync(folder, { recursive: true });
 	const asked = Date.now();
 	writeFileSync(join(folder, "wob-7000001"), encodePng(new Surface(4000, 100)));
-	receivePictures({ batchId: "wide", frames: [{ name: "front", asked, ready: Date.now() }] });
-	const { content } = await settle("capture_view", { content: [], job: { batchId: "wide", maxSide: 8000, name: "wide" } });
+	await receivePicture({ name: "front", asked, written: Date.now() }, { call: "wide", process: async () => 7 });
+	const { content } = await settle("capture_view", { content: [], job: { maxSide: 8000, name: "wide" } }, "wide");
 	assert.match(JSON.stringify(content[0]), /4000x100.*shown here at 3000x75/);
 	assert.equal(content[1]!.type, "image");
 });
@@ -81,7 +81,7 @@ test("a screenshot draws the picture this server uploaded as an asset", async (t
 	writeFileSync(join(images, "gem.png"), encodePng(red));
 	process.env.ROBLOX_API_KEY = "test";
 	t.mock.method(globalThis, "fetch", async () => Response.json({ done: true, response: { assetId: "777" } }));
-	const { content } = await settle("upload_image", { content: [], job: { ...upload, file: "gem", allowSmall: true } });
+	const { content } = await settle("upload_image", { content: [], job: { ...upload, file: "gem", allowSmall: true } }, "call");
 	assert.match(JSON.stringify(content), /rbxassetid:\/\/777/);
 
 	const image = { color: [1, 1, 1], a: 1, asset: 777 };
@@ -90,7 +90,7 @@ test("a screenshot draws the picture this server uploaded as an asset", async (t
 });
 
 test("where a file went reaches a caller who only reads the data", async () => {
-	const reply = await settle("export_rbxm", { content: [], structuredContent: { roots: 1 }, job: { name: "map", ext: "rbxm", data: "AAAA" } });
+	const reply = await settle("export_rbxm", { content: [], structuredContent: { roots: 1 }, job: { name: "map", ext: "rbxm", data: "AAAA" } }, "call");
 	assert.match(String(reply.structuredContent?.note), /map\.rbxm/);
 	assert.equal(reply.structuredContent?.roots, 1);
 });
@@ -112,6 +112,6 @@ test("what lies far outside the picture costs nothing to draw", { timeout: 5_000
 });
 
 test("a screen that couldn't be drawn is an error", async () => {
-	const reply = await settle("screenshot_ui", { content: [], job: { name: "broken", nodes: [null], width: 10, height: 10 } });
+	const reply = await settle("screenshot_ui", { content: [], job: { name: "broken", nodes: [null], width: 10, height: 10 } }, "call");
 	assert.equal(reply.isError, true);
 });

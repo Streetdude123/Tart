@@ -1,7 +1,7 @@
 --!strict
 
 -- Takes every picture, in edit and in a running client. CaptureService writes each to disk as a PNG, which the Tart server
--- finds by when it was asked for and ready.
+-- finds by when it was asked for and written.
 --
 -- Measured in Studio 0.752, drawing 15 frames a second and 60 alike: a picture shows the next frame drawn after it was
 -- asked for, and another can follow three frames later. One asked for sooner waits its turn, and is lost without a word
@@ -10,7 +10,6 @@
 local CaptureService = game:GetService("CaptureService")
 local RunService = game:GetService("RunService")
 
-local Bridge = require(script.Parent.Parent.Bridge)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Drawn = require(script.Parent.Parent.Exec.Drawn)
 
@@ -19,16 +18,19 @@ local BINDING = "TartShutter"
 local FIRST_IN_FRAME = Enum.RenderPriority.First.Value - 1000
 local FRAMES_APART = 3
 local LOST_SECONDS = 5
+local LOOK_SECONDS = 0.25
 
 export type Exposure = {
 	withUi: boolean,
 	holders: number,
 	-- When the frame it shows was drawn, on os.clock.
 	drawnAt: number?,
-	-- When it was asked for and ready, as Unix milliseconds.
+	-- When it was asked for and on disk, as Unix milliseconds.
 	asked: number?,
-	ready: number?,
+	written: number?,
 	problem: string?,
+	-- Opened once it is written or can't be.
+	waiting: { Deadline.Gate },
 }
 
 local Shutter = { FRAMES_APART = FRAMES_APART }
@@ -53,13 +55,14 @@ local function press(exposure: Exposure)
 	exposure.asked = now()
 	local ok, problem = pcall(function()
 		CaptureService:TakeScreenshotCaptureAsync(function(result: Enum.ScreenshotCaptureResult)
-			exposure.ready = now()
-			if result ~= Enum.ScreenshotCaptureResult.Success then
+			if result == Enum.ScreenshotCaptureResult.Success then
+				exposure.written = now()
+			else
 				exposure.problem = `Studio couldn't take the picture: {result.Name}`
-				return
 			end
-			-- At once: any Studio that starts empties the folder, of the files of those that are running too.
-			task.spawn(Bridge.Post, { kind = "capture_ready", asked = exposure.asked, ready = exposure.ready })
+			for _, gate in exposure.waiting do
+				gate.Open()
+			end
 		end, { UICaptureMode = if exposure.withUi then Enum.UICaptureMode.All else Enum.UICaptureMode.None })
 	end)
 	if not ok then exposure.problem = tostring(problem) end
@@ -102,7 +105,7 @@ function Shutter.Ask(withUi: boolean): Exposure
 			return exposure
 		end
 	end
-	local exposure: Exposure = { withUi = withUi, holders = 1 }
+	local exposure: Exposure = { withUi = withUi, holders = 1, waiting = {} }
 	if Shutter.IsFree() then press(exposure) else table.insert(waiting, exposure) end
 	if not isBound then
 		isBound = true
@@ -126,7 +129,7 @@ function Shutter.Drop(exposure: Exposure)
 	unbind()
 end
 
-local function waitFor(exposure: Exposure, deadline: Deadline.Deadline, isDone: () -> boolean): string?
+local function waitFor(exposure: Exposure, deadline: Deadline.Deadline, isDone: () -> boolean, wait: () -> ()): string?
 	local limit = Deadline.Within(deadline, LOST_SECONDS + 1)
 	while not exposure.problem and not isDone() do
 		if not exposure.drawnAt and Shutter.IsStuck() then
@@ -138,7 +141,7 @@ local function waitFor(exposure: Exposure, deadline: Deadline.Deadline, isDone: 
 			exposure.problem = "Studio never delivered the picture"
 			break
 		end
-		RunService.Heartbeat:Wait()
+		wait()
 	end
 	return exposure.problem
 end
@@ -147,12 +150,18 @@ end
 function Shutter.UntilDrawn(exposure: Exposure, deadline: Deadline.Deadline): string?
 	return waitFor(exposure, deadline, function()
 		return exposure.drawnAt ~= nil
+	end, function()
+		RunService.Heartbeat:Wait()
 	end)
 end
 
-function Shutter.UntilReady(exposure: Exposure, deadline: Deadline.Deadline): string?
+function Shutter.UntilWritten(exposure: Exposure, deadline: Deadline.Deadline): string?
+	local gate = Deadline.Gate()
+	table.insert(exposure.waiting, gate)
 	return waitFor(exposure, deadline, function()
-		return exposure.ready ~= nil and exposure.drawnAt ~= nil
+		return exposure.written ~= nil
+	end, function()
+		gate.Wait(Deadline.Within(deadline, LOOK_SECONDS))
 	end)
 end
 

@@ -1,18 +1,15 @@
 // How much of a saved picture has the fixture's two marker colours, so a HUD or an aimed camera can be checked without eyes.
 
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { columnsFor, GAP, LABEL_HEIGHT } from "../../dist/capture-sheet.js";
+import { powershell, quoted } from "../../dist/studio/processes.js";
 
-const run = promisify(execFile);
-
-const LABEL_HEIGHT = 22;
-const GAP = 8;
-
-const TILES = `
+const tilesOf = (path, count) => `
 Add-Type -AssemblyName System.Drawing
-$bitmap = New-Object System.Drawing.Bitmap $env:LIVE_PICTURE
-$count = [int]$env:LIVE_TILES
-$columns = [int][Math]::Ceiling([Math]::Sqrt($count))
+$bitmap = New-Object System.Drawing.Bitmap ${quoted(path)}
+$count = ${count}
+$columns = ${columnsFor(count)}
 $width = ($bitmap.Width + ${GAP}) / $columns
 $height = $bitmap.Height / [Math]::Ceiling($count / $columns)
 for ($index = 0; $index -lt $count; $index++) {
@@ -23,9 +20,9 @@ for ($index = 0; $index -lt $count; $index++) {
 }
 `;
 
-const SCRIPT = `
+const markersOf = (path) => `
 Add-Type -AssemblyName System.Drawing
-$bitmap = New-Object System.Drawing.Bitmap $env:LIVE_PICTURE
+$bitmap = New-Object System.Drawing.Bitmap ${quoted(path)}
 $small = New-Object System.Drawing.Bitmap 320, ([int][Math]::Max(1, 320 * $bitmap.Height / $bitmap.Width))
 $graphics = [System.Drawing.Graphics]::FromImage($small)
 $graphics.DrawImage($bitmap, 0, 0, $small.Width, $small.Height)
@@ -41,19 +38,24 @@ $all = $small.Width * $small.Height
 [Console]::Write([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0} {1} {2} {3}', $bitmap.Width, $bitmap.Height, $hud / $all, $red / $all))
 `;
 
-const inPowerShell = (script, env) =>
-	run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { env: { ...process.env, ...env }, encoding: "utf8", windowsHide: true }).catch(() => undefined);
+/** Keeps the one picture of a reply, and gives its path. */
+export function savePicture(out, name, { text, images }) {
+	if (images.length !== 1) throw new Error(`${name}: ${images.length} pictures came back: ${text}`);
+	const path = join(out, `${name}.jpg`);
+	writeFileSync(path, images[0]);
+	return path;
+}
 
 /** The colour in the middle of each picture on a timed sheet, or undefined where Windows PowerShell isn't available. */
 export async function sampleTiles(path, count) {
-	const done = await inPowerShell(TILES, { LIVE_PICTURE: path, LIVE_TILES: String(count) });
-	return done?.stdout.trim().split(" ").map((color) => color.split(",").map(Number));
+	const said = await powershell(tilesOf(path, count)).catch(() => undefined);
+	return said?.trim().split(" ").map((color) => color.split(",").map(Number));
 }
 
 /** Undefined where Windows PowerShell isn't available. */
 export async function measurePicture(path) {
-	const done = await inPowerShell(SCRIPT, { LIVE_PICTURE: path });
-	if (!done) return undefined;
-	const [width, height, hud, red] = done.stdout.trim().split(" ").map(Number);
+	const said = await powershell(markersOf(path)).catch(() => undefined);
+	if (said === undefined) return undefined;
+	const [width, height, hud, red] = said.trim().split(" ").map(Number);
 	return Number.isFinite(red) ? { width, height, hud, red } : undefined;
 }

@@ -5,7 +5,7 @@ import type { SessionRole } from "../protocol.js";
 import type { DroppedCalls } from "./calls.js";
 import { peerFrame, readPeerFrame, say, type PeerFrame } from "./peer-frames.js";
 import type { Playtest } from "./playtest.js";
-import type { Session } from "./session.js";
+import type { Connection, Session } from "./session.js";
 
 const SOCKETS = "/playtest/";
 
@@ -50,6 +50,8 @@ export class LinkedSocket extends EventEmitter {
 	private closed = false;
 	private address = "";
 	private own?: WebSocket;
+	/** Its own socket's, kept once that has dropped for the process it told. */
+	from?: Connection;
 	/** The DataModel's side of the link is done, though its socket may not have said so yet. */
 	private moved = false;
 	private early: Buffer[] = [];

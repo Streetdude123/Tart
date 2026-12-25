@@ -612,15 +612,20 @@ structured data), and
 the picture if there is one.
 
 Pictures of the 3D view go another way, since Studio gives a plugin no pixels: `CaptureService` writes each as a PNG in a
-folder of its own. The plugin posts `capture_ready` (below) the moment one is there, with when it was asked for and ready, and the server
-takes the file's bytes at once: any Studio that starts empties that folder. At the end of the call it posts
-`capture_frames` with a `batchId` it made up and those two times of every picture. The server finds the pictures by them. The job then
-names only the `batchId`, and the server draws everything it holds for it on one sheet. So several DataModels can add to
-one sheet: each client of a timeline posts its own pictures, and `run_timeline`'s job names them all.
+folder of its own. The moment one is there the plugin posts `picture` (see `post/process`) with `asked` and `written`, when
+it was asked for and on disk in Unix milliseconds, and maybe `name` and `at`, the seconds on its label. The server takes the
+file's bytes at once, because any Studio that starts empties that folder. The reply's `outcome` is what went wrong, or empty.
+`picture_notes` adds lines about them (`notes`).
 
-The post answers `ok:<process>`, the Studio process whose files they are, which the plugin sends along from then on. It
-answers `again` when two Studio processes took pictures at the same moments and nothing tells whose are whose; the plugin
-then takes a picture at another moment to find out.
+A picture belongs to the agent's own call, which the server knows from the request's `call`: a call that a tool makes with
+`tool/invoke` counts for the one it came from, however deep. When that call answers, or fails, the server adds one sheet of
+all its pictures, whatever tool it was. So neither a tool nor the plugin has anything to pass on for it, and every client of
+a timeline adds to the same sheet. `capture_view`'s job is only the layout of its own.
+
+A file's name has the number of the Studio process that wrote it. The server asks Windows which process is at the other end of
+the DataModel's own connection, so pictures that several Studios take at one moment aren't mixed up. A client that Studio
+refused a socket has only its window's link, which doesn't tell: its picture is taken when just one process wrote one then,
+and is refused with the reason otherwise.
 
 `screenshot_ui` and `mount_story` leave a GUI as `nodes`, a flat list of elements that the server draws.
 

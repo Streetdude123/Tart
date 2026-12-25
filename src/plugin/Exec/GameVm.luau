@@ -53,7 +53,7 @@ local IN_THE_WAY = "another script in this game got in the way of Tart's bridge 
 local ANSWERS: { [string]: { string } } = {
 	Bridge = { "CtxNote", "CtxRead", "CtxSet", "CtxSnapshot", "Invoke", "Post" },
 	Host = { "NewScript", "UserId" },
-	Pictures = { "Begin", "Film", "Rest", "Shot" },
+	Pictures = { "Rest", "TakeFilm", "TakeShot" },
 	Query = { "Grep", "Rows" },
 	Sampler = { "Read", "Start", "Stop" },
 }

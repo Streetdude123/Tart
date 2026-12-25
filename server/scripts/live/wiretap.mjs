@@ -1,5 +1,6 @@
 // Stands between Studio and the server, so a run can see which sockets are open and cut any of them, as a bad network would.
 
+import { writeFileSync } from "node:fs";
 import WebSocket, { WebSocketServer } from "ws";
 import { peerFrame, readPeerFrame, say } from "../../dist/bridge/peer-frames.js";
 import { freePort } from "../harness.mjs";
@@ -52,14 +53,17 @@ export class Wiretap {
 	#offered = new Map();
 	#listener;
 	#trace;
+	/** Where it writes which connection it passes on over which: see behind-tap.mjs. */
+	#note;
 	/** The playtest DataModels, with when each came and went. */
 	linked = [];
 
 	/** Listens where Studio expects the server, which then listens on `serverPort` instead. */
-	static async open(port, trace) {
+	static async open(port, trace, note) {
 		const tap = new Wiretap();
 		tap.#trace = trace;
 		tap.port = port;
+		tap.#note = note;
 		tap.serverPort = await freePort();
 		await tap.listen();
 		return tap;
@@ -81,9 +85,11 @@ export class Wiretap {
 		up.once("error", () => answer(false, 502));
 	}
 
-	#join(down, { url, up }) {
+	#join(down, { url, up, socket }) {
 		const tapped = new Tapped(this.#all.length + 1, this.#offered.has(url), down, up);
 		this.#all.push(tapped);
+		tapped.ports = [socket.remotePort, up._socket.localPort];
+		if (this.#note) writeFileSync(this.#note, JSON.stringify({ port: this.port, serverPort: this.serverPort, connections: this.#all.filter(({ isOpen }) => isOpen).map(({ ports }) => ports) }));
 		this.#trace?.add(tapped.name, "opened");
 		down.once("close", () => this.#trace?.add(tapped.name, "closed"));
 		const over = () => tapped.cut();

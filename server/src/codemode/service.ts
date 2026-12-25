@@ -238,8 +238,8 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		onProgress?: (update: ProgressUpdate) => void,
 	): Promise<CallToolResult> => {
 		const collectedImages: CollectedImage[] = [];
-		/** Pictures of the call that failed last, which show why. */
-		let evidence: CollectedImage[] = [];
+		/** The call that failed last, whose pictures show why. */
+		let failed: { why: string; images: CollectedImage[] } | undefined;
 		/** The last answers, for a script that forgets to return one. */
 		const given: { tool: string; reply: InvokeResult }[] = [];
 		let answered = 0;
@@ -308,8 +308,9 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			}
 			const text = textParts.join("\n");
 			if (result.isError) {
-				evidence = images;
-				throw new Error(withErrorHint(text || `${base} failed`, { toolName: base, signature: signature?.() }));
+				const why = withErrorHint(text || `${base} failed`, { toolName: base, signature: signature?.() });
+				failed = { why, images };
+				throw new Error(why);
 			}
 
 			// Structured data replaces the text that repeats it. Text that was asked for stays text, even if it would parse.
@@ -360,7 +361,8 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			if (given.length > 0) sections.push(renderUnreturned("these calls had already answered", MAX_BEFORE_ERROR_CHARS));
 			// Images of the calls that worked are never attached: they'd cost vision tokens for nothing.
 			const failure = errorResult(spill.cap(sections.join("\n\n"), maxReturnChars));
-			return { ...failure, content: [...failure.content, ...evidence] };
+			// The script may have caught that one, and ended on something else.
+			return { ...failure, content: [...failure.content, ...(failed && execResult.error.includes(failed.why) ? failed.images : [])] };
 		}
 
 		const { returned } = execResult;

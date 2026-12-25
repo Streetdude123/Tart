@@ -125,6 +125,7 @@ local function runTool(send: Send, id: any, call: Known, name: string, arguments
 		if caveat then table.insert(shaped.content, { type = "text", text = caveat }) end
 		return shaped, work
 	end)
+	Scope.Rest(scope, not ok)
 	Scope.Clean(scope)
 	if not ok then
 		answer(send, id, call, name, textResult(`{name} errored: {result}`, true))

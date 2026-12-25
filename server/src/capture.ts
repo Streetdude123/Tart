@@ -1,22 +1,26 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { setImmediate as breathe } from "node:timers/promises";
-import { findPictures, folder, keepPictures, type Found, type Taken } from "./capture-files.js";
-import { blankSheet, drawPicture, gridOf, packOf } from "./capture-sheet.js";
+import { Worker } from "node:worker_threads";
+import { folder, picturesOf, type Taken } from "./capture-files.js";
+import { blankSheet, drawAll, gridOf, packOf, type Drawing } from "./capture-sheet.js";
 import { config, log } from "./config.js";
-import { decodePng, pngSize, type Surface } from "./image.js";
+import { pngSize, type Surface } from "./image.js";
 import { encodeJpeg } from "./jpeg.js";
+import type { Share } from "./sheet-worker.js";
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
-const STALE_MS = 120_000;
 /** 1568 px is 56 vision patches of 28 px: two columns stay readable for 42% fewer tokens than 2048. */
 const USUAL_SIDE = 1568;
 const SIDE_FOR_MANY = 2048;
 const MANY = 4;
+/** Drawing 24 pictures takes 540 ms on this thread, which other calls wait on, 210 on four others and 150 on eight. */
+const THREADS = 6;
 
 interface Picture {
 	name?: string;
-	/** Seconds since the start of the call that took it. */
+	/** When it was asked for, in Unix milliseconds. */
+	asked: number;
+	/** Seconds since the code that took it began. */
 	at?: number;
 	/** The test client it is of. */
 	player?: number;
@@ -25,66 +29,52 @@ interface Picture {
 
 interface Sheet {
 	pictures: Picture[];
-	missing: string[];
 	notes: string[];
-	touchedAt: number;
 }
 
-/** What was taken for each sheet so far. A timeline's is filled by every client that took pictures. */
+/** Who sends a picture: a DataModel, for a call. */
+export interface Taker {
+	/** The agent's own call that it is part of, however many tools down, which is also the name of its sheet. */
+	call: string;
+	player?: number;
+	/** The Studio process it runs in. Undefined when nothing tells. */
+	process: () => Promise<number | undefined>;
+}
+
+/** What was taken so far, by call. */
 const sheets = new Map<string, Sheet>();
 
-function sheetOf(id: string): Sheet {
-	const now = Date.now();
-	for (const [other, { touchedAt }] of sheets) if (now - touchedAt > STALE_MS) sheets.delete(other);
-	const sheet = sheets.get(id) ?? { pictures: [], missing: [], notes: [], touchedAt: now };
-	sheet.touchedAt = now;
-	sheets.set(id, sheet);
+function sheetOf(call: string): Sheet {
+	const known = sheets.get(call);
+	if (known) return known;
+	const sheet: Sheet = { pictures: [], notes: [] };
+	sheets.set(call, sheet);
+	// For a call that ended without anybody asking for its sheet.
+	setTimeout(() => sheets.get(call) === sheet && sheets.delete(call), config.maxCallMs).unref();
 	return sheet;
 }
 
-const fail = (why: string) => `[capture failed: ${why}]`;
-const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
-
-/** One picture is there. Says nothing of a failure, which the sheet will. */
-export function receiveReady({ asked, ready }: Record<string, unknown>): string {
+/** Puts a picture on its call's sheet. Gives what went wrong, or nothing. */
+export async function receivePicture(directive: Record<string, unknown>, { call, player, process }: Taker): Promise<string> {
+	const { asked, written, name, at } = directive as unknown as Taken & { name?: string; at?: number };
+	if (typeof asked !== "number" || typeof written !== "number") return "a picture needs when it was asked for and written";
 	try {
-		if (typeof asked === "number" && typeof ready === "number") keepPictures({ asked, ready });
+		// Read before anything else: any Studio that starts empties the folder, of the files of those that are running too.
+		const found = picturesOf({ asked, written });
+		const own = await process();
+		if (own === undefined && found.size > 1) return "another Studio took a picture at the same moment, and this client has no connection of its own that tells whose is whose";
+		const png = own === undefined ? [...found.values()][0] : found.get(own);
+		if (!png) return `Studio left no file of it in ${folder}`;
+		sheetOf(call).pictures.push({ name, asked, at, player, png });
+		return "";
 	} catch (err) {
-		log(`a picture couldn't be kept: ${(err as Error).message}`);
+		return `Studio's picture folder can't be read: ${(err as Error).message}`;
 	}
-	return "ok";
 }
 
-/**
- * Puts pictures on a sheet, and answers `ok:<process>`. With no sheet named it only
- * finds out the process. `again` when that isn't clear.
- */
-export function receivePictures(directive: Record<string, unknown>): string {
-	const taken = list(directive.frames) as (Taken & { name?: string; at?: number })[];
-	const sheet = typeof directive.batchId === "string" ? sheetOf(directive.batchId) : undefined;
-	let found: Found | undefined;
-	if (taken.length > 0) {
-		let answer: Found | "again" | undefined;
-		try {
-			answer = findPictures(taken, directive.process === undefined ? undefined : String(directive.process));
-		} catch (err) {
-			return fail(`Studio's picture folder can't be read: ${(err as Error).message}`);
-		}
-		if (answer === "again") return answer;
-		if (!answer) return fail(`Studio took a picture and left no file in ${folder}`);
-		found = answer;
-	}
-	const done = `ok:${found?.process ?? ""}`;
-	if (!sheet) return done;
-
-	const player = typeof directive.player === "number" ? directive.player : undefined;
-	sheet.notes.push(...list(directive.notes).map(String));
-	taken.forEach(({ name, at }, index) => {
-		const png = found?.pngs[index];
-		if (png) sheet.pictures.push({ name, at, player, png });
-		else sheet.missing.push(name ?? "one");
-	});
-	return done;
+export function receiveNotes({ notes }: Record<string, unknown>, { call }: Taker): string {
+	if (Array.isArray(notes)) sheetOf(call).notes.push(...notes.map(String));
+	return "";
 }
 
 function safeSegment(raw: unknown, fallback: string): string {
@@ -100,17 +90,29 @@ function labelsOf(pictures: readonly Picture[]): string[] {
 	);
 }
 
-/** One sheet of all the pictures taken for it. Undefined when there are none and nothing to say about it. */
-export async function stitchContactSheet(directive: Record<string, unknown>): Promise<{ text: string; png?: Buffer; mimeType?: string; surface?: Surface } | undefined> {
-	const id = String(directive.batchId);
-	const taken = sheets.get(id);
-	sheets.delete(id);
+/** One picture is drawn here: starting a thread takes nearly as long. */
+async function draw(sheet: Surface, drawings: Drawing[]): Promise<void> {
+	if (drawings.length === 1) return drawAll(sheet, drawings);
+	const { width, height, pixels } = sheet;
+	const threads = Math.min(THREADS, drawings.length);
+	await Promise.all(
+		Array.from({ length: threads }, (_, thread) => {
+			const share: Share = { width, height, memory: pixels.buffer as SharedArrayBuffer, drawings: drawings.filter((_, index) => index % threads === thread) };
+			return new Promise((resolve, reject) => new Worker(new URL("./sheet-worker.js", import.meta.url), { workerData: share }).once("error", reject).once("exit", resolve));
+		}),
+	);
+}
+
+/** One sheet of all the pictures taken for a call. Undefined when there are none and nothing to say about it. */
+export async function stitchContactSheet(call: string, directive: Record<string, unknown> = {}): Promise<{ text: string; png?: Buffer; mimeType?: string; surface?: Surface } | undefined> {
+	const taken = sheets.get(call);
+	sheets.delete(call);
 	if (!taken) return undefined;
-	const { pictures, missing, notes } = taken;
-	const said = [missing.length > 0 && `missing: ${missing.join(", ")}`, ...notes].filter(Boolean).join("; ");
+	const { pictures, notes } = taken;
+	const said = notes.join("; ");
 	if (pictures.length === 0) return { text: `[no pictures: ${said}]` };
 
-	pictures.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+	pictures.sort((a, b) => a.asked - b.asked);
 	const labels = labelsOf(pictures);
 	const isPacked = directive.devices === true;
 	const usual = pictures.length > MANY && !isPacked ? SIDE_FOR_MANY : USUAL_SIDE;
@@ -121,17 +123,11 @@ export async function stitchContactSheet(directive: Record<string, unknown>): Pr
 		// A timed one is what a player sees, whose HUD a label would cover.
 		const layout = isPacked ? packOf(sizes, maxSide) : gridOf(sizes, maxSide, isTimed ? "above" : directive.plain === true ? "none" : "over");
 		const surface = blankSheet(layout);
-		for (const [index, { png }] of pictures.entries()) {
-			// Reading one takes longer than anything else here, and other calls are waiting on this thread.
-			if (index > 0) await breathe();
-			const picture = decodePng(png);
-			if (!picture) throw new Error("Studio's picture isn't a PNG this can read");
-			drawPicture(surface, picture, layout.places[index]!, labels[index]!);
-		}
+		await draw(surface, pictures.map(({ png }, index) => ({ png, place: layout.places[index]!, text: labels[index]! })));
 		const jpeg = encodeJpeg(surface);
 		const views = resolve(config.stateDir, "views");
 		mkdirSync(views, { recursive: true });
-		const path = join(views, `${safeSegment(directive.name, `view-${safeSegment(id, String(Date.now()))}`)}.jpg`);
+		const path = join(views, `${safeSegment(directive.name, `view-${safeSegment(call, String(Date.now()))}`)}.jpg`);
 		writeFileSync(path, jpeg);
 		log(`wrote ${path}`);
 		const size = `${surface.width}x${surface.height}, ${Math.round(jpeg.length / 1024)} KB`;

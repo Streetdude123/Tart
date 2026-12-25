@@ -4,7 +4,7 @@ import { config, log } from "./config.js";
 import type { ToolResult, ToolResultContent } from "./protocol.js";
 import { decodePng, encodePng, pngSize, rasterize, type Recording, type Surface } from "./image.js";
 import { encodeJpeg } from "./jpeg.js";
-import { receivePictures, receiveReady, stitchContactSheet } from "./capture.js";
+import { receiveNotes, receivePicture, stitchContactSheet, type Taker } from "./capture.js";
 import { renderUiScene, type UiScene } from "./ui.js";
 import { rememberAsset, uploadImage } from "./upload.js";
 
@@ -127,26 +127,22 @@ async function uploadDirective(directive: Directive): Promise<Outcome> {
 	}
 }
 
-/** Undefined when it turned out there was nothing to do. */
-type Finish = (directive: Directive) => Outcome | Promise<Outcome | undefined>;
+type Finish = (directive: Directive) => Outcome | Promise<Outcome>;
 
 const drawUi: Finish = (directive) => draw(directive, "ui");
 
 const TOOL_JOBS = new Map<string, Finish>([
-	["capture_view", stitchContactSheet],
 	["export_rbxm", writeFile],
 	["mount_story", drawUi],
-	["run_luau", stitchContactSheet],
-	["run_timeline", stitchContactSheet],
 	["screenshot_ui", drawUi],
 	["upload_image", uploadDirective],
 ]);
 
-const REQUESTS = new Map<unknown, Finish>([
-	["capture_ready", (directive) => ({ text: receiveReady(directive) })],
-	["capture_frames", (directive) => ({ text: receivePictures(directive) })],
+const REQUESTS = new Map<unknown, (directive: Directive, taker: Taker) => Outcome | Promise<Outcome>>([
 	["file", writeFile],
 	["gprx", writeCapture],
+	["picture", async (directive, taker) => ({ text: await receivePicture(directive, taker) })],
+	["picture_notes", (directive, taker) => ({ text: receiveNotes(directive, taker) })],
 	["png", (directive) => draw(directive, "png")],
 ]);
 
@@ -189,8 +185,8 @@ async function draw(directive: Directive, kind: "ui" | "png"): Promise<Outcome> 
 }
 
 /** Does what a `post/process` request that `refusal` let through asks for, and says how it went. */
-export async function runPostProcess(directive: Directive): Promise<string> {
-	return (await REQUESTS.get(directive.kind)!(directive))?.text ?? "";
+export async function runPostProcess(directive: Directive, taker: Taker): Promise<string> {
+	return (await REQUESTS.get(directive.kind)!(directive, taker)).text;
 }
 
 /** The picture as it can go in a reply: itself, or a smaller copy of it when the API would refuse it. */
@@ -212,22 +208,26 @@ export function inlinePicture(bytes: Buffer, { mimeType, surface }: Outcome): { 
 	}
 }
 
+/** The tool whose job says how the sheet of its call is laid out. */
+const LAYS_OUT = "capture_view";
+
 /**
- * Finishes the work `tool` left, whichever side called it. The picture comes back inline, so the model sees it in the
+ * Finishes the work `tool` left, whichever side called it, and draws what was taken during `call`. A picture comes back inline, so the model sees it in the
  * same reply as the numbers it goes with instead of spending a turn on opening the file.
  */
-export async function settle(tool: string, result: ToolResult): Promise<ToolResult> {
+export async function settle(tool: string, result: ToolResult, call: string): Promise<ToolResult> {
 	const { job, ...rest } = result;
-	const finish = TOOL_JOBS.get(tool);
-	if (!job || !finish) return rest;
+	const done = job && (await TOOL_JOBS.get(tool)?.(job));
+	const sheet = await stitchContactSheet(call, tool === LAYS_OUT ? job : undefined);
+	return [done, sheet].reduce<ToolResult>((reply, outcome) => (outcome ? withOutcome(reply, outcome) : reply), rest);
+}
 
-	const outcome = await finish(job);
-	if (!outcome) return rest;
+function withOutcome(rest: ToolResult, outcome: Outcome): ToolResult {
 	const picture = outcome.png && inlinePicture(outcome.png, outcome);
 	const text = outcome.text + (picture?.note ?? "");
 	const content: ToolResultContent[] = [...rest.content, { type: "text", text }];
 	if (picture?.bytes) content.push({ type: "image", data: picture.bytes.toString("base64"), mimeType: outcome.mimeType ?? "image/png" });
 	// Whoever reads the data doesn't read the text.
-	const data = rest.structuredContent && { structuredContent: { ...rest.structuredContent, note: text } };
+	const data = rest.structuredContent && { structuredContent: { ...rest.structuredContent, note: [rest.structuredContent.note, text].filter(Boolean).join(" ") } };
 	return { ...rest, ...data, content, ...(outcome.failed ? { isError: true } : {}) };
 }

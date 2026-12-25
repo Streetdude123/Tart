@@ -4,10 +4,10 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { bench } from "./bench.mjs";
 import { Bridge } from "./bridge.mjs";
 import { FIXTURE_FILE, ORIGINAL, OUT, REPO, prepare, preparedBuild } from "./build.mjs";
 import { phases, pluginsFor, studioWindows } from "./checks.mjs";
+import { compare, upfront } from "./compare.mjs";
 import { FACTS_FILE, Facts } from "./facts.mjs";
 import { FixtureWindow, untilPutBack } from "./fixture-window.mjs";
 import { putAway } from "./guard.mjs";
@@ -28,14 +28,18 @@ Ctrl+C or a killed run included. On a Mac it says what to install and open inste
   --all             also the slow, rare ones: ${phases.filter((phase) => phase.onRequest).map((phase) => phase.name).join(", ")}; and the most rounds of the
                     others. One asks you to press Play, and one ends the fixture's Studio and opens it again
   --starts N        solo starts in boot-order (5)
-  --rounds N        calls of each kind in --bench (40), and plain rounds in settle-in-test (100, 500 with --all)
+  --rounds N        calls of each job in --compare (40), and plain rounds in settle-in-test (100, 500 with --all)
   --allow-capture   ask Studio for screenshot permission first; someone has to click Allow
   --record FILE     save the facts checks' answers, with the Studio version, over the ones in FILE
                     (${FACTS_FILE} is what the offline tests read)
   --keep            leave the window open; the next run uses it again if the build is the same
   --trace [FILE]    write down every message between Studio and the server (${TRACE_FILE})
   --prepare         only build, the agent benchmark's place too, and say what to install; needs no Studio
-  --bench           time the same jobs on the original repo and this one instead
+  --compare         time the same jobs on this repo, the original and Roblox's own server instead, which needs "Enable
+                    Studio as MCP server" on in Studio's Assistant
+  --no-roblox       only this repo against the original, to see whether a change made anything worse
+  --playtests N     samples of each playtest job in --compare (20)
+  --upfront         only what each of those servers puts in an agent's context before any work; needs no Studio
   --wait N          seconds to wait for the fixture to connect (60)
   --original DIR    the repo to compare with (${ORIGINAL})
   --port, --home, --dist   use a server and a window of your own; nothing is built, opened or closed`;
@@ -56,7 +60,10 @@ const { values: options } = parseArgs({
 		record: { type: "string" },
 		keep: { type: "boolean" },
 		trace: { type: "string" },
-		bench: { type: "boolean" },
+		compare: { type: "boolean" },
+		"no-roblox": { type: "boolean" },
+		playtests: { type: "string", default: "20" },
+		upfront: { type: "boolean" },
 		wait: { type: "string", default: "60" },
 		original: { type: "string", default: ORIGINAL },
 		port: { type: "string" },
@@ -239,15 +246,10 @@ async function main() {
 		say("They sleep in every other place, and your own Tart can stay installed. Delete them from Studio's Plugins folder when you're done.");
 		return;
 	}
+	if (options.upfront) return upfront(options.original);
 	const inWindow = OPENS_STUDIO && !options.port ? inOwnWindow : inTheirWindow;
-	if (options.bench) {
-		const labels = options.port ? ["this"] : ["original", "this"];
-		const together = (left, studios, window) => {
-			if (left.length === 0) return bench(studios, say, rounds);
-			const build = chosenBuild(left[0]);
-			return withStudio(build, (studio) => together(left.slice(1), [...studios, [build.label, studio]], window), window);
-		};
-		bench.print(await inWindow(labels, (window) => together(labels, [], window)), say);
+	if (options.compare) {
+		await inWindow(["original", "this"], (window) => compare(options, window));
 		return;
 	}
 	const chosen = selectedPhases();

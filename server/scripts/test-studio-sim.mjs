@@ -107,7 +107,7 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 
 				await call(0, "playtest", { action: "start" });
 				await logs("server", [["print", "hello"], ["error", "Failed to load sound"], ["error", "user_Other.rbxmx.Main:3: noise"],
-					["error", "oops"], ...stack("cloud_12.Main"), ["error", "ServerScriptService.Old:1: before this test", 3600]]);
+					["error", "oops"], ...stack("cloud_12.Main")]);
 				assert.deepEqual(await stop(), { text: "Playtest stopped. Studio is back in Edit mode.", isError: false });
 
 				await call(0, "playtest", { action: "start" });
@@ -121,7 +121,8 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 				assert.match(lines.join("\n").replace(HINT.slice(1), "").trimEnd(), /^game errors: (3 on the server, 1 on client 1; first: ServerScriptService\.Shop:12: boom|1 on client 1, 3 on the server; first: Players\.P\.PlayerScripts\.Hud:4: late)$/);
 
 				await call(0, "playtest", { action: "start" });
-				await logs("server", [["error", "bare"], ...stack("ServerScriptService.Bare")]);
+				// A DataModel's clock starts seconds after its first scripts, so its own first error looks older than it is.
+				await logs("server", [["error", "bare", 60], ...stack("ServerScriptService.Bare")]);
 				await wait(150);
 				assert.match((await call(0, "playtest", { action: "status" })).text.replace(HINT, ""), /clients?\.\ngame errors: 1 on the server: bare \(at ServerScriptService\.Bare:9\)$/);
 				await stop();

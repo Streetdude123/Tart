@@ -1,5 +1,4 @@
 --!strict
---!native
 --!optimize 2
 
 -- Two visible faces flicker when they point the same way, share a plane and overlap. This finds those

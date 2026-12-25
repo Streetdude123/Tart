@@ -1,5 +1,4 @@
 --!strict
---!native
 --!optimize 2
 
 -- LuauLexer's tokens with block structure on top: which function, loop or `if` each

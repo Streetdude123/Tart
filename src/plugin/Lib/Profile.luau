@@ -1,5 +1,4 @@
 --!strict
---!native
 --!optimize 2
 
 -- MicroProfiler captures through LibMP (github.com/Roblox/libmp), and the reading of them.

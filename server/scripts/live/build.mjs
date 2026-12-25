@@ -21,7 +21,7 @@ export const FIXTURE_FILE = join(OUT, `${FIXTURE}.rbxl`);
 export const BENCH_FILE = join(OUT, `${FIXTURE}Bench.rbxl`);
 const LIBMP = join(REPO, ".claude", "skills", "tart-optimization", "LibMP.luau");
 export const ORIGINAL = join(homedir(), "Gizmo");
-/** On the place while compare.mjs runs, which is the only time the build to compare with has a server to reach. */
+/** On the place while the build to compare with has a server to reach. Its plugin stays out of playtests otherwise. */
 export const COMPARING = "TartLiveComparing";
 const PORTS = { this: 8801, original: 8802 };
 

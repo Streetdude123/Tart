@@ -34,12 +34,13 @@ The state is `updates/state { server, plugin, running, head, git }` (pushed) and
 - **plugin** — `{ sha256, destination, fresh, bytes }` when the `Tart.rbxmx` bundled next to the
   server differs from the installed one. Clicking Update sends `plugin/update-apply { sha256 }`;
   the server re-reads the bundled file, refuses if the sha no longer matches, and otherwise
-  writes it (temp file + rename). Studio hot-reloads a changed local plugin.
+  writes it (temp file + rename). Studio usually reloads a changed local plugin; restart it if it doesn't.
 - **running / head** — the commit this server process started from vs. what its checkout is at
   now. After an update the shared bridge restarts itself onto the new build once no call or playtest
   is running, but a chat that is already open keeps the old one until you start a new session. While
   the two differ the panel says so. Applying the server update also refreshes the plugin row, since the new
-  checkout usually brings a new build.
+  checkout usually brings a new build. If the update changes the protocol version, the restarted bridge refuses the
+  old plugin and the panel says `refused`: copy `Tart.rbxmx` into Studio's plugins folder by hand and restart Studio.
 - **git** — false when the server isn't a git checkout; the row then says to update it by hand.
 
 Only an authenticated edit session can send either `update-apply`, and only for the exact commit

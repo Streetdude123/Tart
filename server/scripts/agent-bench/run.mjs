@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// What a real agent pays and gets right on the same jobs with each product. First: node server/scripts/live/run.mjs --prepare, then open .local/live/TartLiveFixtureBench.rbxl
+// What a real agent pays and gets right on the same jobs with each product. First: mise run live -- --prepare, copy the plugins it names into Studio's plugins folder, and open .local/live/TartLiveFixtureBench.rbxl
 
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

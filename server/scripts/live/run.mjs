@@ -29,7 +29,7 @@ Builds, opens the fixture in a Studio window of its own beside any others, runs 
 Ctrl+C or a killed run included. On a Mac it says what to install and open instead.
 A check is left out while its last pass here holds: neither Studio's version nor anything the check uses has changed since.
   --list            every check, what it proves, what each phase opens, and which would run now and why
-  --full            leave none out: before a release
+  --full            leave none out for having passed: before a release, with --all for the slow, rare ones too
   --only a,b        these checks or phases, whether their last pass holds or not (${phases.map((phase) => phase.name).join(", ")})
   --all             also the slow, rare ones: ${phases.filter((phase) => phase.onRequest).map((phase) => phase.name).join(", ")}; and the most rounds of the
                     others. One asks you to press Play, and one ends the fixture's Studio and opens it again
@@ -39,16 +39,17 @@ A check is left out while its last pass here holds: neither Studio's version nor
   --record FILE     save the facts checks' answers, with the Studio version, over the ones in FILE
                     (${FACTS_FILE} is what the offline tests read)
   --keep            leave the window open; the next run uses it again if the build is the same
-  --trace [FILE]    write down every message between Studio and the server (${TRACE_FILE})
+  --trace [FILE]    write down every message between Studio and the server, but not in --compare (${TRACE_FILE})
   --prepare         only build, the agent benchmark's place too, and say what to install; needs no Studio
   --compare         time the same jobs on this repo, the original and Roblox's own server instead, which needs "Enable
                     Studio as MCP server" on in Studio's Assistant
-  --no-roblox       only this repo against the original, to see whether a change made anything worse
+  --no-roblox       with --compare: only this repo against the original, to see whether a change made anything worse
   --playtests N     samples of each playtest job in --compare (20)
   --upfront         only what each of those servers puts in an agent's context before any work; needs no Studio
   --wait N          seconds to wait for the fixture to connect (60)
   --original DIR    the repo to compare with (${ORIGINAL})
-  --port, --home, --dist   use a server and a window of your own; nothing is built, opened or closed
+  --port, --home, --dist   use a window of your own: the server is started here, on that port, with that home folder and
+                    build, so none may be running there; nothing is built, opened or closed
   --passes FILE     with --port: remember passes in FILE, which is otherwise not done`;
 
 // parseArgs has no option whose value may be left out.

@@ -26,6 +26,8 @@ type Usage = { bytes: number, held: { [string]: number }, heldTotal: number }
 
 export type Reading = { bytes: number, scripts: { [string]: Usage } }
 
+export type Growth = { name: string, amount: string, weight: number }
+
 type Row = { path: string, now: Usage, before: Usage, score: number, isSteady: boolean, inFirstHalf: boolean }
 
 local NOTHING: Usage = { bytes = 0, held = {}, heldTotal = 0 }
@@ -136,7 +138,7 @@ local function holding(row: Row, isGrowth: boolean): string?
 	return `holds {table.concat(parts, ", ")}`
 end
 
-local function describe(row: Row, isGrowth: boolean): string
+local function sizeOf(row: Row, isGrowth: boolean): string
 	local parts: { string } = {}
 	if row.now.bytes >= KB then
 		local growth = row.now.bytes - row.before.bytes
@@ -144,9 +146,13 @@ local function describe(row: Row, isGrowth: boolean): string
 	end
 	local held = holding(row, isGrowth)
 	if held then table.insert(parts, held) end
+	return table.concat(parts, ", ")
+end
+
+local function describe(row: Row, isGrowth: boolean): string
 	local when = if not isGrowth then "" elseif row.isSteady then "; steady"
 		else `; only in the {if row.inFirstHalf then "1st" else "2nd"} half`
-	return `  {row.path}: {table.concat(parts, ", ")}{when}`
+	return `  {row.path}: {sizeOf(row, isGrowth)}{when}`
 end
 
 -- One reading ranks by size; three, from the start, middle and end of `seconds`, rank by growth.
@@ -169,10 +175,10 @@ function Memory.Describe(readings: { Reading }, seconds: number): string
 end
 
 -- The scripts that grew in both halves of the time between three readings, worst first.
-function Memory.Steady(readings: { Reading }): { string }
-	local growing: { string } = {}
+function Memory.Steady(readings: { Reading }): { Growth }
+	local growing: { Growth } = {}
 	for _, row in rowsOf(readings) do
-		if row.isSteady and row.score >= LEAK_BYTES then table.insert(growing, (string.gsub(describe(row, true), "^%s+(.*); steady$", "%1"))) end
+		if row.isSteady and row.score >= LEAK_BYTES then table.insert(growing, { name = row.path, amount = sizeOf(row, true), weight = row.score }) end
 	end
 	return growing
 end

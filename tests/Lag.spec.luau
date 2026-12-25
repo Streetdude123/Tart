@@ -11,7 +11,7 @@ local FRAME = 1 / 60
 
 -- `freezes` are { at, seconds } of play, `isFrozen` keeps every frame from ending, and one in `beatsPerDraw` is drawn.
 local function fakeSide(options: { [string]: any }): any
-	local isReading, reads, startedAt = false, 0, os.clock()
+	local isReading, startedAt = false, os.clock()
 	local freezes: { any } = options.freezes or {}
 	local onDraw: (() -> ())? = nil
 	local beats = 0
@@ -54,24 +54,26 @@ local function fakeSide(options: { [string]: any }): any
 			Memory = {
 				Read = function(): any
 					if options.memoryProblem then error(options.memoryProblem, 0) end
-					reads += 1
 					isReading = true
 					task.wait(options.readSeconds or 0)
 					isReading = false
 					return {}
 				end,
-				Steady = function(): { string } return {} end,
+				Steady = function(): { any } return {} end,
 			},
-			Sampler = { Start = function() end, Stop = function() end, Read = function(): any
+			Sampler = { Start = function() if options.onStart then options.onStart() end end, Stop = function() end, Read = function(): any
 				return { functions = options.functions or {}, luauMs = 0, windowMs = 4_000, pluginMs = 0, everyMs = 1 }
 			end },
 			Traffic = { Watch = function(): () -> any
-				return function(): any return { heard = {}, heardKb = 0, changes = {}, jerky = {}, note = options.trafficNote } end
+				return function(): any return { heard = {}, changes = {}, jerky = {}, note = options.trafficNote } end
 			end },
 		},
-		globals = { game = { GetService = function(_: any, name: string): any return services[name] end } },
+		globals = {
+			game = { GetService = function(_: any, name: string): any return services[name] end },
+			DateTime = { now = function(): any return { UnixTimestampMillis = os.clock() * 1000 } end },
+		},
 	})
-	return Lag.Measure(4)
+	return Lag.Measure(4, options.startsAt)
 end
 
 Spec["an engine call is blamed on the script function that made it"] = function()
@@ -99,16 +101,24 @@ Spec["at 15 draws to 60 beats, what runs for a picture costs four times as much 
 	assert(aim.name == "aim S.Camera:1" and isNear(aim.weight, 400), `{aim.name} {aim.weight}`)
 	assert(think.weight == 100, tostring(think.weight))
 	assert(isNear(side.scriptMs, 500 / 240), tostring(side.scriptMs))
+	assert(isNear(side.undrawn, 4) and isNear(side.draws, 15), `{side.undrawn} {side.draws}`)
 end
 
-Spec["only remotes fired for a picture are sent more often when each frame is drawn"] = function()
-	for drawnMs, times in { [0] = 1, [10] = 4 } do
-		local side = fakeSide({ beatsPerDraw = 4, functions = {
-			{ name = "FireServer", ownMs = 10, totalMs = 10, drawnMs = drawnMs, caller = "aim S.Camera:1" },
-			{ name = "aim", script = "S.Camera", line = 1, ownMs = 50, totalMs = 60, drawnMs = 50 - 5 * drawnMs },
-		} })
-		assert(isNear(side.sendsUndrawn, times), `{side.sendsUndrawn}, not {times}`)
+Spec["a client seen to send, and never for a picture, doesn't send more when each frame is drawn"] = function()
+	local function maySend(...: any): boolean
+		return fakeSide({ functions = { ... } }).maySendDrawn
 	end
+	local function firing(drawnMs: number): any
+		return { name = "RemoteEvent.FireServer", ownMs = 10, totalMs = 10, drawnMs = drawnMs, caller = "aim S.Camera:1" }
+	end
+	assert(maySend(firing(0)) == false and maySend(firing(0), firing(2)) and maySend())
+end
+
+Spec["it starts when the other side does"] = function()
+	local startsAt = os.clock() + 1.5
+	local sampledAt = 0
+	local side = fakeSide({ startsAt = startsAt * 1000, onStart = function() sampledAt = os.clock() end })
+	assert(math.abs(sampledAt - startsAt) < 0.05 and side.seconds == 4, `{sampledAt - startsAt}s off, over {side.seconds}s`)
 end
 
 Spec["the game's long frames are freezes, and the one that reading the memory holds up isn't"] = function()

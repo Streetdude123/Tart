@@ -79,8 +79,9 @@ Spec["only leaks worth a megabyte a minute are given as steady, worst first"] = 
 		{ { ["S.Maps"] = 6 * MB, ["S.Small"] = 15 * KB, ["S.Leaky"] = 50 * KB }, { ["S.Holder"] = { Part = 200 } } },
 		{ { ["S.Maps"] = 6 * MB, ["S.Small"] = 30 * KB, ["S.Leaky"] = 100 * KB }, { ["S.Holder"] = { Part = 400 } } }
 	))
-	local text = table.concat(growing, "\n")
-	assert(text == "S.Holder: holds 400 removed Part (+400)\nS.Leaky: 100 KB (+100 KB)", text)
+	assert(#growing == 2 and growing[1].weight > growing[2].weight, tostring(#growing))
+	assert(growing[1].name == "S.Holder" and growing[1].amount == "holds 400 removed Part (+400)", growing[1].amount)
+	assert(growing[2].name == "S.Leaky" and growing[2].amount == "100 KB (+100 KB)", growing[2].amount)
 end
 
 Spec["held instances that pile up are steady while garbage comes and goes"] = function()
@@ -163,7 +164,7 @@ local function profileScripts(isEdit: boolean, modules: { [string]: any }): any
 		given[name] = module
 	end
 	local game = { GetService = function(): any return { IsEdit = function(): boolean return isEdit end } end }
-	return loadPlugin("Tools/ProfileScripts", { modules = given, globals = { game = game } })
+	return loadPlugin("Tools/ProfileScripts", { modules = given, globals = { game = game, DateTime = { now = function(): any return { UnixTimestampMillis = 1_000 } end } } })
 end
 
 Spec["profile_scripts hands memory to the live context and allows its seconds"] = function()
@@ -199,6 +200,7 @@ Spec["profile_scripts with no options asks both sides, and says which one failed
 		local reply = Tool.Run({})
 		assert(os.clock() - startedAt < 6, "one side waited for the other")
 		assert(asked.server and asked.server.player == nil and asked.client.player == 2, "which players were asked")
+		assert(asked.server.startsAt > 1_000 and asked.server.startsAt == asked.client.startsAt, "they start apart")
 		local text = reply.content[1].text
 		if failing == "none" then
 			assert(text == "server and client" and not reply.isError, text)

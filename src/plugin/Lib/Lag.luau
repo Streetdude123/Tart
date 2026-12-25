@@ -19,7 +19,8 @@ local Verdict = require(script.Parent.Verdict)
 -- Under this it is settling, not moving.
 local MOVING_SPEED = 0.1
 local SETTLE_SECONDS = 0.2
-local FIRES: { [string]: boolean } = { FireServer = true, InvokeServer = true }
+local INVOKE = "InvokeServer"
+local FIRES: { [string]: boolean } = { FireServer = true, [INVOKE] = true }
 
 local Lag = {}
 
@@ -58,11 +59,7 @@ local function interfacesNow(): { Verdict.Culprit }
 		end
 	end
 	show((Players.LocalPlayer :: any).PlayerGui)
-	local culprits: { Verdict.Culprit } = {}
-	for _, place in Blame.Places(shown) do
-		table.insert(culprits, { name = place.name, amount = "", weight = place.share })
-	end
-	return culprits
+	return Blame.Culprits(shown, "(most elements)")
 end
 
 local function moversNow(): { Verdict.Culprit }
@@ -71,11 +68,7 @@ local function moversNow(): { Verdict.Culprit }
 		if part.Anchored or part.AssemblyLinearVelocity.Magnitude + part.AssemblyAngularVelocity.Magnitude < MOVING_SPEED then continue end
 		moving[part] = 1
 	end
-	local culprits: { Verdict.Culprit } = {}
-	for _, place in Blame.Places(moving) do
-		table.insert(culprits, { name = place.name, amount = "moving", weight = place.share })
-	end
-	return Verdict.Worst(culprits)
+	return Blame.Culprits(moving, "moving")
 end
 
 -- A game that is slow in every frame is slow, not freezing.
@@ -94,7 +87,57 @@ local function freezesOf(gaps: { number }): { count: number, worstMs: number, to
 	return freezes
 end
 
-function Lag.Measure(seconds: number): Verdict.Side
+type Watch = {
+	-- For what isn't the game's doing: frames from now on don't count, until a moment after Resume.
+	Pause: () -> (),
+	Resume: () -> (),
+	Stop: () -> { [string]: number },
+	gaps: { number },
+}
+
+local function watchFrames(): Watch
+	local watch = { gaps = {} } :: Watch
+	local sums = { frames = 0, draws = 0, physics = 0, received = 0, sent = 0, triangles = 0, drawCalls = 0, interfaceCalls = 0 }
+	local pausedUntil = os.clock() + SETTLE_SECONDS
+	local lastAt: number? = nil
+	local connections = { RunService.Heartbeat:Connect(function()
+		local now = os.clock()
+		if now < pausedUntil then
+			lastAt = nil
+			return
+		end
+		if lastAt then table.insert(watch.gaps, (now - lastAt) * 1000) end
+		lastAt = now
+		local triangles, drawCalls = Drawing.Count()
+		sums.frames += 1
+		sums.physics += Stats.PhysicsStepTimeMs
+		sums.received += Stats.DataReceiveKbps + Stats.PhysicsReceiveKbps
+		sums.sent += Stats.DataSendKbps + Stats.PhysicsSendKbps
+		sums.triangles += triangles
+		sums.drawCalls += drawCalls
+		sums.interfaceCalls += Stats.UI2DDrawcallCount
+	end) }
+	if RunService:IsClient() then
+		table.insert(connections, RunService.PreRender:Connect(function()
+			if os.clock() >= pausedUntil then sums.draws += 1 end
+		end))
+	end
+	local stop = Scope.Owe(function()
+		for _, connection in connections do
+			connection:Disconnect()
+		end
+	end)
+	function watch.Pause() pausedUntil = math.huge end
+	function watch.Resume() pausedUntil = os.clock() + SETTLE_SECONDS end
+	function watch.Stop(): { [string]: number }
+		stop()
+		return sums
+	end
+	return watch
+end
+
+-- `startsAt` has the other side pause and start at the same time, as reading the memory holds up both.
+function Lag.Measure(seconds: number, startsAt: number?): Verdict.Side
 	local readings: { Memory.Reading } = {}
 	local notes: { string } = {}
 	local unread: string? = nil
@@ -103,92 +146,66 @@ function Lag.Measure(seconds: number): Verdict.Side
 		if ok then table.insert(readings, reading) else unread = `memory not read: {Failure.Text(reading)}` end
 	end
 
-	local frames, draws, lastAt = 0, 0, nil :: number?
-	local gaps: { number } = {}
-	local sums = { physics = 0, received = 0, physicsSent = 0, triangles = 0, drawCalls = 0, interfaceCalls = 0 }
-	local function watchFrame()
-		local now = os.clock()
-		if lastAt then table.insert(gaps, (now - lastAt) * 1000) end
-		lastAt = now
-		frames += 1
-		sums.physics += Stats.PhysicsStepTimeMs
-		sums.received += Stats.DataReceiveKbps + Stats.PhysicsReceiveKbps
-		sums.physicsSent += Stats.PhysicsSendKbps
-		local triangles, drawCalls = Drawing.Count()
-		sums.triangles += triangles
-		sums.drawCalls += drawCalls
-		sums.interfaceCalls += Stats.UI2DDrawcallCount
-	end
-	-- Reading the memory can hold up a frame of either side, which isn't the game's doing.
-	local pausedUntil = math.huge
-
 	readMemory()
 	local hear = Traffic.Watch()
+	if startsAt then Scope.Wait((startsAt - DateTime.now().UnixTimestampMillis) / 1000) end
 	local unsampled = Sampler.Start()
+	local stopSampling = Scope.Owe(Sampler.Stop)
 	local startedAt = os.clock()
-	local connection = RunService.Heartbeat:Connect(function()
-		if os.clock() >= pausedUntil then watchFrame() else lastAt = nil end
-	end)
-	pausedUntil = startedAt + SETTLE_SECONDS
-	local drawing = if RunService:IsClient() then RunService.PreRender:Connect(function()
-		if os.clock() >= pausedUntil then draws += 1 end
-	end) else nil
-	local unwatch = Scope.Owe(function()
-		connection:Disconnect()
-		if drawing then drawing:Disconnect() end
-		Sampler.Stop()
-	end)
+	local watch = watchFrames()
 	Scope.Wait(seconds / 2)
-	pausedUntil = math.huge
+	watch.Pause()
 	readMemory()
-	pausedUntil = os.clock() + SETTLE_SECONDS
-	Scope.Wait(seconds / 2)
-	unwatch()
+	watch.Resume()
+	Scope.Wait(startedAt + seconds - os.clock())
+	local sums = watch.Stop()
+	stopSampling()
 	local took = os.clock() - startedAt
 	local traffic = hear()
-	if traffic.note then table.insert(notes, traffic.note) end
 	readMemory()
 	local samples = if unsampled then Samples.Failed(unsampled) else Sampler.Read()
+	if traffic.note then table.insert(notes, traffic.note) end
 	if unread then table.insert(notes, unread) end
 	if samples.problem then table.insert(notes, `scripts not sampled: {samples.problem}`) end
 
 	local watchedMs = 0
-	for _, gap in gaps do
+	for _, gap in watch.gaps do
 		watchedMs += gap
 	end
+	local frames = math.max(sums.frames, 1)
+	local framesPerMs = if watchedMs > 0 then #watch.gaps / watchedMs else 0
 	-- Sampling went on while the frames weren't watched.
-	local sampledFrames = if watchedMs > 0 and samples.windowMs > 0 then frames * samples.windowMs / watchedMs else math.max(frames, 1)
-
+	local sampledFrames = math.max(framesPerMs * samples.windowMs, 1)
 	-- Studio draws a window without focus 15 times a second, so what scripts do for each picture costs a player more.
-	local undrawn = if draws > 0 then math.max(frames / draws, 1) else 1
+	local undrawn = if sums.draws > 0 then math.max(frames / sums.draws, 1) else 1
 	local function spentBy(row: Samples.Function): number
 		return row.ownMs + row.drawnMs * (undrawn - 1)
 	end
-	local luauMs, firingMs, firingSpent = 0, 0, 0
+	local luauMs, firingMs, firingDrawnMs = 0, 0, 0
+	local invokers: { Verdict.Culprit } = {}
 	for _, row in samples.functions do
 		luauMs += spentBy(row)
-		if row.script or not FIRES[string.match(row.name, "[%w]+$") or ""] then continue end
+		local call = string.match(row.name, "%w+$") or ""
+		if row.script or not FIRES[call] then continue end
+		if call == INVOKE and row.caller then table.insert(invokers, { name = row.caller, amount = "", weight = row.ownMs }) end
 		firingMs += row.ownMs
-		firingSpent += spentBy(row)
+		firingDrawnMs += row.drawnMs
 	end
 
-	frames = math.max(frames, 1)
 	local side: Verdict.Side = {
 		seconds = math.round(took),
-		frames = frames,
 		scriptMs = luauMs / sampledFrames,
 		physicsMs = sums.physics / frames,
-		freezes = freezesOf(gaps),
+		freezes = freezesOf(watch.gaps),
 		scripts = scriptsOf(samples, sampledFrames, spentBy),
 		movers = {},
 		received = sums.received / frames,
-		draws = if watchedMs > 0 then draws * 1000 / watchedMs else 0,
-		undrawn = undrawn,
-		sendsUndrawn = if firingMs > 0 then firingSpent / firingMs else nil,
-		physicsSent = sums.physicsSent / frames,
+		sent = sums.sent / frames,
 		heard = traffic.heard,
-		heardKb = traffic.heardKb,
-		heardPace = traffic.heardPace,
+		invokers = Verdict.Worst(invokers),
+		draws = sums.draws * framesPerMs * 1000 / frames,
+		undrawn = undrawn,
+		maySendDrawn = firingMs == 0 or firingDrawnMs > 0,
 		changes = traffic.changes,
 		jerky = traffic.jerky,
 		triangles = sums.triangles / frames,
@@ -200,8 +217,8 @@ function Lag.Measure(seconds: number): Verdict.Side
 		notes = notes,
 	}
 	if side.physicsMs >= Verdict.PHYSICS_MS then side.movers = moversNow() end
-	if draws > 0 and Verdict.Drawn(side.triangles, side.drawCalls) >= 1 then side.drawers = Drawing.Places(Verdict.Drawn) end
-	if draws > 0 and side.interfaceCalls >= Verdict.INTERFACE_CALLS then side.interfaces = interfacesNow() end
+	if side.draws > 0 and Verdict.Drawn(side.triangles, side.drawCalls) >= 1 then side.drawers = Drawing.Places(Verdict.Drawn) end
+	if side.draws > 0 and side.interfaceCalls >= Verdict.INTERFACE_CALLS then side.interfaces = interfacesNow() end
 	return side
 end
 

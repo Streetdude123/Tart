@@ -10,6 +10,7 @@
 local RunService = game:GetService("RunService")
 
 local Bridge = require(script.Parent.Parent.Bridge)
+local Deadline = require(script.Parent.Parent.Exec.Deadline)
 local Env = require(script.Parent.Parent.Env)
 local Marker = require(script.Parent.Parent.Lib.Marker)
 local Memory = require(script.Parent.Parent.Lib.Memory)
@@ -23,6 +24,7 @@ local DEFAULT_SECONDS = 2
 local MAX_TARGETS = 8
 local MAX_TOTAL_SECONDS = 120
 local LAG_SECONDS = 4
+local LAG_SETUP_MS = 400
 
 type Result = Reply.Result
 
@@ -193,8 +195,16 @@ Tool.Definition = {
 	timeoutMs = 240000,
 }
 
+local function wantsVerdict(arguments: any): boolean
+	for _, load in { "observe", "memory", "targets", "sections", "autoSections" } do
+		if arguments[load] ~= nil then return false end
+	end
+	return true
+end
+
 -- The seconds are those of the targets and `memory` together.
 local function checkLoad(arguments: any): (string?, number)
+	if wantsVerdict(arguments) then return nil, 0 end
 	local targets, memory = arguments.targets, arguments.memory
 	if memory ~= nil and (type(memory) ~= "number" or not (memory >= 0 and memory <= MAX_TOTAL_SECONDS)) then
 		return `memory is a number of seconds, 0 to {MAX_TOTAL_SECONDS}`, 0
@@ -270,6 +280,7 @@ end
 -- The playtest half. Everything real is Profile.Hammer, so a timeline event can do the same thing
 -- without a tool call per target.
 local function capture(arguments: any): Result
+	if wantsVerdict(arguments) then return Reply.Fail("why the game is laggy takes both sides, so ask from edit, or pass observe or targets here") end
 	local problem = checkLoad(arguments)
 	if problem then
 		return Reply.Fail(problem)
@@ -290,44 +301,36 @@ local function capture(arguments: any): Result
 	return Reply.Text(body, failed or not ran)
 end
 
-local function wantsVerdict(arguments: any): boolean
-	for _, load in { "observe", "memory", "targets", "sections", "autoSections" } do
-		if arguments[load] ~= nil then return false end
-	end
-	return true
-end
-
 -- The server and a client over the same seconds, since what one sends the other gets.
 local function findLag(player: number): (string, boolean)
 	local sides: { [string]: any } = {}
 	local problem: string? = nil
-	local waiting = 2
-	local scope = Scope.Current()
+	local left = 2
+	local both = Deadline.Gate()
+	local startsAt = DateTime.now().UnixTimestampMillis + LAG_SETUP_MS
 	for _, context in { "server", "client" } do
-		local function ask()
+		Scope.Task.spawn(function()
 			local reached, result = Bridge.Invoke("peer", {
-				action = "find lag", context = context, player = if context == "client" then player else nil, seconds = LAG_SECONDS,
+				action = "find lag", context = context, player = if context == "client" then player else nil,
+				seconds = LAG_SECONDS, startsAt = startsAt,
 			}, LAG_SECONDS + 60)
 			if reached and not result.isError then
 				sides[context] = result.structuredContent
 			else
 				problem = `couldn't measure the {context}: {if reached then Reply.Texts(result)[1] else tostring(result)}`
 			end
-			waiting -= 1
-		end
-		if scope then Scope.Spawn(scope, ask) else task.spawn(ask) end
+			left -= 1
+			if left == 0 then both.Open() end
+		end)
 	end
-	while waiting > 0 do
-		Scope.Wait(0.05)
-	end
+	if not both.Wait(Scope.Deadline()) then return `it stopped {Deadline.Spent(Scope.Deadline())}`, true end
 	if problem then return problem, true end
 	return Verdict.Describe(sides.server, sides.client), false
 end
 
 local function orchestrate(arguments: any): Result
 	local isVerdict = wantsVerdict(arguments)
-	local problem, totalSeconds = nil :: string?, 0
-	if not isVerdict then problem, totalSeconds = checkLoad(arguments) end
+	local problem, totalSeconds = checkLoad(arguments)
 	if problem then
 		return Reply.Fail(problem)
 	end

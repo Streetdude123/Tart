@@ -72,6 +72,7 @@ local function fakeGame(isServer: boolean): any
 		services[name] = instance(name, game)
 		services[name].ClassName = name
 	end
+	services.Workspace.DistributedGameTime = 1
 	world.services = services
 	local remotes: { any } = {}
 	function world.remote(name: string, waiting: { any }?): any
@@ -119,7 +120,7 @@ Spec["events that waited for a listener are noted, not counted as traffic"] = fu
 	local got = hear()
 	assert(#got.heard == 1 and got.heard[1].name == "ReplicatedStorage.Busy", tostring(#got.heard))
 	assert(got.heard[1].amount == "fired 100 times/s with about 14 bytes", got.heard[1].amount)
-	assert(math.abs(got.heardKb - 1400 / 1024) < 0.01, tostring(got.heardKb))
+	assert(math.abs(got.heard[1].weight - 1400 / 1024) < 0.01, tostring(got.heard[1].weight))
 	expectContains(got.note, `waited for a listener on {late:GetFullName()}`)
 end
 
@@ -128,14 +129,14 @@ Spec["the server's changes are named by what they cost to send, without those no
 	local door = world.instance("Door", world.services.Workspace)
 	local lamp = world.instance("Lamp", world.services.Workspace, { Lit = true })
 	local spare = world.instance("Spare", world.services.ServerStorage)
-	local remote = world.remote("Aim")
+	local remote, player = world.remote("Aim"), { Name = "Player1" }
 	local hear = world.Traffic.Watch()
 	task.wait(1)
 	for _ = 1, 60 do
 		world.game.ItemChanged.Fire(door, "CFrame")
 		world.game.ItemChanged.Fire(door, "Position")
 		lamp.AttributeChanged.Fire("Lit")
-		remote.OnServerEvent.Fire({ Name = "Player1" })
+		remote.OnServerEvent.Fire(player)
 	end
 	for _ = 1, 900 do
 		world.game.ItemChanged.Fire(spare, "CFrame")
@@ -148,6 +149,49 @@ Spec["the server's changes are named by what they cost to send, without those no
 	local text = table.concat(said, "; ")
 	assert(text == "Workspace.Door moved 60 times/s; Workspace.Lamp attribute Lit changed 60 times/s", text)
 	assert(#got.heard == 1 and got.heard[1].amount == "fired 60 times/s with about 9 bytes", got.heard[1].amount)
+end
+
+Spec["of two players who send, the heavier one is told, not both together"] = function()
+	local world = fakeGame(true)
+	local aim, chat = world.remote("Aim"), world.remote("Chat")
+	local light, heavy = { Name = "Light" }, { Name = "Heavy" }
+	local hear = world.Traffic.Watch()
+	task.wait(1)
+	for index = 1, 60 do
+		world.services.Workspace.DistributedGameTime = 1 + index // 2
+		aim.OnServerEvent.Fire(light, "abc")
+		aim.OnServerEvent.Fire(heavy, "abc")
+		if index <= 20 then chat.OnServerEvent.Fire(heavy, "abc") end
+	end
+	local heard = hear().heard
+	table.sort(heard, function(a: any, b: any) return a.weight > b.weight end)
+	assert(#heard == 2 and heard[1].name == "ReplicatedStorage.Aim" and heard[2].name == "ReplicatedStorage.Chat", tostring(#heard))
+	assert(heard[1].amount == "fired 60 times/s with about 14 bytes", heard[1].amount)
+	assert(math.abs(heard[1].pace - 31) < 0.1, `in {heard[1].pace} frames a second`)
+end
+
+Spec["one event is enough to know a remote's size"] = function()
+	local world = fakeGame(false)
+	local remote = world.remote("Save")
+	local hear = world.Traffic.Watch()
+	task.wait(1)
+	remote.OnClientEvent.Fire("abc")
+	local save = hear().heard[1]
+	assert(save and save.amount == "fired 1 times/s with about 14 bytes", save and save.amount)
+end
+
+Spec["what was moved and is gone by the end is named where it was"] = function()
+	local world = fakeGame(true)
+	local shots = world.instance("Shots", world.services.Workspace)
+	local hear = world.Traffic.Watch()
+	task.wait(1)
+	for _ = 1, 20 do
+		local shot = world.instance("Bullet", shots)
+		world.game.ItemChanged.Fire(shot, "CFrame")
+		shot.Parent = nil
+	end
+	local changes = hear().changes
+	assert(changes[1].name == "Workspace.Shots.Bullet x20", changes[1].name)
 end
 
 Spec["what the server moves again and again is jerky, and a door that opens isn't"] = function()

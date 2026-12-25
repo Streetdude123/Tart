@@ -562,6 +562,9 @@
         "seconds": {
           "type": "number"
         },
+        "startsAt": {
+          "type": "number"
+        },
         "way": {
           "type": "array"
         }

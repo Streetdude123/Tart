@@ -11,11 +11,8 @@ local Scope = require(script.Parent.Parent.Exec.Scope)
 local Verdict = require(script.Parent.Verdict)
 
 export type Heard = {
-	-- What arrived here by remotes, worst first.
-	heard: { Verdict.Culprit },
-	heardKb: number,
-	-- In how many frames a second the first of `heard` arrived.
-	heardPace: number,
+	-- What arrived here by remotes: in a client from the server, and in the server from the player that sent most.
+	heard: { Verdict.Arrival },
 	-- What the server's scripts changed, which every player is sent.
 	changes: { Verdict.Culprit },
 	jerky: { Verdict.Culprit },
@@ -24,6 +21,8 @@ export type Heard = {
 
 local KB = 1024
 local CALL_BYTES = 9
+-- Going through every table that arrives would slow a game that sends many. The first is always sized.
+local SIZE_EVERY = 5
 -- Measured in Studio 0.751 by changing 300 to 500 parts each frame.
 local CHANGE_BYTES: { [string]: number } = { CFrame = 36 }
 local OTHER_CHANGE_BYTES = 16
@@ -67,42 +66,74 @@ local function isSent(instance: Instance, homes: Blame.Homes): boolean
 	return true
 end
 
-type Row = { path: string, calls: number, bytes: number, frames: number, lastFrame: number, isWaiting: boolean }
+type Row = { path: string, calls: number, sized: number, bytes: number, frames: number, lastFrame: number }
 
-local function hearRemotes(connections: { RBXScriptConnection }): { Row }
-	local rows: { Row } = {}
+-- By who sent it, and which remotes had events waiting for a listener.
+local function hearRemotes(connections: { RBXScriptConnection }): ({ [any]: { [Instance]: Row } }, { string })
+	local senders: { [any]: { [Instance]: Row } } = {}
+	local waiting: { string } = {}
 	local isServer = RunService:IsServer()
 	local isStarting = true
 	for _, remote: any in game:QueryDescendants("RemoteEvent, UnreliableRemoteEvent") do
-		local row = { path = remote:GetFullName(), calls = 0, bytes = 0, frames = 0, lastFrame = 0, isWaiting = false }
-		table.insert(rows, row)
-		local function count(...: any)
+		local early = 0
+		local function count(sender: any, ...: any)
 			-- What waited for a first listener comes at once.
 			if isStarting then
-				row.isWaiting = row.calls > 0
-				row.calls += 1
+				early += 1
+				if early == 2 then table.insert(waiting, remote:GetFullName()) end
 				return
 			end
+			local rows = senders[sender] or {}
+			senders[sender] = rows
+			local row = rows[remote]
+			if not row then
+				row = { path = remote:GetFullName(), calls = 0, sized = 0, bytes = 0, frames = 0, lastFrame = 0 }
+				rows[remote] = row
+			end
+			if row.calls % SIZE_EVERY == 0 then
+				row.sized += 1
+				row.bytes += CALL_BYTES
+				for index = 1, select("#", ...) do
+					row.bytes += Traffic.Size((select(index, ...)))
+				end
+			end
 			row.calls += 1
-			row.bytes += CALL_BYTES
 			if row.lastFrame ~= workspace.DistributedGameTime then
 				row.lastFrame = workspace.DistributedGameTime
 				row.frames += 1
 			end
-			for index = 1, select("#", ...) do
-				row.bytes += Traffic.Size((select(index, ...)))
-			end
 		end
 		table.insert(connections, if isServer
-			then remote.OnServerEvent:Connect(function(_: Player, ...) count(...) end)
-			else remote.OnClientEvent:Connect(count))
+			then remote.OnServerEvent:Connect(count)
+			else remote.OnClientEvent:Connect(function(...)
+				count("server", ...)
+			end))
 	end
 	RunService.Heartbeat:Wait()
 	isStarting = false
-	for _, row in rows do
-		row.calls = 0
+	return senders, waiting
+end
+
+-- Of the sender that sent most.
+local function arrivalsOf(senders: { [any]: { [Instance]: Row } }, seconds: number): { Verdict.Arrival }
+	local most: { Verdict.Arrival }, mostKb = {}, 0
+	for _, rows in senders do
+		local arrivals: { Verdict.Arrival } = {}
+		local all = 0
+		for _, row in rows do
+			local size = row.bytes / row.sized
+			local kb = size * row.calls / seconds / KB
+			all += kb
+			table.insert(arrivals, {
+				name = row.path,
+				amount = `fired {Verdict.Count(row.calls / seconds)} times/s with about {Verdict.Count(size)} bytes`,
+				weight = kb,
+				pace = row.frames / seconds,
+			})
+		end
+		if all > mostKb then most, mostKb = arrivals, all end
 	end
-	return rows
+	return most
 end
 
 type Costs = { [string]: { [Instance]: number } }
@@ -161,18 +192,10 @@ local function jerkyOf(changes: Costs, seconds: number): { Verdict.Culprit }
 	for instance, times in changes.CFrame or {} do
 		if times / seconds >= MOTION_RATE and instance:IsA("BasePart") and instance:IsDescendantOf(workspace) then moved[instance] = times end
 	end
-	local jerky: { Verdict.Culprit } = {}
-	for _, place in Blame.Places(moved) do
-		table.insert(jerky, { name = place.name, amount = "", weight = place.share })
-	end
-	return jerky
+	return Blame.Culprits(moved, "")
 end
 
-local function noteOf(rows: { Row }): string?
-	local waiting: { string } = {}
-	for _, row in rows do
-		if row.isWaiting then table.insert(waiting, row.path) end
-	end
+local function noteOf(waiting: { string }): string?
 	if #waiting == 0 then return nil end
 	table.sort(waiting)
 	local more = if #waiting > MOST_NAMED then ` and {#waiting - MOST_NAMED} more` else ""
@@ -187,34 +210,18 @@ function Traffic.Watch(): () -> Heard
 			connection:Disconnect()
 		end
 	end)
-	local rows = hearRemotes(connections)
+	local senders, waiting = hearRemotes(connections)
 	local changes: Costs, homes: Blame.Homes = {}, {}
 	if RunService:IsServer() then changes, homes = hearChanges(connections) end
 	local startedAt = os.clock()
 	return function()
 		local took = os.clock() - startedAt
 		stop()
-		local heard: { Verdict.Culprit } = {}
-		local heardKb = 0
-		local most: Row? = nil
-		for _, row in rows do
-			if row.calls == 0 then continue end
-			local kb = row.bytes / took / KB
-			heardKb += kb
-			if not most or row.bytes > most.bytes then most = row end
-			table.insert(heard, {
-				name = row.path,
-				amount = `fired {Verdict.Count(row.calls / took)} times/s with about {Verdict.Count(row.bytes / row.calls)} bytes`,
-				weight = kb,
-			})
-		end
 		return {
-			heard = Verdict.Worst(heard),
-			heardKb = heardKb,
-			heardPace = if most then most.frames / took else 0,
+			heard = arrivalsOf(senders, took),
 			changes = Verdict.Worst(culpritsOf(changes, homes, took)),
 			jerky = jerkyOf(changes, took),
-			note = noteOf(rows),
+			note = noteOf(waiting),
 		}
 	end
 end

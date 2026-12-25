@@ -35,13 +35,14 @@ Tool.Definition = {
 			noted = { type = "object" },
 			way = { type = "array" },
 			seconds = { type = "number" },
+			startsAt = { type = "number" },
 		},
 		required = { "action" },
 	},
 	tags = { title = "Peer", internal = true },
 }
 
-function Tool.Run(arguments: { action: string?, lag: number?, device: string?, noted: { [string]: any }?, way: { any }?, seconds: number? }): Result
+function Tool.Run(arguments: { action: string?, lag: number?, device: string?, noted: { [string]: any }?, way: { any }?, seconds: number?, startsAt: number? }): Result
 	if arguments.action == "watch" then
 		if not Crashes.Listen() then return Reply.Fail("this Studio's debugger can't be used") end
 		return Reply.Text("watching")
@@ -61,7 +62,7 @@ function Tool.Run(arguments: { action: string?, lag: number?, device: string?, n
 		return Reply.Text("done")
 	end
 	if arguments.action == "find lag" then
-		return { content = {}, structuredContent = Lag.Measure(arguments.seconds or 1) }
+		return { content = {}, structuredContent = Lag.Measure(arguments.seconds or 1, arguments.startsAt) }
 	end
 	Crashes.Stop()
 	Errors.Flush()

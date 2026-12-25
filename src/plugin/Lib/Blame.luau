@@ -17,6 +17,8 @@ local SOME = 0.2
 
 local Blame = {}
 
+Blame.SOME = SOME
+
 local function newNode(path: string): Node
 	return { path = path, cost = 0, items = {}, count = 0, children = {} }
 end
@@ -68,16 +70,25 @@ function Blame.Name(node: Node): string
 	return if node.count > 1 then `{node.path} x{node.count}` else node.path
 end
 
+function Blame.Sorted(nodes: { [any]: Node }): { Node }
+	local sorted: { Node } = {}
+	for _, node in nodes do
+		table.insert(sorted, node)
+	end
+	table.sort(sorted, function(a, b)
+		if a.cost ~= b.cost then return a.cost > b.cost end
+		return a.path < b.path
+	end)
+	return sorted
+end
+
 -- Those of `children` to look at instead of their parent, worst first, and whether there's just one to look into.
 function Blame.Heaviest(children: { [any]: Node }, all: number): ({ Node }, boolean)
 	local heavy: { Node } = {}
 	for _, child in children do
 		if child.cost >= all * SOME then table.insert(heavy, child) end
 	end
-	table.sort(heavy, function(a, b)
-		if a.cost ~= b.cost then return a.cost > b.cost end
-		return a.path < b.path
-	end)
+	heavy = Blame.Sorted(heavy)
 	local isOne = heavy[1] ~= nil and heavy[1].cost >= all * MOST
 	return if isOne then { heavy[1] } else heavy, isOne
 end
@@ -97,6 +108,14 @@ function Blame.Places(costs: { [Instance]: number }, homes: Homes?): { Place }
 		table.insert(places, { name = Blame.Name(node), share = node.cost / root.cost })
 	end
 	return places
+end
+
+function Blame.Culprits(costs: { [Instance]: number }, amount: string): { { name: string, amount: string, weight: number } }
+	local culprits = {}
+	for _, place in Blame.Places(costs) do
+		table.insert(culprits, { name = place.name, amount = amount, weight = place.share })
+	end
+	return culprits
 end
 
 return Blame

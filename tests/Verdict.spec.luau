@@ -11,8 +11,8 @@ local NO_FREEZES = { count = 0, worstMs = 0, totalMs = 0 }
 
 local function side(more: { [string]: any }?): any
 	local made: { [string]: any } = {
-		seconds = 4, frames = 240, scriptMs = 1, physicsMs = 0.5, freezes = NO_FREEZES, scripts = {}, movers = {},
-		received = 3, physicsSent = 1, draws = 60, undrawn = 1, sendsUndrawn = 1, heard = {}, heardKb = 0, heardPace = 0, changes = {}, jerky = {},
+		seconds = 4, scriptMs = 1, physicsMs = 0.5, freezes = NO_FREEZES, scripts = {}, movers = {},
+		received = 3, sent = 1, invokers = {}, draws = 60, undrawn = 1, maySendDrawn = true, heard = {}, changes = {}, jerky = {},
 		triangles = 80_000, drawCalls = 90, drawers = {}, interfaceCalls = 20, interfaces = {}, growing = {}, notes = {},
 	}
 	for key, value in more or {} do
@@ -23,6 +23,10 @@ end
 
 local function culprit(name: string, amount: string, weight: number?): any
 	return { name = name, amount = amount, weight = weight or 1 }
+end
+
+local function arrival(name: string, amount: string, kb: number, pace: number): any
+	return { name = name, amount = amount, weight = kb, pace = pace }
 end
 
 local function lineWith(text: string, wanted: string): string
@@ -63,6 +67,17 @@ Spec["one long frame isn't a freeze, and two are, blamed on the scripts that fil
 	assert(lineWith(frozen(2), "freezes") == "1. freezes 2 times, up to 400 ms (healthy: under 50 ms): S.Brain:12 think", frozen(2))
 end
 
+Spec["a freeze by the scripts that are already too slow is told with them, and lifts them"] = function()
+	local text = Verdict.Describe(
+		side({ scriptMs = 12, scripts = { culprit("S.Brain:12 think", "10 ms", 900) }, freezes = { count = 2, worstMs = 400, totalMs = 800 } }),
+		side({ physicsMs = 15 })
+	)
+	local lines = string.split(text, "\n")
+	assert(lines[2] == "1. server scripts 12 ms a frame, freezing 2 times, up to 400 ms (healthy: under 8.0 ms): S.Brain:12 think 10 ms", lines[2])
+	expectContains(lines[3], "2. physics")
+	lacks(text, "freezes")
+end
+
 Spec["a freeze that scripts don't explain says so"] = function()
 	local text = Verdict.Describe(side(), side({ scripts = { culprit("S.Brain:12 think", "1.0 ms") }, freezes = { count = 3, worstMs = 900, totalMs = 2_000 } }))
 	expectContains(lineWith(text, "freezes"), "): not a script's work")
@@ -76,10 +91,10 @@ end
 
 Spec["a leak both sides see is named once, beside one only a client has"] = function()
 	local text = Verdict.Describe(
-		side({ growing = { "S.Shop: 3.0 MB (+2.0 MB)" } }),
-		side({ growing = { "S.Shop: 1.0 MB (+0.9 MB)", "P.Hud: 500 KB (+90 KB)" } })
+		side({ growing = { culprit("S.Shop", "3.0 MB (+2.0 MB)", 9) } }),
+		side({ growing = { culprit("P.Hud", "2.0 MB (+0.9 MB)", 4), culprit("S.Shop", "1.0 MB (+0.9 MB)", 4) } })
 	)
-	expectContains(text, "1. memory keeps growing: S.Shop: 3.0 MB (+2.0 MB); P.Hud: 500 KB (+90 KB)")
+	expectContains(text, "1. memory keeps growing: S.Shop 3.0 MB (+2.0 MB); P.Hud 2.0 MB (+0.9 MB)")
 	assert(select(2, string.gsub(text, "S%.Shop", "")) == 1, text)
 end
 
@@ -90,28 +105,24 @@ end
 
 Spec["remotes and changes are blamed for the way they go"] = function()
 	local text = Verdict.Describe(
-		side({ heardKb = 79, heard = { culprit("RS.Aim", "fired 60 times/s", 79) }, changes = { culprit("Workspace.Door", "moved 60 times/s", 40) } }),
-		side({ received = 90, heardKb = 50, heard = { culprit("RS.Effects", "fired 90 times/s", 50) } })
+		side({ heard = { arrival("RS.Aim", "fired 60 times/s", 79, 60) }, changes = { culprit("Workspace.Door", "moved 60 times/s", 40) } }),
+		side({ received = 90, heard = { arrival("RS.Effects", "fired 90 times/s", 50, 60) } })
 	)
 	expectContains(lineWith(text, "network to each player"), "90 KB/s (healthy: under 50): RS.Effects fired 90 times/s; Workspace.Door moved 60 times/s")
-	expectContains(lineWith(text, "network from each player"), "about 80 KB/s (healthy: under 50): RS.Aim")
+	expectContains(lineWith(text, "network from each player"), "about 79 KB/s (healthy: under 50): RS.Aim")
 	lacks(lineWith(text, "network from each player"), "RS.Effects")
 end
 
-Spec["when the sampler caught no sending, what arrives as often as the client draws is sent for each picture"] = function()
-	local client = side({ draws = 15, undrawn = 4 })
-	client.sendsUndrawn = nil
-	local function served(pace: number): string
-		return Verdict.Describe(side({ heardKb = 15, heardPace = pace, heard = { culprit("RS.Aim", "fired 15 times/s", 15) } }), client)
+Spec["a remote that arrives as often as the client draws is sent for each picture, and one on a timer isn't"] = function()
+	local server = side({ heard = { arrival("RS.Aim", "fired 15 times/s", 15, 15.4), arrival("RS.Tick", "fired 20 times/s", 14, 20) } })
+	local function sent(client: { [string]: any }): string
+		client.draws = 15
+		return Verdict.Describe(server, side(client))
 	end
-	expectContains(served(15.4), "about 61 KB/s at 60 draws a second")
-	lacks(served(20), "RS.Aim")
-end
-
-Spec["what clients send for each picture counts as at 60 a second"] = function()
-	local server = side({ heardKb = 15, heard = { culprit("RS.Aim", "fired 15 times/s", 15) } })
-	lacks(Verdict.Describe(server, side()), "RS.Aim")
-	expectContains(Verdict.Describe(server, side({ sendsUndrawn = 4 })), "network from each player about 61 KB/s at 60 draws a second (healthy: under 50): RS.Aim")
+	local text = sent({ undrawn = 4 })
+	expectContains(text, "network from each player about 74 KB/s (healthy: under 50): RS.Aim fired 15 times/s, and more at 60 draws a second; RS.Tick fired 20 times/s\n")
+	lacks(sent({ undrawn = 4, maySendDrawn = false }), "RS.Aim")
+	lacks(sent({ undrawn = 1 }), "RS.Aim")
 end
 
 Spec["a client that drew nothing isn't judged on drawing or interface"] = function()
@@ -138,6 +149,17 @@ Spec["jerky motion has its own line, unless the network is already blamed on it"
 	lacks(busy, "jerky")
 end
 
+Spec["jerky motion keeps its line when something else moves over the network"] = function()
+	local server = side({ jerky = { culprit("Workspace.Lift", "") }, changes = { culprit("Workspace.Door", "moved 60 times/s", 40) } })
+	expectContains(Verdict.Describe(server, side({ received = 90 })), "\nmay look jerky, as the server moves it: Workspace.Lift\n")
+end
+
+Spec["jerky motion keeps its line when the same thing is only blamed for drawing"] = function()
+	local server = side({ jerky = { culprit("Workspace.Lift", "") } })
+	local client = side({ triangles = 900_000, drawers = { culprit("Workspace.Lift", "800k triangles in 1 draw calls") } })
+	expectContains(Verdict.Describe(server, client), "\nmay look jerky, as the server moves it: Workspace.Lift\n")
+end
+
 Spec["an answer with one culprit stays short"] = function()
 	local text = Verdict.Describe(
 		side({ scriptMs = 23.4, scripts = { culprit("findTarget ServerScriptService.Zombies.Brain:112", "19.2 ms, mostly Raycast") } }),
@@ -145,6 +167,19 @@ Spec["an answer with one culprit stays short"] = function()
 	)
 	expectContains(text, "1. server scripts 23 ms a frame (healthy: under 8.0 ms): findTarget ServerScriptService.Zombies.Brain:112 19.2 ms, mostly Raycast")
 	assert(#text < 500, `{#text} characters: {text}`)
+end
+
+Spec["traffic that no remote or change explains is put down to who calls RemoteFunctions, or said to be unexplained"] = function()
+	local poll = culprit("poll Shop:3", "", 2)
+	expectContains(Verdict.Describe(side(), side({ received = 200, invokers = { poll } })), "poll Shop:3 calling a RemoteFunction")
+	expectContains(Verdict.Describe(side(), side({ received = 200 })), "something else, like a RemoteFunction")
+	local changes = { culprit("Workspace.Door", "moved 60 times/s", 150) }
+	lacks(Verdict.Describe(side({ changes = changes }), side({ received = 200, invokers = { poll } })), "poll")
+end
+
+Spec["what a client sends counts, but not its receipts for what it got"] = function()
+	expectContains(Verdict.Describe(side(), side({ sent = 90 })), "network from each player about 88 KB/s")
+	lacks(Verdict.Describe(side(), side({ received = 1_000, sent = 540 })), "from each player about")
 end
 
 return Spec

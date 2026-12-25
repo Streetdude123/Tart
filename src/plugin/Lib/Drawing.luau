@@ -3,10 +3,10 @@
 -- Names what in the world costs the client's drawing. Roblox counts only the whole picture, so this hides one place after
 -- another for a frame and sees what goes away. Hiding is by LocalTransparencyModifier, which no other player sees.
 
-local RunService = game:GetService("RunService")
 local Stats: any = game:GetService("Stats")
 
 local Blame = require(script.Parent.Blame)
+local Drawn = require(script.Parent.Parent.Exec.Drawn)
 local Scope = require(script.Parent.Parent.Exec.Scope)
 local Verdict = require(script.Parent.Verdict)
 
@@ -22,13 +22,6 @@ function Drawing.Count(): (number, number)
 	return Stats.SceneTriangleCount + Stats.ShadowsTriangleCount, Stats.SceneDrawcallCount + Stats.ShadowsDrawcallCount
 end
 
-local function settled(): (number, number)
-	for _ = 1, SETTLE_FRAMES do
-		RunService.PreRender:Wait()
-	end
-	return Drawing.Count()
-end
-
 local function partsOf(node: Blame.Node, into: { BasePart }): { BasePart }
 	for _, part in node.items do
 		table.insert(into, part :: BasePart)
@@ -39,18 +32,10 @@ local function partsOf(node: Blame.Node, into: { BasePart }): { BasePart }
 	return into
 end
 
--- What is right under `place`, in lumps when that is too much to hide one by one.
-local function lumpsOf(place: Blame.Node): ({ Blame.Node }, { [Blame.Node]: boolean })
-	local nodes: { Blame.Node } = {}
-	for _, child in place.children do
-		table.insert(nodes, child)
-	end
-	table.sort(nodes, function(a, b)
-		if a.cost ~= b.cost then return a.cost > b.cost end
-		return a.path < b.path
-	end)
-	local isLump: { [Blame.Node]: boolean } = {}
-	if #nodes <= MOST_GROUPS then return nodes, isLump end
+-- What is right under `place`, in lumps with its own path when that is too much to hide one by one.
+local function lumpsOf(place: Blame.Node): { Blame.Node }
+	local nodes = Blame.Sorted(place.children)
+	if #nodes <= MOST_GROUPS then return nodes end
 	local lumps: { Blame.Node } = {}
 	local size = math.ceil(#nodes / MOST_GROUPS)
 	for first = 1, #nodes, size do
@@ -59,12 +44,11 @@ local function lumpsOf(place: Blame.Node): ({ Blame.Node }, { [Blame.Node]: bool
 			lump.children[nodes[index].path] = nodes[index]
 		end
 		table.insert(lumps, lump)
-		isLump[lump] = true
 	end
-	return lumps, isLump
+	return lumps
 end
 
--- `weigh` turns triangles and draw calls into what is over its limit.
+-- `weigh` turns triangles and draw calls into what is over its limit. None when Studio stops drawing.
 function Drawing.Places(weigh: (triangles: number, drawCalls: number) -> number): { Verdict.Culprit }
 	local costs: { [Instance]: number } = {}
 	for _, part in workspace:QueryDescendants("BasePart") do
@@ -80,16 +64,23 @@ function Drawing.Places(weigh: (triangles: number, drawCalls: number) -> number)
 	local show = Scope.Owe(unhide)
 
 	local amounts: { [Blame.Node]: string } = {}
-	-- Hides them one after another, and sets the cost of each to what went away.
-	local function measure(nodes: { Blame.Node }): number
-		local triangles, drawCalls = settled()
+	-- Hides them one after another, and sets the cost of each to what went away. Returns the cost of all there is.
+	local function measure(nodes: { Blame.Node }): number?
+		for _, node in nodes do
+			node.cost = 0
+		end
+		if not Drawn.Frames(SETTLE_FRAMES) then return nil end
+		local triangles, drawCalls = Drawing.Count()
 		local all = weigh(triangles, drawCalls)
 		for _, node in nodes do
+			-- None of the rest can be heavy.
+			if weigh(triangles, drawCalls) < all * Blame.SOME then break end
 			for _, part in partsOf(node, {}) do
 				hidden[part] = part.LocalTransparencyModifier
 				part.LocalTransparencyModifier = 1
 			end
-			local trianglesLeft, callsLeft = settled()
+			if not Drawn.Frames(SETTLE_FRAMES) then return nil end
+			local trianglesLeft, callsLeft = Drawing.Count()
 			node.cost = weigh(triangles, drawCalls) - weigh(trianglesLeft, callsLeft)
 			amounts[node] = `{Verdict.Count(math.max(triangles - trianglesLeft, 0))} triangles in {math.max(drawCalls - callsLeft, 0)} draw calls`
 			triangles, drawCalls = trianglesLeft, callsLeft
@@ -98,36 +89,32 @@ function Drawing.Places(weigh: (triangles: number, drawCalls: number) -> number)
 		return all
 	end
 
-	-- `named` is the last place looked into that isn't a lump of several.
 	local place = Blame.Tree(costs)
-	local named = place
 	local found: { Blame.Node } = {}
 	for _ = 1, MOST_ROUNDS do
-		local lumps, isLump = lumpsOf(place)
+		local lumps = lumpsOf(place)
 		if #lumps == 0 then break end
-		local heavy, isOne = Blame.Heaviest(lumps, measure(lumps))
-		if isOne then
-			place = heavy[1]
-			if not isLump[place] then
-				named = place
-				found = { place }
-			end
-			continue
+		local all = measure(lumps)
+		if not all then
+			show()
+			return {}
 		end
-		local several: { Blame.Node } = {}
+		local heavy, isOne = Blame.Heaviest(lumps, all)
+		local singles: { Blame.Node } = {}
 		for _, node in heavy do
-			if not isLump[node] then table.insert(several, node) end
+			if node.path ~= place.path then table.insert(singles, node) end
 		end
-		if #several > 0 then found = several end
-		break
+		if #singles > 0 then found = singles end
+		if not isOne then break end
+		place = heavy[1]
 	end
 	show()
-	if #found == 0 then return { { name = named.path, amount = "all over", weight = 1 } } end
+	if #found == 0 then return { { name = place.path, amount = "all over", weight = 1 } } end
 	local culprits: { Verdict.Culprit } = {}
 	for _, node in found do
 		table.insert(culprits, { name = Blame.Name(node), amount = amounts[node], weight = node.cost })
 	end
-	return Verdict.Worst(culprits)
+	return culprits
 end
 
 return Drawing

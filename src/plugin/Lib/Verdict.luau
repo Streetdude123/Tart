@@ -5,28 +5,31 @@
 
 export type Culprit = { name: string, amount: string, weight: number }
 
+-- `pace` is in how many frames a second any arrived.
+export type Arrival = Culprit & { pace: number }
+
 export type Side = {
 	seconds: number,
-	frames: number,
 	-- Each a mean over the frames watched.
 	scriptMs: number,
 	physicsMs: number,
 	-- Frames that took far longer than the rest.
 	freezes: { count: number, worstMs: number, totalMs: number },
-	-- Each list worst first, and weighed in what its measure is in.
+	-- Each list worst first or in no order, and weighed in what its measure is in.
 	scripts: { Culprit },
 	movers: { Culprit },
 	-- KB a second. What arrives here is all of `received`, and `heard` is the part of it that came by remotes.
 	received: number,
-	physicsSent: number,
-	-- Pictures drawn a second, how many times more there'd be if every frame were drawn, and how many times more this side
-	-- would send then. The last is unknown when the sampler caught it sending nothing.
+	-- All of it, receipts for what it got included.
+	sent: number,
+	heard: { Arrival },
+	-- The functions here that call RemoteFunctions, which nothing can listen to.
+	invokers: { Culprit },
+	-- Pictures drawn a second, and how many times more there'd be if every frame were drawn.
 	draws: number,
 	undrawn: number,
-	sendsUndrawn: number?,
-	heard: { Culprit },
-	heardKb: number,
-	heardPace: number,
+	-- False once it was seen to send, and never for a picture.
+	maySendDrawn: boolean,
 	-- Only the server's go out to players.
 	changes: { Culprit },
 	-- Moved by the server's scripts, which players see in steps.
@@ -36,7 +39,7 @@ export type Side = {
 	drawers: { Culprit },
 	interfaceCalls: number,
 	interfaces: { Culprit },
-	growing: { string },
+	growing: { Culprit },
 	notes: { string },
 }
 
@@ -53,8 +56,12 @@ local DRAW_CALLS = 500
 local MOST_CULPRITS = 3
 -- Next to the worst one, less than this isn't worth its words.
 local WORTH = 0.2
-local MOST_GROWING = 3
 local NOTABLE = 0.1
+local TO_PLAYERS = "network to each player"
+local FAR_UNDRAWN = 1.2
+-- Receipts were up to half of what came in.
+local RECEIPTS = 0.6
+local SAME_PACE = 0.1
 
 local Verdict = {}
 
@@ -124,17 +131,39 @@ local function freezing(server: Side, client: Side): Finding?
 	}
 end
 
-local function sendsUndrawn(server: Side, client: Side): number
-	if client.sendsUndrawn then return client.sendsUndrawn end
-	-- What arrives as often as the client draws is sent for each picture.
-	local isPerPicture = client.draws > 0 and math.abs(server.heardPace / client.draws - 1) < 0.1
-	return if isPerPicture then client.undrawn else 1
+-- What arrives as often as the client draws is sent for each picture, so a player who sees every frame sends more.
+local function sentBy(client: Side, heard: { Arrival }): { Culprit }
+	local sent: { Culprit } = {}
+	for _, arrival in heard do
+		local isPerPicture = client.maySendDrawn and client.undrawn >= FAR_UNDRAWN and math.abs(arrival.pace / client.draws - 1) < SAME_PACE
+		table.insert(sent, if isPerPicture
+			then { name = arrival.name, amount = `{arrival.amount}, and more at 60 draws a second`, weight = arrival.weight * client.undrawn }
+			else arrival)
+	end
+	return sent
+end
+
+-- `culprits`, or when they make up less than half of what was measured, also who else it may be.
+local function explained(kb: number, culprits: { Culprit }, invokers: { Culprit }): { Culprit }
+	local left = kb
+	for _, culprit in culprits do
+		left -= culprit.weight
+	end
+	if left < kb / 2 or kb < NETWORK_KB then return culprits end
+	local all = table.clone(culprits)
+	local invoker = invokers[1]
+	table.insert(all, {
+		name = if invoker then invoker.name else "something else, like a RemoteFunction",
+		amount = if invoker then "calling a RemoteFunction" else "",
+		weight = left,
+	})
+	return all
 end
 
 local function findings(server: Side, client: Side): { Finding }
 	local all: { Finding } = {}
-	local function add(name: string, value: number, limit: number, amount: string, limitText: string, culprits: { Culprit })
-		table.insert(all, { share = value / limit, name = name, amount = amount, limit = limitText, culprits = Verdict.Worst(culprits) })
+	local function add(name: string, value: number, limit: number, amount: string, limitText: string, ...: { Culprit })
+		table.insert(all, { share = value / limit, name = name, amount = amount, limit = limitText, culprits = Verdict.Worst(...) })
 	end
 	for name, side in { server = server, client = client } do
 		add(`{name} scripts`, side.scriptMs, SCRIPT_MS, `{ms(side.scriptMs)} a frame`, ms(SCRIPT_MS), side.scripts)
@@ -149,18 +178,22 @@ local function findings(server: Side, client: Side): { Finding }
 			local isSame = scripts.share >= 1 and #scripts.culprits > 0 and scripts.culprits[1].name == freezes.culprits[1].name
 			if not isSame then continue end
 			scripts.amount ..= `, freezing {freezes.amount}`
+			scripts.share = math.max(scripts.share, freezes.share)
 			freezes = nil
 			break
 		end
 	end
 	if freezes then table.insert(all, freezes) end
 
-	add("network to each player", client.received, NETWORK_KB, `{Verdict.Count(client.received)} KB/s`, `{NETWORK_KB}`,
-		Verdict.Worst(server.changes, client.heard))
-	-- Not what the client counts as sent, half of which can be its receipts for what it got.
-	local timesMore = sendsUndrawn(server, client)
-	local sent = server.heardKb * timesMore + client.physicsSent
-	add("network from each player", sent, NETWORK_KB, `about {Verdict.Count(sent)} KB/s{if timesMore > 1.2 then " at 60 draws a second" else ""}`, `{NETWORK_KB}`, server.heard)
+	add(TO_PLAYERS, client.received, NETWORK_KB, `{Verdict.Count(client.received)} KB/s`, `{NETWORK_KB}`,
+		explained(client.received, Verdict.Worst(server.changes, client.heard), client.invokers))
+	local culprits = sentBy(client, server.heard)
+	local sent = 0
+	for _, culprit in culprits do
+		sent += culprit.weight
+	end
+	sent = math.max(sent, client.sent - client.received * RECEIPTS)
+	add("network from each player", sent, NETWORK_KB, `about {Verdict.Count(sent)} KB/s`, `{NETWORK_KB}`, explained(sent, culprits, client.invokers))
 
 	if client.draws > 0 then
 		add("drawing", Verdict.Drawn(client.triangles, client.drawCalls), 1,
@@ -187,33 +220,40 @@ end
 function Verdict.Describe(server: Side, client: Side): string
 	local bad: { string }, fine: { string } = {}, {}
 	local least = 0
-	local isMovingBlamed = false
+	local blamed: { [string]: boolean } = {}
 	for _, finding in findings(server, client) do
 		if finding.share < 1 then
 			if finding.share >= NOTABLE then table.insert(fine, string.format("%s %.0f%%", finding.name, finding.share * 100)) else least += 1 end
 			continue
 		end
 		local names = named(finding.culprits)
-		isMovingBlamed = isMovingBlamed or string.find(names, " moved ", 1, true) ~= nil
+		for _, culprit in if finding.name == TO_PLAYERS then finding.culprits else {} do
+			blamed[culprit.name] = true
+		end
 		table.insert(bad, `{#bad + 1}. {finding.name} {finding.amount} (healthy: under {finding.limit}){if names ~= "" then `: {names}` else ""}`)
 	end
-	local seen: { [string]: boolean } = {}
-	local growing: { string } = {}
+	local growing: { [string]: Culprit } = {}
 	for _, side in { server, client } do
-		for _, row in side.growing do
+		for _, culprit in side.growing do
 			-- In a solo test each side lists the scripts of both.
-			local path = string.match(row, "^[^:]+") or row
-			if not seen[path] and #growing < MOST_GROWING then table.insert(growing, row) end
-			seen[path] = true
+			growing[culprit.name] = growing[culprit.name] or culprit
 		end
 	end
-	if #growing > 0 then table.insert(bad, `{#bad + 1}. memory keeps growing: {table.concat(growing, "; ")}`) end
+	if next(growing) then
+		local all: { Culprit } = {}
+		for _, culprit in growing do
+			table.insert(all, culprit)
+		end
+		table.insert(bad, `{#bad + 1}. memory keeps growing: {named(Verdict.Worst(all))}`)
+	end
+	local jerky: { Culprit } = {}
+	for _, culprit in server.jerky do
+		if not blamed[culprit.name] then table.insert(jerky, culprit) end
+	end
 
 	local lines = { string.format(if #bad > 0 then "laggy, worst first (%gs):" else "no cause of lag found in %gs", server.seconds) }
 	table.move(bad, 1, #bad, 2, lines)
-	if not isMovingBlamed and #server.jerky > 0 then
-		table.insert(lines, `may look jerky, as the server moves it: {named(Verdict.Worst(server.jerky))}`)
-	end
+	if #jerky > 0 then table.insert(lines, `may look jerky, as the server moves it: {named(Verdict.Worst(jerky))}`) end
 	if least > 0 then table.insert(fine, `{least} more under {NOTABLE * 100}%`) end
 	table.insert(lines, `fine, by share of the healthy limit: {table.concat(fine, ", ")}`)
 	if #bad == 0 then table.insert(lines, "for lag in one situation, run this while it happens") end

@@ -144,23 +144,22 @@ async function runChecks(studio, chosen, build, bridge, window, passes) {
 			const startedAt = performance.now();
 			say(`\n${phase.name}: ${phase.opens}`);
 			let blocked;
-			await passes?.begin();
 			await Promise.race([phase.prepare?.(run), lost]).catch((err) => (blocked = `the playtest didn't start: ${firstLines(err)}`));
-			await passes?.prepared();
+			passes?.prepared();
 			for (const check of phase.checks) {
 				if (window.isLost) blocked = CLOSED;
 				if (blocked) {
 					report(summary, check, "FAIL", blocked);
 					continue;
 				}
-				await passes?.begin(check);
+				passes?.begin(check);
 				const checkedAt = performance.now();
 				const [status, value] = await Promise.race([check.run(run), lost]).then(
 					({ ok, value, skip }) => [skip ? "skip" : ok ? "pass" : "FAIL", skip ?? value],
 					(err) => ["FAIL", firstLines(err)],
 				);
 				const took = (performance.now() - checkedAt) / 1000;
-				await passes?.end(check, status === "pass");
+				passes?.end(check, status === "pass");
 				summary.time(check.name, took);
 				report(summary, check, status, value);
 			}
@@ -310,14 +309,14 @@ async function main() {
 }
 
 async function checkThrough(build, chosen, window, passes) {
-	await passes?.watch(chosen.flatMap((phase) => phase.checks));
+	passes?.watch(chosen.flatMap((phase) => phase.checks));
 	const heard = { add: (...message) => [trace, passes].forEach((each) => each?.add(...message)) };
 	const bridge = await Bridge.open(build, heard);
 	return withStudio(build, async (studio) => {
-		await passes?.connected();
+		passes?.connected();
 		if (options["allow-capture"]) say(`screenshots allowed: ${await studio.probe("ask_capture", { timeoutSeconds: 60 })}`);
 		return runChecks(studio, chosen, build, bridge, window, passes);
-	}, window, { bridge }).finally(() => passes?.close());
+	}, window, { bridge });
 }
 
 await main().catch((err) => {

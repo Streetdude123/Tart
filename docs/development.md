@@ -37,9 +37,9 @@ mise run live -- --full         # also those that still hold, before a release; 
 mise run live -- --compare      # the same jobs on Tart, the original and Roblox's own server
 ```
 
-A pass holds until Studio's version or something the check used changes. That is found by watching it, so there is no list to
-keep. A module of the plugin counts whole, so a change to the bridge or to what every call runs through brings back nearly
-every check. `--list` says which would run and why.
+A pass holds until Studio's version or something the check used changes. The server counts whole for every check, and so
+does code the checks share. The plugin counts by the tools a check called, so a change to the bridge brings back nearly every
+check. The checks marked `asksStudio` pass over both. `--list` says which would run and why.
 
 It builds, opens a test place in a Studio window of its own, and leaves nothing behind, also after Ctrl+C. Your own windows and
 plugins stay as they are. `--keep` leaves the window open, which saves the next run opening it. `--trace` writes down every

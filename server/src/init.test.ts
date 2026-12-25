@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { searchCatalog } from "./codemode/schema-to-ts.js";
 import { guideNames, readGuide } from "./guides.js";
-import { AGENTS_BLOCK, initProject, refreshProject, REVISION } from "./init.js";
+import { AGENTS_BLOCK, initProject, refreshProject, REVISION, setupTip } from "./init.js";
 import { DEFAULT_MAX_RETURN_CHARS } from "./spill.js";
 
 function game(files: Record<string, string | Buffer> = {}) {
@@ -62,6 +62,18 @@ test("nothing is written for an agent where init never ran, above its repository
 	}
 	using made = game({ "AGENTS.md": newer });
 	assert.throws(() => initProject(made.folder), /newer Tart.*Update Tart/);
+});
+
+test("the tip to run init is for a game without the block, and its command is one that works", () => {
+	using made = game({ "game/default.project.json": "{}", "AGENTS.md": "# Mine\n", ".git/HEAD": "" });
+	const project = join(made.folder, "game", "default.project.json");
+	const [, folder] = /node "[^"]+\/server\/dist\/index\.js" init "([^"]+)"\./.exec(setupTip(project)!)!;
+	initProject(folder!);
+	assert.equal(setupTip(project), undefined);
+
+	using above = game({ "game/default.project.json": "{}", "AGENTS.md": OLD_BLOCK, ".git/HEAD": "" });
+	assert.equal(setupTip(join(above.folder, "game", "default.project.json")), undefined, "the one above is read too");
+	assert.equal(setupTip(join(import.meta.dirname, "..", "..", "default.project.json")), undefined, "Tart's own folder");
 });
 
 test("a changed block has a new revision, or games would keep the old one", () => {

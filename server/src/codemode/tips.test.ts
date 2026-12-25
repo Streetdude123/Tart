@@ -91,6 +91,9 @@ describe("a tip names the built-in for", () => {
 		assert.match(tips.next(both) ?? "", /tart\.open/);
 		assert.equal(tips.next(both), undefined);
 		assert.equal(new Tips(new Set(["get_logs", "open"])).next(both), undefined);
+		const unready = new Tips(new Set(), () => "set the game up");
+		assert.equal(unready.next(both), "tip: set the game up");
+		assert.match(unready.next(both) ?? "", /get_logs/);
 	});
 });
 

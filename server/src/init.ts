@@ -2,6 +2,7 @@ import { existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, w
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { findProject } from "./rojo.js";
 
 const OWN_FOLDER = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const START = "<!-- tart:start";
@@ -103,18 +104,36 @@ export function initProject(asked: string): string {
 	return `${done}\nClaude Code won't read it yet, as it finds a CLAUDE.md first. Add the line "@AGENTS.md" to ${join(folder, "CLAUDE.md")}.`;
 }
 
+/** The AGENTS.md files that an agent starting in `folder` can be reading, nearest first and none above its repository. */
+function* agentsAbove(folder: string): Generator<string> {
+	for (let at = resolve(folder); ; at = dirname(at)) {
+		const path = join(at, "AGENTS.md");
+		if (existsSync(path)) yield path;
+		if (existsSync(join(at, ".git")) || at === dirname(at)) return;
+	}
+}
+
+/** What to tell an agent whose game init never ran in, or nothing. */
+export function setupTip(project = findProject()): string | undefined {
+	if (!project) return undefined;
+	const folder = dirname(project);
+	if (realpathSync(folder) === realpathSync(OWN_FOLDER)) return undefined;
+	for (const path of agentsAbove(folder)) if (readFileSync(path, "utf8").includes(START)) return undefined;
+	const quoted = (path: string) => `"${path.replaceAll("\\", "/")}"`;
+	return `this game isn't set up for Tart. Run this once, and tell the user: node ${quoted(join(OWN_FOLDER, "server", "dist", "index.js"))} init ${quoted(folder)}. It adds a short part on Tart to AGENTS.md, which subagents read too.`;
+}
+
 /**
  * Brings the block that init put in the game an agent starts in up to date, looking no higher than its repository. The
  * agent may have read the old one by then, so this returns what to tell it.
  */
 export function refreshProject(folder: string): string | undefined {
-	for (let at = resolve(folder); ; at = dirname(at)) {
-		const agents = readAgents(join(at, "AGENTS.md"));
-		if (agents.block) {
-			if (agents.block.revision >= REVISION) return undefined;
-			putBlock(agents);
-			return `The part on Tart in ${agents.path} was an older Tart's and has just been replaced. Go by this:\n\n${AGENTS_BLOCK.split("\n").slice(1, -1).join("\n")}`;
-		}
-		if (existsSync(join(at, ".git")) || at === dirname(at)) return undefined;
+	for (const path of agentsAbove(folder)) {
+		const agents = readAgents(path);
+		if (!agents.block) continue;
+		if (agents.block.revision >= REVISION) return undefined;
+		putBlock(agents);
+		return `The part on Tart in ${agents.path} was an older Tart's and has just been replaced. Go by this:\n\n${AGENTS_BLOCK.split("\n").slice(1, -1).join("\n")}`;
 	}
+	return undefined;
 }

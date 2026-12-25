@@ -12,6 +12,7 @@ import { Deadline } from "./deadline.js";
 import { QuickJsExecutor, type CodeExecutor, type InvokeResult, type Returned } from "./executor.js";
 import { withErrorHint } from "./error-hints.js";
 import { LuauHistory, type LuauEdit, type LuauPayload } from "./luau-history.js";
+import { setupTip } from "../init.js";
 import { luauFiles } from "../luau-files.js";
 import { limitOf, pluginTools } from "./plugin-tools.js";
 import { printReturn, renderReturn } from "./render.js";
@@ -143,7 +144,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 	const timeoutMs = options.timeoutMs ?? config.codeTimeoutMs;
 	const hybrid = options.hybrid ?? config.mode === "hybrid";
 	const history = new LuauHistory();
-	const tips = new Tips(disabled);
+	const tips = new Tips(disabled, setupTip);
 	const own = new OwnWindows();
 	let running = 0;
 	/** Agents of one client can share this process, and two scripts at once are the sign of it. */

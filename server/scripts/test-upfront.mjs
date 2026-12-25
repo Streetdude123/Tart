@@ -78,10 +78,10 @@ test("an agent that starts in a game with an older Tart's block has the file upd
 		await Promise.all([first.stop(), second.stop()]);
 		box.remove();
 	});
-	const { instructions } = await first.initialize();
+	const both = await Promise.all([first.initialize(), second.initialize()]);
+	const instructions = both.map((answer) => answer.instructions).sort((a, b) => b.length - a.length)[0];
 	assert.match(instructions, /Go by this:[^]*tart-code-orchestration`: splitting work between agents$/);
 	assert.ok(instructions.length <= MOST_INSTRUCTIONS, `${instructions.length} characters`);
-	await second.initialize();
 	assert.match(readFileSync(agents, "utf8"), /^# Mine\n\n<!-- tart:start \d+ [^]*tart-ui[^]*<!-- tart:end -->\n$/);
 });
 

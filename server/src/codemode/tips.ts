@@ -97,13 +97,20 @@ const TIPS: readonly Tip[] = [
 /** Names the built-in to an agent whose calls worked but went around it. One of these serves one chat: it says each tip once. */
 export class Tips {
 	private readonly left: Set<Tip>;
+	private askedSetup = false;
 
-	constructor(disabled: ReadonlySet<string>) {
+	/** `setup` says what the chat's game still lacks. It comes before any other. */
+	constructor(disabled: ReadonlySet<string>, private readonly setup: () => string | undefined = () => undefined) {
 		this.left = new Set(TIPS.filter(({ tool }) => !disabled.has(tool)));
 	}
 
 	/** At most one line, so the others wait until they fit again. */
 	next(steps: readonly Step[]): string | undefined {
+		if (!this.askedSetup) {
+			this.askedSetup = true;
+			const says = this.setup();
+			if (says) return `tip: ${says}`;
+		}
 		for (const tip of this.left) {
 			if (!tip.fits(steps)) continue;
 			this.left.delete(tip);

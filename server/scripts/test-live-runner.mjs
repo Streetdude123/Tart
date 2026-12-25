@@ -16,7 +16,6 @@ import { Facts, NOT_RECORDED, readFacts } from "./live/facts.mjs";
 import { canReuse, isOfFixture, removeOurs } from "./live/fixture-window.mjs";
 import { Passes, readNow } from "./live/passes.mjs";
 import { PluginGraph, readPlugin } from "./live/plugin-graph.mjs";
-import { entryOf, holds, parse, slice } from "./live/slices.mjs";
 import { Trace } from "./live/trace.mjs";
 import { sandbox } from "./harness.mjs";
 import { root, simulate, skip } from "./simulate.mjs";
@@ -113,17 +112,28 @@ test("a check is left out until something it used changes, and one that failed n
 		assert.notEqual(change(map.get(key)), map.get(key), key);
 		return new Map(map).set(key, change(map.get(key)));
 	};
+	const rewritten = (name, before, after) => {
+		const change = (text) => text.replaceAll(before, after);
+		const file = `server/scripts/live/${name}`;
+		const script = now.scripts.get(file);
+		assert.ok(script.text.includes(before), before);
+		return {
+			scripts: new Map(now.scripts).set(file, { ...script, text: change(script.text) }),
+			runs: now.runs.map(([check, source]) => [check, script.text.includes(source) ? change(source) : source]),
+		};
+	};
 	assert.deepEqual(again(), [], output);
 	assert.equal(due().why.get("query-descendants"), "hasn't passed here");
 	assert.deepEqual(again({ studio: "a newer one" }), passing);
 
 	const ofTart = passing.filter((name) => name !== "big-frame");
+	assert.deepEqual(again({ shared: edited(now.shared, "the server") }), ofTart);
 	assert.deepEqual(again({ modules: edited(now.modules, "Bridge/init.luau") }), ofTart);
 	assert.deepEqual(again({ modules: edited(now.modules, "Tools/TryScripts.luau") }), ["swap-one"]);
-	assert.deepEqual(again({ data: edited(now.data, "server/scripts/check-swap.luau") }), ["swap-one"]);
-	assert.deepEqual(again({ js: edited(now.js, "checks/live/connections.mjs", (text) => text.replace("await tap.frame(", "await tap.frame (")) }), ["big-frame"]);
-	assert.deepEqual(again({ js: edited(now.js, "server/bridge/registry.js", (text) => text.replaceAll("this.", "this .")) }), ofTart);
-	assert.deepEqual(again({ js: edited(now.js, "server/ui.js", (text) => text.replaceAll("    return", "    void 0;\n    return")) }), []);
+	assert.deepEqual(again(rewritten("connections.mjs", "await tap.frame(", "await tap.frame (")), ["big-frame"]);
+	assert.deepEqual(again(rewritten("connections.mjs", "const MB = 1024 * 1024", "const MB = 1 << 20")), passing);
+	assert.deepEqual(again(rewritten("undo.mjs", "const ", "let ")), ["undo-step"]);
+	assert.deepEqual(again(rewritten("studio.mjs", "\nexport const", "\n// Why.\nexport const")), []);
 	// Nothing here uses it, but the plugin has to load with it.
 	const unused = due({ modules: edited(now.modules, "Tools/UploadImage.luau") });
 	assert.deepEqual(passing.filter((name) => unused.why.has(name)), ["own-sockets"]);
@@ -135,63 +145,52 @@ test("a check is left out until something it used changes, and one that failed n
 
 test("only a pass is remembered, and none of a run that left something behind", () => {
 	const file = join(mkdtempSync(join(tmpdir(), "tart-passes-")), "passes.json");
-	// It covers its whole process and all that one starts, so it gets one of its own.
-	const script = `
-		import { Passes, readNow } from ${JSON.stringify(new URL("./live/passes.mjs", import.meta.url).href)};
-		const now = readNow({ findStudio: () => "one" });
-		const due = () => ["paused", "touch", "input-seen"].filter((name) => new Passes(process.argv[1], now).why(name));
-		const passes = new Passes(process.argv[1], now);
-		const seen = [];
-		const run = async (names, endings) => {
-			await passes.watch(names.map((name) => ({ name })));
-			await passes.connected();
-			for (const [name, passed] of endings) {
-				await passes.begin({ name });
-				await passes.end({ name }, passed);
-			}
-			seen.push(due());
-		};
-		await run(["paused", "touch", "input-seen"], [["paused", true], ["touch", false]]);
-		await run(["paused"], []);
-		await run(["paused", "touch"], [["paused", true], ["touch", true]]);
-		passes.forget();
-		seen.push(due());
-		passes.close();
-		console.log(JSON.stringify(seen));
-		process.exit();
-	`;
-	const { stdout, stderr } = spawnSync(process.execPath, ["--input-type=module", "-e", script, file], { encoding: "utf8" });
-	assert.deepEqual(JSON.parse(stdout || "null"), [["touch", "input-seen"], ["paused", "touch", "input-seen"], ["input-seen"], ["paused", "touch", "input-seen"]], stderr);
+	const now = readNow({ findStudio: () => "one" });
+	const names = ["paused", "touch", "input-seen"];
+	const due = () => names.filter((name) => new Passes(file, now).why(name));
+	const passes = new Passes(file, now);
+	const run = (names, endings) => {
+		passes.watch(names.map((name) => ({ name })));
+		for (const [name, passed] of endings) {
+			passes.begin({ name });
+			passes.end({ name }, passed);
+		}
+		return due();
+	};
+	assert.deepEqual(run(names, [["paused", true], ["touch", false]]), ["touch", "input-seen"]);
+	assert.deepEqual(run(["paused"], []), names);
+	assert.deepEqual(run(["paused", "touch"], [["paused", true], ["touch", true]]), ["input-seen"]);
+	passes.forget();
+	assert.deepEqual(due(), names);
 });
 
-test("what a check used is found again wherever it moved, and not once it's different", () => {
-	const text = `import { sleep } from "./a.mjs";
-const USED = 1;
-const OTHER = 2;
-function ran() {
-	return USED + sleep();
-}
-function idle() {
-	return OTHER;
-}
-`;
-	const old = parse(text);
-	const files = new Map([["b.mjs", old], ["a.mjs", parse("export const sleep = () => 1;\n")]]);
-	const cuts = slice(files, new Map([["b.mjs", [{ from: 3, to: 5, ran: true }, { from: 6, to: 8, ran: false }]]]));
-	assert.deepEqual([...cuts.keys()].sort(), ["a.mjs", "b.mjs"]);
-	const still = (from, to) => holds(old, parse(text.replace(from, to)), cuts.get("b.mjs"));
-	assert.ok(still("return OTHER", "return -OTHER"));
-	assert.ok(still("const OTHER = 2;", "// Why.\nconst OTHER = 3;\nconst MORE = 4;"));
-	assert.ok(!still("const USED = 1;", "const USED = 2;"));
-	assert.ok(!still("return USED", "return -USED"));
-	assert.ok(!still('"./a.mjs"', '"./c.mjs"'));
-	assert.ok(!still("const OTHER", "sideEffect();\nconst OTHER"));
+test("what a check reads that another one made counts as that one's too", () => {
+	const file = join(mkdtempSync(join(tmpdir(), "tart-passes-")), "passes.json");
+	const now = readNow({ findStudio: () => "one" });
+	const passes = new Passes(file, now);
+	const shared = passes.share({});
+	const check = (name, job) => {
+		passes.begin({ name });
+		job();
+		passes.end({ name }, true);
+	};
+	check("paused", () => {
+		passes.add("", "<-", '{"tool":"capture_view"}');
+		shared.left = 1;
+	});
+	check("touch", () => shared.left);
+	check("input-seen", () => {});
+	const edited = { ...now, modules: new Map(now.modules).set("Tools/CaptureView.luau", "") };
+	assert.deepEqual(["paused", "touch", "input-seen"].filter((name) => new Passes(file, edited).why(name)), ["paused", "touch"]);
 });
 
-test("every check is written down where its own text can be found, and every module of the plugin is accounted for", () => {
-	const texts = [...readNow({ findStudio: () => undefined }).js].filter(([file]) => file.startsWith("checks/")).map(([, text]) => parse(text));
-	const lost = phases.flatMap((phase) => phase.checks).filter(({ name }) => !texts.some((text) => entryOf(text, name))).map(({ name }) => name);
-	assert.deepEqual(lost, []);
+test("a check's file counts for everyone unless it holds nothing but checks, and every module of the plugin is accounted for", () => {
+	const { scripts } = readNow({ findStudio: () => undefined });
+	const checksIn = (name) => scripts.get(`server/scripts/live/${name}`).checks;
+	assert.ok(checksIn("undo.mjs").includes("undo-step"));
+	// It also exports what starts another phase's playtest.
+	assert.equal(checksIn("engine.mjs"), undefined);
+	assert.equal(checksIn("checks.mjs"), undefined);
 	const graph = new PluginGraph(readPlugin(join(root, "src/plugin")));
 	assert.deepEqual(graph.unread, []);
 	// What takes a module's place in the game is named only as it's put there.

@@ -248,8 +248,8 @@ const solo = [
 	},
 ];
 
-const cancelIn = (name, vm) => ({
-	name,
+const cancelIn = (vm) => ({
+	name: `cancel-${vm}-vm`,
 	proves: `a cancel ends run_luau in the test server's ${vm} VM during task.wait, RequestAsync and BindableFunction:Invoke, says whether the code stopped, and tart.OnEnd ran`,
 	run: ({ studio }) => cancelEach(studio, { ...SERVER, ...IN_PLUGIN_VM }, { vm }, ["wait", "request", "invoke"]),
 });
@@ -273,8 +273,8 @@ solo.push(
 			return { ok, value: values.join("; ") };
 		},
 	},
-	cancelIn("cancel-plugin-vm", "plugin"),
-	cancelIn("cancel-game-vm", "game"),
+	cancelIn("plugin"),
+	cancelIn("game"),
 	{
 		name: "paused",
 		proves: "run_luau still answers in both VMs of a DataModel that RunService:Pause() has paused",

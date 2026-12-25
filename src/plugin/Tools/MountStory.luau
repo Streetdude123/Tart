@@ -38,8 +38,8 @@ Tool.Definition = {
 	name = "mount_story",
 	description = "Mounts a UI Labs story (a *.story ModuleScript) into a ScreenGui under "
 		.. "StarterGui with the given control values and returns a screenshot_ui picture of it. "
-		.. "Handles Vide stories ({ vide, story, controls }), generic stories ({ render, "
-		.. "controls }) and function stories. Every module the story requires is loaded from source "
+		.. "Handles Vide, React, Roact, generic and function stories. "
+		.. "Every module the story requires is loaded from source "
 		.. "(like UI Labs' hot reloader), so a just-synced edit is what runs. ReplicatedStorage.Design "
 		.. "is linked when it exists. Unless keep is set, the mount is torn down after the screenshot; with keep "
 		.. "the ScreenGui stays as StarterGui.TartStory for inspect_style and run_luau probes. "
@@ -162,13 +162,10 @@ end
 local mounted: { gui: ScreenGui?, cleanup: (() -> ())? } = {}
 
 local function teardown()
-	if mounted.cleanup then
-		pcall(mounted.cleanup)
-	end
-	if mounted.gui then
-		mounted.gui:Destroy()
-	end
+	local gui, cleanup = mounted.gui, mounted.cleanup
 	mounted.gui, mounted.cleanup = nil, nil
+	if cleanup then pcall(cleanup) end
+	if gui then gui:Destroy() end
 	local stale = StarterGui:FindFirstChild(GUI_NAME)
 	if stale then
 		stale:Destroy()
@@ -184,6 +181,14 @@ local function mountStory(story: any, target: Frame, values: { [string]: any }):
 		error(`a story module returns a function or a table, not {typeof(story)}`)
 	end
 
+	if story.fusion then
+		error("Fusion stories aren't supported here; use a Vide, React, generic or function story")
+	end
+	local render = story.render or story.story
+	if type(render) ~= "function" then
+		error("story table needs a function: `story` (Vide, React, Roact) or `render` (generic)")
+	end
+
 	if story.vide then
 		local Vide = story.vide
 		local sources = {}
@@ -192,7 +197,7 @@ local function mountStory(story: any, target: Frame, values: { [string]: any }):
 		end
 		local props = { target = target, controls = sources }
 		local unroot = Vide.root(function()
-			local result = story.story(props)
+			local result = render(props)
 			if typeof(result) == "Instance" then
 				result.Parent = target
 			end
@@ -200,22 +205,38 @@ local function mountStory(story: any, target: Frame, values: { [string]: any }):
 		return unroot
 	end
 
-	if story.fusion then
-		error("Fusion stories aren't supported here; use a Vide, generic or function story")
+	local props: { [string]: any } = { target = target, controls = values }
+	if story.roact then
+		local handle = story.roact.mount(render(props), target)
+		return function()
+			story.roact.unmount(handle)
+		end
 	end
 
-	local render = story.render or story.story
-	if type(render) ~= "function" then
-		error("story table needs `story` (Vide) or `render` (generic)")
+	if story.react then
+		local ReactRoblox = story.reactRoblox or error("a React story needs `reactRoblox` beside `react`")
+		local root = (if story.renderer == "legacy" then ReactRoblox.createLegacyRoot else ReactRoblox.createRoot)(target)
+		local flushSync = ReactRoblox.flushSync
+		local function draw()
+			root:render(story.react.createElement(render, props))
+		end
+		-- Rendered later, as a root does by itself, an error only reaches the output.
+		if flushSync then flushSync(draw) else draw() end
+		return function()
+			root:unmount()
+			-- React before 17.2 has no flushSync and unmounts on later Heartbeats, in threads that end with this one.
+			if not flushSync then
+				for _ = 1, QUIET_HEARTBEATS do
+					RunService.Heartbeat:Wait()
+				end
+			end
+		end
 	end
-	local props = {
-		target = target,
-		controls = values,
-		-- Controls never change during a mount, so a subscription has nothing to deliver.
-		subscribe = function(): () -> ()
-			return function() end
-		end,
-	}
+
+	-- Controls never change during a mount, so a subscription has nothing to deliver.
+	props.subscribe = function(): () -> ()
+		return function() end
+	end
 	local result = render(props)
 	if typeof(result) == "Instance" then
 		result.Parent = target
@@ -345,6 +366,7 @@ function Tool.Run(arguments: {
 	mounted.cleanup = if type(cleanupOrError) == "function" then cleanupOrError else nil
 
 	awaitRender(target)
+	local drew: boolean = #target:GetChildren() > 0
 	local stale = Styled.Await()
 
 	local mountPath = `StarterGui.{GUI_NAME}`
@@ -364,6 +386,7 @@ function Tool.Run(arguments: {
 	end
 
 	local summary = { `mounted {found:GetFullName()} at {size[1]}x{size[2]}` }
+	if not drew then table.insert(summary, "the story drew nothing; get_logs shows what it printed or raised") end
 	if unstyled then
 		table.insert(summary, `drawn without ReplicatedStorage.Design, which failed: {unstyled}`)
 	end

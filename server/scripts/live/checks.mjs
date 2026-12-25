@@ -20,6 +20,7 @@ import { deviceChecks } from "./device-questions.mjs";
 import { lagChecks, otherLagChecks } from "./lag-questions.mjs";
 import { leakChecks } from "./leak-questions.mjs";
 import { recovery } from "./recovery.mjs";
+import { reactStory } from "./stories.mjs";
 import { styles } from "./styles.mjs";
 import { undo, undoEngine } from "./undo.mjs";
 
@@ -625,7 +626,7 @@ export function pluginsFor(chosen) {
 
 /** `alone`: never two of these at once, as all of Studio has one server.rbxl that multiplayer tests start from, and one saved break mode. */
 export const phases = [
-	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherTart, ...edit, editView, ...styles.map((check) => needsDrawing(check, {})), ...editConnections] },
+	{ name: "edit", opens: "nothing: runs in the open fixture window", checks: [otherTart, ...edit, editView, ...[...styles, reactStory].map((check) => needsDrawing(check, {})), ...editConnections] },
 	{
 		name: "solo",
 		opens: "Play Solo once in the fixture window",

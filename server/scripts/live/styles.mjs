@@ -26,7 +26,7 @@ try {
 }
 return { text: said.join("\\n"), images };`;
 
-function isRed(png) {
+export function isRed(png) {
 	const surface = png && decodePng(png);
 	if (!surface) return false;
 	const at = (Math.floor(surface.height / 2) * surface.width + Math.floor(surface.width / 2)) * 4;

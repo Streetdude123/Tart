@@ -103,6 +103,8 @@ end,
 
 **Generic story.** `render(props)` gets plain values and never re-renders by itself. Rebuild from `props.subscribe` and return a cleanup that unsubscribes and destroys.
 
+**React and Roact stories** (`{ react, reactRoblox, story, controls }`, `{ roact, story, controls }`) work in both mounts too, for a game that already uses one. `story(props)` gets plain values in `props.controls` and returns an element; `story` itself can't be an element. Fusion stories only work in UI Labs.
+
 Story rules:
 - `require(script.Parent)` for the component, and `Design.Link(props.target)` first. Without the link, UI Labs shows grey default labels.
 - Use `props.target` only: no `StarterGui`, `Players` or `tart.*`.

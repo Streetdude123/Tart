@@ -1,6 +1,6 @@
 --!strict
 
--- Says which script's memory grows. Only `read` touches the engine; the rest is spec'd in tests/.
+-- Says which script's memory grows. Only `Read` touches the engine; the rest is spec'd in tests/.
 
 local Failure = require(script.Parent.Parent.Exec.Failure)
 local Scope = require(script.Parent.Parent.Exec.Scope)
@@ -14,6 +14,8 @@ local NOISE_BYTES = 8 * KB
 local NOISE_HELD = 3
 -- No script's size counts the instances themselves. A rough figure, only used to rank.
 local INSTANCE_BYTES = KB
+-- A minute of this is a megabyte, below which a verdict on lag has better things to say.
+local LEAK_BYTES = 64 * KB
 -- Less than this share of the other half's growth isn't steady.
 local STEADY_SHARE = 0.2
 
@@ -166,7 +168,16 @@ function Memory.Describe(readings: { Reading }, seconds: number): string
 	return table.concat(lines, "\n")
 end
 
-local function read(): Reading
+-- The scripts that grew in both halves of the time between three readings, worst first.
+function Memory.Steady(readings: { Reading }): { string }
+	local growing: { string } = {}
+	for _, row in rowsOf(readings) do
+		if row.isSteady and row.score >= LEAK_BYTES then table.insert(growing, (string.gsub(describe(row, true), "^%s+(.*); steady$", "%1"))) end
+	end
+	return growing
+end
+
+function Memory.Read(): Reading
 	local analysis: any = game:GetService("SceneAnalysisService" :: any)
 	return Memory.Join(analysis:GetScriptMemoryAsync(), analysis:GetUnparentedInstancesAsync())
 end
@@ -177,7 +188,7 @@ function Memory.Watch(seconds: number): (string, boolean)
 	-- The one in the middle tells a leak from something loaded once.
 	for index = 1, if seconds > 0 then 3 else 1 do
 		if index > 1 then Scope.Wait(seconds / 2) end
-		local ok: boolean, result: any = pcall(read)
+		local ok: boolean, result: any = pcall(Memory.Read)
 		if not ok then return `memory not read: {Failure.Text(result)}`, true end
 		table.insert(readings, result)
 	end

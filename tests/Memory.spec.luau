@@ -3,6 +3,8 @@
 local expectContains = require("./expectContains")
 local loadPlugin = require("./loadPlugin")
 
+local task = require("@lune/task")
+
 local Spec = {}
 
 local KB = 1024
@@ -69,6 +71,16 @@ Spec["a steady leak comes before a bigger load that happened once"] = function()
 	assert(text[2] == "  S.Leaky: 70 KB (+60 KB); steady", text[2])
 	assert(text[3] == "  S.Maps: 6.0 MB (+6.0 MB); only in the 1st half", text[3])
 	assert(text[4] == "  S.Late: 5.0 MB (+5.0 MB); only in the 2nd half", text[4])
+end
+
+Spec["only leaks worth a megabyte a minute are given as steady, worst first"] = function()
+	local growing = Memory.Steady(readings(
+		{ { ["S.Maps"] = 0, ["S.Small"] = 0, ["S.Leaky"] = 0 }, { ["S.Holder"] = { Part = 0 } } },
+		{ { ["S.Maps"] = 6 * MB, ["S.Small"] = 15 * KB, ["S.Leaky"] = 50 * KB }, { ["S.Holder"] = { Part = 200 } } },
+		{ { ["S.Maps"] = 6 * MB, ["S.Small"] = 30 * KB, ["S.Leaky"] = 100 * KB }, { ["S.Holder"] = { Part = 400 } } }
+	))
+	local text = table.concat(growing, "\n")
+	assert(text == "S.Holder: holds 400 removed Part (+400)\nS.Leaky: 100 KB (+100 KB)", text)
 end
 
 Spec["held instances that pile up are steady while garbage comes and goes"] = function()
@@ -146,7 +158,7 @@ Spec["a reading Studio refuses is a sentence"] = function()
 end
 
 local function profileScripts(isEdit: boolean, modules: { [string]: any }): any
-	local given: { [string]: any } = { Session = {}, Bridge = {}, Env = {}, Marker = {}, Memory = {}, Profile = {} }
+	local given: { [string]: any } = { Session = {}, Bridge = {}, Env = {}, Marker = {}, Memory = {}, Profile = {}, Verdict = {} }
 	for name, module in modules do
 		given[name] = module
 	end
@@ -167,6 +179,33 @@ Spec["profile_scripts hands memory to the live context and allows its seconds"] 
 	assert(not reply.isError and sent.memory == 90 and sent.context == "client" and sent.player == 2)
 	assert(allowed == 155, tostring(allowed))
 	assert(Tool.Run({ memory = 121 }).isError and Tool.Run({ memory = -1 }).isError)
+end
+
+Spec["profile_scripts with no options asks both sides, and says which one failed"] = function()
+	for _, failing in { "none", "server", "client" } do
+		local asked: { [string]: any } = {}
+		local Tool = profileScripts(true, {
+			Session = { IsRunning = function(): boolean return true end, Await = function(): (nil, number) return nil, 2 end },
+			Verdict = { Describe = function(server: any, client: any): string return `{server.from} and {client.from}` end },
+			Bridge = { Invoke = function(tool: string, arguments: any): (boolean, any)
+				assert(tool == "peer" and arguments.action == "find lag")
+				asked[arguments.context] = arguments
+				task.wait(if arguments.context == "server" then 4 else 5)
+				if arguments.context == failing then return false, "the socket is gone" end
+				return true, { content = {}, structuredContent = { from = arguments.context } }
+			end },
+		})
+		local startedAt = os.clock()
+		local reply = Tool.Run({})
+		assert(os.clock() - startedAt < 6, "one side waited for the other")
+		assert(asked.server and asked.server.player == nil and asked.client.player == 2, "which players were asked")
+		local text = reply.content[1].text
+		if failing == "none" then
+			assert(text == "server and client" and not reply.isError, text)
+		else
+			assert(text == `couldn't measure the {failing}: the socket is gone` and reply.isError, text)
+		end
+	end
 end
 
 Spec["memory works alone and beside observe, and says when it failed"] = function()

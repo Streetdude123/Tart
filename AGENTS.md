@@ -13,8 +13,8 @@ determines the next input or when actions share mutable Studio state.
   Mounts share `StarterGui.TartStory`, so finish each review before mounting a different story.
 - **Playtests.** Use one `run_timeline` for planned setup, server and client actions, and assertions.
   Make dependent events wait on a known completion signal through `ctx:Await`.
-- **Profiling.** Put known targets in one `profile_scripts` call, up to eight at a time. Use the
-  baseline to decide what to measure when the targets are still unknown.
+- **Profiling.** Put known targets in one `profile_scripts` call, up to eight at a time. When
+  the cause is still unknown, call it with no options first.
 
 For a security audit, start with the project's server-side remote handlers and the validation
 helpers they call. Check authorization, input validation, server-owned state, and rate limits.

@@ -106,7 +106,7 @@ In a script, every tool is `await tart.<name>(args)`.
 
 | Speed up | |
 |---|---|
-| `profile_scripts` | Measures which functions take the frame time and which scripts leak memory. |
+| `profile_scripts` | Says why the game is laggy, or times the functions and scripts you name. |
 | `lint_hotpaths` | Finds code that tends to be slow, without running it. |
 | `try_scripts` | Playtests a changed script without saving it. |
 | `apply_fix` | Writes a fix to the Rojo file, runs your check and takes the fix back if it fails. |

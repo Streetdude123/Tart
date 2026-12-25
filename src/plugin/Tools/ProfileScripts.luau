@@ -1,8 +1,9 @@
 --!strict
 
--- Says where the running game's time goes. Three measurements over the same window: the script profiler
--- names every Luau function, LibMP reads the MicroProfiler's frames, and breakpoints that never stop count
--- calls and time line ranges. None of them writes to a script or restarts a playtest.
+-- Says why the running game is laggy, which is Lib/Lag and Lib/Verdict, or where its time goes. The second is three
+-- measurements over the same window: the script profiler names every Luau function, LibMP reads the MicroProfiler's
+-- frames, and breakpoints that never stop count calls and time line ranges. None of them writes to a script or restarts
+-- a playtest.
 --
 -- The edit session makes sure there's a playtest and passes the call on; the live context does the rest.
 
@@ -14,11 +15,14 @@ local Marker = require(script.Parent.Parent.Lib.Marker)
 local Memory = require(script.Parent.Parent.Lib.Memory)
 local Profile = require(script.Parent.Parent.Lib.Profile)
 local Reply = require(script.Parent.Parent.Exec.Reply)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 local Session = require(script.Parent.Parent.Playtest.Session)
+local Verdict = require(script.Parent.Parent.Lib.Verdict)
 
 local DEFAULT_SECONDS = 2
 local MAX_TARGETS = 8
 local MAX_TOTAL_SECONDS = 120
+local LAG_SECONDS = 4
 
 type Result = Reply.Result
 
@@ -26,7 +30,10 @@ local Tool = {}
 
 Tool.Definition = {
 	name = "profile_scripts",
-	description = "Says where the running game's time goes. Two modes, usable together: `observe` "
+	description = "Says why the running game is laggy, or where its time goes. With no options, it measures the "
+		.. "server and a client for a few seconds and names what is over its limit, worst first: scripts, freezes, "
+		.. "physics, network, drawing, interface, growing memory. Start there when the cause isn't known. "
+		.. "Two modes measure closer, usable together: `observe` "
 		.. "watches the game run on its own for N seconds (the real-load baseline -- what actually "
 		.. "costs frame time while someone plays), and `targets` hammer specific functions thousands of "
 		.. "times with fake data, reporting per-call, allocation-per-call and worst-frame numbers. Both "
@@ -283,8 +290,44 @@ local function capture(arguments: any): Result
 	return Reply.Text(body, failed or not ran)
 end
 
+local function wantsVerdict(arguments: any): boolean
+	for _, load in { "observe", "memory", "targets", "sections", "autoSections" } do
+		if arguments[load] ~= nil then return false end
+	end
+	return true
+end
+
+-- The server and a client over the same seconds, since what one sends the other gets.
+local function findLag(player: number): (string, boolean)
+	local sides: { [string]: any } = {}
+	local problem: string? = nil
+	local waiting = 2
+	local scope = Scope.Current()
+	for _, context in { "server", "client" } do
+		local function ask()
+			local reached, result = Bridge.Invoke("peer", {
+				action = "find lag", context = context, player = if context == "client" then player else nil, seconds = LAG_SECONDS,
+			}, LAG_SECONDS + 60)
+			if reached and not result.isError then
+				sides[context] = result.structuredContent
+			else
+				problem = `couldn't measure the {context}: {if reached then Reply.Texts(result)[1] else tostring(result)}`
+			end
+			waiting -= 1
+		end
+		if scope then Scope.Spawn(scope, ask) else task.spawn(ask) end
+	end
+	while waiting > 0 do
+		Scope.Wait(0.05)
+	end
+	if problem then return problem, true end
+	return Verdict.Describe(sides.server, sides.client), false
+end
+
 local function orchestrate(arguments: any): Result
-	local problem, totalSeconds = checkLoad(arguments)
+	local isVerdict = wantsVerdict(arguments)
+	local problem, totalSeconds = nil :: string?, 0
+	if not isVerdict then problem, totalSeconds = checkLoad(arguments) end
 	if problem then
 		return Reply.Fail(problem)
 	end
@@ -301,7 +344,7 @@ local function orchestrate(arguments: any): Result
 	end
 
 	local context = arguments.where or "server"
-	local onClient = context == "client"
+	local onClient = isVerdict or context == "client"
 	local player: number? = if onClient then arguments.player else nil
 	local notes: { string } = {}
 	local started = false
@@ -311,14 +354,20 @@ local function orchestrate(arguments: any): Result
 			return Reply.Fail(failure)
 		end
 		started = true
-		table.insert(notes, 'the playtest is still open -- stop it with playtest { action = "stop" } when you\'re done')
+		table.insert(notes, 'the playtest is still open: stop it with playtest { action = "stop" }')
 	elseif installed then
 		table.insert(notes, "LibMP is in the place now, but the playtest that was already running started without it")
 	end
-	local notUp = Session.Await(if onClient then 1 else 0, if player then { player } else nil)
+	local notUp, reachable = Session.Await(if onClient then 1 else 0, if player then { player } else nil)
 	if notUp then
 		if started then Session.EndIfCancelled() end
 		return Reply.Fail(`the {context} never came up ({notUp})`)
+	end
+
+	if isVerdict then
+		local verdict, hasFailed = findLag(player or reachable or 1)
+		if started and hasFailed then Session.EndIfCancelled() end
+		return Reply.Text(table.concat({ verdict, table.unpack(notes) }, "\n-- "), hasFailed)
 	end
 
 	local reached, result = Bridge.Invoke("profile_scripts", {

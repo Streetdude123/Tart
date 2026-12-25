@@ -1,6 +1,6 @@
 # Agent benchmark: evidence
 
-`node server/scripts/live/run.mjs --prepare` once, its plugins in Studio, `.local/live/TartLiveFixtureBench.rbxl` open, then `node server/scripts/agent-bench/run.mjs`. `--help` lists the rest.
+`mise run live -- --prepare`, the plugins it names copied into Studio's plugins folder (again after any other `mise run live`, which removes them), `.local/live/TartLiveFixtureBench.rbxl` open, then `node server/scripts/agent-bench/run.mjs`. `--help` lists the rest.
 
 | Step | State | Evidence |
 |---|---|---|

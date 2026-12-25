@@ -1,5 +1,4 @@
 --!strict
---!native
 --!optimize 2
 
 -- Finds boxes that touch without comparing every box to every other one. The cell size comes from the

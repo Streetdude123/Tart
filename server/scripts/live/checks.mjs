@@ -83,6 +83,7 @@ const edit = [
 	},
 	{
 		name: "studio-services",
+		asksStudio: true,
 		proves: "every service that holds something in a known place is either the place's or on Query.luau's list of Studio's own",
 		async run({ studio, pluginSource }) {
 			const source = readFileSync(join(pluginSource, "Lib", "Query.luau"), "utf8");
@@ -98,6 +99,7 @@ const edit = [
 	},
 	{
 		name: "query-descendants",
+		asksStudio: true,
 		proves: 'QueryDescendants("LuaSourceContainer") matches by inheritance, exactly as an IsA loop does',
 		async run({ studio }) {
 			const { looped, queried, different, loopMs, queryMs } = await studio.probe("query_descendants");
@@ -109,6 +111,7 @@ const edit = [
 	},
 	{
 		name: "message-context",
+		asksStudio: true,
 		proves: "MessageOut's third argument carries the context table of a structured log",
 		async run({ studio }) {
 			const { structured, plain } = await studio.probe("message_context");
@@ -128,6 +131,7 @@ const IN_EDIT = probeFacts.filter((name) => !NEEDS_TEST.includes(name));
 
 edit.push({
 	name: "facts-edit",
+	asksStudio: true,
 	seconds: 2,
 	proves: "the engine behaves as the offline stand-ins assume: event and defer order, prints, task.cancel, JSON, BindableFunctions, HTTP size",
 	async run({ studio, facts }) {
@@ -244,8 +248,8 @@ const solo = [
 	},
 ];
 
-const cancelIn = (vm) => ({
-	name: `cancel-${vm}-vm`,
+const cancelIn = (name, vm) => ({
+	name,
 	proves: `a cancel ends run_luau in the test server's ${vm} VM during task.wait, RequestAsync and BindableFunction:Invoke, says whether the code stopped, and tart.OnEnd ran`,
 	run: ({ studio }) => cancelEach(studio, { ...SERVER, ...IN_PLUGIN_VM }, { vm }, ["wait", "request", "invoke"]),
 });
@@ -269,8 +273,8 @@ solo.push(
 			return { ok, value: values.join("; ") };
 		},
 	},
-	cancelIn("plugin"),
-	cancelIn("game"),
+	cancelIn("cancel-plugin-vm", "plugin"),
+	cancelIn("cancel-game-vm", "game"),
 	{
 		name: "paused",
 		proves: "run_luau still answers in both VMs of a DataModel that RunService:Pause() has paused",
@@ -403,6 +407,7 @@ const howLinksArrived = (arrivals) => (!(arrivals.length >= 2) ? "couldn't ask: 
 
 const factsSolo = {
 	name: "facts-solo",
+	asksStudio: true,
 	proves: "a solo test behaves as the offline stand-ins assume: links, EditModeActive, when scripts run, and how it ends",
 	async run(run) {
 		const { studio, facts } = run;
@@ -507,6 +512,7 @@ const byTools = [
 const twoClients = [
 	{
 		name: "facts-two",
+		asksStudio: true,
 		proves: "a multiplayer test behaves as the offline stand-ins assume: links and EditModeActive",
 		async run({ studio, facts }) {
 			return facts.compare({ linkCountTwoClients: String(await studio.links()), editModeDuringTwoClients: await editMode(studio) }, []);
@@ -612,7 +618,8 @@ export const phases = [
 		prepare: (run) => startWith(run, 1),
 		checks: [
 			...solo, ...screenshots, needsDrawing(touch), needsDrawing(clicks), needsDrawing(input), ...soloConnections,
-			factsSolo, leavesNothing("solo-leaves-nothing"),
+			factsSolo,
+			leavesNothing("solo-leaves-nothing"),
 		],
 	},
 	{ name: "tools", opens: "Play Solo four times, started by Remotes.Playtest, try_scripts and playtest", checks: [...toolsEngine, ...byTools, ...variableChecks, stopTruth] },
@@ -623,7 +630,10 @@ export const phases = [
 			run.windowsBefore = run.studioWindows();
 			return startWith(run, 2, run.wants("swap-two") ? () => startBySwap(run) : undefined);
 		},
-		checks: [swapTwo, ...twoClients, ...twoConnections, twoStop, leavesNothing("two-leaves-nothing")],
+		checks: [
+			swapTwo, ...twoClients, ...twoConnections, twoStop,
+			leavesNothing("two-leaves-nothing"),
+		],
 	},
 	{ name: "errors", opens: "Play Solo twice, once with a script of the check's own that throws", checks: runErrors },
 	{ name: "again", opens: "a multiplayer test that is slow to end, and Play Solo meanwhile", onRequest: true, checks: [playAgain] },

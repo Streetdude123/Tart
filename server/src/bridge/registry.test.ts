@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it, mock } from "node:test";
 import type { WebSocket } from "ws";
 import { peerFrame, say } from "./peer-frames.js";
+import type { LinkedSocket } from "./links.js";
 import { Playtest } from "./playtest.js";
 import type { Session } from "./session.js";
 import { fakeSocket, openRegistry, openSession, relayFor } from "./stand-ins.testing.js";
@@ -67,7 +68,6 @@ it("isBusy while a call is in flight or a playtest is attached, so the bridge wo
 	const { test } = link;
 	studio.tests.join(link, peer);
 	assert.equal(registry.isBusy(), true);
-	test.leave(peer);
 	hear(1, say.gone);
 	assert.equal(registry.isBusy(), false);
 
@@ -75,15 +75,31 @@ it("isBusy while a call is in flight or a playtest is attached, so the bridge wo
 	assert.equal(registry.isBusy(), true, "nothing has attached yet, but Studio is launching it");
 });
 
-it("everyone waiting on a playtest shares its deadline, which a dropped DataModel extends", async (t) => {
+/** A playtest whose DataModels come and go over their window's links. */
+function linkedTest() {
+	const studio = openSession("studio");
+	const test = studio.tests.start();
+	const { hear, links } = relayFor(studio);
+	const link = (number: number, player?: number) => {
+		hear(number, say.opened);
+		hear(number, say.ready(test.id!, player));
+		return links.get(number)!;
+	};
+	const join = (over: LinkedSocket, role: "server" | "client") => {
+		const session = Object.assign(openSession(`${role} ${over.player}`), { role, player: over.player });
+		studio.tests.join(over, session);
+		return session;
+	};
+	return { test, link, hear, join };
+}
+
+it("everyone waiting on a playtest shares its deadline, which one that is linked again extends", async (t) => {
 	t.after(() => mock.timers.reset());
 	mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
-	const peer = (role: "server" | "client") => Object.assign(openSession(role), { role, player: 1 });
-	const test = new Playtest(true);
+	const { test, link, hear, join } = linkedTest();
 	test.expect(2);
-	const [server, client] = [peer("server"), peer("client")];
-	test.join(server, 0);
-	test.join(client, 0);
+	join(link(1), "server");
+	join(link(2, 1), "client");
 
 	assert.deepEqual(await test.ready(3), { ready: false, reason: "it was started with 2 client(s)" });
 	mock.timers.tick(89_000);
@@ -92,10 +108,10 @@ it("everyone waiting on a playtest shares its deadline, which a dropped DataMode
 	assert.deepEqual(await last, { ready: false, reason: "1 of 2 client(s) hasn't connected" });
 	assert.equal((await test.ready(2)).ready, false);
 
-	test.leave(client);
+	const again = link(2, 1);
 	const back = test.ready(1);
 	mock.timers.tick(5_000);
-	test.join(client, 0);
+	join(again, "client");
 	assert.deepEqual(await back, { ready: true, player: 1 });
 });
 
@@ -103,21 +119,17 @@ const client = (sessionId: string, player: number) =>
 	Object.assign(openSession(sessionId), { role: "client", player });
 
 it("a number belongs to the client that has it: one that left takes it along, and names who is open", async () => {
-	const test = new Playtest(false);
-	test.resume([]);
-	test.join(Object.assign(client("server", 0), { role: "server" as const }), 0);
-	const [one, two, three] = [client("one", 1), client("two", 2), client("three", 3)];
-	for (const joining of [one, two, three]) test.join(joining, 0);
-	test.linked();
-	test.leave(two, true);
+	const { test, link, hear, join } = linkedTest();
+	join(link(10), "server");
+	const [, , three] = [1, 2, 3].map((player) => join(link(player, player), "client"));
+	hear(2, say.gone);
 	assert.equal(await test.peer("client", 2), "client 2 left this playtest; open: client 1, 3");
 	assert.equal(await test.peer("client", 3), three);
 	assert.equal(await test.peer("client", 9), "this playtest has no client 9; open: client 1, 3");
 	assert.match(test.describe(), /2 clients \(1, 3\)/);
-	test.leave(one, true);
+	hear(1, say.gone);
 	assert.equal(await test.peer("client"), three);
-	const reloaded = client("three, reloaded", 3);
-	test.join(reloaded, 0);
+	const reloaded = join(link(3, 3), "client");
 	assert.equal(await test.peer("client", 3), reloaded);
 });
 

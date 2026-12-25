@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { WebSocket } from "ws";
 import type { SessionRole } from "../protocol.js";
+import type { DroppedCalls } from "./calls.js";
 import { peerFrame, readPeerFrame, say, type PeerFrame } from "./peer-frames.js";
 import type { Playtest } from "./playtest.js";
 import type { Session } from "./session.js";
@@ -169,8 +170,22 @@ export class LinkedSocket extends EventEmitter {
 		this.settle();
 		this.own?.close();
 		this.emit("close");
-		if (this.peer) this.test.leave(this.peer, lost);
 		this.test.unlink(this);
+	}
+
+	/** Its DataModel says hello as `session`. `welcome` answers it before it gets any call. */
+	greet(session: Session, dropped: DroppedCalls, welcome: () => void, uptimeSeconds = 0): void {
+		// It had a socket and lost it, so what that one was asked is this one's to settle.
+		if (this.peer) dropped.hold(this.peer, "its own socket dropped");
+		this.window.tests.join(this, session, uptimeSeconds);
+		welcome();
+		dropped.giveBack(session);
+	}
+
+	/** A DataModel that is gone answers nothing, but one that only lost its connection may be back in a moment. */
+	part(session: Session, dropped: DroppedCalls, reason: string): void {
+		if (this.lost) session.dispose("the playtest DataModel it ran in closed");
+		else dropped.hold(session, reason);
 	}
 }
 

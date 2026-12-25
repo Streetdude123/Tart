@@ -1,5 +1,4 @@
 --!strict
---!native
 --!optimize 2
 
 -- Reads parts into plain numbers once, so the checks never touch an Instance in their inner loops.

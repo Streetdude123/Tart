@@ -154,7 +154,6 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 	-- What the errors in this DataModel were explained with.
 	local explained: { [string]: string } = {}
 	life.explained, life.debugger = explained, world.debugger
-	if role == "edit" then window.life = life end
 	services.PluginConnectionService = links
 	services.CoreGui = Attributes({})
 	services.TestService = if test then test.marks else Attributes({})
@@ -189,7 +188,7 @@ local function boot(window: any, role: string, test: any?, extraTools: { any }, 
 			-- The game's VM is this one, so a timeline's context needs no second copy.
 			["Exec/GameVm"] = {
 				Call = function(_: any, operation: string, request: any, ...: any): ...any
-					if operation == "Timeline" then
+					if operation == "RunPart" then
 						return load("Timeline/Part").Run(request)
 					elseif operation == "Marks" then
 						return load("Lib/Marks")[request](...)

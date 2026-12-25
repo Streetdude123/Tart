@@ -144,6 +144,12 @@ export function stdioClient(file, args, { endsWithInput = false, ...options } = 
 	};
 }
 
+/** Its tool list doesn't wait for the bridge, and the port goes to whichever process is first. */
+export async function untilOwner(client) {
+	await client.initialize();
+	await client.execute({ code: "return tart.status();" });
+}
+
 /** Two server processes: `owner` has the bridge, and `session` goes through it. */
 export async function ownerAndSession(t, env) {
 	const box = await sandbox();
@@ -152,16 +158,16 @@ export async function ownerAndSession(t, env) {
 		await Promise.all(clients.map((client) => client.stop()));
 		box.remove();
 	});
-	const start = async (options) => {
+	const start = (options) => {
 		const client = startClient(box, options);
 		clients.push(client);
-		await client.initialize();
 		return client;
 	};
-	const owner = await start();
-	// Its tool list doesn't wait for the bridge, and the port goes to whichever process is first.
-	await owner.execute({ code: "return tart.status();" });
-	return { box, owner, session: await start({ env }) };
+	const owner = start();
+	await untilOwner(owner);
+	const session = start({ env });
+	await session.initialize();
+	return { box, owner, session };
 }
 
 /** An agent on `service` in this process, without a client's stdio. */
@@ -197,7 +203,7 @@ export async function serveHere(t, options) {
 		for (const client of bridge.clients) client.terminate();
 		bridge.close();
 	});
-	return { box: { home: config.stateDir, port: bridge.address().port }, ...(await agentOf(service, options)) };
+	return { registry, service, bridge, box: { home: config.stateDir, port: bridge.address().port }, ...(await agentOf(service, options)) };
 }
 
 async function openSocket(box) {

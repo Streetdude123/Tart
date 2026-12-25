@@ -76,6 +76,8 @@ type Origin = HttpRequest | LinkedSocket;
 function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, service: ToolService, dropped: DroppedCalls): void {
 	let session: Session | undefined;
 	let proxied = false;
+	/** A window whose plugin is of another version, which can still update either side. */
+	let isOutdated = false;
 	let joiner = new PartJoiner(config.maxMessageBytes);
 	let greeted = false;
 	let carries = false;
@@ -121,6 +123,12 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 			return;
 		}
 
+		if (isOutdated) {
+			if (!isResponse(msg) && UPDATES.has(msg.method)) await handleUpdates(socket, msg);
+			else replyError(socket, msg, TartErrorCode.UnsupportedVersion, "a plugin of another version can only update");
+			return;
+		}
+
 		if (!session || !greeted) {
 			clearTimeout(handshakeTimer);
 			if (greeted) {
@@ -132,6 +140,10 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 				if (accepted === "proxy") {
 					proxied = true;
 					attachProxy(socket, service);
+					return;
+				}
+				if (accepted === "outdated") {
+					isOutdated = true;
 					return;
 				}
 				session = accepted;
@@ -203,36 +215,9 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 			return;
 		}
 
-		if (msg.method === "updates/check") {
-			replyOk(socket, msg, await updatesState());
-			return;
-		}
-
-		if (msg.method === "server/update-apply") {
-			const commit = (msg.params as { commit?: unknown } | undefined)?.commit;
-			if (session.role !== "plugin" || typeof commit !== "string") {
-				replyError(socket, msg, TartErrorCode.InvalidParams, "update-apply needs the offered commit, from the edit session");
-				return;
-			}
-			applyServerUpdate(commit).then(
-				(note) => replyOk(socket, msg, { note }),
-				(err: Error) => replyError(socket, msg, TartErrorCode.InvalidParams, err.message),
-			);
-			return;
-		}
-
-		if (msg.method === "plugin/update-apply") {
-			// Only an authenticated edit session gets here, and only with the sha it was shown.
-			const sha = (msg.params as { sha256?: unknown } | undefined)?.sha256;
-			if (session.role !== "plugin" || typeof sha !== "string") {
-				replyError(socket, msg, TartErrorCode.InvalidParams, "update-apply needs the offered sha256, from the edit session");
-				return;
-			}
-			try {
-				replyOk(socket, msg, { destination: applyPluginUpdate(sha) });
-			} catch (err) {
-				replyError(socket, msg, TartErrorCode.InvalidParams, (err as Error).message);
-			}
+		if (UPDATES.has(msg.method)) {
+			if (session.role === "plugin") await handleUpdates(socket, msg);
+			else replyError(socket, msg, TartErrorCode.InvalidParams, "only the edit session updates Tart");
 			return;
 		}
 
@@ -332,8 +317,7 @@ function attach(socket: WebSocket, origin: Origin, registry: SessionRegistry, se
 
 	const teardown = (reason: string) => {
 		if (!session) return;
-		// A DataModel that is gone answers nothing, but one that only lost its connection may be back in a moment.
-		if (link?.lost) session.dispose("the playtest DataModel it ran in closed");
+		if (link) link.part(session, dropped, reason);
 		else dropped.hold(session, reason);
 		if (session.role !== "plugin") return;
 		// An edit session going away takes its playtest with it -- those DataModels die with the
@@ -370,7 +354,7 @@ async function handleHello(
 	registry: SessionRegistry,
 	dropped: DroppedCalls,
 	origin: Origin,
-	accept: (as: Session | "proxy") => void,
+	accept: (as: Session | "proxy" | "outdated") => void,
 ): Promise<void> {
 	if (isResponse(msg) || msg.method !== "session/hello") {
 		reject(socket, "the first message must be session/hello");
@@ -380,9 +364,10 @@ async function handleHello(
 	const params = (msg.params ?? {}) as HelloParams;
 	if (origin instanceof LinkedSocket) {
 		await origin.introduced;
-		// Its window went first. It comes back with another address, and an error would make the plugin give up.
-		if (origin.readyState !== origin.OPEN) {
-			socket.close();
+		// Its window or its own socket went first. It says hello again, and an error would make the plugin give up.
+		if (origin.readyState !== origin.OPEN || socket.readyState !== socket.OPEN) {
+			// Over its link, closing would let go of a DataModel that is still there.
+			if (!Object.is(socket, origin)) socket.close();
 			return;
 		}
 		handleLinkedHello(socket, origin, msg, params as unknown as LinkedHello, registry, dropped, accept);
@@ -401,7 +386,12 @@ async function handleHello(
 		const detail = `${who} is version ${version ?? "unknown"} and the server ${PROTOCOL_VERSION}: update both from the same clone`;
 		log(`refused a connection: ${detail}`);
 		replyError(socket, msg, TartErrorCode.UnsupportedVersion, detail);
-		reject(socket, "version mismatch");
+		if (role === "proxy") {
+			reject(socket, "version mismatch");
+			return;
+		}
+		accept("outdated");
+		await tellUpdates(socket);
 		return;
 	}
 
@@ -447,13 +437,37 @@ async function handleHello(
 	dropped.giveBack(session);
 	void putBreakModeBack(session);
 
-	// Report, never install: the panel shows what's available and the person decides. The same
-	// state answers `updates/check` whenever the panel asks again.
+	await tellUpdates(socket);
+}
+
+/** Report, never install: the panel shows what's available and the person decides. The same state answers `updates/check` whenever the panel asks again. */
+async function tellUpdates(socket: WebSocket): Promise<void> {
 	const state = await updatesState(UPDATE_CHECK_MS);
 	if (socket.readyState !== socket.OPEN) return;
-	if (state.server) log(`upstream is ${state.server.commits} commit(s) ahead; reported to ${session.placeName}`);
-	if (state.plugin) log(`a different plugin build is bundled (${state.plugin.sha256.slice(0, 12)}); reported to ${session.placeName}`);
+	if (state.server) log(`upstream is ${state.server.commits} commit(s) ahead; reported to Studio`);
+	if (state.plugin) log(`a different plugin build is bundled (${state.plugin.sha256.slice(0, 12)}); reported to Studio`);
 	socket.send(JSON.stringify({ jsonrpc: "2.0", method: "updates/state", params: state }));
+}
+
+const UPDATES: ReadonlySet<string> = new Set(["updates/check", "server/update-apply", "plugin/update-apply"]);
+
+/** From an edit window with a valid token, and only with what it was shown. */
+async function handleUpdates(socket: WebSocket, msg: IncomingMessage): Promise<void> {
+	const { method, params } = msg as JsonRpcRequest<{ commit?: unknown; sha256?: unknown } | undefined>;
+	if (method === "updates/check") {
+		replyOk(socket, msg, await updatesState());
+		return;
+	}
+	const [name, offered] = method === "server/update-apply" ? ["commit", params?.commit] : ["sha256", params?.sha256];
+	if (typeof offered !== "string") {
+		replyError(socket, msg, TartErrorCode.InvalidParams, `${method} needs the offered ${name}`);
+		return;
+	}
+	try {
+		replyOk(socket, msg, name === "commit" ? { note: await applyServerUpdate(offered) } : { destination: applyPluginUpdate(offered) });
+	} catch (err) {
+		replyError(socket, msg, TartErrorCode.InvalidParams, (err as Error).message);
+	}
 }
 
 /** A Studio that died in a test left the break mode saved as the person's own. The next window to connect puts it back. */
@@ -496,18 +510,12 @@ function handleLinkedHello(
 	session.alsoClient = params.alsoClient === true;
 	session.linkId = window.sessionId;
 	if (isClient) session.player = link.player;
-	// It had a socket and lost it, so what that one was asked is this one's to settle.
-	if (link.peer) dropped.hold(link.peer, "its own socket dropped");
-	window.tests.join(link, session, typeof params.uptime === "number" ? params.uptime : 0);
-	log(`playtest ${session.role === "server" ? "server" : `client ${session.player}`} attached to ${window.placeName}`);
-	if (socket.readyState !== socket.OPEN) {
-		link.test.leave(session);
-		return;
-	}
-	accept(session);
-	replyOk(socket, msg, { ...welcome(), player: session.player });
-	catchUp(session, window);
-	dropped.giveBack(session);
+	link.greet(session, dropped, () => {
+		log(`playtest ${session.role === "server" ? "server" : `client ${session.player}`} attached to ${window.placeName}`);
+		accept(session);
+		replyOk(socket, msg, { ...welcome(), player: session.player });
+		catchUp(session, window);
+	}, typeof params.uptime === "number" ? params.uptime : 0);
 }
 
 /**

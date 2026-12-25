@@ -179,7 +179,7 @@ Panel.PluginUpdateRequested:Connect(function()
 		return
 	end
 	local ok, detail = Bridge.ApplyUpdate("plugin", u.plugin.sha256)
-	Panel.SetStatusLine(if ok then `Plugin installed to {detail}. Studio reloads a changed local plugin on its own.` else `Plugin update failed: {detail}`)
+	Panel.SetStatusLine(if ok then `Plugin installed to {detail}. Restart Studio if it doesn't reload by itself.` else `Plugin update failed: {detail}`)
 	local checked, state = Bridge.CheckUpdates()
 	updates = if checked then state else updates
 	showUpdates()

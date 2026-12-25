@@ -42,18 +42,21 @@ export class CodeMode extends Studio {
 
 	constructor(build) {
 		super(build);
+		this.builtFrom = build.builtFrom;
 		this.label = build.label === "this" ? "tart" : build.product === "Gizmo" ? "gizmo" : "older tart";
 	}
 
 	async open() {
-		this.hello = await this.client.initialize();
+		this.hello ??= await this.client.initialize();
 	}
 
 	async connect(waitMs, onWaiting) {
-		await this.find(waitMs, onWaiting);
+		await this.open();
+		const place = await this.find(waitMs, onWaiting);
 		// The jobs name no place, so ask once more the way they do.
 		const name = await this.call("execute", { code: `return (await ${this.global}.run_luau({code:"return game.Name"})).data.value` });
 		if (!IS_FIXTURE.test(name)) throw new Refused(`${this.label} is connected to a place that isn't ${FIXTURE}`);
+		return place;
 	}
 
 	call(name, args, bill) {
@@ -121,6 +124,11 @@ export class Roblox {
 	async luau(source) {
 		await this.guard();
 		return this.call("execute_luau", { code: source, datamodel_type: "Edit" });
+	}
+
+	async stop() {
+		await this.guard();
+		return this.call("start_stop_play", { is_start: false });
 	}
 
 	close() {

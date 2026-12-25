@@ -17,7 +17,7 @@ process.env.TART_HOME = mkdtempSync(join(tmpdir(), "tart-faults-"));
 const { PLAYTEST, agentOf, connectPlugin, pluginTools, sandbox, startClient, textOf, until, wait } = await import("./harness.mjs");
 const { loadOrCreateToken } = await import("../dist/auth.js");
 const { BridgeLink, RefusedError } = await import("../dist/bridge-link.js");
-const { peerFrame, readPeerFrame, say } = await import("../dist/bridge/peer-frames.js");
+const { CARRY, peerFrame, readPeerFrame, say } = await import("../dist/bridge/peer-frames.js");
 const { config } = await import("../dist/config.js");
 const { PROTOCOL_VERSION } = await import("../dist/protocol.js");
 const { connectProxy } = await import("../dist/proxy.js");
@@ -183,7 +183,22 @@ describe("one bridge", { concurrency: true }, () => {
 			socket.send(helloOf({ token, ...params }));
 			const { error } = JSON.parse((await once(socket, "message"))[0]);
 			assert.equal(error.message, `${who} is version ${params.protocolVersion ?? "unknown"} and the server ${PROTOCOL_VERSION}: update both from the same clone`);
-			await once(socket, "close");
+			if (params.role) {
+				await once(socket, "close");
+				continue;
+			}
+			// Its window can still get the plugin that fits, and nothing else.
+			const { method, params: offered } = JSON.parse((await once(socket, "message"))[0]);
+			assert.equal(method, "updates/state");
+			assert.ok("plugin" in offered);
+			const ask = async (asked, params) => {
+				socket.send(JSON.stringify({ jsonrpc: "2.0", id: 2, method: asked, params }));
+				return JSON.parse((await once(socket, "message"))[0]);
+			};
+			assert.deepEqual((await ask("updates/check", {})).result, { ok: true, ...offered });
+			assert.match((await ask("plugin/update-apply", { sha256: "not the one offered" })).error.message, /changed since it was offered|nothing to update/);
+			assert.match((await ask("tool/invoke", { name: "reply" })).error.message, /can only update/);
+			socket.terminate();
 		}
 	});
 
@@ -255,6 +270,24 @@ describe("one bridge", { concurrency: true }, () => {
 		relay(say.gone);
 		await closed;
 		assert.deepEqual(own.heard, []);
+	});
+
+	test("a DataModel whose own socket died before its hello was read stays in its playtest", async (t) => {
+		const { window, address, hello, open } = await linkedWindow(t, "");
+		const own = await open(address);
+		own.socket.send(CARRY);
+		await wait(50);
+		own.socket.terminate();
+		await wait(50);
+		// All in one read, as from a window that stalled.
+		const { _socket: raw } = window.socket;
+		raw.cork();
+		for (const body of [say.ready(PLAYTEST), hello, say.moved]) window.socket.send(peerFrame(1, body));
+		raw.uncork();
+		await wait(50);
+		window.socket.send(peerFrame(1, hello));
+		await window.next("welcome", (frame) => frame && /"ok":true/.test(frame.body));
+		assert.ok(!window.heard.some((text) => readPeerFrame(text)?.kind === "gone"));
 	});
 
 	test("an address Studio didn't use is worth nothing once its DataModel says it stays on the link", async (t) => {

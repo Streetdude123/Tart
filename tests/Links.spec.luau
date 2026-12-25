@@ -68,7 +68,7 @@ type Peer = {
 
 -- A test DataModel that says hello whenever it can be heard, as the Bridge does. Studio refuses it a socket unless
 -- `sockets`, and then the spec opens and drops each one it dials.
-local function dial(service: any, sockets: boolean?, who: string?, test: string?): Peer
+local function dial(service: any, sockets: boolean?, who: { number }?, test: string?): Peer
 	local peer: Peer = { received = {}, opened = 0, closed = 0, connection = nil, say = nil :: any, sockets = {} }
 	local WebSocket = {
 		Dial = function(url: string, handlers: any): (any, string?)
@@ -88,7 +88,9 @@ local function dial(service: any, sockets: boolean?, who: string?, test: string?
 		modules = { Links = linksOver(service), WebSocket = WebSocket, script = {} },
 		globals = { task = task },
 	})
-	peer.connection = Link.For(function(): string return ` {test or "test"}{who or ""}` end).Dial("", {
+	peer.connection = Link.For(function(): (string, number?, number?)
+		return test or "test", if who then who[1] else nil, if who then who[2] else nil
+	end).Dial("", {
 		opened = function(connection: any)
 			peer.opened += 1
 			connection.send({ `hello {peer.opened}` })
@@ -300,21 +302,21 @@ Spec["the window numbers clients as Studio does, and no number goes to a second 
 	local relay = relayOver(edit)
 	relay.Start("window")
 	relay.Up(hearing(relay, frames))
-	local function join(who: string): (any, any)
+	local function join(who: { number }?): (any, any)
 		local service, link = PluginLinks.Spawn(edit)
 		dial(service, false, who)
 		task.wait(A_WHILE)
 		return service, link
 	end
-	join("")
-	local _, second = join(" 0 2")
-	join(" 0 1")
+	join(nil)
+	local _, second = join({ 0, 2 })
+	join({ 0, 1 })
 	saidReady(frames, { ready(1, "test"), ready(2, "test", 2), ready(3, "test", 1) })
 	second.lose()
-	join(" 0 2")
+	join({ 0, 2 })
 	saidReady(frames, { ready(4, "test", 3) })
 	relay.Down()
-	join(" 0 0")
+	join({ 0, 0 })
 	relay.Up(hearing(relay, frames))
 	saidReady(frames, { ready(1, "test"), ready(3, "test", 1), ready(4, "test", 3), ready(5, "test", 4) })
 	same({ table.concat(relay.Players().test, ",") }, { "2,1,3,4" })
@@ -325,9 +327,9 @@ Spec["the window numbers clients as Studio does, and no number goes to a second 
 	relay = relayOver(edit)
 	relay.Start("reloaded")
 	relay.Up(hearing(relay, frames))
-	join(" 3 2")
-	join(" 0 3")
-	join(" 3 0")
+	join({ 3, 2 })
+	join({ 0, 3 })
+	join({ 3, 0 })
 	saidReady(frames, { ready(1, "test", 3), ready(2, "test", 4), ready(3, "test", 5) })
 end
 
@@ -337,19 +339,19 @@ Spec["each playtest numbers its clients from 1, whatever others are linked"] = f
 	local relay = relayOver(edit)
 	relay.Start("window")
 	relay.Up(hearing(relay, frames))
-	local function join(who: string, test: string): any
+	local function join(who: { number }?, test: string): any
 		local service, link = PluginLinks.Spawn(edit)
 		dial(service, false, who, test)
 		return link
 	end
-	local first = { join("", "old"), join(" 0 1", "old") }
+	local first = { join(nil, "old"), join({ 0, 1 }, "old") }
 	-- Studio had linked this one before the test that is mixed in here.
 	local late = PluginLinks.Spawn(edit)
-	join(" 0 1", "new")
-	join("", "new")
+	join({ 0, 1 }, "new")
+	join(nil, "new")
 	saidReady(frames, { ready(1, "old"), ready(2, "old", 1), ready(4, "new", 1), ready(5, "new") })
-	dial(late, false, " 0 1", "old")
-	join(" 0 0", "new")
+	dial(late, false, { 0, 1 }, "old")
+	join({ 0, 0 }, "new")
 	saidReady(frames, { ready(3, "old", 2), ready(6, "new", 2) })
 	local used = relay.Players()
 	same({ table.concat(used.old, ","), table.concat(used.new, ",") }, { "1,2", "1,2" })
@@ -383,7 +385,8 @@ end
 
 -- What a window waits before each new try when the server accepts it and drops it, over and over.
 -- With `refused`, the server closes before it answers the hello.
-local function waits(times: number, refused: boolean?): { number }
+-- With `outdated`, it says this plugin is of another version, takes one update and restarts.
+local function waits(times: number, refused: boolean?, outdated: boolean?): { number }
 	local waited: { number } = {}
 	local retry: (() -> ())? = nil
 	local handlers: any = nil
@@ -391,6 +394,10 @@ local function waits(times: number, refused: boolean?): { number }
 		send = function(frames: { string }): boolean
 			if refused then return true end
 			local hello: any = serde.decode("json", frames[1])
+			if outdated and hello.method == "session/hello" then
+				handlers.received(serde.encode("json", { jsonrpc = "2.0", id = hello.id, error = { code = -32004, message = "another version" } }))
+				return true
+			end
 			handlers.received(serde.encode("json", { jsonrpc = "2.0", id = hello.id, result = { ok = true } }))
 			return true
 		end,
@@ -424,6 +431,10 @@ local function waits(times: number, refused: boolean?): { number }
 	bridge.Connect("1", "token")
 	for _ = 1, times do
 		handlers.opened(connection)
+		if outdated then
+			assert(bridge.CheckUpdates(), "it can't ask for updates")
+			assert(not bridge.Request("tool/invoke", {}), "it was let in")
+		end
 		retry = nil
 		handlers.closed()
 		assert(retry, "it gave up")
@@ -436,6 +447,7 @@ end
 Spec["a window never stops dialling: every 3 s at most, and from 1 s again after a server that took it"] = function()
 	same(waits(5) :: any, { 1, 1, 1, 1, 1 } :: any)
 	same(waits(5, true) :: any, { 1, 2, 3, 3, 3 } :: any)
+	same(waits(3, false, true) :: any, { 1, 2, 3 } :: any)
 end
 
 return Spec

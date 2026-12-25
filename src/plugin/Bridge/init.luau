@@ -46,6 +46,9 @@ local Wire = require(script.Wire)
 
 -- The same as in the server's protocol.ts.
 local PROTOCOL_VERSION = 5
+local WRONG_VERSION = -32004
+-- What the server still takes from a plugin of another version.
+local UPDATES = { ["updates/check"] = true, ["server/update-apply"] = true, ["plugin/update-apply"] = true }
 local BACKOFF_START = 1
 -- A server that isn't there costs a try next to nothing, and an agent is waiting for the window to come back.
 local BACKOFF_MAX = 3
@@ -69,6 +72,8 @@ local state = {
 	token = nil :: string?,
 	-- The server accepted the session.
 	handshakeOk = false,
+	-- It is of another version, so all it takes is updates.
+	outdated = false,
 	helloId = 0,
 	nextId = 1,
 	wantConnected = false,
@@ -120,6 +125,7 @@ end
 -- Everything that ends with the connection, whoever ended it.
 local function lose()
 	state.handshakeOk = false
+	state.outdated = false
 	Relay.Down()
 	for _, waiting in table.clone(pending) do
 		waiting(false, "the connection to the Tart server dropped")
@@ -173,7 +179,12 @@ function handleRawMessage(raw: string)
 			if state.as then
 				warn(`[Tart] this playtest isn't attached: {message.error.message}.`)
 			end
-			-- Wrong token or wrong protocol version. Retrying can't fix either.
+			if message.error.code == WRONG_VERSION and not state.as then
+				-- An update of either side ends this, and the server restarts itself after its own.
+				state.outdated = true
+				return
+			end
+			-- A wrong token or tool list. Retrying can't fix either.
 			state.wantConnected = false
 			closeConnection()
 			return
@@ -316,7 +327,7 @@ end
 --
 -- Calls `answered` once, with the reply or with why there won't be one.
 local function ask(method: string, params: { [string]: any }, deadline: Deadline.Deadline, answered: (ok: boolean, payload: any) -> ())
-	if not state.handshakeOk then
+	if not state.handshakeOk and not (state.outdated and UPDATES[method]) then
 		answered(false, "not connected to the Tart server")
 		return
 	end

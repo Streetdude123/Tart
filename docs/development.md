@@ -15,8 +15,8 @@ adds the slow ones when they didn't. In Luau it goes only by which test names th
 alone checks. It finds what a test uses from the paths written in the code (`server/scripts/uses.mjs`), so write them as
 literals. When nothing names a changed file, it runs everything.
 
-The full check is bound by the processor, about 120 seconds of its time. Another order, one shared runner or limit, and
-Node's compile cache made no difference that could be measured.
+The full check is bound by the processor: much of it Node servers starting. Another order,
+one shared runner or limit, and Node's compile cache made no difference that could be measured.
 
 ## Rules
 
@@ -34,13 +34,18 @@ Most changes need no Studio. For what only Studio can answer:
 
 ```bash
 mise run live -- --only undo    # one phase or check; --list names them
-mise run live                   # the default run, before a release
+mise run live                   # what your change can break: the checks whose last pass no longer holds
+mise run live -- --full         # also those that still hold, before a release; --all adds the slow, rare ones
 mise run live -- --compare      # the same jobs on Tart, the original and Roblox's own server
 ```
 
+A pass holds until Studio's version or something the check used changes. That is found by watching it, so there is no list to
+keep. A module of the plugin counts whole, so a change to the bridge or to what every call runs through brings back nearly
+every check. `--list` says which would run and why.
+
 It builds, opens a test place in a Studio window of its own, and leaves nothing behind, also after Ctrl+C. Your own windows and
-plugins stay as they are. `--keep` leaves the window open, which saves the next run some 6 s. `--trace` writes down every
+plugins stay as they are. `--keep` leaves the window open, which saves the next run opening it. `--trace` writes down every
 message between Studio and the server. On a Mac it says what to install and open.
 
 A built server is picked up by itself: the background process restarts once no call is running. Open chats keep the old
-one until a new session. Copy `Tart.rbxmx` to Studio's plugins folder, and Studio reloads it.
+one until a new session. Copy `Tart.rbxmx` to Studio's plugins folder. Studio usually reloads it; restart Studio if it doesn't.

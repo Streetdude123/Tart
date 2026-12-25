@@ -38,6 +38,7 @@ function isRed(png) {
 function asks(name, ask, proves, wanted) {
 	return {
 		name,
+		asksStudio: true,
 		proves,
 		async run({ studio }) {
 			const answers = await studio.probe("styles", { args: { ask } });

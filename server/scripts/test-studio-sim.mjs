@@ -1,57 +1,29 @@
 // The plugin's real playtest code, in simulated Studio windows, against the real bridge.
 import { describe, it, test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
+import { root, simulate, skip } from "./simulate.mjs";
 
 process.env.TART_HOME = mkdtempSync(join(tmpdir(), "tart-sim-"));
 process.env.TART_GIT = "off";
 
 const { config } = await import("../dist/config.js");
 const { loadOrCreateToken } = await import("../dist/auth.js");
-const { openRegistry } = await import("../dist/bridge/stand-ins.testing.js");
-const { localService } = await import("../dist/mcp.js");
 const { CARRY, peerFrame, readPeerFrame, say } = await import("../dist/bridge/peer-frames.js");
-const { startBridge } = await import("../dist/bridge/server.js");
-const { PLAYTEST, agentOf, ownerAndSession, textOf, until, wait } = await import("./harness.mjs");
+const { PLAYTEST, ownerAndSession, serveHere, textOf, until, wait } = await import("./harness.mjs");
 const { breakModeNote, studioSettings } = await import("../dist/studio-settings.js");
 
 studioSettings.breakMode = async () => "never";
 /** What follows an error whose variables nobody asked for. */
 const HINT = process.platform === "win32" ? "\nplaytest's variables: true shows its variables" : "";
 
-const root = fileURLToPath(new URL("../..", import.meta.url)).replace(/\\/g, "/").replace(/\/$/, "");
-const skip = spawnSync("lune", ["--version"]).status === 0 ? false : "lune isn't installed";
-
-/** Starts simulated windows that dial `port`. `onEvent` gets what they tell this driver. */
-function simulate(setup, onEvent = () => {}) {
-	const studio = spawn("lune", ["run", "tests/sim/Studio", JSON.stringify({ root, ...setup })], { cwd: root });
-	let errors = "";
-	createInterface({ input: studio.stdout }).on("line", (line) => {
-		try {
-			onEvent(JSON.parse(line));
-		} catch {
-			errors += `${line}\n`;
-		}
-	});
-	studio.stderr.on("data", (chunk) => (errors += chunk));
-	return () => {
-		studio.kill();
-		if (errors) console.error(errors);
-	};
-}
-
 async function openStudio(t, windows, { sockets: ownSockets = true } = {}) {
-	config.port = 0;
-	const registry = openRegistry();
-	const service = localService(registry);
-	const bridge = await startBridge(registry, service);
+	const { registry, service, bridge, execute } = await serveHere(t);
 	const warnings = [];
 	const sockets = new Map();
 	bridge.on("connection", (socket, { url }) => sockets.set(url, socket));
@@ -60,11 +32,7 @@ async function openStudio(t, windows, { sockets: ownSockets = true } = {}) {
 		if (event.event === "warn") warnings.push(event);
 		else sockets.get(event.socket)?.terminate();
 	});
-	t.after(() => {
-		close();
-		for (const client of bridge.clients) client.terminate();
-		bridge.close();
-	});
+	t.after(close);
 	await until(() => new Set(registry.list().map((tool) => tool.session)).size === windows.length, "the windows to connect");
 	const sessions = windows.map(({ name }) =>
 		registry.list().find((tool) => tool.session.placeName === name.replace(/\.rbxlx?$/, "")).session);
@@ -78,7 +46,7 @@ async function openStudio(t, windows, { sockets: ownSockets = true } = {}) {
 		const { exposedName } = registry.list().find((entry) => entry.session === sessions[0] && entry.tool.name === "run_luau");
 		return (await service.call(exposedName, { ...where, code: `${MARKS} ${code}` })).structuredContent.value;
 	};
-	return { registry, service, sessions, call, luau, warnings, bridge, own: () => new Map([...sockets].filter(([path]) => path.startsWith("/playtest/"))), dropEdit: () => sockets.get("/?socket=1").terminate() };
+	return { registry, service, execute, sessions, call, luau, warnings, bridge, own: () => new Map([...sockets].filter(([path]) => path.startsWith("/playtest/"))), dropEdit: () => sockets.get("/?socket=1").terminate() };
 }
 
 const attached = (session) => (session.peers.server ? 1 : 0) + session.peers.clients.length;
@@ -378,8 +346,8 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 		});
 
 		it("a list of 5,000 items reaches an agent's script whole", async (t) => {
-			const { service } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
-			const reply = await (await agentOf(service)).execute({
+			const { execute } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
+			const reply = await execute({
 				luau: "local list = table.create(5000) for index = 1, 5000 do list[index] = index end return list",
 				code: "const list = (await tart.run_luau({ code: luau })).data.value; return `${list.length} items, sum ${list.reduce((total, item) => total + item, 0)}`;",
 			});
@@ -387,16 +355,15 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 		});
 
 		it("an agent that gives up ends the code it left running, and the tool that code waits for in another DataModel", async (t) => {
-			const { service, call, luau } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
+			const { execute, call, luau } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
 			await call(0, "playtest", { action: "start" });
 			const both = (code) => Promise.all(["server", "client"].map((context) => luau(code, { context })));
 			const untilBoth = (wanted) => until(async () => (await both('return marks:GetAttribute("Said")')).every((said) => said === wanted), wanted);
 			const waits = `${MARKS} tart.OnEnd(function() say("cleaned up") end) say("waiting") repeat task.wait() until marks:GetAttribute("Go") say("went on")`;
 			const nested = `tart.Tool("run_luau", { context = "client", timeoutSeconds = 20, code = [[${waits}]] })`;
-			const agent = await agentOf(service);
 			const caller = new AbortController();
 			const code = 'await tart.run_luau({ code: luau, context: "server", timeoutSeconds: 20 });';
-			const given = [waits, nested].map((luau) => agent.execute({ code, luau }, caller.signal));
+			const given = [waits, nested].map((luau) => execute({ code, luau }, caller.signal));
 			await untilBoth("waiting;");
 			caller.abort();
 			await untilBoth("waiting;cleaned up;");

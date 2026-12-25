@@ -126,8 +126,11 @@ right; the note says what to watch.
    Watch: anything touching instances must be inside `task.synchronize`. To check the join
    before building on it: an Actor that desynchronizes and busy-waits N ms per frame should push
    `Heartbeat` dt up by N.
-10. **`--!native` and `--!optimize 2`** at the top of a hot module. Free for numeric loops; doesn't
-   help instance-heavy code. Watch: nothing, but measure — sometimes it's zero.
+10. **`--!native`**, or `@native` on one function, for numeric loops in server scripts. It doesn't help
+   instance-heavy code. Watch: Studio on Windows ran the same loop no faster with it, in edit or in a
+   playtest, so timing it there says nothing; report it as unmeasured, to be timed on a live server.
+   `--!optimize 2` is what live games use by default, so adding it isn't a win; `--!optimize 1` left in a
+   hot module is a loss.
 11. **`pcall` in the wrong place.** Wrap the batch, not the element. Watch: an element that
     errors now aborts the batch — different behaviour, name it.
 

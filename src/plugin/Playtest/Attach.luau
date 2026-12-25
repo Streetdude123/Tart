@@ -64,9 +64,9 @@ function Attach.Start()
 	-- A test with no separate client DataModel answers as client 1 as well.
 	local alsoClient = isServer and RunService:IsClient()
 	local test = testName(isServer)
-	local function whoIs(): string
-		if isServer and not alsoClient then return ` {test}` end
-		return ` {test} {CoreGui:GetAttribute(NUMBER) or 0} {studioPlayer()}`
+	local function whoIs(): (string, number?, number?)
+		if isServer and not alsoClient then return test, nil, nil end
+		return test, CoreGui:GetAttribute(NUMBER) :: number? or 0, studioPlayer()
 	end
 	Bridge.Join({
 		role = if isServer then "server" else "client",

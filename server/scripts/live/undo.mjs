@@ -51,7 +51,7 @@ function explain(name, answer) {
 }
 
 /** Runs `job` with an empty folder for its parts, and lists what isn't as it must be. */
-function check(name, proves, job, seconds, plugins) {
+function check(name, proves, job, { seconds, plugins } = {}) {
 	return {
 		name,
 		plugins,
@@ -126,7 +126,7 @@ export const undo = [
 			await run("return tart.Undo()");
 			want((await state()).made.Failed === undefined, "tart.Undo() didn't take it back");
 		}
-	}, 1.5),
+	}, { seconds: 1.5 }),
 	check("undo-overlap", "a call that fails while another is still building takes back only its own parts", async ({ studio, state, want }) => {
 		await studio.run(
 			`const run = (code) => studio.run_luau({ code }).catch(() => null);
@@ -136,7 +136,7 @@ export const undo = [
 		);
 		const { made } = await state();
 		want(made.Slow === 2 && made.Fails === undefined, `left ${JSON.stringify(made)}`);
-	}, 1.2),
+	}, { seconds: 1.2 }),
 	check("undo-redo", "a read keeps what the person can redo", async ({ state, run, want }) => {
 		await run(make("Redone"));
 		await state({ undo: true });
@@ -215,7 +215,7 @@ export const undoEngine = [
 		want(top === before, `it left "${top}"`);
 		await state({ undo: true });
 		want((await source()) === original, "an Undo after it changed the script");
-	}, 5),
+	}, { seconds: 5 }),
 	check("undo-person", "what a second plugin does while a call waits stays out of tart's way: its recording is allowed, and its edit has a step to undo", async ({ state, run, want, tell }) => {
 		if (!(await run('return game:GetService("CoreGui"):FindFirstChild("TartLivePerson") ~= nil')).includes("true")) return "TartLive-person.rbxmx isn't installed, so nothing was asked";
 		const hands = (how, seconds) => `game:GetService("CoreGui").TartLivePerson:Invoke("${how}", ${seconds})`;
@@ -235,7 +235,7 @@ export const undoEngine = [
 			tell(`${how === "records" ? "recording" : "not recording"}, it got ${person}; undoing: ${trail.join(" -> ")}`);
 			if (how === "records") want(/recorded\W+true/.test(person), "the second plugin couldn't record while a call waited");
 		}
-	}, undefined, ["person"]),
+	}, { plugins: ["person"] }),
 	{
 		name: "undo-cost",
 		seconds: 18,

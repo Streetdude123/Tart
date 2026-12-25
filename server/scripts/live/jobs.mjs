@@ -20,18 +20,22 @@ const luau = (source) => (call) => call("execute", { luau: source });
 const tool = (name, args) => (call, { global }) => call("execute", { code: `return await ${global}.${name}(${JSON.stringify(args)})` });
 const inEdit = (code) => (call) => call("execute_luau", { code, datamodel_type: "Edit" });
 
+const IN_ROBLOX_TEST = [
+	["execute_luau", { code: ON_SERVER, datamodel_type: "Server" }],
+	["execute_luau", { code: ON_CLIENT, datamodel_type: "Client" }],
+];
+
+async function robloxStart(call) {
+	await call("start_stop_play", { is_start: true });
+	return (await call.together(IN_ROBLOX_TEST)).join("\n");
+}
+
 async function robloxPlaytest(call) {
-	const answers = [];
 	try {
-		await call("start_stop_play", { is_start: true });
-		answers.push(...await call.together([
-			["execute_luau", { code: ON_SERVER, datamodel_type: "Server" }],
-			["execute_luau", { code: ON_CLIENT, datamodel_type: "Client" }],
-		]));
+		return await robloxStart(call);
 	} finally {
 		await call("start_stop_play", { is_start: false });
 	}
-	return answers.join("\n");
 }
 
 /** What every DataModel answers, so edit, server and client can be compared too. */
@@ -140,7 +144,24 @@ export const JOBS = [
 			roblox: [robloxPlaytest],
 		},
 	},
-	{ name: "playtest start", playtest: true, rounds: 3, ways: { code: [tool("playtest", { action: "start" })] }, after: (product) => product.stop() },
+	{
+		// Each says "started" at another moment, so it counts until both sides answer.
+		name: "playtest start, both answer",
+		playtest: true,
+		rounds: 5,
+		right: has("server ", "client "),
+		ways: {
+			code: [
+				async (call, product) => {
+					await tool("playtest", { action: "start" })(call, product);
+					const run = (code, where) => ["execute", { code: `return (await ${product.global}.run_luau({code:luau,...${JSON.stringify(where)}})).data.value`, luau: code }];
+					return (await call.together([run(ON_SERVER, SERVER), run(ON_CLIENT, client(1))])).join("\n");
+				},
+			],
+			roblox: [robloxStart],
+		},
+		after: (product) => product.stop(),
+	},
 	{ name: "playtest stop", playtest: true, rounds: 3, before: (product) => product.start(), ways: { code: [tool("playtest", { action: "stop" })] } },
 ];
 
@@ -289,9 +310,12 @@ export function worsened(before, after) {
 		.map(([at]) => `${at} +${Math.round((after[at] / before[at] - 1) * 100)}%`);
 }
 
+const COLUMNS = [["calls", 6], ["p50 ms", 10], ["p95 ms", 10], ["sent B", 9], ["recv B", 9], ["gone ms", 10]];
+const inColumns = (cells) => cells.map((cell, index) => String(cell).padStart(COLUMNS[index][1])).join("");
+
 /** Marks where `ours` does worse than `theirs`. */
 export function printJobs(results, say, ours, theirs) {
-	say(`\n${"".padEnd(32)}${"".padEnd(12)}${"calls".padStart(6)}${"p50 ms".padStart(10)}${"p95 ms".padStart(10)}${"sent B".padStart(9)}${"recv B".padStart(9)}${"gone ms".padStart(10)}`);
+	say(`\n${"".padEnd(32)}${"".padEnd(12)}${inColumns(COLUMNS.map(([title]) => title))}`);
 	const shared = Object.entries(results).filter(([, rows]) => rows[ours] && rows[theirs]);
 	const worse = new Map(shared.map(([name, rows]) => [name, worsened(summary(rows[theirs]), summary(rows[ours]))]).filter(([, marks]) => marks.length > 0));
 	for (const [name, rows] of Object.entries(results)) {
@@ -305,15 +329,15 @@ export function printJobs(results, say, ours, theirs) {
 			}
 			const { p50, p95, received } = summary(row);
 			const cells = [
-				[middle(samples, ({ calls }) => calls), 6],
-				[p50.toFixed(1), 10],
-				[p95?.toFixed(1) ?? "-", 10],
-				[middle(samples, ({ sent }) => sent), 9],
-				[received, 9],
-				[samples[0].gone === undefined ? "" : middle(samples, ({ gone }) => gone).toFixed(0), 10],
+				middle(samples, ({ calls }) => calls),
+				p50.toFixed(1),
+				p95?.toFixed(1) ?? "-",
+				middle(samples, ({ sent }) => sent),
+				received,
+				samples[0].gone === undefined ? "" : middle(samples, ({ gone }) => gone).toFixed(0),
 			];
 			const notes = [mark, way > 1 && `way ${way}`, problems.length > 0 && `${problems.length} failed, last: ${problems.at(-1)}`].filter(Boolean).join("; ");
-			say(`${head}${cells.map(([cell, width]) => String(cell).padStart(width)).join("")}${notes ? `  ${notes}` : ""}`);
+			say(`${head}${inColumns(cells)}${notes ? `  ${notes}` : ""}`);
 		}
 	}
 	if (shared.length > 0) say(`\n${worse.size} of ${shared.length} worse than ${theirs}${worse.size ? `: ${[...worse.keys()].join("; ")}` : ""}`);

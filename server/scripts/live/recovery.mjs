@@ -18,7 +18,6 @@ export const recovery = {
 		await sleep(SAVED_MS);
 		if ((await window.end()) === 0) throw new Error(`no Studio window has ${FIXTURE_FILE} in its title, so none was ended`);
 		const reopenedAt = performance.now();
-		await sleep(SAVED_MS);
 		const left = await breakMode(build);
 		await window.open();
 		await studio.find(REOPENED_WITHIN_MS).catch((err) => {

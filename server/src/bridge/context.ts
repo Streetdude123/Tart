@@ -23,6 +23,8 @@ export class SharedContext {
 	/** The version of every value: two copies of the context agree on the newer write by comparing it. Starts at the clock so a restart never goes back. */
 	private seq = Date.now();
 	private clearedAt?: number;
+	private readonly met = new Set<string>();
+	private waiting: (() => void)[] = [];
 
 	set(key: string, value: unknown, from: string): number {
 		this.values.set(key, { value, seq: ++this.seq });
@@ -40,8 +42,23 @@ export class SharedContext {
 		this.values.clear();
 		this.writes = [];
 		this.notes = [];
+		this.letGo();
 		this.clearedAt = ++this.seq;
 		return this.seq;
+	}
+
+	/** Calls `go` once `of` contexts have come here, or when the next timeline clears this one away. */
+	meet(who: string, of: number, go: () => void): void {
+		this.met.add(who);
+		this.waiting.push(go);
+		if (this.met.size >= of) this.letGo();
+	}
+
+	private letGo(): void {
+		const { waiting } = this;
+		this.waiting = [];
+		this.met.clear();
+		for (const go of waiting) go();
 	}
 
 	/** The broadcasts that bring any copy up to date. */

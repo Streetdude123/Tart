@@ -8,6 +8,8 @@ const WANTED = {
 	noInsets: /^1$/,
 	touch: /^1$/,
 	addedInset: /^1$/,
+	justShown: /^1$/,
+	uncovered: /^1$/,
 	scaled: /^1$/,
 	rotated: /^1$/,
 	halfScrolled: /^1$/,
@@ -21,20 +23,20 @@ const WANTED = {
 	rawNumbers: /^0/,
 };
 /** Not known, so any answer passes and is there to read. */
-const ASKED = ["underInactiveButton", "inDisabledFrame"];
+const ASKED = ["found", "underInactiveButton", "inDisabledFrame"];
 
 export const clicks = {
 	name: "click-by-name",
-	seconds: 8,
-	proves: "input:Click(object) presses the middle of what shows of it, whatever the insets, scale, rotation or scrolling, and refuses what can't be pressed",
+	seconds: 13,
+	proves: "input:Click(object) presses the middle of what shows of it, whatever the insets, scale, rotation or scrolling, waits for one that is coming up, and refuses what can't be pressed",
 	async run({ studio }) {
 		const event = { at: 0, context: "client", blocking: true, code: probe("clicks") };
-		const { text } = await studio.tool("run_timeline", { players: 1, duration: 0, keepOpen: true, events: [event] }).catch((err) => ({ text: err.message }));
+		const { data, text = JSON.stringify(data) } = await studio.tool("run_timeline", { players: 1, duration: 0, keepOpen: true, events: [event] }).catch((err) => ({ text: err.message }));
 		const answers = (await studio.luau("return tart.state.clicks", client(1))) ?? {};
 		const wrong = Object.entries(WANTED)
 			.filter(([name, want]) => !want.test(answers[name] ?? ""))
 			.map(([name, want]) => `${name} should match ${want.source}, was "${answers[name] ?? "never reached"}"`);
-		if (wrong.length > 0 && !/^PASS/.test(text)) wrong.push(text);
+		if (wrong.length > 0 && !data?.passed) wrong.push(text);
 		return { ok: wrong.length === 0, value: [...wrong, ...ASKED.map((name) => `${name}: ${answers[name]}`)].join("; ") };
 	},
 };

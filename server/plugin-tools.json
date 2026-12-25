@@ -890,11 +890,11 @@
     "inputSchema": {
       "properties": {
         "assertion": {
-          "description": "Luau run in Studio at the end, with ctx in scope. Return true to pass.",
+          "description": "Luau run in Studio at the end, with ctx in scope. true passes; false, nil or an error fails. Any other value is given back as data.value, unjudged. ctx is in data.ctx.",
           "type": "string"
         },
         "duration": {
-          "description": "Seconds to keep running after the last event, so trailing effects land.",
+          "description": "Seconds to keep running after the last event starts. Left out, it runs until every event has returned, up to 60 s, and 1 s more for trailing effects.",
           "maximum": 60,
           "minimum": 0,
           "type": "number"
@@ -1076,6 +1076,9 @@
         },
         "origin": {
           "type": "string"
+        },
+        "parts": {
+          "type": "integer"
         },
         "player": {
           "minimum": 1,

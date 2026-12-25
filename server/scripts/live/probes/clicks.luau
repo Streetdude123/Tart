@@ -76,6 +76,38 @@ case("addedInset", low, function(button)
 	local corner = GuiService:GetInsetArea(Enum.ScreenInsets.None).Min
 	input:Click(x - corner.X, y - corner.Y)
 end)
+-- Clicked in the frame that brings it up, and how long Studio takes to find it there.
+case("justShown", function(gui)
+	local button = low(gui)
+	button.Visible = false
+	return button
+end, function(button)
+	button.Visible = true
+	input.Click(button)
+end)
+case("uncovered", low, function(button)
+	local shade = make("Frame", button.Parent, 300, 100, 300, 200, { Active = true, ZIndex = 5 })
+	tart.Drawn(2)
+	task.delay(0.3, shade.Destroy, shade)
+	input.Click(button)
+end)
+do
+	local slowest, frames = 0, 0
+	for _ = 1, 20 do
+		local gui = Instance.new("ScreenGui")
+		gui.DisplayOrder, gui.Parent = 1000, playerGui
+		local button = low(gui)
+		local at, started, waited = button.AbsolutePosition + button.AbsoluteSize / 2, os.clock(), 0
+		while not table.find(playerGui:GetGuiObjectsAtPosition(at.X, at.Y), button) and os.clock() - started < 5 do
+			task.wait()
+			waited += 1
+			at = button.AbsolutePosition + button.AbsoluteSize / 2
+		end
+		slowest, frames = math.max(slowest, os.clock() - started), math.max(frames, waited)
+		gui:Destroy()
+	end
+	answers.found = `{math.ceil(slowest * 1000)} ms, {frames} frames at most`
+end
 case("scaled", function(gui)
 	local button = low(gui)
 	Instance.new("UIScale", button).Scale = 0.5

@@ -32,6 +32,7 @@ Tool.Definition = {
 		properties = {
 			events = { type = "array", items = { type = "object" } },
 			duration = { type = "number" },
+			parts = { type = "integer" },
 			origin = { type = "string" },
 			context = { type = "string", enum = { "plugin", "server", "client" } },
 			player = { type = "integer", minimum = 1 },
@@ -66,7 +67,7 @@ local function runInGame(request: Part.Request, prepare: Deadline.Deadline): (bo
 	return succeeded, report
 end
 
-type Arguments = { events: any, duration: number?, origin: string? }
+type Arguments = { events: any, duration: number?, parts: number?, origin: string? }
 
 local function runEvents(arguments: Arguments): Result
 	local events = arguments.events
@@ -78,6 +79,7 @@ local function runEvents(arguments: Arguments): Result
 	local request: Part.Request = {
 		events = events,
 		duration = arguments.duration,
+		parts = arguments.parts,
 		origin = arguments.origin or Bridge.Connection().role,
 		prepare = Deadline.Send(prepare),
 	}

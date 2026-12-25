@@ -154,6 +154,20 @@ Spec["a module that can't load in the game says so"] = function()
 	expectContains(run(world, "return 1").value, "couldn't load in the game's VM")
 end
 
+Spec["code that forgets tart. is told where the name is, and other mistakes aren't"] = function()
+	local world = fakePlaytest()
+	local calls = {
+		{ "\nShot('x')", "Shot is tart.Shot" }, { "local all = Rows \"Part\"", "Rows is tart.Rows" }, { "return Remotes.Report()", "Remotes is tart.Remotes" },
+		{ "nothing('Shot(1)') -- Shot(1)" }, { "return workspace.Find()" }, { "local Count\nCount()" }, { "Shot = nil\nShot()" }, { "error('attempt to call a nil value')" },
+	}
+	for _, case in calls do
+		for _, vm in { "plugin", "game" } do
+			local text = world.tool("RunLuau", { code = case[1], vm = vm }).content[1].text
+			if case[2] then expectContains(text, case[2]) else assert(not string.find(text, " is tart.", 1, true), text) end
+		end
+	end
+end
+
 local function timeline(world: any, events: { any }, more: { [string]: any }?, deadline: any?): any
 	local arguments: any = more or {}
 	arguments.events = events
@@ -173,12 +187,24 @@ Spec["timeline events share the game's modules, and ctx goes both ways"] = funct
 	assert(not reply.isError, reply.content[1].text)
 	assert(world.ctx.seen[1] == 12 and world.ctx.seen[2] == true and world.ctx.n == 2)
 	assert(world.notes[1] == "[server] n is 2", world.notes[1])
-	timeline(world, { { at = 0, blocking = true, code = "ctx.last = 'written'" } })
+	timeline(world, { { at = 0, blocking = true, code = "ctx.last = 'written' ctx.held = ctx.Await('last') ctx.Note('dot')" } })
+	assert(world.ctx.held == "written" and world.notes[2] == "[server] dot", world.notes[2])
 	assert(world.ctx.last == "written", "the part answered before its last write arrived")
 	world.hearClear()
 	timeline(world, { { at = 0, blocking = true, code = "ctx.kept = ctx.n ~= nil" } })
 	assert(world.ctx.kept == false, "a new run saw the last one's ctx")
 	assert(run(world, `{LOAD_SHOP} return Shop.night`).value == 12)
+end
+
+Spec["a timeline that ends with its events gives up on one that never returns, and says so"] = function()
+	local world = fakePlaytest()
+	local started = os.clock()
+	timeline(world, { { at = 0, code = "task.wait(2)" } }, { duration = 9, parts = 1 })
+	assert(math.abs(os.clock() - started - 3) < 0.5 and #world.notes == 0, world.notes[1])
+	started = os.clock()
+	timeline(world, { { at = 0, code = "while true do task.wait() end" } }, { duration = 9, parts = 1 })
+	assert(math.abs(os.clock() - started - 9) < 0.5)
+	expectContains(world.notes[1], "1 event(s) still running after 9s, the most a timeline without duration waits")
 end
 
 Spec["a value another context writes mid-run is readable without Await"] = function()

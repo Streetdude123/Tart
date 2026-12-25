@@ -495,6 +495,7 @@ that VM, so such a call may only read (tools tagged `readOnly`) or run code in a
 |---|---|---|
 | `ctx/set` | `key`, `value`, `from` | `seq` |
 | `ctx/note` | `text` | `ok` |
+| `ctx/meet` | `who`, `of` | `ok`, once `of` contexts have sent it |
 | `ctx/clear` | — | `ok` |
 | `ctx/snapshot` | — | `values`, `writes`, `notes` |
 
@@ -502,6 +503,10 @@ A write is broadcast to every session of the window, whichever playtest it is in
 and says which of two writes is newer, because a writer can hear another's while its own is on the way. Values cross as JSON. The plugin sends `ctx/set` before its event's reply on the same connection, and
 `ctx/note` as a notification, so neither holds an event up. The server records writes in arrival order. A
 `ctx/clear` is broadcast to every session, whoever asked for it.
+
+`ctx/meet` ends a timeline that was given no `duration`: each context sends it when its own events have returned, and
+goes on for a second after the answer, so it still hears what another context's last event set off. `run_timeline` sends it
+for a context whose part failed to run. A `ctx/clear` answers whoever is still waiting.
 
 Luau table access cannot yield. Field reads use the local copy, which includes the calling
 peer's own writes immediately. Use `ctx:Await` for a cross-peer dependency; it wakes on the broadcast.

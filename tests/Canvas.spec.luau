@@ -49,7 +49,7 @@ Spec["tart.Render sends what was drawn, with the pixels unless there are too man
 		modules[name] = {}
 	end
 	modules.Canvas = load(function() error("not allowed") end)
-	modules.Failure, modules.Input = {}, {}
+	modules.Inject, modules.Input = {}, {}
 	local Env = loadPlugin("Env", { modules = modules })
 
 	local ok, said = Env.Render(drawn(modules.Canvas, 16), "card")

@@ -167,19 +167,19 @@ end
 -- Run in the edit session, after everything else has stopped, against the context as it finally
 -- stands. Keeping it out of the timeline is the point: it judges the run, it isn't part of it.
 local function runAssertion(source: string, values: { [string]: any }): (boolean?, string, any)
-	local run, problem = Inject.Compile(source, "ctx, tart")
+	local env = require(script.Parent.Parent.Env)
+	local run, problem = Inject.Compile(source, true)
 	if not run then
 		return false, `the assertion didn't compile: {problem}`
 	end
 
-	local env = require(script.Parent.Parent.Env)
 	local stalled = Libs.Preload(source, Scope.Deadline())
 	if stalled then
 		return false, `the assertion didn't run: {stalled}`
 	end
 	local ok, produced = Runner.Run(run, { deadline = Scope.Deadline(), what = "the assertion" }, Runtime.Context("assertion", values), env.Proxy)
 	if not ok then
-		return false, `the assertion errored: {Failure.Text(produced, source)}`
+		return false, `the assertion errored: {Failure.Text(produced)}`
 	end
 	if produced == true then
 		return true, "assertion passed", true

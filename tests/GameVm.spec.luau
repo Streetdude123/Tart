@@ -154,16 +154,16 @@ Spec["a module that can't load in the game says so"] = function()
 	expectContains(run(world, "return 1").value, "couldn't load in the game's VM")
 end
 
-Spec["code that forgets tart. is told where the name is, and other mistakes aren't"] = function()
+Spec["tart's names work bare, but for those that the code sets itself"] = function()
 	local world = fakePlaytest()
 	local calls = {
-		{ "\nShot('x')", "Shot is tart.Shot" }, { "local all = Rows \"Part\"", "Rows is tart.Rows" }, { "return Remotes.Report()", "Remotes is tart.Remotes" },
-		{ "nothing('Shot(1)') -- Shot(1)" }, { "return workspace.Find()" }, { "local Count\nCount()" }, { "Shot = nil\nShot()" }, { "error('attempt to call a nil value')" },
+		{ "return Shot == tart.Shot and Rows == tart.Rows and Remotes == tart.Remotes and input == tart.input", "true" },
+		{ "for _ = 1, 3 do Count = (Count or 0) + 1 end return Count", "3" }, { "local Count = 4 return Count", "4" }, { "return Shots", "nil" },
 	}
 	for _, case in calls do
 		for _, vm in { "plugin", "game" } do
 			local text = world.tool("RunLuau", { code = case[1], vm = vm }).content[1].text
-			if case[2] then expectContains(text, case[2]) else assert(not string.find(text, " is tart.", 1, true), text) end
+			expectContains(text, case[2])
 		end
 	end
 end

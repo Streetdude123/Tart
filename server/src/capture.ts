@@ -59,12 +59,12 @@ export async function receivePicture(directive: Record<string, unknown>, { call,
 	const { asked, written, name, at } = directive as unknown as Taken & { name?: string; at?: number };
 	if (typeof asked !== "number" || typeof written !== "number") return "a picture needs when it was asked for and written";
 	try {
-		// Read before anything else: any Studio that starts empties the folder, of the files of those that are running too.
+		// Read before anything else: a playtest that starts, in any window, empties the folder.
 		const found = picturesOf({ asked, written });
 		const own = await process();
 		if (own === undefined && found.size > 1) return "another Studio took a picture at the same moment, and this client has no connection of its own that tells whose is whose";
 		const png = own === undefined ? [...found.values()][0] : found.get(own);
-		if (!png) return `Studio left no file of it in ${folder}`;
+		if (!png) return `Studio left no file of it in ${folder}, which it empties whenever a playtest starts in any window. Take it again`;
 		sheetOf(call).pictures.push({ name, asked, at, player, png });
 		return "";
 	} catch (err) {

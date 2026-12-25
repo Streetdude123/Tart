@@ -638,7 +638,7 @@ the picture if there is one.
 Pictures of the 3D view go another way, since Studio gives a plugin no pixels: `CaptureService` writes each as a PNG in a
 folder of its own. The moment one is there the plugin posts `picture` (see `post/process`) with `asked` and `written`, when
 it was asked for and on disk in Unix milliseconds, and maybe `name` and `at`, the seconds on its label. The server takes the
-file's bytes at once, because any Studio that starts empties that folder. The reply's `outcome` is what went wrong, or empty.
+file's bytes at once, because a playtest that starts, in any window, empties that folder. The reply's `outcome` is what went wrong, or empty.
 `picture_notes` adds lines about them (`notes`).
 
 A picture belongs to the agent's own call, which the server knows from the request's `call`: a call that a tool makes with

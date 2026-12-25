@@ -12,7 +12,7 @@ export type Picture = { name: string?, zero: number? }
 local Filing = {}
 
 -- Yields until the server has it, and returns what went wrong, if anything did. It is asked as soon as the file is there:
--- any Studio that starts empties the folder, of the files of those that are running too.
+-- a playtest that starts, in any window, empties the folder.
 function Filing.File(exposure: Shutter.Exposure, picture: Picture): string?
 	local problem = Shutter.UntilWritten(exposure, Scope.Deadline())
 	if problem then return problem end

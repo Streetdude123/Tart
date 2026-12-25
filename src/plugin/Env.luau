@@ -5,8 +5,8 @@
 
 local Bridge = require(script.Parent.Bridge)
 local Drawn = require(script.Parent.Exec.Drawn)
-local Failure = require(script.Parent.Exec.Failure)
 local Host = require(script.Parent.Exec.Host)
+local Inject = require(script.Parent.Exec.Inject)
 local Libs = require(script.Parent.Exec.Libs)
 local Reply = require(script.Parent.Exec.Reply)
 local Runner = require(script.Parent.Exec.Runner)
@@ -112,7 +112,7 @@ Env.Proxy = setmetatable({}, {
 	end,
 })
 Libs.Env = Env.Proxy
-Failure.Vocabulary = Env
+Inject.Names = Env
 if Steps.CanRecord then Runner.Record = Steps.Begin end
 
 return Env

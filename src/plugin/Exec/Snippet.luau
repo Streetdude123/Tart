@@ -38,8 +38,8 @@ export type Options = {
 	format: string?,
 }
 
-local function failed(problem: any, source: string?): Outcome
-	return { ok = false, text = Failure.Text(problem, source) }
+local function failed(problem: any): Outcome
+	return { ok = false, text = Failure.Text(problem) }
 end
 
 -- What a value the code produced looks like to the caller.
@@ -75,7 +75,7 @@ function Snippet.Run(request: Request): Outcome
 	local ok: boolean, produced: any, note: string? =
 		Runner.Run(chunk, { deadline = request.deadline, waitUntil = predicate, code = request.code }, request.env or Libs.Env)
 	if not ok then
-		local outcome = failed(produced, request.code)
+		local outcome = failed(produced)
 		if note then outcome.text = `{outcome.text}\n{note}` end
 		return outcome
 	end

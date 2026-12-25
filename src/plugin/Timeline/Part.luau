@@ -28,7 +28,7 @@ function Part.Run(request: Request): (boolean, string, { [string]: any }?)
 	local returned: { [string]: any } = {}
 	local ctx = Runtime.Context(request.origin)
 	for index, spec in request.events do
-		local run, problem = Inject.Compile(spec.code, "ctx, tart")
+		local run, problem = Inject.Compile(spec.code, true)
 		if not run then
 			return false, `{spec.label or `events[{index}]`} didn't compile: {problem}`
 		end
@@ -50,7 +50,7 @@ function Part.Run(request: Request): (boolean, string, { [string]: any }?)
 				if converts then returned[spec.name or `{index}`] = plain else ctx:Note(`what {spec.name} returned was lost: {plain}`) end
 				return
 			end
-			local text: string = Failure.Text(produced, spec.code)
+			local text: string = Failure.Text(produced)
 			error(if step and step.note then `{text}. {step.note}` else text, 0)
 		end
 		table.insert(compiled, { at = spec.at, blocking = spec.blocking, label = spec.label, run = start })

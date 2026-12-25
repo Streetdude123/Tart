@@ -56,7 +56,7 @@ export type StudioMachine = typeof studio;
 /** In the state folder: which windows Tart opened. */
 export const OPENED = "opened-windows.json";
 const STILL_THERE = "it was open already, and whatever was changed in it is still there";
-const CLOSE_IT = "close() it when you are done, unless the user is to look at it";
+const CLOSE_IT = "close() it when you are done, unless the user is to look at it. Edit your files with it open: each playtest runs the scripts as they are by then";
 // Tart can't tell a chat that ended from one that comes back, nor whether the user wants to see what was made there.
 const LEFT = "; the chat that asked for it is gone, so ask the user whether to close() it";
 const NOT_OURS = "somebody else had it open already, so Tart won't close it";

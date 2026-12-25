@@ -111,9 +111,9 @@ end
 
 local function compiler(environment: { [string]: any }): any
 	return {
-		Compile = function(source: string, parameters: string): (any, string?)
+		Compile = function(source: string, withContext: boolean?): (any, string?)
 			local ok, run = pcall(function()
-				return luau.load(`return function({parameters}) {source}\nend`, { environment = environment } :: any)()
+				return luau.load(`return function({if withContext then "ctx, tart" else "tart"}) {source}\nend`, { environment = environment } :: any)()
 			end)
 			return if ok then run else nil, if ok then nil else tostring(run)
 		end,

@@ -11,15 +11,28 @@
 -- back the first run's result forever no matter what the source says now.
 
 local Host = require(script.Parent.Host)
-local Input = require(script.Parent.Parent.Lib.Input)
 local Scope = require(script.Parent.Scope)
 
-local Inject = {}
+local Inject = {
+	-- What code sees as `tart`. Env sets it, because Env requires what requires this module.
+	Names = {} :: { [string]: any },
+}
 
 local counter = 0
 
 local INJECTION_DENIED = "Studio won't let Tart create scripts, so run_luau can't work. Open the "
 	.. "Plugins ribbon, click Plugin Management, and allow script injection for Tart."
+
+-- Those of tart's names that the code has as if they were globals, which is how Tart lists them to agents. Not one that it
+-- sets itself: `Count = (Count or 0) + 1` counts on finding nothing there.
+local function bareNames(source: string): { string }
+	local bare: { string } = {}
+	for name in Inject.Names do
+		local word = `%f[%w_]{name}%f[^%w_]`
+		if string.find(source, word) and not string.find(source, `{word}%s*=[^=]`) then table.insert(bare, name) end
+	end
+	return bare
+end
 
 -- Compiles without running past the top level, and hands back the callable. Separating this from
 -- running is what lets a timeline check its whole payload before the playtest starts, and compile
@@ -28,13 +41,14 @@ local INJECTION_DENIED = "Studio won't let Tart create scripts, so run_luau can'
 -- Wrapping in a function is what lets a snippet with no `return` work at all -- a ModuleScript
 -- body that returns nothing is a hard require error. The wrapper stays on line 1 so a syntax
 -- error still reports the snippet's own line numbers. Its `task` and `coroutine` are the ones that know
--- which run a thread belongs to. `input` is `tart.input`, which agents write either way.
-function Inject.Compile(source: string, parameters: string?): (((...any) -> ...any)?, string?)
+-- which run a thread belongs to.
+function Inject.Compile(source: string, withContext: boolean?): (((...any) -> ...any)?, string?)
 	counter += 1
+	local bare = bareNames(source)
 	local made: boolean, created: any = pcall(
 		Host.NewScript,
 		"ModuleScript",
-		`return function(task, coroutine, input, {parameters or "tart"}) {source}\nend`
+		`return function(task, coroutine, {table.concat({ if withContext then "ctx, tart" else "tart", table.unpack(bare) }, ", ")}) {source}\nend`
 	)
 	if not made then
 		-- Only when Studio refuses even an empty script is the permission what's missing.
@@ -53,8 +67,13 @@ function Inject.Compile(source: string, parameters: string?): (((...any) -> ...a
 	if not ok then
 		return nil, tostring(chunk)
 	end
-	return function(...: any): ...any
-		return (chunk :: any)(Scope.Task, Scope.Coroutine, Input, ...)
+	local values: { any } = {}
+	for index, name in bare do
+		values[index] = Inject.Names[name]
+	end
+	return function(first: any, second: any): ...any
+		if withContext then return (chunk :: any)(Scope.Task, Scope.Coroutine, first, second, table.unpack(values)) end
+		return (chunk :: any)(Scope.Task, Scope.Coroutine, first, table.unpack(values))
 	end, nil
 end
 

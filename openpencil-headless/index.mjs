@@ -13,15 +13,13 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { ALL_TOOLS, BUILTIN_IO_FORMATS, FigmaAPI, IORegistry, computeAllLayouts, headlessRenderNodes } from "@open-pencil/core";
-import { isToolExposed } from "@open-pencil/core/tools";
-import { prepareGraphFonts } from "@open-pencil/core/text";
 import { toJsonSchema } from "@valibot/to-json-schema";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as v from "valibot";
+import { ALL_TOOLS, BUILTIN_IO_FORMATS, FigmaAPI, IORegistry, computeAllLayouts, headlessRenderNodes, isToolExposed, prepareGraphFonts } from "./core.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TART_HOME = process.env.TART_HOME ?? join(homedir(), ".tart");
@@ -150,11 +148,25 @@ const fileTools = [
 ];
 
 // Core tools that make sense with no editor UI on the other side.
-const SKIP = new Set(["export_image", "list_documents", "open_file", "new_document", "save_file", "close_file", "viewport_get", "viewport_set", "viewport_zoom_to_fit", "select_nodes", "get_selection"]);
+const SKIP = new Set(["export_image", "list_documents", "open_file", "new_document", "save_file", "close_file", "get_viewport", "set_viewport", "zoom_to_fit", "set_selection", "get_selection"]);
+// Art here is drawn for the project, and nothing should go online or cost money unasked.
+for (const name of ["generate_image", "generate_vector", "search_web", "import_web_page", "search_stock_photos", "place_stock_photos"]) SKIP.add(name);
 const coreTools = ALL_TOOLS.filter((def) => isToolExposed(def, "mcp") && !SKIP.has(def.name) && (def.availability !== "eval" || ALLOW_EVAL));
 
 const tools = new Map();
 for (const def of [...fileTools, ...coreTools]) tools.set(def.name, def);
+
+// Core gives an imported SVG the white page that Figma does, and its tool can't be told not to.
+const importSvg = tools.get("import_svg");
+tools.set("import_svg", {
+	...importSvg,
+	execute: async (figma, args) => {
+		const made = await importSvg.execute(figma, args);
+		const node = made.id && figma.getNodeById(made.id);
+		if (node?.type === "FRAME") node.fills = [];
+		return made;
+	},
+});
 
 function textOf(result) {
 	return typeof result === "string" ? result : JSON.stringify(result, null, 2);

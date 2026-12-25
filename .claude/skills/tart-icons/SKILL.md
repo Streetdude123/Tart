@@ -21,7 +21,7 @@ Every icon is original art. Write a small generator script in the project that e
 What the SVG importer needs:
 
 - **Filled shapes, no stroked curves.** The importer spikes stroked polylines at each vertex. Draw arcs and rings as filled bands, and holes as reverse-wound subpaths.
-- **Opacity on the shapes themselves**, as `opacity` or `fill-opacity` attributes. `icons.mjs` refuses it on a `<g>` or in a `style`.
+- **Opacity and gradients** come through as the SVG has them, on shapes and on groups. Dashed strokes come out solid.
 
 ## 4096, and let Roblox downsample
 
@@ -77,7 +77,7 @@ upload_image file=cp-badge
 - `export_image` without `path` returns it inline (max 1280px). Look before committing to 4K.
 - `scale` may upscale, and `maxEdge` (default 4096) caps it.
 - Draw white for anything a rule tints. Use real colours for a plate that's one fixed picture.
-- `import_svg` reads `<rect>` too and leaves no clear edge, so units map straight to pixels (× 16 for a 256 viewBox). Strip `width="1em"` first, or it becomes a 1×1 frame. It always drops `fill-opacity`, so use `set_opacity` after.
+- `import_svg` reads `<rect>` too and leaves no clear edge, so units map straight to pixels (× 16 for a 256 viewBox). Strip `width="1em"` first, or it becomes a 1×1 frame.
 - A whole-panel mockup is a reference, not an asset. Render it at Roblox pixel size and compare it with the `mount_story` shot by eye and with the [alignment numbers](../tart-styling/SKILL.md#alignment).
 - A stroke that moves or resizes at runtime is a [Path2D](../tart-ui/references/path2d.md), not an asset.
 

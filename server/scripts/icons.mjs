@@ -11,20 +11,17 @@
 // Runs OpenPencil's core in-process, the same way openpencil-headless/index.mjs does.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-// The headless package owns the OpenPencil dependency (and its Windows canvaskit patch).
+// The headless package owns the OpenPencil dependency.
 const HEADLESS = resolve(dirname(fileURLToPath(import.meta.url)), "../../openpencil-headless");
 if (!existsSync(join(HEADLESS, "node_modules"))) {
 	console.error("OpenPencil isn't installed yet: npm --prefix openpencil-headless install");
 	process.exit(1);
 }
-const require = createRequire(join(HEADLESS, "package.json"));
-const { BUILTIN_IO_FORMATS, FigmaAPI, IORegistry, computeAllLayouts, createSVGNodesFromImport, headlessRenderNodes, prepareSVGImport } = await import(pathToFileURL(require.resolve("@open-pencil/core")).href);
-const { prepareGraphFonts } = await import(pathToFileURL(require.resolve("@open-pencil/core/text")).href);
+const { BUILTIN_IO_FORMATS, FigmaAPI, IORegistry, computeAllLayouts, createSVGNodesFromImport, headlessRenderNodes, prepareGraphFonts, prepareSVGImport } = await import(pathToFileURL(join(HEADLESS, "core.mjs")).href);
 
 const DESIGN = 1024; // frame's long side in the document; export scale 4 makes the 4096 asset
 const PLATE_INSET = 0.03; // a plate's edge strokes would otherwise grow the export past the frame
@@ -47,21 +44,6 @@ mkdirSync(imagesDir, { recursive: true });
 function svgFor(source) {
 	if (!source.endsWith(".svg")) throw new Error(`${source}: only ./file.svg entries are allowed, draw the icon`);
 	return readFileSync(resolve(dirname(specPath), source), "utf8");
-}
-
-// The importer drops opacity, and then merges the shapes into one vector that can't be told apart.
-function setOpacities(name, svg, paths) {
-	if (!/opacity\s*[=:]/.test(svg)) return;
-	const shapes = [...svg.matchAll(/<(?:path|rect|circle|ellipse|line|polygon|polyline)\b[^>]*>/g)].map(([tag]) => tag);
-	const elsewhere = shapes.reduce((rest, tag) => rest.replace(tag, ""), svg);
-	if (/opacity\s*[=:]/.test(elsewhere) || shapes.some((tag) => /opacity\s*:/.test(tag)) || shapes.length !== paths.length) {
-		throw new Error(`${name}: put opacity on the shapes themselves, as attributes, and leave out <defs> and <use>`);
-	}
-	paths.forEach((path, index) => {
-		const read = (attribute) => Number(shapes[index].match(new RegExp(`\\s${attribute}="([^"]+)"`))?.[1] ?? 1);
-		for (const fill of path.fills) fill.opacity = read("opacity") * read("fill-opacity");
-		for (const stroke of path.strokes) stroke.opacity = read("opacity") * read("stroke-opacity");
-	});
 }
 
 const io = new IORegistry(BUILTIN_IO_FORMATS);
@@ -96,9 +78,9 @@ for (const [name, source] of Object.entries(spec.icons)) {
 	plate.y = 0;
 
 	const drawn = prepareSVGImport(svg, { defaultColor: "#ffffff" });
-	if (!drawn) throw new Error(`${name}: nothing to draw in ${source}`);
-	setOpacities(name, svg, drawn.paths);
-	const node = figma.getNodeById(createSVGNodesFromImport(graph, frame.id, drawn, { name: "art" }).id);
+	const art = drawn && createSVGNodesFromImport(graph, frame.id, drawn, { name: "art", transparentFrame: true });
+	if (!art) throw new Error(`${name}: nothing to draw in ${source}`);
+	const node = figma.getNodeById(art.id);
 	const scale = (DESIGN * (1 - 2 * PLATE_INSET)) / long;
 	node.rescale(scale);
 	node.x = (w - node.width) / 2;

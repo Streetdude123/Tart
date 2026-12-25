@@ -99,7 +99,7 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 				await call(0, "playtest", { action: "start" });
 				await logs("client", [["error", "Players.P.PlayerScripts.Hud:4: late"]]);
 				await logs("server", [["error", "ServerScriptService.Shop:12: boom"], ...stack("ServerScriptService.Shop"), ["error", "ServerScriptService.Shop:12: boom"],
-					["error", "bare"], ...stack("ServerScriptService.Bare"), ["error", "ServerScriptService.Seen:1: seen"]], "[error] ServerScriptService.Seen:1: seen");
+					["error", "bare"], ...stack("ServerScriptService.Bare"), ["error", "ServerScriptService.Seen:1: seen"], ["error", "ServerScriptService.Seen:1: seen"]], "[error] ServerScriptService.Seen:1: seen");
 				const { text, isError } = await stop();
 				const [stopped, ...lines] = text.split("\n");
 				assert.deepEqual([stopped, isError], ["Playtest stopped. Studio is back in Edit mode.", false]);

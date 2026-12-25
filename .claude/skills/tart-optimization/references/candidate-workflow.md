@@ -11,7 +11,7 @@ Start here when a baseline or an explicit request has identified the target. Ste
 ```
 
 Every function in `Combat` gets a row: exact calls (counted by breakpoints that never stop), time with
-and without what it calls (sampled 1000 times a second), and time per call. Functions that never ran
+and without what it calls (sampled 10,000 times a second, which adds about a tenth), and time per call. Functions that never ran
 are named too. `autoSections` combines with `targets` and with `observe`. Sampling can't
 see one slow call among many: for a function's worst frame, cover its body with a `section`.
 

@@ -121,7 +121,7 @@ Spec["events that waited for a listener are noted, not counted as traffic"] = fu
 	assert(#got.heard == 1 and got.heard[1].name == "ReplicatedStorage.Busy", tostring(#got.heard))
 	assert(got.heard[1].amount == "fired 100 times/s with about 14 bytes", got.heard[1].amount)
 	assert(math.abs(got.heard[1].weight - 1400 / 1024) < 0.01, tostring(got.heard[1].weight))
-	expectContains(got.note, `waited for a listener on {late:GetFullName()}`)
+	expectContains(got.note, `queued on {late:GetFullName()}`)
 end
 
 Spec["the server's changes are named by what they cost to send, without those no player gets, apart from what it hears"] = function()

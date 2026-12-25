@@ -1,8 +1,9 @@
 --!strict
 
 -- Whether one side of a playtest can be played, as far as that shows from outside: the game has loaded, the player has a
--- character, and the game has stopped building. A game that builds its world or interface at the start adds many
--- instances at once or takes long frames, on one side and then the other, so the server asks both until neither has.
+-- character, and the game has stopped building. A game that builds its world or interface at the start keeps growing or
+-- takes long frames, on one side and then the other, so the server asks both until neither has. Adding alone says
+-- nothing: bullets and effects come and go for as long as a game runs.
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -14,6 +15,8 @@ local QUIET_SECONDS = 0.5
 local LONG_FRAME_SECONDS = 0.25
 -- Within QUIET_SECONDS. A character walking and shooting adds fewer.
 local MANY_INSTANCES = 20
+-- What a game holds again after it had held as much this many QUIET_SECONDS ago isn't growth.
+local PEAKS_KEPT = 4
 -- Counting costs a little for each instance the game adds, so it ends soon after the last question.
 local UNASKED_SECONDS = 2
 
@@ -26,9 +29,14 @@ local watch: Watch? = nil
 local function begin(): Watch
 	local now = os.clock()
 	local made: Watch = { busyAt = now, why = "it has only just connected", askedAt = now }
-	local added, countedFrom, lastFrame = 0, now, now
+	local held, top, countedFrom, lastFrame = 0, 0, now, now
+	local peaks: { number } = table.create(PEAKS_KEPT, 0)
+	local slot, high = 1, 0
 	local adding = game.DescendantAdded:Connect(function()
-		added += 1
+		held += 1
+	end)
+	local removing = game.DescendantRemoving:Connect(function()
+		held -= 1
 	end)
 	local frames: RBXScriptConnection
 	frames = RunService.Heartbeat:Connect(function()
@@ -38,14 +46,19 @@ local function begin(): Watch
 		if took > LONG_FRAME_SECONDS then
 			made.busyAt, made.why = now, string.format("a frame took %.1fs", took)
 		end
-		if added >= MANY_INSTANCES then
-			made.busyAt, made.why = now, `it is still adding instances ({added} in {string.format("%.1f", now - countedFrom)}s)`
-			added, countedFrom = 0, now
+		top = math.max(top, held)
+		if held >= high + MANY_INSTANCES then
+			made.busyAt, made.why = now, "still adding instances"
+			high, peaks[slot], countedFrom = held, held, now
 		elseif now - countedFrom >= QUIET_SECONDS then
-			added, countedFrom = 0, now
+			peaks[slot] = top
+			high = math.max(table.unpack(peaks))
+			slot = slot % PEAKS_KEPT + 1
+			top, countedFrom = held, now
 		end
 		if now - made.askedAt > UNASKED_SECONDS then
 			adding:Disconnect()
+			removing:Disconnect()
 			frames:Disconnect()
 			if watch == made then watch = nil end
 		end

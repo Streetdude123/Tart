@@ -199,7 +199,7 @@ local function noteOf(waiting: { string }): string?
 	if #waiting == 0 then return nil end
 	table.sort(waiting)
 	local more = if #waiting > MOST_NAMED then ` and {#waiting - MOST_NAMED} more` else ""
-	return `took the events that waited for a listener on {table.concat(waiting, ", ", 1, math.min(#waiting, MOST_NAMED))}{more}`
+	return `used up the events queued on {table.concat(waiting, ", ", 1, math.min(#waiting, MOST_NAMED))}{more}`
 end
 
 -- Listens until the returned function is called.

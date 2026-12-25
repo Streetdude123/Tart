@@ -358,7 +358,7 @@ local function orchestrate(arguments: any): Result
 		local launched = Session.Launch({ players = math.clamp(arguments.players or 1, player or 1, 8), ready = arguments.ready })
 		if launched.problem then return Reply.Fail(launched.problem) end
 		reachable = launched.player
-		table.insert(notes, 'the playtest is still open: stop it with playtest { action = "stop" }')
+		table.insert(notes, 'the playtest is still open: playtest { action = "stop" } ends it')
 	else
 		if installed then
 			table.insert(notes, "LibMP is in the place now, but the playtest that was already running started without it")

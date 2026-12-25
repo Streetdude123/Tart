@@ -112,6 +112,7 @@ game:GetService("RunService").PreRender:Connect(function()
 end)`,
 };
 
+// The dots keep Luau from putting that small function's code into its caller's, where the profiler has no name for it.
 const LEADERBOARD = {
 	server: `local remote = Instance.new("RemoteFunction")
 remote.Name = "GetLeaderboard"
@@ -125,7 +126,7 @@ remote.OnServerInvoke = function()
 end`,
 	client: `local remote = game:GetService("ReplicatedStorage"):WaitForChild("GetLeaderboard")
 local shown
-local function pollLeaderboard()
+local function pollLeaderboard(...)
 	shown = remote:InvokeServer()
 end
 while true do

@@ -26,6 +26,11 @@ local function side(frame: ((world: Side, seconds: number) -> ())?): Side
 			if world.adding then world.adding() end
 		end
 	end
+	world.remove = function(count: number)
+		for _ = 1, count do
+			if world.removing then world.removing() end
+		end
+	end
 	local began = os.clock()
 	task.spawn(function()
 		while not world.over do
@@ -36,6 +41,7 @@ local function side(frame: ((world: Side, seconds: number) -> ())?): Side
 	end)
 	world.Ready = loadPlugin("Playtest/Ready", { globals = { game = {
 		DescendantAdded = signal("adding"),
+		DescendantRemoving = signal("removing"),
 		IsLoaded = function() return world.loaded end,
 		GetService = function(_: any, name: string): any
 			if name == "RunService" then return { Heartbeat = signal("beat") } end
@@ -76,6 +82,46 @@ Spec["a game that builds in batches is waited for until the last"] = function()
 	world.over = true
 end
 
+Spec["what comes and goes isn't building, however much of it there is"] = function()
+	local fired: { number } = {}
+	local shooting = side(function(world, seconds)
+		world.add(4)
+		table.insert(fired, seconds)
+		while seconds - fired[1] > 1 do
+			table.remove(fired, 1)
+			world.remove(4)
+		end
+	end)
+	local took, _, why = settle(shooting)
+	assert(took > 1 and took < 2.2 and why == nil, took)
+	shooting.over = true
+
+	local isUp = false
+	local rebuilding = side(function(world, seconds)
+		if isUp == (seconds % 0.8 < 0.5) then return end
+		isUp = not isUp
+		if isUp then world.add(600) else world.remove(600) end
+	end)
+	took, _, why = settle(rebuilding)
+	assert(took < 1.6 and why == nil, took)
+	rebuilding.over = true
+end
+
+Spec["a world built where another was taken down is waited for"] = function()
+	local isDown = false
+	local world = side(function(world, seconds)
+		if not isDown then
+			isDown = true
+			world.add(100)
+			world.remove(100)
+		end
+		if seconds < 4 and seconds % 0.4 < FRAME then world.add(50) end
+	end)
+	local took = settle(world)
+	assert(took > 4 and took < 4.8, took)
+	world.over = true
+end
+
 Spec["long frames are a game still at work, and a few instances aren't"] = function()
 	local world = side(function(world, seconds)
 		world.add(if seconds % 0.1 < FRAME then 1 else 0)
@@ -101,7 +147,7 @@ Spec["what is missing is waited for, and named when time runs out"] = function()
 
 	local busy = side(function(world) world.add(2) end)
 	why = select(3, settle(busy, 2))
-	assert(string.find(why :: string, "it is still adding instances (20 in ", 1, true), why)
+	assert(why == "still adding instances", why)
 	busy.over = true
 end
 

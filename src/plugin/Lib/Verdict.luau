@@ -55,6 +55,8 @@ local NETWORK_KB = 50
 local TRIANGLES = 500_000
 local DRAW_CALLS = 500
 local MOST_CULPRITS = 3
+-- How far off a change's weight can be: a new part took 49 to 129 bytes in Studio 0.752, by how many came at once.
+local MISJUDGED = 2.6
 -- Next to the worst one, less than this isn't worth its words.
 local WORTH = 0.2
 local NOTABLE = 0.1
@@ -144,15 +146,16 @@ local function sentBy(client: Side, heard: { Arrival }): { Culprit }
 	return sent
 end
 
--- `culprits`, or when they make up less than half of what was measured, also who else it may be.
+-- `culprits`, or when they make up less than half of what was measured, also who else it may be. Someone who was seen
+-- calling a RemoteFunction is named sooner than nobody in particular, who only gets what `culprits` surely can't be.
 local function explained(kb: number, culprits: { Culprit }, client: Side): { Culprit }
+	local invoker = client.invokers[1]
 	local left = kb
 	for _, culprit in culprits do
-		left -= culprit.weight
+		left -= culprit.weight * if invoker then 1 else MISJUDGED
 	end
 	if left < kb / 2 or kb < NETWORK_KB then return culprits end
 	local all = table.clone(culprits)
-	local invoker = client.invokers[1]
 	local functions = client.remoteFunctions
 	local some = table.concat(functions, ", ", 1, math.min(#functions, MOST_CULPRITS))
 	table.insert(all, {

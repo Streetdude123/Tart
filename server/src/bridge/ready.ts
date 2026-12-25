@@ -29,10 +29,10 @@ async function settle(peers: Session[], ask: Ask, endsAt: number): Promise<strin
 			const { structuredContent, isError, content } = await ask(peer, "peer", { action: "settle", seconds: Math.max(0, until - Date.now()) / 1000 });
 			const { waited, why } = (structuredContent ?? {}) as { waited?: boolean; why?: string };
 			const problem = isError ? textOf(content) : why;
-			return { waited, problem: problem && `${sideOf(peer)}: ${problem}` };
+			return { waited, problem, side: sideOf(peer) };
 		}));
-		const problems = told.flatMap(({ problem }) => problem ?? []);
-		if (problems.length > 0) return problems.join("; ");
+		const problems = [...new Set(told.flatMap(({ problem }) => problem || []))];
+		if (problems.length > 0) return problems.map((problem) => `${problem} (${told.filter((each) => each.problem === problem).map(({ side }) => side).join(", ")})`).join("; ");
 		// One may have become busy again while another was still building.
 		if (!told.some(({ waited }) => waited)) return undefined;
 	}
@@ -74,7 +74,7 @@ export function launchNotes({ noVariables, ready }: { noVariables?: string; read
 	const notes = noVariables ? [`No variables: ${noVariables}.`] : [];
 	if (!ready) return notes;
 	const after = `${ready.seconds.toFixed(1)}s after connecting`;
-	if (ready.unsettled) notes.push(`Still busy ${after} (${ready.unsettled}). Went on anyway; ready: false skips this wait.`);
+	if (ready.unsettled) notes.push(`Not quiet ${after}: ${ready.unsettled}. ready: false skips this wait.`);
 	else notes.push(`Ready ${after}${ready.by ? `, by ${ready.by.join(" and ")}` : ""}.`);
 	return notes;
 }

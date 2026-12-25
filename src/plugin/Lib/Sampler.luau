@@ -11,8 +11,9 @@ local RunService = game:GetService("RunService")
 local Host: any = require(script.Parent.Parent.Exec.Host)
 local Samples = require(script.Parent.Samples)
 
--- Roblox's default. The other setting its own profiler offers is ten times this, "at a higher performance cost".
-local FREQUENCY = 1000
+-- The finer of the two its own profiler offers. It makes Luau read about a tenth slower, and at 1000 a function that
+-- calls a remote in each frame was missed as often as not.
+local FREQUENCY = 10000
 local REPLY_SECONDS = 5
 
 local Sampler = {}

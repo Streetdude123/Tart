@@ -35,9 +35,8 @@ see one slow call among many: for a function's worst frame, cover its body with 
 Put every function from the script in the one call (up to 8 targets, each its own capture) with every
 section you want, and `top = 40`.
 
-Read [profiling-howto.md](profiling-howto.md) before writing a `setup` or `sections`: "Building fake
-data", "Hammering a block that is not a function", "Sizing the load" (use the game's real call rate, not
-the 300/s above) and "Reading the report".
+Before writing a `setup` or `sections`, read [profiling-howto.md](profiling-howto.md) up to and including
+"Reading the report". Use the game's real call rate, not the 300/s above.
 
 ## Step 7 — who else depends on it
 
@@ -145,7 +144,7 @@ startup, read it from the live module in `setup` and pass it in.
 
 ### Match the developer, keep it readable
 
-Write the candidate the way `style.md` says this developer writes: their names, casing, module
+Write the candidate the way `~/.tart/optimization/<pass>/style.md` (Step 2), or the file itself, says this developer writes: their names, casing, module
 shape, comment density, annotations. A reviewer shouldn't be able to tell which lines are yours.
 
 Skip a micro-optimization that makes the code hard to read — manual inlining, unrolled loops,
@@ -196,7 +195,7 @@ built only when the user asks (Step 0, question 3, or a yes in Step 8):
   Vector3s, enums or short strings → a `buffer` with a fixed layout (`buffer.writeu16`,
   `writef32`, …) packed on one side and read on the other. Smaller payloads and no table
   allocation per fire. Every handler found in Step 7 changes with it. Measure before and after
-  with the `Network` scopes and the remote's KB/s (`scopes/network.md`), not just script time.
+  with the `Network` scopes and the remote's KB/s ([network scopes](scopes/network.md)), not just script time.
 - **Flattening nested loops.** Nested `for x … for z …` over `grid[x][z]` (world generation, chunk
   meshing, cellular automata, pathing grids) → one flat array indexed `(z - 1) * width + x`
   (`table.create(width * depth)`, or a `buffer` for numeric cells), neighbours by index offset,
@@ -215,7 +214,7 @@ versions, runs `Profile.Hammer` on old and new with one shared `setup` body wher
 `require` differs, `Profile.Compare`s them, and runs `tart.Equiv.Check`. A
 plugin event right after reads `search_scripts { drift = true }` and the server error log. The
 assertion is `ctx.delta.better and ctx.equiv.passed and ctx.serverErrors == 0` plus drift. The
-full payload to copy is in `profiling-howto.md`, "The Step 10 timeline".
+full payload to copy is [the Step 10 timeline](profiling-howto.md#the-step-10-timeline--plant-hammer-compare-prove-in-one-call).
 
 Tag everything `setup` spawns (`rig:SetAttribute('TartTest', true)`) and clean up with
 `QueryDescendants('[$TartTest]')`, never by name — a name match can delete the game's own
@@ -226,11 +225,13 @@ The server event is `blocking` because `Hammer` yields for the whole load, so th
 
 - Playtest events run in the game's VM with `tart` in scope, so `tart.Equiv.Check` takes the modules the
   game itself requires. A plain `Source` write fails there, so make the candidate with `tart.Make`.
-- `Equiv.Check` copies the arguments before each version sees them, so a function that mutates its
-  input can't leak into the other run. `state` is a snapshot taken after each call and diffed — put
+- `Equiv.Check` copies table arguments before each version sees them, but not Instances. The generator
+  runs once per input, then old and new run in turn, so new sees what old did to a shared rig. Wrap each
+  version in a function that resets the rig first. `state` is a snapshot taken after each call and diffed — put
   whatever the function is supposed to change in it. Probes (`arg 2: nil`, `arg 1: string instead
   of table`, "no arguments") compare how both versions fail; a differing *error message* on a probe
-  is a real finding — usually acceptable, always reported.
+  is a real finding — usually acceptable, always reported. It makes `passed` false; once you've judged it
+  acceptable, rerun with `probes = false`.
 - `Compare` reports ratios. `perCall 0.14` means the new version takes 14% of the time. `better`
   requires over 15% improvement in per-call time or worst frame, or over 25% in allocation.
   Regression limits are 5% for per-call time, 10% for worst frame, and 25% for allocation.
@@ -296,10 +297,8 @@ The Step 11 report goes out first. Then, in the same reply, start the playtest t
 { "scripts": [ { "script": "ServerScriptService.Combat", "source": "...the whole module with the fix..." } ] }
 ```
 
-`try_scripts` writes the replacement into Studio while the playtest copies the place (under a second for
-one player), then puts the original back; the playtest keeps the swapped copy. The original rides along
-in a comment, so if Studio dies in between, Tart puts it back when it next loads. Every script the fix
-touches goes in the one call. If a playtest is already up, it's restarted — say so.
+Every script the fix touches goes in the one call. Only the playtest runs the new version; the place
+keeps the original. If a playtest is already up, it's restarted — say so.
 
 Then **stop and wait**. Tell the user what to try: the specific flows that go through the
 changed function, plus whatever the error-path check in Step 10 covered. Ask them to hit Stop (or
@@ -317,15 +316,13 @@ Only after the user has played it and said yes.
 {
   "script": "ServerScriptService.Combat",
   "source": "...the whole module with the fix...",
-  "check": "local Old = require(game.ServerStorage.__TART_Previous_Combat)\nlocal New = require(game.ServerScriptService.Combat)\n... same generator as Step 10 ...\nlocal r = tart.Equiv.Check(Old.ResolveHit, New.ResolveHit, gen, { n = 100 })\nreturn if r.passed then true else r.text"
+  "check": "local Old = require(game.ServerStorage.__TART_Previous_Combat)\nlocal New = require(game.ServerScriptService.Combat)\n... same wrappers and generator as Step 10 ...\nlocal r = tart.Equiv.Check(old, new, gen, { n = 100 })\nreturn if r.passed then true else r.text"
 }
 ```
 
-`apply_fix` writes the file Rojo syncs the script from, restarts the playtest and reads the server error
-log. With a `check`, it also puts the **previous** version in that playtest as
-`ServerStorage.__TART_Previous_<Name>` and runs `check` in the game VM. Anything that goes wrong, or
-cancelling, writes the old file back and the reply starts with `NOT applied:` and why. On success the
-playtest stays up running the applied code, so tell the user to play it once more.
+If anything goes wrong, or the call is cancelled, the old file is written back and the reply starts with
+`NOT applied:` and why. On success the playtest stays up running the applied code, so tell the user to
+play it once more.
 
 ### Keep it only if the game feels it
 
@@ -370,6 +367,8 @@ Step 10. Its costs are an estimate, so the Studio number decides.
 
 ## Keeping this skill current
 
+This section is for work in the Tart repo. Elsewhere, tell the user what the skill missed.
+
 When a pass turns up a pitfall this file doesn't cover, a mistake it should have stopped, or a
 step the loop is missing, edit the skill before you move to the next script.
 
@@ -383,5 +382,5 @@ step the loop is missing, edit the skill before you move to the next script.
 never get a release. `gh api repos/Roblox/libmp/commits?per_page=10` against the "Build timestamp"
 header in `LibMP.luau`. On new commits, rebuild `LibMP.luau` from main (`src/README.md`), refresh
 `libmp-api.md` / `libmp-guide.md` (from `docs/`) and `examples/` (from
-`examples/luau/`), then reread "Capturing without costing frames" and the cheat sheet against
+`examples/luau/`), then reread "Capturing without costing frames" and "Digging deeper" in the how-to against
 what changed.

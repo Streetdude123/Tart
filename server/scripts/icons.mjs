@@ -1,5 +1,5 @@
 // Turns a JSON list of icons into 4096px PNGs under ~/.tart/images, ready for upload_image.
-// Each icon is a local SVG file (original art, see make-icons.py), drawn white on transparent
+// Each icon is a local SVG file (original art), drawn white on transparent
 // inside a frame so ImageColor3 tints it and ScaleType.Fit never clips.
 //
 //   node scripts/icons.mjs spec.json
@@ -23,7 +23,7 @@ if (!existsSync(join(HEADLESS, "node_modules"))) {
 	process.exit(1);
 }
 const require = createRequire(join(HEADLESS, "package.json"));
-const { BUILTIN_IO_FORMATS, FigmaAPI, IORegistry, computeAllLayouts, createSVGNodes, headlessRenderNodes } = await import(pathToFileURL(require.resolve("@open-pencil/core")).href);
+const { BUILTIN_IO_FORMATS, FigmaAPI, IORegistry, computeAllLayouts, createSVGNodesFromImport, headlessRenderNodes, prepareSVGImport } = await import(pathToFileURL(require.resolve("@open-pencil/core")).href);
 const { prepareGraphFonts } = await import(pathToFileURL(require.resolve("@open-pencil/core/text")).href);
 
 const DESIGN = 1024; // frame's long side in the document; export scale 4 makes the 4096 asset
@@ -43,10 +43,25 @@ const imagesDir = join(home, "images");
 mkdirSync(designDir, { recursive: true });
 mkdirSync(imagesDir, { recursive: true });
 
-// Every icon is a local SVG, drawn for the project (src/client/UI/design/make-icons.py); no stock sets.
+// Every icon is a local SVG, drawn for the project; no stock sets.
 function svgFor(source) {
 	if (!source.endsWith(".svg")) throw new Error(`${source}: only ./file.svg entries are allowed, draw the icon`);
 	return readFileSync(resolve(dirname(specPath), source), "utf8");
+}
+
+// The importer drops opacity, and then merges the shapes into one vector that can't be told apart.
+function setOpacities(name, svg, paths) {
+	if (!/opacity\s*[=:]/.test(svg)) return;
+	const shapes = [...svg.matchAll(/<(?:path|rect|circle|ellipse|line|polygon|polyline)\b[^>]*>/g)].map(([tag]) => tag);
+	const elsewhere = shapes.reduce((rest, tag) => rest.replace(tag, ""), svg);
+	if (/opacity\s*[=:]/.test(elsewhere) || shapes.some((tag) => /opacity\s*:/.test(tag)) || shapes.length !== paths.length) {
+		throw new Error(`${name}: put opacity on the shapes themselves, as attributes, and leave out <defs> and <use>`);
+	}
+	paths.forEach((path, index) => {
+		const read = (attribute) => Number(shapes[index].match(new RegExp(`\\s${attribute}="([^"]+)"`))?.[1] ?? 1);
+		for (const fill of path.fills) fill.opacity = read("opacity") * read("fill-opacity");
+		for (const stroke of path.strokes) stroke.opacity = read("opacity") * read("stroke-opacity");
+	});
 }
 
 const io = new IORegistry(BUILTIN_IO_FORMATS);
@@ -59,7 +74,7 @@ const frames = [];
 let x = 0;
 for (const [name, source] of Object.entries(spec.icons)) {
 	// Strip width/height so the importer sizes from viewBox.
-	const svg = svgFor(source).replace(/\s(width|height)="[^"]*"/g, "");
+	const svg = svgFor(source).replace(/<svg\b[^>]*>/, (tag) => tag.replace(/\s(width|height)="[^"]*"/g, ""));
 	const [, , vw, vh] = (svg.match(/viewBox="([^"]+)"/)?.[1] ?? "0 0 24 24").split(/\s+/).map(Number);
 	const long = Math.max(vw, vh);
 	const w = Math.round((DESIGN * vw) / long);
@@ -80,17 +95,10 @@ for (const [name, source] of Object.entries(spec.icons)) {
 	plate.x = 0;
 	plate.y = 0;
 
-	const art = createSVGNodes(graph, frame.id, svg, { name: "art", defaultColor: "#ffffff" });
-	const node = figma.getNodeById(art.id);
-	// The importer drops fill-opacity / stroke-opacity; one vector per <path>, in order.
-	const opacities = [...svg.matchAll(/<path\b[^>]*>/g)].map((tag) => Number(tag[0].match(/\b(?:fill-opacity|stroke-opacity|opacity)="([^"]+)"/)?.[1] ?? 1));
-	node.children.forEach((child, index) => {
-		const opacity = opacities[index] ?? 1;
-		if (opacity < 1) {
-			child.fills = child.fills.map((fill) => ({ ...fill, opacity }));
-			child.strokes = child.strokes.map((stroke) => ({ ...stroke, opacity }));
-		}
-	});
+	const drawn = prepareSVGImport(svg, { defaultColor: "#ffffff" });
+	if (!drawn) throw new Error(`${name}: nothing to draw in ${source}`);
+	setOpacities(name, svg, drawn.paths);
+	const node = figma.getNodeById(createSVGNodesFromImport(graph, frame.id, drawn, { name: "art" }).id);
 	const scale = (DESIGN * (1 - 2 * PLATE_INSET)) / long;
 	node.rescale(scale);
 	node.x = (w - node.width) / 2;

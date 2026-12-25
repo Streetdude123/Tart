@@ -113,8 +113,7 @@ end
 -- you profiled the early return. Change the setup, not the block.
 ```
 
-**Step 4 — fire it at the real rate, with entity-sized data.** 5–20 calls/second for anything a
-beat, a tick, a remote or a player drives (main skill, *targets*). If the block is a **loop body**,
+**Step 4 — fire it at the real rate, with entity-sized data.** See [Sizing the load](#sizing-the-load). If the block is a **loop body**,
 the loop is the *multiplier*, so hammer the body and then multiply:
 
     per-call us x iterations per tick x rate x entities = ms/s
@@ -125,9 +124,9 @@ something outside the loop (a lookup, a table, a position), your copy pays for i
 and will read as more expensive than the real code. Hoist it in the copy too, or say you did not.
 
 **Step 5 — long blocks: plant them, do not paste them.** A `setup` string that is hundreds of lines
-is fragile. Put the extracted block in a ModuleScript, plant it via `try_scripts` or the Step 10
-timeline, and `require` it from a three-line `setup`. That also lets you hammer it from a
-`run_timeline` event with `tart.Profile.Hammer`, which is where old-vs-new comparisons belong.
+is fragile. In a `run_timeline` server event, plant the extracted block as a ModuleScript with
+`tart.Make`, as [the Step 10 timeline](#the-step-10-timeline--plant-hammer-compare-prove-in-one-call) does. Then
+`require` it from a three-line `setup` and call `tart.Profile.Hammer` there.
 
 **Step 6 — say what was faked.** A copied block is a reproduction, so the report needs a short table:
 
@@ -170,8 +169,8 @@ Anything earlier is evicted and you'll be reading the tail of your load. So:
 A capture is work the game pays for, in the frame it happens. Get it wrong and the hitch you
 measure is your own, or players feel your profiling. `profile_scripts` and `Profile.*` already
 size and clean up their captures; these rules are for LibMP code you write yourself (a
-`run_luau` snippet, a timeline event, a capturer left in the game). Each has a working example
-in `references/examples/`.
+`run_luau` snippet, a timeline event, a capturer left in the game). The numbers in
+brackets are the working examples in [examples/](examples/).
 
 - **The snapshot is one synchronous copy.** `CaptureToBufferSync()` copies the whole ring in one
   call, so the frame that calls it pays for every frame in the ring. Set the frame limit to what
@@ -201,7 +200,7 @@ in `references/examples/`.
 - **More than 256 frames is a stream, not a bigger ring.**
   `LibMP.Experimental.V1.StartMemoryStream(slot)` records for minutes into a slot; `StopStream()`,
   then open the slot on the next frame. The capture comes back in segments (the "long-capture
-  segments" example in `references/libmp-guide.md`). On a live client, `SetMemTargetMB` lowers
+  segments" example in [libmp-guide.md](libmp-guide.md)). On a live client, `SetMemTargetMB` lowers
   the profiler's memory use at the cost of history.
 - **Slots, compression, streams and `SetMemTargetMB` are LibMP 1.1** (the 2026-10-08 release,
   bundled here). If `LibMP.Control.CaptureToSlotSync` is nil, the place has an older module: use
@@ -215,10 +214,8 @@ in `references/examples/`.
 ### Sections — what they can and can't do
 
 A section is timed between two breakpoints that never stop: one on `fromLine`, one on the next line
-of code after `toLine`. They're set in the running playtest and taken off when the window ends, so
-no script changes, nothing restarts, and error line numbers stay right. Rules:
+of code after `toLine`. Several sections can nest or sit side by side. Rules:
 
-- Lines are 1-based and inclusive. Several sections can nest or sit side by side.
 - Cover **whole statements**. A range that starts or ends inside a block is refused, with the reason.
 - Something has to run after it in the same function. For a whole body, stop before the last statement.
 - Inside a loop a breakpoint is hit once and not on every pass, so cover the whole loop. For the cost per
@@ -230,77 +227,42 @@ no script changes, nothing restarts, and error line numbers stay right. Rules:
 - The user's own breakpoint on one of those lines is replaced, and the reply names it. Tell them, since Tart
   can't put it back.
 
-### Ranking `prim.*` labels from a capture
-
-To rank primitives from the capture yourself — one snippet, when the summary isn't enough:
-
-```lua
--- self time per prim.* label across all threads, sorted
-local session = tart.Profile.Session()
-local tickToMs = session:FetchGlobalDesc().TickToMsCpu
-local ids = session:FindTimerIds("::prim.*")
-local total = {}
-local iter = session:CreateLogIterator()
-iter:Configure({ SkipGpuThreads = true, SkipEvents = true, EmitThreadFrameEnd = true, TimerIds = ids })
-local state = iter:GetState()
-iter:RewindTo(session:GetFrameIdMin(), session:GetFrameIdMax())
-while iter:Step() do
-    if state:IsExit() and not state:ThreadStackIsUnderflowed() then
-        local el = iter:GetCurrentThreadStackElement(state:ThreadStackDepth())
-        local name = session:FetchTimerDesc(state:TimerId()).TimerName
-        local t = total[name] or { ms = 0, n = 0 }
-        t.ms += (state:Timestamp() - el:EnterTimestampFrameLocal()) * tickToMs
-        t.n += 1
-        total[name] = t
-    end
-end
-iter:Dispose(); session:Dispose()
-local rows = {}
-for name, t in total do table.insert(rows, string.format("%-14s %8.2fms  n=%-6d %.1fus/call", name, t.ms, t.n, t.ms / t.n * 1000)) end
-table.sort(rows, function(a, b) return tonumber(a:match("([%d%.]+)ms")) > tonumber(b:match("([%d%.]+)ms")) end)
-return table.concat(rows, "\n")
-```
-
-`TimerIds = ids` is what keeps this cheap — it walks the `prim.*` scopes only, not the whole log.
-A `prim.*` label that nests inside another (`prim.Find` inside a `prim.Walk` filter) counts its
-time in both; that is inclusive, and it is what you want for "what does this primitive cost the
-frame", but say so when you quote the numbers.
-
 ### Reading the report
 
 ```
 == Combat.ResolveHit ==
 600 calls in 2.01s, ~11.2 KB allocated per call
-capture: 128 frames over 2140ms -- CPU frame mean 16.7ms, p95 24.1ms, max 41.3ms (frame 87 / abs 12345)
+your sections, timed from breakpoint to breakpoint:
+  ResolveHit.partScan: 600 runs, total 1602.11ms, avg 2.670ms, max 9.10ms, worst frame 28.00ms
+  ResolveHit.applyDamage: 600 runs, total 96.40ms, avg 0.161ms, max 0.90ms, worst frame 2.10ms
+capture: 128 frames over 2140ms -- CPU frame mean 16.72ms, p95 24.10ms, max 41.30ms (frame 87 / abs 12345)
 Luau heap: 41.2 MB -> 47.9 MB (+6.7)
 
 your labels (inclusive):
   ::Combat.ResolveHit        600 calls  total 1810.20ms  avg 3.02ms  max 9.80ms  worst frame 31.10ms (frame 87 / abs 12345)
-  ::ResolveHit.partScan      600 calls  total 1602.11ms  avg 2.67ms  max 9.10ms  worst frame 28.00ms (frame 87 / abs 12345)
-  ::ResolveHit.applyDamage   600 calls  total   96.40ms  avg 0.16ms  max 0.90ms  worst frame  2.10ms (frame 40 / abs 12298)
 
 top 15 scopes by self time, all CPU threads (inclusive in brackets):
-   1.  1590.30ms  ::ResolveHit.partScan   [Script]  (incl 1602.11ms)  n=600  max 9.10ms
+   1.  1790.30ms  ::Combat.ResolveHit     [Script]  (incl 1810.20ms)  n=600  max 9.80ms
    2.   402.10ms  Physics/stepWorld       [Physics] (incl 640.00ms)   n=128  max 8.20ms
    3.   210.55ms  $Script                 [Script]  (incl 2030.00ms)  n=1930 max 12.00ms
    4.   180.00ms  Lua/GC                  [Lua]     ...
    ...
 
 slowest frames and what filled them (self time):
-  frame 87 / abs 12345: 41.30ms -- ::ResolveHit.partScan 28.00ms, Physics/stepWorld 6.10ms, Lua/GC 3.20ms, ...
+  frame 87 / abs 12345: 41.30ms -- ::Combat.ResolveHit 31.00ms, Physics/stepWorld 6.10ms, Lua/GC 3.20ms, ...
 ```
 
 How to read it:
 
 - **Self time** is what a scope spent *not* in a child scope. Inclusive is self + children. Rank by
   self; a parent with big inclusive and small self is just a container. Your function label's
-  inclusive is the whole call; the section labels under it tell you which part.
+  inclusive is the whole call; the sections above it tell you which part.
 - **Worst frame** is the number a player feels. 3ms average with a 31ms worst frame is a hitch,
   not a steady cost — look at what else is in that frame (the "slowest frames" list) before
   blaming the function: GC, physics, a replication burst, all land in the same frame.
-- **Your labels come back as `::label`** — the engine files every `debug.profilebegin` scope
-  under a `::` prefix. The report's "your labels" block matches them with or without it; when you
-  search a session yourself, `FindTimerId("::ResolveHit.partScan", true)` is the exact name.
+- **Your labels** are the targets' own, plus any `debug.profilebegin` names you passed in `labels`. They
+  usually come back as `::label`, and the report matches either form. When you search a session yourself,
+  use a mask that finds both, like `FindTimerId("*Combat.ResolveHit", true)`.
 - **`Sleep` [Runtime] at the top of the self-time list** is the engine idling until the next
   frame — headroom, not cost. If it's the biggest thing, the load you sent wasn't heavy enough to
   matter at this frame rate. Ignore it and read the next rows; don't try to optimize it away.
@@ -380,7 +342,7 @@ return table.concat(out, "\n")
 
 ```lua
 -- per-frame time of one timer across the capture, to see whether it's steady or spiky
-local timerId = session:FindTimerId("ResolveHit.partScan", true)
+local timerId = session:FindTimerId("*Combat.ResolveHit", true)
 local tickToMs = session:FetchGlobalDesc().TickToMsCpu
 local perFrame = {}
 local iter = session:CreateLogIterator()
@@ -399,48 +361,30 @@ session:Dispose()
 return perFrame
 ```
 
-LibMP cheat sheet, the parts you'll use:
+The methods are in [libmp-api.md](libmp-api.md). What catches people out:
 
-- `LibMP.Control` — `:EnableProfiler(b)`, `:EnableCapture(b)`, `:SetFrameLimit(n ≤ 256)`,
-  `:CaptureToBufferSync(params?) -> buffer`, `:CaptureToSlotSync(1..4, params?)`,
-  `:SaveSlotToBuffer(slot)`, `:ResetSlot(slot)`, `:SetMemTargetMB(mb)`, `:ShowUI(b)` (Studio
-  overlay), `:IsBackendReady()`.
-- `LibMP.Session.OpenFromBuffer(buf)` / `.OpenFromSlot(slot)` / `.OpenFromLiveData()` /
-  `.OpenFromFile(path)` (Lute only, `.gprx` or `.x.html`).
-  Always `session:Dispose()`; iterators first.
-- `session:GetFrameIdMin()/Max()`, `:FetchFrameDesc(id)` → `TickStartCpu, TickEndCpu, FrameAbsoluteId,
-  IsIncomplete`; `:FetchGlobalDesc().TickToMsCpu` converts ticks to ms.
-- `:FindTimerId(mask, caseSensitive)`, `:FindTimerIds("*physics*|*render*")`, `:FetchTimerDesc(id)`
-  → `TimerName, GroupId`; `:FetchGroupDesc(id).GroupName`; `:FetchThreadDesc(id).ThreadName`.
-- `:FindCounterId("**/Luau/heap")` (glob paths: `*` one level, `**` any depth, `name$` leaf,
-  `a|b` union); `:FetchCounterSamples(id)` → `{ {FrameId, Value} }`; `:FetchLastCounterSample(id)`.
-- `:CreateLogIterator()` → `:Configure({ StartFrameId, EndFrameId, SkipGpuThreads, SkipEvents,
-  EmitThreadFrameEnd, ThreadIds, GroupIds, TimerIds, SkipTimerIds })`, `:RewindTo(a, b)`, `:Step()`,
-  `:GetState()` (one view, read on every step: `IsEnter/IsExit/IsThreadFrameEnd/IsFrameBoundary`,
-  `FrameId/FrameAbsoluteId/ThreadId/TimerId/Timestamp/ThreadStackDepth/ThreadStackIsUnderflowed/
-  ThreadStackWasOverflowed`), `:GetCurrentThreadStackElement(level)` → `EnterTimerId/EnterTimestamp/
-  EnterTimestampFrameLocal/EnterFrameId`.
+- Dispose iterators first, then the session.
 - Scopes cross frames: use `EnterTimestampFrameLocal` (clamped to the frame start) and handle
   `IsThreadFrameEnd` for scopes still open — that's what `Profile.Analyze` does.
 - `Fetch*` returns plain tables (use these). `Get*` returns views invalidated by the next call —
   don't hold them.
-- Automatic script scopes are `$Script`; only `debug.profilebegin` labels carry your names. The
-  old docs blamed that on scope labels being unreadable; 1.1 reads them (`Configure({
-  TrackScopeLabels = true })`, `iter:GetCurrentScopeLabelCount()`, `:FetchCurrentScopeLabel(i)`),
-  so check a `$Script` scope's labels for the script name before giving up on attribution.
+- A `$Script` scope can carry its script's name as a scope label, which LibMP 1.1 reads (`Configure({
+  TrackScopeLabels = true })`, `iter:GetCurrentScopeLabelCount()`, `:FetchCurrentScopeLabel(i)`).
 
 Offline: the `.gprx` in `~/.tart/profiles/` opens in Lute (github.com/luau-lang/lute) with
 `require("./LibMP").Session.OpenFromFile(path)` and the same API. Use it when the capture is
-bigger than you want to hold in Studio, or to diff two captures side by side. `OpenFromFile`
+bigger than you want to hold in Studio, or to compare two with [diff-captures.luau](examples/diff-captures.luau). `OpenFromFile`
 also takes a MicroProfiler `.x.html` dump, so a capture the user saved from the MicroProfiler
 menu works too.
 
-### Measuring a slope (Step 4)
+### Cost that grows with uptime
 
-Run the sampler at three points about a minute apart; the slope in µs per second of uptime is the finding.
+`profile_scripts { memory = 10 }` names a script whose memory grows, so start there. Leaked connections and
+loops can cost frame time while holding little memory. For those, run this at three points about a minute
+apart; the slope in µs per second of uptime is the finding.
 
 ```lua
--- context = "server". Run this at three points, about a minute apart.
+-- context = "server"
 local RS = game:GetService("RunService")
 local t, n = {}, 0
 local c = RS.Heartbeat:Connect(function(dt) t[#t+1] = dt; n += 1 end)
@@ -453,32 +397,8 @@ return string.format("uptime=%.1f mean=%.3f p50=%.3f p95=%.3f",
   workspace.DistributedGameTime, sum/#t*1000, t[60]*1000, t[114]*1000)
 ```
 
-Pricing one leaked item per frame — the `recovered` arm is what separates the per-item cost from the GC pulse of allocating them:
-
-```lua
--- what does one leaked connection cost per frame?
-local RS = game:GetService("RunService")
-local function measure(frames)
-  local t, n = {}, 0
-  local c = RS.Heartbeat:Connect(function(dt) t[#t+1] = dt; n += 1 end)
-  while n < frames do RS.Heartbeat:Wait() end
-  c:Disconnect()
-  table.sort(t)
-  local s = 0
-  for _, v in ipairs(t) do s += v end
-  return s/#t*1000
-end
-local base = measure(60)
-local conns = {}
-for i = 1, 10000 do conns[i] = RS.Stepped:Connect(function() end) end
-task.wait(0.6)
-local loaded = measure(60)
-for i = 1, 10000 do conns[i]:Disconnect() end
-conns = nil
-task.wait(0.6)
-local recovered = measure(60)   -- must return to `base`, or you measured GC, not the connections
-return string.format("base=%.2f +10k=%.2f recovered=%.2f", base, loaded, recovered)
-```
+To price one leaked item, take the mean frame, create 10,000 of the item, take it again, remove them all, and
+take it a third time. The third must return to the first, or you measured the GC and not the items.
 
 ### The Step 10 timeline — plant, hammer, compare, prove, in one call
 
@@ -489,7 +409,7 @@ return string.format("base=%.2f +10k=%.2f recovered=%.2f", base, loaded, recover
   "events": [
     {
       "at": 0, "context": "server", "blocking": true, "label": "plant + hammer + compare + prove",
-      "code": "local SS = game:GetService('ServerStorage')\n\n-- 1. the candidate, playtest-only\nlocal m = tart.Make('ModuleScript', { Name = 'Combat_Candidate', Source = [==[\n... the whole module with the fix applied ...\n]==] }, SS)\n\n-- 2. one setup body, both versions -- only the require differs\nlocal setup = [[\n  local pool = {}\n  for i = 1, 8 do\n    local rig = game.ServerStorage.Rigs.Dummy:Clone()\n    rig:PivotTo(CFrame.new(i * 6, 5, 0)); rig:SetAttribute('TartTest', true); rig.Parent = workspace; pool[i] = rig\n  end\n  local attacker = game.Players:GetPlayers()[1].Character\n  return function(i)\n    local target = pool[(i % #pool) + 1]\n    target.Humanoid.Health = 100\n    M.ResolveHit(attacker, target, 'Sword')\n  end\n]]\nlocal old = 'local M = require(game.ServerScriptService.Combat)\\n' .. setup\nlocal new = 'local M = require(game.ServerStorage.Combat_Candidate)\\n' .. setup\n\n-- 3. warm both, then the run that counts\ntart.Profile.Hammer({ { label = 'warm.old', setup = old, calls = 50, seconds = 0.5 }, { label = 'warm.new', setup = new, calls = 50, seconds = 0.5 } }, { dump = false, top = 1 })\nlocal text, failed, outcomes = tart.Profile.Hammer({\n  { label = 'ResolveHit.old', setup = old, calls = 600, seconds = 2 },\n  { label = 'ResolveHit.new', setup = new, calls = 600, seconds = 2 },\n}, { name = 'combat-compare', top = 12, labels = { 'ResolveHit.partScan', 'ResolveHit.applyDamage' } })\nctx.report = text\nlocal delta = tart.Profile.Compare(outcomes['ResolveHit.old'], outcomes['ResolveHit.new'])\nctx.delta = { text = delta.text, better = delta.better, perCall = delta.perCall, worstFrame = delta.worstFrame, allocation = delta.allocation }\n\n-- 4. same inputs into both: returns, errors, state, broken-argument probes\nlocal Old = require(game.ServerScriptService.Combat)\nlocal New = require(SS.Combat_Candidate)\nlocal rig = SS.Rigs.Dummy:Clone(); rig.Parent = workspace\nlocal attacker = game.Players:GetPlayers()[1].Character\nlocal equiv = tart.Equiv.Check(Old.ResolveHit, New.ResolveHit, function(i)\n  rig.Humanoid.Health = 100\n  return { attacker, rig, if i % 2 == 0 then 'Sword' else 'Axe' }\nend, { n = 200, state = function() return { health = rig.Humanoid.Health, combo = Old.State.combo } end })\nrig:Destroy()\nctx.equiv = { passed = equiv.passed, text = equiv.text }\n\n-- 5. leave nothing behind: only what this run tagged, never by name\nfor _, rig in workspace:QueryDescendants('[$TartTest]') do rig:Destroy() end\nm:Destroy()"
+      "code": "local SS = game:GetService('ServerStorage')\n\n-- 1. the candidate, playtest-only\nlocal m = tart.Make('ModuleScript', { Name = 'Combat_Candidate', Source = [==[\n... the whole module with the fix applied ...\n]==] }, SS)\n\n-- 2. one setup body, both versions -- only the require differs\nlocal setup = [[\n  local pool = {}\n  for i = 1, 8 do\n    local rig = game.ServerStorage.Rigs.Dummy:Clone()\n    rig:PivotTo(CFrame.new(i * 6, 5, 0)); rig:SetAttribute('TartTest', true); rig.Parent = workspace; pool[i] = rig\n  end\n  local attacker = game.Players:GetPlayers()[1].Character\n  return function(i)\n    local target = pool[(i % #pool) + 1]\n    target.Humanoid.Health = 100\n    M.ResolveHit(attacker, target, 'Sword')\n  end\n]]\nlocal old = 'local M = require(game.ServerScriptService.Combat)\\n' .. setup\nlocal new = 'local M = require(game.ServerStorage.Combat_Candidate)\\n' .. setup\n\n-- 3. warm both, then the run that counts\ntart.Profile.Hammer({ { label = 'warm.old', setup = old, calls = 50, seconds = 0.5 }, { label = 'warm.new', setup = new, calls = 50, seconds = 0.5 } }, { dump = false, top = 1 })\nlocal text, failed, outcomes = tart.Profile.Hammer({\n  { label = 'ResolveHit.old', setup = old, calls = 600, seconds = 2 },\n  { label = 'ResolveHit.new', setup = new, calls = 600, seconds = 2 },\n}, { name = 'combat-compare', top = 12 })\nctx.report = text\nlocal delta = tart.Profile.Compare(outcomes['ResolveHit.old'], outcomes['ResolveHit.new'])\nctx.delta = { text = delta.text, better = delta.better, perCall = delta.perCall, worstFrame = delta.worstFrame, allocation = delta.allocation }\n\n-- 4. same inputs into both: returns, errors, state, broken-argument probes\nlocal Old = require(game.ServerScriptService.Combat)\nlocal New = require(SS.Combat_Candidate)\nlocal rig = SS.Rigs.Dummy:Clone(); rig.Parent = workspace\nlocal attacker = game.Players:GetPlayers()[1].Character\nlocal running = nil\nlocal function fresh(module)\n  return function(...)\n    running = module\n    rig.Humanoid.Health = 100\n    return module.ResolveHit(...)\n  end\nend\nlocal equiv = tart.Equiv.Check(fresh(Old), fresh(New), function(i)\n  return { attacker, rig, if i % 2 == 0 then 'Sword' else 'Axe' }\nend, { n = 200, state = function() return { health = rig.Humanoid.Health, combo = running.State.combo } end })\nrig:Destroy()\nctx.equiv = { passed = equiv.passed, text = equiv.text }\n\n-- 5. leave nothing behind: only what this run tagged, never by name\nfor _, rig in workspace:QueryDescendants('[$TartTest]') do rig:Destroy() end\nm:Destroy()"
     },
     {
       "at": 0.5, "context": "plugin", "label": "verify",

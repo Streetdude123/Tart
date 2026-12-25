@@ -17,7 +17,7 @@ Sort everything in the scene into three groups before building. Judge by the rol
 | Fine detail | anything small next to the structure that a player can walk up to | its own real shape, one at a time |
 | Natural and flowing | anything without straight edges in real life, such as ground, water edges and plants | continuous surfaces and irregular outlines |
 
-Structure usually comes out well. The other two are where builds look cheap, so they get more time per object, not less.
+The last two are where builds look cheap, so they get more time per object, not less.
 
 ## Fine detail
 
@@ -49,7 +49,7 @@ Before building anything, sort the whole scene into two short lists and show the
 
 If the user hasn't said whether they want meshes, ask in the same message and recommend yes. If they say no or can't answer, build the second list from parts. Then work through the lists and tick things off, so nothing small gets skipped or rushed. Skip the lists and the question for small edits. Never install anything.
 
-**Making them:** EditableMesh in Studio. Save `references/Loft.luau` once per place with `await tart.define({ name: "Loft", source: "@.claude/skills/tart-build/references/Loft.luau" })` (the path from the folder you were started in; a file outside it has to be pasted), then in `run_luau` use `tart.lib.Loft`:
+**Making them:** EditableMesh in Studio. Save the [Loft library](references/Loft.luau) once per place with `await tart.define({ name: "Loft", source: (await tart.help("tart-build/references/Loft.luau")).text })`, then in `run_luau` use `tart.lib.Loft`:
 
 | call | for |
 |---|---|
@@ -72,11 +72,11 @@ Uploads are permanent and go through moderation, so show close-ups and get one e
 local result, id = AssetService:CreateAssetAsync(part.MeshContent.Object, Enum.AssetType.Mesh, { Name = name, CreatorId = creatorId, CreatorType = creatorType })
 ```
 
-When `result` is `Enum.CreateAssetResult.Success`, make a MeshPart from `Content.fromAssetId(id)` and `ApplyMesh` it onto every MeshPart with the same `TartMesh` attribute, keeping each one's `Size`. Then set `RenderFidelity` to `Precise` on them, because Automatic mangles small meshes even up close, and take the close-ups again. If an upload is refused, report it. Don't retry the same mesh.
+`creatorType` is `Enum.AssetCreatorType.User` or `.Group`. When `result` is `Enum.CreateAssetResult.Success`, make a MeshPart from `Content.fromAssetId(id)` and `ApplyMesh` it onto every MeshPart with the same `TartMesh` attribute, keeping each one's `Size`. Then set `RenderFidelity` to `Precise` on them, because Automatic mangles small meshes even up close, and take the close-ups again. If an upload is refused, report it. Don't retry the same mesh.
 
 ## Review
 
-1. Run `tart.Scene.Lint(root)` and fix what it finds.
+1. In `run_luau`, `return tart.Scene.Lint(root)` and fix what it lists. What it says it skipped is unchecked.
 2. Use `capture_view` with custom cameras at eye level. Each fine detail fills most of a frame, and natural areas are seen along their length. Wide shots hide these problems.
 3. Anything that looks odd is a bug: visible primitives, steps, gaps, floating pieces, copies that look pasted, textures too large for the object.
 4. Rebuild a bad object instead of adding trim to it, then take the same shot again.

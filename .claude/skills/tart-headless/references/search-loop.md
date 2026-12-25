@@ -1,11 +1,13 @@
 # Scored search loops
 
 For optimization that takes many tries: change the code, score it, keep it if it's better, repeat.
-Any loop or agent can drive it. `scripts/r_engine_eval.py` (Python 3.8+) turns one run into one line:
+Any loop or agent can drive it. [`r_engine_eval.py`](../scripts/r_engine_eval.py) (Python 3.8+) turns one run into one line:
 
 ```
 {"score": 612.06, "valid": true, "metrics": {"n": 20000}}
 ```
+
+`specs.luau` is [the specs template](../templates/specs.luau):
 
 ```bash
 python -I <path-to-this-skill>/scripts/r_engine_eval.py --specs specs.luau -- \

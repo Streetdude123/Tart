@@ -163,6 +163,7 @@ One entry per tool, in `hello` and in `tools/changed`:
 | `description` | Non-empty. Claude reads this to decide when to use the tool — write it for a person |
 | `inputSchema` | A JSON Schema object. Forwarded to Claude untouched and **not** enforced by the server |
 | `outputSchema` | Optional JSON Schema for structured results. See `structuredContent` below |
+| `example` | Optional. One line of usage that `tart.help` shows |
 | `tags` | Optional. What the tool does to the place — see the next section |
 | `timeoutMs` | Optional. Overrides the 30s default for this one tool |
 
@@ -201,6 +202,7 @@ what to run freely and what to confirm first. Worth setting on anything that wri
 | `destructive` | It can destroy or overwrite existing work |
 | `idempotent` | Running it twice with the same arguments is the same as running it once |
 | `external` | It reaches outside the place — HTTP, the Creator Store, the filesystem |
+| `internal` | Other tools can call it, and Claude never sees it |
 
 ```lua
 tags = { title = "Insert Part", destructive = false, idempotent = true }
@@ -222,9 +224,8 @@ failure still retries for real.
 
 ## 3. `tool/call` — the server asks you to run something
 
-
 ```json
-{ "jsonrpc": "2.0", "id": 42, "method": "tool/call",
+{ "jsonrpc": "2.0", "id": "9f2c41aa-7", "method": "tool/call",
   "params": { "name": "insert_part", "arguments": { "position": [0, 5, 0] }, "remainingMs": 899000 } }
 ```
 
@@ -234,7 +235,7 @@ or a further step of one, once that has passed.
 Reply with the **same `id`**:
 
 ```json
-{ "jsonrpc": "2.0", "id": 42,
+{ "jsonrpc": "2.0", "id": "9f2c41aa-7",
   "result": { "content": [{ "type": "text", "text": "Inserted Part at 0, 5, 0" }] } }
 ```
 
@@ -242,7 +243,7 @@ For a failure Claude should read and can react to — bad arguments, nothing sel
 such instance — same shape with `isError`:
 
 ```json
-{ "jsonrpc": "2.0", "id": 42,
+{ "jsonrpc": "2.0", "id": "9f2c41aa-7",
   "result": { "content": [{ "type": "text", "text": "position needs 3 numbers" }], "isError": true } }
 ```
 
@@ -250,7 +251,7 @@ such instance — same shape with `isError`:
 A JSON-RPC `error` object works too but reads as a hard fault:
 
 ```json
-{ "jsonrpc": "2.0", "id": 42, "error": { "code": -32602, "message": "position needs 3 numbers" } }
+{ "jsonrpc": "2.0", "id": "9f2c41aa-7", "error": { "code": -32602, "message": "position needs 3 numbers" } }
 ```
 
 **Shorthand while prototyping:** any `result` that isn't a `{content: [...]}` object gets
@@ -259,7 +260,7 @@ wrapped in a text block for you, so `result = "done"` is fine.
 If the tool declared an `outputSchema`, add `structuredContent` alongside the text:
 
 ```json
-{ "jsonrpc": "2.0", "id": 42, "result": {
+{ "jsonrpc": "2.0", "id": "9f2c41aa-7", "result": {
     "content": [{ "type": "text", "text": "Inserted Part at 0, 5, 0" }],
     "structuredContent": { "path": "Workspace.Part" } } }
 ```
@@ -304,7 +305,7 @@ set to the **tool/call id** you're working on:
 
 ```json
 { "jsonrpc": "2.0", "method": "tool/progress",
-  "params": { "id": 42, "progress": 3, "total": 10, "message": "welding parts" } }
+  "params": { "id": "9f2c41aa-7", "progress": 3, "total": 10, "message": "welding parts" } }
 ```
 
 `total` and `message` are optional. Progress for a call that already finished or timed out
@@ -666,8 +667,7 @@ give every nested schema a `type` too.
 **`required` is a list.** `required = { "position" }` encodes as `["position"]`, which is
 right. A single string won't work.
 
-**Decode gives you numbers.** `msg.id` comes back as a Luau number; send it straight back as
-`id` and it round-trips fine.
+**Send `id` back exactly as it came.** It is a string such as `9f2c41aa-7`, so `tonumber` loses it.
 
 **Guard your handler.** An error thrown inside `MessageReceived` kills that callback, not the
 socket, and the server sits waiting until the call times out. `pcall` your tool and turn a
@@ -767,9 +767,8 @@ same thing with the official MCP Inspector GUI.
 
 ## Testing without Studio
 
-[`server/scripts/fake-plugin.mjs`](../server/scripts/fake-plugin.mjs) is a ~60-line Node
-client that does everything above — connect, handshake, register `echo`, answer calls. If
-anything here is ambiguous, that file is the executable version of it.
+[`server/scripts/fake-plugin.mjs`](../server/scripts/fake-plugin.mjs) is a small Node
+client for the basics: connect, handshake, register `echo`, answer calls and report progress.
 
 ```
 cd server

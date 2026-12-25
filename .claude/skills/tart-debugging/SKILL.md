@@ -5,6 +5,8 @@ description: Debug Roblox runtime state and review server-side remote handlers w
 
 # Debugging the running game
 
+Laggy, and the cause isn't known: call `profile_scripts {}` while it lags. It names the cause, worst first. Memory that keeps growing: `profile_scripts { memory = 10 }` names the scripts that leak. [tart-optimization](../tart-optimization/SKILL.md) covers what to do next.
+
 Live debugging needs a playtest: `playtest { action = "start" }`, or a `run_timeline` with server or client events starts its own. Source review can start from the edit session or project files.
 
 ## A module's real state
@@ -21,7 +23,7 @@ return { active = Effects.Active, count = #Effects.Queue }
 
 ## What the player sees
 
-`capture_view { context = "client" }` with nothing else is the player's exact view, HUD included. With `target`, `angles` or `cameras` it hides the HUD and puts up to 6 views in one image. `devices = { "phone", "tablet" }` shows it on each of those. For UI alone, use `screenshot_ui`.
+`capture_view { context = "client" }` with nothing else is the player's exact view, HUD included. With `target`, `angles` or `cameras` the HUD is hidden. `devices = { "phone", "tablet" }` shows one view on each of those. For UI alone, use `screenshot_ui`.
 
 ## Remote traffic
 
@@ -31,17 +33,18 @@ tart.Remotes.WatchAll(game.ReplicatedStorage.Remotes)
 ctx.traffic = tart.Remotes.Report()
 ```
 
-- **RemoteEvent** is observed: an extra `OnServerEvent` listener can't change behaviour.
+- **RemoteEvent** calls are heard by a second listener. Roblox holds a remote's messages until something connects, so start watching after the game has connected its own handlers, or the watch takes those first messages. `Report()` names the remotes where that may have happened.
 - **RemoteFunction** has one callback, so its calls are only seen in a playtest you start from edit with `tart.Remotes.Playtest(players?)`. It stops a playtest that is already running, and names the handlers it can't watch. `Report()` in that playtest lists the calls.
 - `WatchAll` also catches remotes made later. `Watch(remote)` does one, `Calls()` gives the raw list, `Clear()` empties it.
 - Watch server-side to see what clients send, client-side to see what the server pushes.
-- To attack your own handlers with that traffic, set `ctx.shapes = tart.Remotes.Shapes()` in a server event, then `ctx.attack = tart.Exploit.FromTraffic(ctx:Await("shapes"))` in a client event: it replays each remote with broken arguments and lists what the server accepted.
+- To attack your own handlers with that traffic, set `ctx.shapes = tart.Remotes.Shapes()` in a server event, then `ctx.attack = tart.Exploit.FromTraffic(ctx:Await("shapes"))` in a client event: it replays each remote with broken arguments and lists what the server accepted. `served` means a RemoteFunction returned a value for them. `accepted` is only a lead, since a RemoteEvent answers nothing, so read the server's state to see what it did.
+- To test rate limits, `tart.Exploit.Spam(remote, args, { times = 1000 })` in a client event sends one call over and over.
 
 ## Reviewing remote handlers
 
 For security audits or changing a server-side handler:
 
-1. Find `OnServerEvent` and `OnServerInvoke` in the project and its remote router. Read each handler and follow its validators and services. Studio-only source: `search_scripts` per binding pattern, grouped together; `drift = true` to tell the Studio copy from Rojo's.
+1. Find `OnServerEvent` and `OnServerInvoke` in the project and its remote router. Read each handler and follow its validators and services. Studio-only source: one `search_scripts` per binding pattern, sent together. `search_scripts { drift = true }` lists scripts that differ from the files Rojo syncs.
 2. Check what the server verifies before changing state: permission and ownership, input type and bounds, server-owned currency or progression, rate limits on costly or state-changing actions. Trace shared validation once and check each caller reaches it before the effect.
 3. Report handler and location, the missing or misplaced rule, affected state and the fix. Say what was outside the review. Verify fixes with the project's handler or validator tests: allowed requests pass, rejected ones leave state unchanged.
 
@@ -56,14 +59,16 @@ end, { times = 2000, perFrame = 50, warmup = 20 })
 ctx.hit = tart.Bench.Summarise(report)
 ```
 
-- Options `{ times, seconds, perFrame, args, warmup }`. `perFrame` yields between batches like real load.
-- Report: `calls, errors, firstError, totalMs, meanMs, minMs, maxMs, p50Ms, p95Ms, p99Ms, elapsedSeconds`. **Read p99, not mean**; a p99 forty times the median is the hitch.
-- Bench says how long, not where or what else ran. For that, `profile_scripts` (tart-optimization).
+- Other options: `seconds` and `args`. `perFrame` yields between batches like real load.
+- The report has `calls, errors, firstError, totalMs, meanMs, minMs, maxMs, p50Ms, p95Ms, p99Ms, elapsedSeconds`. **Read p99, not mean**; a p99 forty times the median is the hitch.
+- Bench says how long, not where the time goes or what else ran. `profile_scripts` with `autoSections` does.
 
-## Without Studio
+## Bugs that are hard to reproduce
 
-A bug that only shows on slow connections: `playtest { action = "start", lag = 330 }` adds that many ms to every round trip. Same-frame repeats and exact delays reproduce faster offline with [tart-headless](../tart-headless/SKILL.md), if r-engine is installed. Write the repro as a failing playtest, then fix it here against the real engine.
+- Only on slow connections: `playtest { action = "start", lag = 330 }` adds that many ms to every round trip.
+- Only on some devices: add `device = "phone"` to that call.
+- Only with exact timing: if r-engine is installed, write the repro as a failing playtest with [tart-headless](../tart-headless/SKILL.md), then confirm the fix here against the real engine.
 
 ## Output and errors
 
-`get_logs { context = "server" }` reads the live server's output buffer, including your scripts' errors. Timelines fold each context's output into their notes.
+`get_logs { context = "server" }` reads the live server's output. Without `context` you get the edit session's, which has none of the game's errors. Timelines fold each context's output into their notes.

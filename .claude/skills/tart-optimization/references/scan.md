@@ -30,7 +30,7 @@ Off limits: <scripts or systems the user said not to touch>
 Speed comes from few turns, not few calls: send every call you can in one message.
 
 1. **Read everything.** Read the map, then every file in it, in full and in map order, a batch
-   of files per message. Read takes 2000 lines at a time, so a longer file is several Reads at
+   of files per message. A file too long for one Read is several Reads at
    different offsets in the same message. Go through every function, top-level block and
    connection, not just the ones that look hot. For each one that does real work, note what it
    loops over, what it allocates, which engine calls it makes and what calls it. The map's pattern
@@ -128,8 +128,8 @@ against every player), `event × rate`, `grows with uptime`, or `once`.
 7. **Grows with uptime** — connections made per use and never disconnected, tables keyed by player
    or character with no `PlayerRemoving`/`Destroying` cleanup (the map flags these), `while true`
    loops with no lifetime, one more per use, caches that never evict, `LoadAnimation` per play
-   (tracks pile up toward the 64 cap, then animations stop playing). A 4-second capture can't see
-   these; only reading finds them. Less obvious: Player and character instances aren't destroyed
+   (tracks pile up toward the 256 cap per Animator, then new ones don't play). A 4-second capture can miss
+   these, so read for them. Less obvious: Player and character instances aren't destroyed
    on leave by default, so connections on them live on (`Workspace.PlayerCharacterDestroyBehavior`,
    or `task.defer(player.Destroy, player)` in `PlayerRemoving`); closures in long-lived tables or
    signals keeping destroyed instances reachable; weak caches that keep their capacity

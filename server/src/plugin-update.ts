@@ -25,7 +25,7 @@ function pluginsFolder(): string {
 
 /**
  * The plugin file is only ever written after a person clicks Update in the Studio panel. This
- * server can be updated from a git remote on every launch, so an unattended write here would let
+ * server's code comes from a git remote, so an unattended write here would let
  * a compromised repo push a plugin onto every machine that runs it. Instead the server only says
  * "a different build is bundled", and the plugin sends back the sha it was shown -- the write
  * happens only when that sha still matches what's on disk.

@@ -13,11 +13,13 @@ description: Run a Roblox game without Studio through r-engine. Deterministic pl
 | Several players, delay, remote spam | one process, usually under a second | many windows |
 | Hundreds of measured tries | yes | minutes each |
 | Script cost | an estimate of a client's, with its error band printed | the truth |
-| Looks, sound, terrain collision, pathfinding, text filter, packet loss | no | yes |
+| Looks, sound, terrain collision, text filter, packet loss | no | yes |
 
 ## Setup
 
-Get `r-engine` on `PATH` from its [releases](https://github.com/Anime-Vanguards/r-engine/releases) (Windows x64, Linux x64, macOS arm64) and check `r-engine --version`. Written against 0.29.0. If a flag is refused, read that version's [docs/cli.md](https://github.com/Anime-Vanguards/r-engine/blob/main/docs/cli.md).
+Check `r-engine --version`. If it's missing, ask the user before installing it from its [releases](https://github.com/Anime-Vanguards/r-engine/releases) (Windows x64, Linux x64, macOS arm64).
+
+This guide was checked on 0.35.0. **An unknown or misspelled flag is ignored without a word**, so when a flag seems to do nothing, look it up in [docs/cli.md](https://github.com/Anime-Vanguards/r-engine/blob/main/docs/cli.md) at your version's tag.
 
 ## Getting a game in
 
@@ -37,9 +39,9 @@ A game with no Rojo project can be saved from Studio as a file and loaded with `
 | `r-engine run --harness H.luau --run-context server` | server only. `Context.Join()` lets a player in |
 | `r-engine run --harness H.luau --run-context loopback` | server plus a real client, remotes both ways |
 | `... --client-profile '[{"identity":{"userId":41}},{"identity":{"userId":93}}]'` | one real client per entry |
-| `... --latency 6` | frames each message takes, each way (6 is 100 ms at 60 fps) |
+| `... --latency 6` | frames each message takes, each way. 6 is 100 ms at 60 fps, the same as `lag = 200` in Tart's `playtest` |
 | `... --physics on` | characters, touches, contacts. Off by default |
-| `... --profile all --profile-out <dir>` | work per function and line, allocations, heap |
+| `... --profile all --profile-out <dir>` | work per function and line, allocations, heap. In loopback it covers only the first client, so profile server code with `--run-context server` |
 | `r-engine profile diff <before> <after>` | what changed between two profiles |
 | `r-engine profile try variants.luau` | compare implementations over growing sizes |
 
@@ -47,9 +49,9 @@ A harness returns `function(Context)`, or `{ Server = ..., Client = ... }` in lo
 
 Copy a template and change the marked parts:
 
-- `templates/playtest.luau`: boots the game's scripts on both sides, then plays and asserts.
-- `templates/specs.luau`: runs every `*.spec` module.
-- `templates/what-if.luau`: variants for `profile try`.
+- [templates/playtest.luau](templates/playtest.luau): boots the game's scripts on both sides, then plays and asserts.
+- [templates/specs.luau](templates/specs.luau): runs every `*.spec` module.
+- [templates/what-if.luau](templates/what-if.luau): variants for `profile try`.
 
 ## Reading a result
 
@@ -57,22 +59,22 @@ stdout is one JSON summary: `status`, `errors`, `output` (every line with its ti
 
 - Exit 1 means the harness itself failed. **An error in a game script still exits 0**, so check `errors` too.
 - **A harness cut off by `--seconds` also exits 0**, sometimes with status `ok`, so its last asserts never ran. Print a line at the end and check it's in `output`.
-- `unemulated` lists members r-engine doesn't simulate that the run used. Don't trust anything that depends on them. `--unemulated error` makes them raise. It doesn't list everything: pathfinding just answers `NoPath`.
+- `unemulated` lists members r-engine doesn't simulate that the run used. Don't trust anything that depends on them. `--unemulated error` makes them raise. It doesn't list everything: parts fall through Terrain without a mention.
 
 ## Use cases
 
 - **Debugging:** write the repro as a failing playtest, fix until it passes, keep it next to the game's specs. Specs never ship.
 - **Exploits:** spam a remote, send wrong types, act on another player's objects, leave mid-action (`Context.Leave`). Assert the server's state stayed right.
 - **Saving:** make a DataStore call slow or fail through `OnRequest` and check nothing is lost or duplicated.
-- **Leaks:** join and leave players in a loop and compare `Context.Census` before and after.
-- **Optimization:** search here, confirm in Studio. Every speed win goes through tart-optimization (`Profile.Compare`, `try_scripts`, `apply_fix`), and the Studio number is the one you report. For long loops see [references/search-loop.md](references/search-loop.md).
+- **Leaks:** join and leave players in a loop and compare `Context.Census` before and after. In Studio, `profile_scripts { memory = 10 }` names the script that leaks.
+- **Optimization:** search here, confirm in Studio. Every speed win goes through [tart-optimization](../tart-optimization/SKILL.md), including its user approval before `apply_fix`, and the Studio number is the one you report. Before a loop of many scored tries, read [search-loop.md](references/search-loop.md).
 
 ## Gotchas
 
 - With a harness, the game's scripts don't start on their own, so remotes have no handlers and `InvokeServer` never returns. The playtest template starts them.
 - A Rojo-only run has no map, so scripts indexing `workspace.Map` fail at startup.
-- There's no device input. Call the function or fire the remote the input would.
-- Spring, rope and rod constraints only work with `--physics-solver nextgen`.
+- There's no keyboard or touch input. Call the function or fire the remote the input would.
+- r-engine's docs say spring, rope and rod constraints aren't simulated, though they held in a 0.35.0 run. Check anything that hangs on one in Studio.
 - Meshes are boxes to overlap queries and to raycasts with physics off.
 - With physics on, moving characters add to the message counts.
 - HTTP requests never leave the machine. DataStores live in memory for that run only.

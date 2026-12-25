@@ -128,7 +128,7 @@ function World.new(window: any, role: string, test: any?, number: number?, life:
 	-- A held DataModel answers nobody.
 	local debugger = Debugger.new(window.debugging, function(isHeld: boolean)
 		if life.held then life.held(isHeld) end
-	end)
+	end, number ~= nil)
 	local world: any = { debugger = debugger, place = place, player = own, game = { G = {} }, plugin = { G = {} } }
 	world.services = {
 		ScriptDebuggerService = Scripts.Debugger(debugger.service),

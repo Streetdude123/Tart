@@ -469,11 +469,7 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 		it("an error on either side of a test is read when asked for and never holds it", async (t) => {
 			const { sessions, call } = await openStudio(t, [{ name: "TartLiveFixture.rbxl", placeId: 0 }]);
 			const hands = async (press, args) => (await call(0, "hands", { press, ...args })).text;
-			const mode = async (wanted) => {
-				await until(async () => (await hands("break mode")) === wanted, `break mode ${wanted}`);
-			};
 			assert.doesNotMatch((await call(0, "playtest", { action: "start", variables: true })).text, /No variables/);
-			await mode("Unhandled");
 			for (const player of [undefined, 1]) {
 				assert.deepEqual(JSON.parse(await hands("throw", { player })), { isHeld: false, stops: 1, locals: "locals: hp = 7" });
 			}
@@ -494,7 +490,6 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 		it("a breakpoint the person set holds a test Tart started", async (t) => {
 			const { call } = await openStudio(t, [{ name: "a.rbxl", placeId: 0 }]);
 			await call(0, "playtest", { action: "start", variables: true });
-			await until(async () => (await call(0, "hands", { press: "break mode" })).text === "Unhandled", "the break mode");
 			assert.equal(JSON.parse((await call(0, "hands", { press: "breakpoint", player: 1 })).text).isHeld, true);
 			assert.equal((await call(0, "hands", { press: "break mode" })).text, "Never");
 		});

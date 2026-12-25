@@ -3,8 +3,12 @@
 -- The variables of an unhandled error in a playtest Tart started, read while Studio's debugger holds it.
 --
 -- This owns ScriptDebuggerService.OnStopped. A DataModel that stops without one stays frozen, and the break mode is
--- everyone's, so the edit session turns it on last, once both sides of the test are listening:
+-- everyone's, so nobody turns it on before both sides of the test are listening:
 -- https://create.roblox.com/docs/reference/engine/classes/ScriptDebuggerService
+--
+-- Studio 0.751 breaks at once in the DataModel that sets the mode and up to 0.1 s later in the others, so each sets it.
+-- A client's debugger comes up as much as 0.4 s after its scripts do. An OnStopped set before that can go unnoticed, which
+-- froze the client at its first error.
 
 local Bridge = require(script.Parent.Parent.Bridge)
 local Buffer = require(script.Parent.Parent.Log.Buffer)
@@ -14,6 +18,7 @@ local Path = require(script.Parent.Parent.Path)
 -- One that fails every frame stops every frame, and the frame after a stop tells the game that no time has passed.
 local MAX_ERRORS = 5
 local MAX_STOPS = 10
+local READY_SECONDS = 5
 
 -- The published types lack the debugger's.
 local Enums: any = Enum
@@ -90,12 +95,28 @@ local function onStopped(stop: Stop): ...any
 	return resume()
 end
 
+-- Every request fails until the debugger is up. This one changes nothing: a mode set here would still be on its way to the
+-- other DataModels when the next one is.
+local function isUp(): boolean
+	local deadline = os.clock() + READY_SECONDS
+	while not pcall(function()
+		debugger:GetThreads()
+	end) do
+		if os.clock() >= deadline then return false end
+		task.wait()
+	end
+	return true
+end
+
 -- Makes this DataModel ready to be stopped, and says whether it is.
 function Crashes.Listen(): boolean
 	if isListening then return true end
+	local isKnown = pcall(function()
+		debugger = game:GetService("ScriptDebuggerService" :: any)
+	end)
+	if not isKnown or not isUp() then return false end
 	seen, errors, stops = {}, 0, 0
 	isListening = pcall(function()
-		debugger = game:GetService("ScriptDebuggerService" :: any)
 		debugger.OnStopped = onStopped
 	end)
 	return isListening
@@ -107,12 +128,29 @@ local function note(isOurs: boolean): boolean
 	return (Bridge.Test("noteBreakMode", { ours = isOurs })) ~= nil
 end
 
--- For the edit session, once both sides of the test listen. Says whether it's on.
-function Crashes.Watch(): boolean
-	if not Crashes.Listen() or not note(true) then return false end
-	isOn = pcall(function()
+-- Has errors stop this DataModel from now on, and says whether they do. Not for one that has stopped listening.
+function Crashes.Break(): boolean
+	return isListening and (pcall(function()
 		debugger:SetExceptionBreakMode(Enums.DebugBreakModeType.Unhandled)
-	end)
+	end))
+end
+
+local function askSides(action: string): boolean
+	for _, side in { "client", "server" } do
+		local reached, result = Bridge.Invoke("peer", { action = action, context = side })
+		if not reached or result.isError then return false end
+	end
+	return true
+end
+
+-- For the edit session, once the test is up. Says whether an error on either side is read from now on.
+function Crashes.Watch(): boolean
+	if not Crashes.Listen() or not askSides("watch") or not note(true) then
+		Crashes.Stop()
+		return false
+	end
+	isOn = Crashes.Break()
+	if isOn and not askSides("break") then Crashes.Stop() end
 	-- Again, since another window that connected in between has cleared it.
 	note(isOn)
 	return isOn

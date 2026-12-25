@@ -7,7 +7,7 @@
 
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { IN_PLUGIN_VM, SERVER as GAME_SERVER, client as gameClient, sleep } from "./studio.mjs";
+import { IN_PLUGIN_VM, SERVER as GAME_SERVER, client as gameClient } from "./studio.mjs";
 
 const SERVER = { ...GAME_SERVER, ...IN_PLUGIN_VM };
 const client = (player) => ({ ...gameClient(player), ...IN_PLUGIN_VM });
@@ -20,14 +20,12 @@ export async function breakMode(build) {
 }
 
 async function localsIn(studio, places) {
-	const lines = [];
-	for (const { context, player, ...rest } of places) {
+	return Promise.all(places.map(async ({ context, player, ...rest }) => {
 		await studio.probe("crash", { context, player, ...rest });
 		const reply = await studio.tool("get_logs", { context, player, count: 300, sinceSeconds: 60 });
 		const text = reply.text ?? JSON.stringify(reply.data);
-		lines.push({ where: player ? `client ${player}` : context, locals: /^\s*(locals.*)$/m.exec(text)?.[1], leaks: text.includes(TOKEN) });
-	}
-	return lines;
+		return { where: player ? `client ${player}` : context, locals: /^\s*(locals.*)$/m.exec(text)?.[1], leaks: text.includes(TOKEN) };
+	}));
 }
 
 const isRight = ({ locals, leaks }) => !leaks && /\bitem = "swrod"/.test(locals ?? "") && /price = nil/.test(locals ?? "") && /coins = 120/.test(locals ?? "");
@@ -52,8 +50,6 @@ export const variableChecks = [
 			const fail = `game:GetService("RunService"):SetAttribute("LiveCrash", nil) task.wait() game:GetService("RunService"):SetAttribute("LiveCrash", true) task.wait(0.2)`;
 			const { text: unasked } = await studio.tool("playtest", { action: "run", format: "text", server: fail });
 			await studio.start({ variables: true });
-			// The mode reached the test's server up to 0.1 s later in Studio 0.751, and nothing there says when.
-			await sleep(250);
 			const { ok, told } = await errorVariables(studio);
 			await studio.stop();
 			const [wasTold, isPlain, isKept] = [unasked.split(HINT).length === 2, !unasked.includes("locals:"), (await breakMode(build)) === "never"];

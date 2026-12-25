@@ -39,8 +39,8 @@ The state is `updates/state { server, plugin, running, head, git }` (pushed) and
   now. After an update the shared bridge restarts itself onto the new build once no call or playtest
   is running, but a chat that is already open keeps the old one until you start a new session. While
   the two differ the panel says so. Applying the server update also refreshes the plugin row, since the new
-  checkout usually brings a new build. If the update changes the protocol version, the restarted bridge refuses the
-  old plugin and the panel says `refused`: copy `Tart.rbxmx` into Studio's plugins folder by hand and restart Studio.
+  checkout usually brings a new build. If the update changes the protocol version, the restarted bridge
+  refuses the old plugin for everything but updates: the panel says `refused`, and its Update buttons still work.
 - **git** — false when the server isn't a git checkout; the row then says to update it by hand.
 
 Only an authenticated edit session can send either `update-apply`, and only for the exact commit

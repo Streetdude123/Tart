@@ -555,6 +555,7 @@ function Steps.Undo(): string
 	-- An edit of the code that asks is its own last step.
 	if latest and not latest.isOwn and not latest.changed and cutFor(latest) == "made" then remember(latest) end
 	local name: string? = top()
+	-- By name alone, as those from before the plugin was reloaded are an agent's too.
 	local isAgents: boolean = name ~= nil and string.find(name, "^Tart %d+:") ~= nil
 	local edited: Edited? = edits[#edits]
 	-- Somebody else's step on top may cover one that the run left besides.

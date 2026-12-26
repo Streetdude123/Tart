@@ -30,17 +30,21 @@ local function open(isDeferred: boolean?): any
 	local warned: { string } = {}
 	-- `scripts` are those of the place.
 	local studio: any = { scripts = {} }
-	local Steps = loadPlugin("Exec/Steps", { globals = {
-		game = game,
-		Instance = service.Instance,
-		os = { clock = function() return os.clock() + later end },
-		warn = function(text: string) table.insert(warned, text) end,
-		Enum = { FinishRecordingOperation = { Commit = "Commit" } },
-	}, modules = { Scope = loadPlugin("Exec/Scope"), Query = { Scripts = function(): any return studio.scripts end } } })
 	local Runner = loadPlugin("Exec/Runner")
-	Runner.Record = Steps.Begin
-	studio.folder, studio.history, studio.Steps = folder, service, Steps
+	studio.folder, studio.history = folder, service
 	studio.warned, studio.Runner = warned, Runner
+	-- As the plugin does when it starts, and again when it is reloaded in the same Studio.
+	function studio.load()
+		studio.Steps = loadPlugin("Exec/Steps", { globals = {
+			game = game,
+			Instance = service.Instance,
+			os = { clock = function() return os.clock() + later end },
+			warn = function(text: string) table.insert(warned, text) end,
+			Enum = { FinishRecordingOperation = { Commit = "Commit" } },
+		}, modules = { Scope = loadPlugin("Exec/Scope"), Query = { Scripts = function(): any return studio.scripts end } } })
+		Runner.Record = studio.Steps.Begin
+	end
+	studio.load()
 	function studio.part(name: string): any
 		return Scripts.new("Part", name, folder)
 	end
@@ -74,7 +78,7 @@ local function open(isDeferred: boolean?): any
 	end
 	studio.printed = {}
 	function service.warned(text: string)
-		table.insert(studio.printed, { text = text, isNoise = Steps.IsUndoNoise(text) })
+		table.insert(studio.printed, { text = text, isNoise = studio.Steps.IsUndoNoise(text) })
 	end
 	studio.person("Start")
 	return studio
@@ -432,6 +436,13 @@ Spec["tart.Undo takes back an agent's last step from inside a run, and never the
 	assert(not ok and studio.has("Move"))
 	expectContains(problem, '"Move"')
 	studio.steps({ "Start", "Move" })
+end
+
+Spec["tart.Undo takes back what an agent did before the plugin was reloaded"] = function()
+	local studio = open()
+	studio.run("build", function() studio.part("A") end)
+	studio.load()
+	assert(studio.Steps.Undo() == "Tart 1: build" and not studio.has("A"))
 end
 
 Spec["a change that is put back leaves nothing in the history"] = function()

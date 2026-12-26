@@ -78,9 +78,9 @@ local function waitForSync(instance: Instance, wanted: string): boolean
 	return false
 end
 
--- With `base`, only while the file still holds that text.
-local function writeFile(instance: Instance, source: string, base: string?): (boolean, any)
-	return Bridge.Request("source/write", { path = Path.Names(instance), className = instance.ClassName, source = source, base = base }, 15)
+-- With `base`, only while the file still holds that text. `isRestore` is for the reason, when it doesn't.
+local function writeFile(instance: Instance, source: string, base: string?, isRestore: boolean?): (boolean, any)
+	return Bridge.Request("source/write", { path = Path.Names(instance), className = instance.ClassName, source = source, base = base, isRestore = isRestore }, 15)
 end
 
 function Tool.Run(arguments: { script: string?, source: string?, edits: { any }?, check: string?, players: number?, ready: boolean? }): Result
@@ -102,11 +102,12 @@ function Tool.Run(arguments: { script: string?, source: string?, edits: { any }?
 
 	local restartedAt: number? = nil
 	local function putBack(): string
-		local restored, failure = writeFile(instance, previousOnDisk)
+		-- A person may have the file open too.
+		local restored, failure = writeFile(instance, previousOnDisk, source, true)
 		if restored then Session.Refresh() end
 		local note = if restored
 			then `{file} is back to what it was`
-			else `AND the revert failed ({tostring(failure)}) -- {file} holds the candidate, restore it by hand`
+			else `AND the file is NOT back to what it was ({tostring(failure)}) -- read {file} before you change it, it may hold the candidate`
 		-- Until then, any playtest that is up is the user's own.
 		local stopFailure: string? = if restartedAt then Session.Stop() else nil
 		if stopFailure then

@@ -85,6 +85,7 @@ const CORE: { name: string; note: string; omit?: string[] }[] = [
 		note: 'data:{ok,value,logs}. On tart in Luau: Find(roots?,class) Rows(list,{\'Name\',\'path\'}) input.Click(gui) input.Hold(\'W\') Make(class,props,parent) state lib Shot(label?) Film(seconds,count?). Shot and Film put the player\'s view in images; Film doesn\'t wait',
 	},
 	{ name: "query", note: "reads without Luau. data:{total,rows|counts}" },
+	{ name: "search_scripts", omit: ["pattern", "root", "contextLines", "maxResults", "drift"], note: "read scripts: whole if few or named, else matching lines and sizes" },
 	{ name: "playtest", omit: ["variables", "lag", "device", "format", "ready", "timeoutSeconds"], note: "run: start, server then client Luau, logs, stop. scripts: for that test only. data:{server:{value,logs},client}" },
 	{ name: "capture_view", omit: ["devices"], note: "client default: player view" },
 ];

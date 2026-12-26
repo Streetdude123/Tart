@@ -12,6 +12,10 @@ local DEFAULT_MAX_RESULTS = 40
 local HARD_MAX_RESULTS = 200
 local MAX_CONTEXT = 10
 local MAX_LINE_CHARS = 240
+-- A second call to read what the first one found costs more than this many characters do.
+local FOUND_WHOLE_CHARS = 3000
+local PLACE_WHOLE_CHARS = 10000
+local MAX_LISTED = 80
 
 type Result = Reply.Result
 
@@ -19,18 +23,23 @@ local Tool = {}
 
 Tool.Definition = {
 	name = "search_scripts",
-	description = "Searches the source of every script under a root and returns the matching "
-		.. "lines with their paths. The pattern is a Luau string pattern, not a regex -- use "
-		.. "%w and %s, and escape a literal dot as %.. Reads what Studio currently has, which "
-		.. "isn't always what's on disk -- pass drift = true instead of a pattern to get the "
-		.. "list of scripts where the two disagree.",
+	description = "Reads and searches the place's scripts, without Studio's own. query keeps the scripts that "
+		.. "have it. Those named in scripts come whole, and so do a few small ones; of others you get the "
+		.. "matching lines and each script's size, or only the sizes without a query. Reads what Studio has now, "
+		.. "which isn't always what's on disk: drift = true lists the scripts where the two disagree.",
 	inputSchema = {
 		type = "object",
 		properties = {
-			pattern = {
+			query = {
 				type = "string",
-				description = "Luau string pattern to search for. Required unless drift is set.",
+				description = "A word, a Luau string pattern, or either|or. Tried as plain text, and then in any case, when it finds nothing as a pattern.",
 			},
+			scripts = {
+				type = "array",
+				items = { type = "string" },
+				description = "Names or paths of scripts to read whole, or with query to look in.",
+			},
+			pattern = { type = "string", description = "The same as query." },
 			drift = {
 				type = "boolean",
 				description = "Skip searching and instead report every script whose source no "
@@ -39,11 +48,11 @@ Tool.Definition = {
 			},
 			root = {
 				type = "string",
-				description = 'Dotted path to search under, like "ServerScriptService". Defaults to the whole place.',
+				description = 'Dotted path to look under, like "ServerScriptService". Defaults to the whole place.',
 			},
 			contextLines = {
 				type = "integer",
-				description = "Lines of surrounding source to show around each hit. Defaults to 0.",
+				description = "Lines of source to show around each hit, instead of small scripts whole.",
 				minimum = 0,
 				maximum = MAX_CONTEXT,
 			},
@@ -122,13 +131,186 @@ local function splitLines(source: string): { string }
 	return string.split(normalizedSource, "\n")
 end
 
-local function invalidPattern(problem: unknown): Result
-	return Reply.Fail(`pattern isn't valid: {problem}`)
+type Read = { path: string, name: string, className: string, source: string }
+-- Where the text has what is looked for, or nil. Raises for a pattern that is malformed there.
+type Finder = (text: string) -> number?
+
+local function patternFinder(pattern: string): Finder?
+	local function find(text: string): number?
+		return (string.find(text, pattern))
+	end
+	return if pcall(find, "") and pcall(find, pattern) then find else nil
 end
 
-function Tool.Run(
-	arguments: { pattern: string?, root: string?, contextLines: number?, maxResults: number?, drift: boolean? }
-): Result
+local function plainFinder(wanted: string): Finder
+	return function(text: string): number?
+		return (string.find(text, wanted, 1, true))
+	end
+end
+
+-- The ways to take a query, from the most exact. The first that finds something is the one meant.
+local function readings(query: string): { { find: Finder, note: string? } }
+	local ways: { { find: Finder, note: string? } } = {}
+	local exact = patternFinder(query)
+	if exact then table.insert(ways, { find = exact }) end
+	if string.find(query, "|", 1, true) then
+		local each: { Finder } = {}
+		for _, part in string.split(query, "|") do
+			if part ~= "" then table.insert(each, patternFinder(part) or plainFinder(part)) end
+		end
+		table.insert(ways, { note = "either side of |", find = function(text: string): number?
+			local first: number? = nil
+			for _, find in each do
+				local at = find(text)
+				if at and (not first or at < first) then first = at end
+			end
+			return first
+		end })
+	end
+	table.insert(ways, { find = plainFinder(query), note = "as plain text" })
+	local lower = plainFinder(string.lower(query))
+	table.insert(ways, { note = "as plain text in any case", find = function(text: string): number?
+		return lower(string.lower(text))
+	end })
+	return ways
+end
+
+-- `^` and `$` mean the ends of a line, so a source that doesn't match as a whole still may.
+local function linesWith(find: Finder, read: Read, isAnchored: boolean): { [number]: number }
+	local found: { [number]: number } = {}
+	local ok, at = pcall(find, read.source)
+	if ok and not at and not isAnchored then return found end
+	for number, line in splitLines(read.source) do
+		local matched, column = pcall(find, line)
+		if matched and column then found[number] = column end
+	end
+	if ok and at and not next(found) then
+		local _, before: number = string.gsub(string.sub(read.source, 1, at), "\n", "")
+		found[before + 1] = 1
+	end
+	return found
+end
+
+local function readAll(root: Instance): ({ Read }, number)
+	local reads: { Read } = {}
+	local unreadable: number = 0
+	for _, instance in Query.Scripts(root) do
+		Scope.Breathe()
+		-- Reading Source needs the same script injection permission writing it does.
+		local readable, source = pcall(function()
+			return (instance :: any).Source
+		end)
+		if readable and type(source) == "string" then
+			table.insert(reads, { path = instance:GetFullName(), name = instance.Name, className = instance.ClassName, source = source })
+		else
+			unreadable += 1
+		end
+	end
+	return reads, unreadable
+end
+
+local function chooseNamed(reads: { Read }, names: { string }): ({ Read }?, string?)
+	local chosen: { Read } = {}
+	for _, given in names do
+		local name: string = string.gsub(string.gsub(given, "^game%.", ""), "^workspace%.", "Workspace.")
+		local isKnown: boolean = false
+		local function choose(isIt: (read: Read) -> boolean)
+			for _, read in reads do
+				if not isIt(read) then continue end
+				isKnown = true
+				if not table.find(chosen, read) then table.insert(chosen, read) end
+			end
+		end
+		choose(function(read)
+			return read.path == name or read.name == name or string.sub(read.path, -#name - 1) == `.{name}`
+		end)
+		if not isKnown then
+			choose(function(read)
+				return string.find(`.{read.path}`, `.{name}.`, 1, true) ~= nil
+			end)
+		end
+		if not isKnown then return nil, `no script is called {given}, or is in something called that` end
+	end
+	return chosen, nil
+end
+
+local function totalOf(reads: { Read }): number
+	local total: number = 0
+	for _, read in reads do
+		total += #read.source
+	end
+	return total
+end
+
+local function heading(read: Read): string
+	return `{read.path} ({read.className}, {#read.source} characters)`
+end
+
+local function showWhole(reads: { Read }, out: { string })
+	for _, read in reads do
+		table.insert(out, `=== {heading(read)}`)
+		table.insert(out, (string.gsub(string.gsub(read.source, "\r\n", "\n"), "%s+$", "")))
+	end
+end
+
+local function showLines(read: Read, found: { [number]: number }, context: number, room: number, out: { string }): number
+	local lines: { string } = splitLines(read.source)
+	local numbers: { number } = {}
+	for number in found do
+		table.insert(numbers, number)
+	end
+	table.sort(numbers)
+	table.insert(out, heading(read))
+	local lastLine: number = 0
+	for index, number in numbers do
+		if index > room then break end
+		local shown: string = clipLine(lines[number], found[number])
+		if context == 0 then
+			table.insert(out, `{number}: {string.match(shown, "^%s*(.*)$")}`)
+			continue
+		end
+		if number <= lastLine then
+			out[#out - (lastLine - number)] = `>{number}: {shown}`
+		end
+		local endLine: number = math.min(number + context, #lines)
+		for at = math.max(number - context, lastLine + 1), endLine do
+			table.insert(out, if at == number then `>{at}: {shown}` else ` {at}: {clipLine(lines[at], 1)}`)
+		end
+		lastLine = endLine
+	end
+	return math.min(#numbers, room)
+end
+
+-- Every script whole but the huge ones, or when that is too much, only how large each is.
+local function showPlace(reads: { Read }, out: { string })
+	local small: { Read }, large: { Read } = {}, {}
+	for _, read in reads do
+		table.insert(if #read.source > PLACE_WHOLE_CHARS / 2 then large else small, read)
+	end
+	if totalOf(small) <= PLACE_WHOLE_CHARS then
+		showWhole(small, out)
+	else
+		large = reads
+	end
+	for index, read in large do
+		if index > MAX_LISTED then break end
+		table.insert(out, heading(read))
+	end
+	if #large > MAX_LISTED then table.insert(out, `-- and {#large - MAX_LISTED} more; name a root`) end
+	if #large > 0 then table.insert(out, "-- only sizes: pass query for lines, or scripts for whole ones") end
+end
+
+type Arguments = {
+	query: string?,
+	pattern: string?,
+	scripts: { string }?,
+	root: string?,
+	contextLines: number?,
+	maxResults: number?,
+	drift: boolean?,
+}
+
+function Tool.Run(arguments: Arguments): Result
 	local root: Instance = game
 	if type(arguments.root) == "string" and arguments.root ~= "" then
 		local found, why = Path.Resolve(arguments.root :: string)
@@ -142,97 +324,71 @@ function Tool.Run(
 		return checkDrift(root)
 	end
 
-	local pattern = arguments.pattern
-	if type(pattern) ~= "string" or pattern == "" then
-		return Reply.Fail("pass either a pattern to search for or drift = true")
-	end
-	local valid, problem = pcall(string.find, "", pattern)
-	if not valid then return invalidPattern(problem) end
-
-	local startsAtLine: boolean = string.sub(pattern, 1, 1) == "^"
-	local endsAtLine: boolean = string.sub(pattern, -1) == "$"
-	local hasFrontier: boolean = string.find(pattern, "%f", 1, true) ~= nil
-	local checkWholeSource: boolean = not startsAtLine and not endsAtLine and not hasFrontier
-
-	local context = math.clamp(arguments.contextLines or 0, 0, MAX_CONTEXT)
-	local limit = math.clamp(arguments.maxResults or DEFAULT_MAX_RESULTS, 1, HARD_MAX_RESULTS)
-
-	local out = {}
-	local hits = 0
-	local unreadable = 0
-	local truncated = false
-
-	for _, instance in Query.Scripts(root) do
-		Scope.Breathe()
-		-- Reading Source needs the same script injection permission writing it does.
-		local readable, source = pcall(function()
-			return (instance :: any).Source
-		end)
-		if not readable or type(source) ~= "string" then
-			unreadable += 1
-			continue
-		end
-		if checkWholeSource then
-			local searched, sourceMatch = pcall(string.find, source, pattern)
-			if not searched then return invalidPattern(sourceMatch) end
-			if not sourceMatch then continue end
-		end
-
-		local lines: { string } = splitLines(source)
-		local lastLine: number = 0
-		local path: string = instance:GetFullName()
-		for number, line in lines do
-			local searched, lineMatch = pcall(string.find, line, pattern)
-			if not searched then return invalidPattern(lineMatch) end
-			if not lineMatch then continue end
-			if hits >= limit then
-				truncated = true
-				break
-			end
-			hits += 1
-
-			if lastLine == 0 then
-				table.insert(out, path)
-			end
-
-			local firstLine: number = math.max(number - context, lastLine + 1)
-			local endLine: number = math.min(number + context, #lines)
-			local shown: string = clipLine(line, lineMatch)
-			if context == 0 then
-				table.insert(out, `{number}: {string.match(shown, "^%s*(.*)$")}`)
-				lastLine = number
-				continue
-			end
-			if number <= lastLine then
-				local hitIndex: number = #out - (lastLine - number)
-				out[hitIndex] = `>{number}: {shown}`
-			end
-			for index: number = firstLine, endLine do
-				table.insert(out, if index == number then `>{index}: {shown}` else ` {index}: {clipLine(lines[index], 1)}`)
-			end
-			lastLine = endLine
-		end
-		if truncated then
-			break
-		end
-	end
-
-	if hits == 0 then
-		local text = `no script under {if root == game then "the place" else root:GetFullName()} matched`
+	local reads, unreadable = readAll(root)
+	local out: { string } = {}
+	local function answer(): Result
 		if unreadable > 0 then
-			text ..= `. {unreadable} script(s) couldn't be read -- allow script injection for Tart in Plugin Management`
+			table.insert(out, `-- {unreadable} script(s) couldn't be read: allow script injection for Tart in Plugin Management`)
 		end
-		return Reply.Text(text)
+		return Reply.Text(table.concat(out, "\n"))
+	end
+	if #reads == 0 then
+		table.insert(out, `no script under {if root == game then "the place" else root:GetFullName()}`)
+		return answer()
 	end
 
-	if truncated then
-		table.insert(out, `-- stopped at {limit} matches; narrow the pattern or the root`)
-	end
-	if unreadable > 0 then
-		table.insert(out, `-- {unreadable} script(s) couldn't be read (script injection not allowed)`)
+	local named: { string }? = arguments.scripts
+	if named and #named > 0 then
+		local chosen, problem = chooseNamed(reads, named)
+		if not chosen then return Reply.Fail(problem :: string) end
+		reads = chosen
 	end
 
-	return Reply.Text(table.concat(out, "\n"))
+	local query: string? = arguments.query or arguments.pattern
+	if not query or query == "" then
+		if named and #named > 0 then showWhole(reads, out) else showPlace(reads, out) end
+		return answer()
+	end
+
+	local isAnchored: boolean = string.sub(query, 1, 1) == "^" or string.sub(query, -1) == "$" or string.find(query, "%f", 1, true) ~= nil
+	local matching: { Read } = {}
+	local linesOf: { [Read]: { [number]: number } } = {}
+	for _, way in readings(query) do
+		for _, read in reads do
+			Scope.Breathe()
+			local found = linesWith(way.find, read, isAnchored)
+			if not next(found) then continue end
+			table.insert(matching, read)
+			linesOf[read] = found
+		end
+		if #matching == 0 then continue end
+		if way.note then table.insert(out, `-- found {way.note}`) end
+		break
+	end
+	if #matching == 0 then
+		table.insert(out, `no script under {if root == game then "the place" else root:GetFullName()} matched`)
+		return answer()
+	end
+
+	if not arguments.contextLines and not arguments.maxResults and totalOf(matching) <= FOUND_WHOLE_CHARS then
+		showWhole(matching, out)
+		return answer()
+	end
+	local context: number = math.clamp(arguments.contextLines or 0, 0, MAX_CONTEXT)
+	local limit: number = math.clamp(arguments.maxResults or DEFAULT_MAX_RESULTS, 1, HARD_MAX_RESULTS)
+	local hits: number, total: number = 0, 0
+	for _, read in matching do
+		for _ in linesOf[read] do
+			total += 1
+		end
+		if hits >= limit then
+			table.insert(out, heading(read))
+		else
+			hits += showLines(read, linesOf[read], context, limit - hits, out)
+		end
+	end
+	if total > limit then table.insert(out, `-- {limit} of {total} lines; narrow the query or the root`) end
+	return answer()
 end
 
 return Tool

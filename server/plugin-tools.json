@@ -1059,11 +1059,11 @@
     "timeoutMs": 60000
   },
   {
-    "description": "Searches the source of every script under a root and returns the matching lines with their paths. The pattern is a Luau string pattern, not a regex -- use %w and %s, and escape a literal dot as %.. Reads what Studio currently has, which isn't always what's on disk -- pass drift = true instead of a pattern to get the list of scripts where the two disagree.",
+    "description": "Reads and searches the place's scripts, without Studio's own. query keeps the scripts that have it. Those named in scripts come whole, and so do a few small ones; of others you get the matching lines and each script's size, or only the sizes without a query. Reads what Studio has now, which isn't always what's on disk: drift = true lists the scripts where the two disagree.",
     "inputSchema": {
       "properties": {
         "contextLines": {
-          "description": "Lines of surrounding source to show around each hit. Defaults to 0.",
+          "description": "Lines of source to show around each hit, instead of small scripts whole.",
           "maximum": 10,
           "minimum": 0,
           "type": "integer"
@@ -1079,12 +1079,23 @@
           "type": "integer"
         },
         "pattern": {
-          "description": "Luau string pattern to search for. Required unless drift is set.",
+          "description": "The same as query.",
+          "type": "string"
+        },
+        "query": {
+          "description": "A word, a Luau string pattern, or either|or. Tried as plain text, and then in any case, when it finds nothing as a pattern.",
           "type": "string"
         },
         "root": {
-          "description": "Dotted path to search under, like \"ServerScriptService\". Defaults to the whole place.",
+          "description": "Dotted path to look under, like \"ServerScriptService\". Defaults to the whole place.",
           "type": "string"
+        },
+        "scripts": {
+          "description": "Names or paths of scripts to read whole, or with query to look in.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"

@@ -48,7 +48,7 @@ They imitate Roblox, so confirm the final result in Studio with Tart.
 
 ## What you get
 
-- **Little to read up front.** The tool list and instructions together stay under 2,800 characters, and a test fails if they grow past that. They don't change when Studio windows open and close, so the prompt cache stays valid. An agent looks up a tool's arguments with `tart.help("playtest")` when it needs them.
+- **Little to read up front.** The tool list and instructions together stay under 3,200 characters, and a test fails if they grow past that. They don't change when Studio windows open and close, so the prompt cache stays valid. An agent looks up a tool's arguments with `tart.help("playtest")` when it needs them.
 - **Short answers.** Similar rows share one header, repeated log lines are printed once, and a reply over 12,000 characters becomes an overview of about 2,500, unless leaving out one huge script makes the rest fit. All of it stays available through `tart.out(id)`.
 - **The game's real state.** In a playtest, `run_luau` runs beside the game's own scripts, so `require` returns the module the game is using and not a fresh copy.
 - **Playtests that end.** A test counts as stopped only once its window has closed. Errors the game threw along the way are in the reply, asked for or not.
@@ -108,7 +108,7 @@ In a script, every tool is `await tart.<name>(args)`.
 | `run_luau` | Runs Luau in the editor, or on the server or a client of a playtest. |
 | `query` | Finds instances by class and returns the fields you name, or only a count. |
 | `get_tree` | Shows what is under an instance, with similar siblings on one line. |
-| `search_scripts` | Searches all scripts. `drift: true` compares Studio with the files on disk. |
+| `search_scripts` | Reads the place's scripts, or those with a word in them: a few small ones and those you name whole, of others the lines and sizes. `drift: true` compares Studio with the files on disk. |
 | `count_lines` | Lists scripts by length and marks the ones with hot loops. |
 | `get_logs` | Reads Studio's output. |
 | `define`, `libs` | Keep a Luau module for this place, so later calls can use it as `tart.lib.<Name>`. |

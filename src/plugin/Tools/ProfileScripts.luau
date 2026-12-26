@@ -191,6 +191,10 @@ Tool.Definition = {
 				maximum = 8,
 			},
 			ready = Arguments.ready,
+			stop = {
+				type = "boolean",
+				description = "End the playtest this started once it has measured. Without it the test stays open for more.",
+			},
 		},
 	},
 	tags = { title = "Profile Scripts", destructive = true },
@@ -330,7 +334,7 @@ local function findLag(player: number): (string, boolean)
 	return Verdict.Describe(sides.server, sides.client), false
 end
 
-local function orchestrate(arguments: any): Result
+local function measureInTest(arguments: any): Result
 	local isVerdict = wantsVerdict(arguments)
 	local problem, totalSeconds = checkLoad(arguments)
 	if problem then
@@ -358,7 +362,7 @@ local function orchestrate(arguments: any): Result
 		local launched = Session.Launch({ players = math.max(arguments.players or 1, player or 1), ready = arguments.ready })
 		if launched.problem then return Reply.Fail(launched.problem) end
 		reachable = launched.player
-		table.insert(notes, 'the playtest is still open: playtest { action = "stop" } ends it')
+		if not arguments.stop then table.insert(notes, 'the playtest is still open: playtest { action = "stop" } ends it') end
 	else
 		if installed then
 			table.insert(notes, "LibMP is in the place now, but the playtest that was already running started without it")
@@ -399,6 +403,16 @@ local function orchestrate(arguments: any): Result
 		table.insert(body, `-- {table.concat(notes, "\n-- ")}`)
 	end
 	return Reply.Text(table.concat(body, "\n\n"), result.isError == true)
+end
+
+local function orchestrate(arguments: any): Result
+	local isTheirs = Session.IsRunning()
+	local result = measureInTest(arguments)
+	if arguments.stop and not isTheirs and Session.IsRunning() then
+		local problem = Session.Stop()
+		if problem then return Reply.Text(`{table.concat(Reply.Texts(result), "\n\n")}\n\n-- the playtest didn't end: {problem}`, true) end
+	end
+	return result
 end
 
 function Tool.Run(arguments: any): Result

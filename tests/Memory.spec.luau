@@ -182,6 +182,25 @@ Spec["profile_scripts hands memory to the live context and allows its seconds"] 
 	assert(Tool.Run({ memory = 121 }).isError and Tool.Run({ memory = -1 }).isError)
 end
 
+Spec["profile_scripts with stop ends the test that it started, and no other"] = function()
+	for _, case in { { stop = true, isOpen = false }, { stop = false, isOpen = false }, { stop = true, isOpen = true } } do
+		local isOpen, stops = case.isOpen, 0
+		local Tool = profileScripts(true, {
+			Session = {
+				IsRunning = function(): boolean return isOpen end,
+				Await = function() end,
+				Launch = function(): any isOpen = true return { player = 1 } end,
+				Stop = function(): nil isOpen = false stops += 1 return nil end,
+			},
+			Bridge = { Invoke = function(): (boolean, any) return true, { content = { { text = "measured" } } } end },
+		})
+		local text = Tool.Run({ observe = {}, stop = case.stop }).content[1].text
+		local shouldStop = case.stop and not case.isOpen
+		assert(stops == (if shouldStop then 1 else 0), `{stops} stops`)
+		assert((string.find(text, "still open", 1, true) ~= nil) == (not case.stop and not case.isOpen), text)
+	end
+end
+
 Spec["profile_scripts with no options asks both sides, and says which one failed"] = function()
 	for _, failing in { "none", "server", "client" } do
 		local asked: { [string]: any } = {}

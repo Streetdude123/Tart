@@ -449,9 +449,17 @@ function Tool.Run(arguments: Arguments): Result
 		showSizes(matching, out)
 		return answer()
 	end
-	if not arguments.contextLines and not arguments.maxResults and totalOf(matching) <= FOUND_WHOLE_CHARS then
-		showWhole(matching, out)
-		return answer()
+	if not arguments.contextLines and not arguments.maxResults then
+		-- One large script that matches too is no reason to cut the small ones.
+		local small: { Read }, large: { Read } = {}, {}
+		for _, read in matching do
+			table.insert(if #read.source > FOUND_WHOLE_CHARS then large else small, read)
+		end
+		if totalOf(small) <= FOUND_WHOLE_CHARS then
+			showWhole(small, out)
+			matching = large
+		end
+		if #matching == 0 then return answer() end
 	end
 	local context: number = math.clamp(arguments.contextLines or 0, 0, MAX_CONTEXT)
 	local limit: number = math.clamp(arguments.maxResults or DEFAULT_MAX_RESULTS, 1, HARD_MAX_RESULTS)

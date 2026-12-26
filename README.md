@@ -30,7 +30,7 @@ return await tart.playtest({
 {"server":{"value":32},"client":{"value":32}}
 ```
 
-That started a playtest, set a speed on the server, checked that it reached the player and closed the test. The agent only had to read the last line.
+That started a playtest, set a speed on the server, checked that it reached the player and closed the test. The agent only reads the last line.
 
 ## What it's for
 
@@ -48,11 +48,12 @@ They imitate Roblox, so confirm the final result in Studio with Tart.
 
 ## What you get
 
-- **Little to read up front.** The tool list and instructions together stay under 3,400 characters, and a test fails if they grow past that. They don't change when Studio windows open and close, so the prompt cache stays valid. An agent looks up a tool's arguments with `tart.help("playtest")` when it needs them.
-- **Short answers.** Similar rows share one header, repeated log lines are printed once, and a reply over 12,000 characters becomes an overview of about 2,500, unless leaving out one huge script makes the rest fit. All of it stays available through `tart.out(id)`.
+- **Little to read up front.** The tool list and instructions stay under 3,400 characters, and a test fails if they grow past that. An agent looks up the rest when it needs it, with `tart.help("playtest")`.
+- **Short answers.** Similar rows share one header, repeated log lines are printed once, and a very long reply becomes an overview. The whole of it stays available through `tart.out(id)`.
 - **The game's real state.** In a playtest, `run_luau` runs beside the game's own scripts, so `require` returns the module the game is using and not a fresh copy.
-- **Playtests that end.** A test counts as stopped only once its window has closed. Errors the game threw along the way are in the reply, asked for or not.
-- **Undo.** Each edit the agent makes with `run_luau` is one step in Studio's undo history. That history doesn't hold script text, so `tart.Undo()` puts back what `tart.Edit` changed.
+- **An agent that can play.** It walks, looks, clicks and holds prompts with the player's real keys and mouse, and reads the screen as text or pictures.
+- **Playtests that end.** A test counts as stopped only once its window has closed. Errors the game threw are in the reply, asked for or not.
+- **Undo.** Each edit an agent makes with `run_luau` is one step in Studio's undo history. That history doesn't cover script text, so `tart.Undo()` puts back what `tart.Edit` changed.
 - **A steady connection.** A small background process on `127.0.0.1:8792` holds the link to Studio, so restarting your agent or opening a second one doesn't drop it.
 
 ## Setup
@@ -89,15 +90,13 @@ You need **Node 20 or newer**, **git** and **Rojo 7.7** on your `PATH`. With Rok
    node "<path to Tart>/server/dist/index.js" init
    ```
 
-   This adds a short block to the game's `AGENTS.md` that says how to use Tart and which guide to read for which job. Your own text stays as it is. If you forget, Tart reminds your agent the first time it uses Tart in a Rojo project that lacks it. You run this once per game: after that, Tart updates the block itself whenever an agent starts in the game's folder, and an older Tart leaves a newer block alone. Claude Code reads a `CLAUDE.md` instead when there is one, and `init` then tells you the line to add to it.
+   This adds a short block to the game's `AGENTS.md` that says how to use Tart, and leaves your own text as it is. Once per game is enough, since Tart keeps the block up to date. If the game has a `CLAUDE.md`, `init` tells you the line to add to it.
 
 To check the setup, ask your agent to run `tart.status()`.
 
-**Updating:** the panel has an **Updates** section that shows when this repo has something newer. Nothing installs until you press **Update** ([how it works](docs/plugin-updates.md)).
+**Updating:** the panel's **Updates** section shows when this repo has something newer, and installs it when you press **Update** ([how it works](docs/plugin-updates.md)). Then start a new agent session, because an open one keeps the old version.
 
-After an update, start a new agent session, or restart its Tart connection. A session that is already open keeps the old version.
-
-**Guides:** `.claude/skills/` teaches an agent building, UI, timelines, debugging and optimization. An agent reads one from any folder with `tart.help("tart-ui")`, so there is nothing to copy. In this repo they also load as skills.
+**Guides:** `.claude/skills/` teaches an agent building, UI, timelines, debugging and optimization. There is nothing to copy: an agent reads one from any folder, as in `tart.help("tart-ui")`.
 
 ## Tools
 
@@ -108,8 +107,8 @@ In a script, every tool is `await tart.<name>(args)`.
 | `run_luau` | Runs Luau in the editor, or on the server or a client of a playtest. |
 | `query` | Finds instances by class and returns the path of each with the fields you name, or only a count. |
 | `get_tree` | Shows what is under an instance, with similar siblings on one line. |
-| `search_scripts` | Reads the place's scripts, or those with a word in them: a few small ones and those you name whole, of others the lines and sizes. `drift: true` compares Studio with the files on disk. |
-| `tart.Edit` | Finds and replaces in a script for good, in Luau: `tart.Edit("ServerScriptService.Shop", {{"price = 5", "price = 6"}})`. It answers with the lines that changed. |
+| `search_scripts` | Lists, searches and reads the place's scripts. `drift: true` compares Studio with the files on disk. |
+| `tart.Edit` | In Luau, finds and replaces in a script: `tart.Edit("ServerScriptService.Shop", {{"price = 5", "price = 6"}})`. |
 | `count_lines` | Lists scripts by length and marks the ones with hot loops. |
 | `get_logs` | Reads Studio's output. |
 | `define`, `libs` | Keep a Luau module for this place, so later calls can use it as `tart.lib.<Name>`. |
@@ -122,16 +121,19 @@ In a script, every tool is `await tart.<name>(args)`.
 
 | Test | |
 |---|---|
-| `playtest` | Starts, stops or checks a playtest, or does a whole run in one call. It can change scripts for that one test, by `edits` or whole, add network lag, or play on a phone, tablet or console. |
+| `playtest` | Starts, stops or checks a playtest, or does a whole run in one call. It can change scripts for that one test, add network lag, or play on a phone, tablet or console. |
 | `run_timeline` | Runs steps on Studio, the server and the clients on one clock, with real input and assertions. |
+
+| Play, in a client's Luau | |
+|---|---|
+| `tart.input` | The player's real keys, mouse and fingers: `tart.input.Click(button)`, `tart.input.Hold("W", 1.5)`. |
+| `input.WalkTo(part)`, `input.LookAt(part)`, `input.Use(prompt)` | Walk there, turn the view, or hold a prompt's key. When a player couldn't do it, the error says why, such as the door in the way. |
+| `tart.Screen()` | What the player sees, as a few lines of text: what is written, the buttons, the prompts in range, and what changed since the last look. |
+| `tart.Shot(label?)`, `tart.Film(seconds, count?)` | Pictures of what the player sees, at the moment your code picks. |
 
 | Look | |
 |---|---|
-| `capture_view` | Puts up to 24 camera views on labeled pictures, up to six on each. In a playtest it can show exactly what the player sees, also on several devices at once. |
-| `tart.input` | The player's real keys, mouse and fingers in any client Luau: `tart.input.Click(button)`, `tart.input.Hold("W", 1.5)`. What the code held is let go of when it ends. |
-| `input.WalkTo(part)`, `input.LookAt(part)`, `input.Use(prompt)` | Play the game as a player does. They walk with the movement keys along a path, turn the view with the mouse, and hold a prompt's key as long as it takes. When a player couldn't do it, the error says why: the door in the way, a prompt out of range or turned off. |
-| `tart.Screen()` | What the player sees, as a few lines of text: what is written on screen and in the world, which buttons can be clicked, the prompts in range, and what changed since the last look. |
-| `tart.Shot(label?)`, `tart.Film(seconds, count?)` | Not tools, but calls inside the Luau you run: they picture what the player sees at the very moment your code picks. All pictures of one call come back on one labeled, timed sheet, also when the code fails. |
+| `capture_view` | Takes pictures from any camera, up to 24 views in one call. In a playtest it can show exactly what the player sees, also on several devices at once. |
 | `mount_story` | Shows a UI Labs story in Studio. |
 | `screenshot_ui` | Draws a `ScreenGui` or one of its parts to a PNG. |
 | `audit_ui` | Checks spacing, strokes, corners, type and alignment. |
@@ -145,16 +147,14 @@ In a script, every tool is `await tart.<name>(args)`.
 | `apply_fix` | Writes a fix to the Rojo file, runs your check and takes the fix back if it fails. |
 | `optimization_ledger` | Remembers what was measured, tried and kept in each place. |
 
-Some more that the names don't tell you:
+Good to know:
 
-- **Tips:** when a script works but goes around something Tart has, such as reading `LogService` where `get_logs` would do, its reply ends with one `tip:` line. Each tip comes once per connection.
-- **Several windows:** pick one with `tart.place("My_Game_3f2a")`. `await tart.places()` lists them.
-- **A window to test in:** `const game = await tart.open("default.project.json")` builds the project, opens it and gives you the place. From then on, also in later calls, plain `tart.playtest` and the rest go to that window, whatever else is open. If your chat opened several, name one, as in `game.playtest`. When the window is gone, Tart says so instead of using another. Agents that share a client share this too, so while other windows are open the reply names the one it used. `tart.status()` lists the windows Tart opened, and which of them no chat is using any more.
-- **Rojo and Rogen:** `await tart.sync()` serves the project in your agent's folder, or finds the server that does already, connects Studio to it, and answers once the files are in. `tart.place("My_Game_3f2a").sync()` says which window. A place that had this project last is connected by itself when a chat begins in its folder. When files would delete something that only Studio has, or the place never had this project, Tart lists what would change and waits for your yes. It works through Rojo's own plugin, so press **Add** beside Rojo in the Tart panel once, then restart Studio.
-- **Edit files as you go:** before each playtest, a window that Tart opened gets the scripts that changed. When something else in the files changed too, Tart says so, and opening the project again swaps the window for a new one. If somebody edited in the window by hand, Tart leaves it open and says so.
-- **Building:** `tart.Scene.Lint(root)` in Luau finds floating and buried parts, overlapping surfaces that flicker, and collision mistakes. Tart builds with parts, and asks before it makes and uploads meshes.
-- **Ready to play:** whatever starts a playtest answers once the game has loaded and stopped building. If yours needs more, such as a round that has begun, write `.tart/ready.server.luau` or `.tart/ready.client.luau` in the project folder: Luau that returns true when that side can be played. `tart.help("ready")` has an example.
+- **Several windows:** `await tart.places()` lists the connected windows, and `tart.place("My_Game_3f2a")` picks one.
+- **A window to test in:** `await tart.open("default.project.json")` builds the project and opens it, and from then on `tart.*` goes to that window. Before each playtest it gets the scripts that changed on disk. Tart says so when something else changed too, or when somebody edited in the window by hand.
+- **Rojo and Rogen:** `await tart.sync()` serves the project in your agent's folder and connects Studio to it. When that would delete something only Studio has, or the place never had this project, Tart lists the changes and waits for your yes. Press **Add** beside Rojo in the Tart panel once, then restart Studio.
+- **Ready to play:** a playtest answers once the game has loaded. If yours needs more, such as a round that has begun, write `.tart/ready.server.luau` or `.tart/ready.client.luau`, which returns true when that side can be played. `tart.help("ready")` has an example.
 - **Errors:** a one-player `playtest` started with `variables: true` also shows the local variables where an error happened. This works on Windows, with Studio set to never break on errors.
+- **Building:** `tart.Scene.Lint(root)` in Luau finds floating and buried parts, surfaces that flicker, and collision mistakes.
 - **Icons:** `node server/scripts/icons.mjs spec.json` draws SVG icons as large PNGs, ready for `upload_image`. Run `npm --prefix openpencil-headless install` once before the first one.
 
 ## Measured
@@ -170,22 +170,19 @@ Some more that the names don't tell you:
 | Cost, the 9 in a running game | **$0.23** | $0.65 | $1.17 | $0.62 |
 | Cost, the 11 in the editor only | **$0.36** | $0.43 | $1.09 | $0.70 |
 
-Each number is for doing the jobs once: the median of five rounds, or of two for Tart. The lowest is bold. The other three were measured on 25 December 2026, and Tart again a day later, after an update. A Roblox game was running on the computer that second time, which probably slowed Studio down: before the update, without it, Tart took 373 s.
+Each number is for doing all the jobs once, and the lowest is bold. The others did five rounds. Tart did two, a day later and after an update, with a Roblox game open that probably slowed Studio down.
 
-Tart costs less than Roblox's server and Chrrxs' at both kinds of work, and less than Gizmo where the game has to run. In the editor alone, the two are about level. Tart isn't best at everything: Gizmo fixed a shop screen for a quarter less, in under half the time. All four got nearly everything right, so these jobs don't show which one is more accurate. This is one model and one small game, without the guides that come with Tart and Gizmo. [How it was measured](server/scripts/agent-bench/FOUR-WAY.md).
+- Tart costs less than Roblox's server and Chrrxs' at both kinds of work, and less than Gizmo where the game has to run. In the editor alone, the lead over Gizmo is too small to be sure of.
+- Tart isn't best at everything: Gizmo fixed a shop screen for a quarter less, in under half the time.
+- All four got nearly everything right, so these jobs don't show which is more accurate.
+- This is one model and one small game, and Tart was tuned on some of the jobs. On eight others that it was never tuned on, the update made a job 23% cheaper on average.
 
-Tart was tuned on 8 of those 20 jobs for that update. So the update was also measured on eight other jobs that Tart was never tuned on, seven of them in a running game:
+[How it was measured](server/scripts/agent-bench/FOUR-WAY.md) has the ranges, the limits and every run.
 
-| | Before | After |
-|---|---:|---:|
-| Right answers | 16 of 16 | 16 of 16 |
-| Input tokens, all 8 jobs | 600k | **403k** |
-| Time, all 8 jobs | 406 s | **339 s** |
-| Cost, all 8 jobs, with nothing cached before | $0.77 | **$0.59** |
+<details>
+<summary>How long single calls take</summary>
 
-A job costs 23% less on average, with a 95% range of 13% to 32%.
-
-How long single calls take, in one Studio window. This was measured separately, without Chrrxs' server. Medians of 30 rounds, or 10 for playtests:
+Measured separately, in one Studio window and without Chrrxs' server. Medians of 30 rounds, or 10 for playtests:
 
 | | Roblox | Gizmo | Tart |
 |---|---:|---:|---:|
@@ -197,9 +194,9 @@ How long single calls take, in one Studio window. This was measured separately, 
 | Stopping a playtest | | 1,446 ms | **996 ms** |
 | Start, ask server and client, stop | 4,430 ms, 4 calls | 3,798 ms, 1 call | 3,770 ms, 1 call |
 
-Tart's replies about playtests are up to 130 bytes longer than Gizmo's, because they say which errors the game threw. `mise run live -- --compare` measures it again.
+Some Studio sessions refuse plugins the faster way of taking pictures. Four views then take about 1,800 ms with Studio in the background, or 1,000 ms in front. `mise run live -- --compare` measures it all again.
 
-Some Studio sessions refuse plugins the faster way of taking pictures. Four views then take about 1,800 ms with Studio in the background, or 1,000 ms in front.
+</details>
 
 ## Settings
 

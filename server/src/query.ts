@@ -34,10 +34,10 @@ export function queryTool(name: string): Tool {
 	};
 }
 
-/** The run_luau call that answers a query. The generated Luau never logs, hence `_quiet`. */
+/** The run_luau call that answers a query. The generated Luau never logs, hence `_quiet`, and never edits, hence `_readOnly`. */
 export function queryCall(args: Record<string, unknown>): Record<string, unknown> {
 	const { context, player, format, ...rest } = args;
-	return { code: queryCode(withoutServerParams(rest)), _quiet: true, ...compact({ context, player, format }) };
+	return { code: queryCode(withoutServerParams(rest)), _quiet: true, _readOnly: true, ...compact({ context, player, format }) };
 }
 
 export function compact(fields: Record<string, unknown>): Record<string, unknown> {

@@ -19,14 +19,14 @@ export type Request = { events: { Spec }, duration: number?, parts: number?, ori
 
 type Spec = { at: number, blocking: boolean?, label: string?, name: string?, code: string }
 
--- Returns whether every event ran clean, what to report, and what events returned, by their names.
-function Part.Run(request: Request): (boolean, string, { [string]: any }?)
+-- Returns whether every event ran clean, what to report, what events returned, by their names, and when all were over.
+function Part.Run(request: Request): (boolean, string, { [string]: any }?, number?)
 	-- Compiled up front, all of them, before the clock starts: an event that doesn't compile
 	-- should stop the run rather than fire a hole in the middle of it.
 	local prepare = Deadline.Receive(request.prepare, Scope.Deadline())
 	local compiled: { Runtime.Event } = {}
 	local returned: { [string]: any } = {}
-	local ctx = Runtime.Context(request.origin)
+	local ctx, send = Runtime.Context(request.origin)
 	for index, spec in request.events do
 		local run, problem = Inject.Compile(spec.code, true)
 		if not run then
@@ -56,15 +56,23 @@ function Part.Run(request: Request): (boolean, string, { [string]: any }?)
 		table.insert(compiled, { at = spec.at, blocking = spec.blocking, label = spec.label, run = start })
 	end
 
+	local overAt: number? = nil
 	local finished: boolean, succeeded: any = Runner.Run(function(): boolean
-		return Runtime.Run(compiled, ctx, Env.Proxy, { duration = request.duration or 0, parts = request.parts, origin = request.origin }, function(text: string): ()
+		local ending: Runtime.Ending = { duration = request.duration or 0, parts = request.parts, origin = request.origin, send = send }
+		local isClean, over = Runtime.Run(compiled, ctx, Env.Proxy, ending, function(text: string): ()
 			ctx:Note(text)
 		end)
+		overAt = over
+		return isClean
 	end, { deadline = Scope.Deadline(), what = "the timeline" })
 
-	if not finished then return false, tostring(succeeded), returned end
-	if not succeeded then return false, "event failed", returned end
-	return true, `{request.origin} ran {#compiled} event(s)`, returned
+	-- What the events did until then still counts.
+	if not finished then
+		send()
+		return false, tostring(succeeded), returned
+	end
+	if not succeeded then return false, "event failed", returned, overAt end
+	return true, `{request.origin} ran {#compiled} event(s)`, returned, overAt
 end
 
 return Part

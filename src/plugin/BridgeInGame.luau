@@ -32,11 +32,11 @@ function Bridge.CtxRead(key: string): any
 end
 
 -- Queued, because this runs inside __newindex, where nothing may yield.
-function Bridge.CtxSet(key: string, value: any, from: string)
+function Bridge.CtxSet(key: string, value: any, from: string, was: any?)
 	if type(key) ~= "string" then error("timeline keys must be strings", 0) end
 	-- Converted first, since plain JSON turns a Vector3 into null without a word.
 	local encodes: boolean, packed: any = pcall(function(): string
-		return Wire.Pack(key, Serialize.ToJsonValue(value), from)
+		return Wire.Pack(key, Serialize.ToJsonValue(value), from, was)
 	end)
 	if not encodes then error(`couldn't set ctx.{key}: {packed}`, 0) end
 	contextValues[key] = value

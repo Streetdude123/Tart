@@ -91,6 +91,48 @@ for each = 1, ARGS.rounds do
 		local away = if at then (Vector2.new(at.X, at.Y) - middle(other)).Magnitude else math.huge
 		return away < 3, `let go {away} px away`
 	end)
+	local function corners(): { number }
+		local at = {}
+		for corner = 0, 5 do
+			table.insert(at, 300 + corner * 60)
+			table.insert(at, 400 + corner % 2 * 50)
+		end
+		return at
+	end
+	local function missed(seenAt: { Vector2 }): { string }
+		local at, gone = corners(), {}
+		for index = 1, #at, 2 do
+			local isSeen = false
+			for _, point in seenAt do
+				isSeen = isSeen or (point - Vector2.new(at[index], at[index + 1])).Magnitude < 3
+			end
+			if not isSeen then table.insert(gone, `{at[index]},{at[index + 1]}`) end
+		end
+		return gone
+	end
+	-- A game this slow draws some 7 frames a second, as in a window that is covered.
+	local polled: { Vector2 }, heard: { Vector2 } = {}, {}
+	local slow = {
+		RunService.RenderStepped:Connect(function()
+			table.insert(polled, UserInputService:GetMouseLocation())
+			local endsAt = os.clock() + 0.12
+			while os.clock() < endsAt do end
+		end),
+		UserInputService.TouchMoved:Connect(function(touch: InputObject)
+			-- It counts from below the top bar, unlike the places sent.
+			table.insert(heard, Vector2.new(touch.Position.X, touch.Position.Y) - GuiService:GetInsetArea(Enum.ScreenInsets.None).Min)
+		end),
+	}
+	check("DragPath", function() input:Drag(corners(), 0.2) end, function()
+		return #missed(polled) == 0, `a game that polls never saw it at {table.concat(missed(polled), " ")}`
+	end)
+	check("TouchPath", function() input:Touch(corners(), 0.2) end, function()
+		table.insert(heard, Vector2.new(300, 400))
+		return #missed(heard) == 0, `TouchMoved never told of {table.concat(missed(heard), " ")}`
+	end)
+	for _, connection in slow do
+		connection:Disconnect()
+	end
 	check("Scroll", function() input:Scroll(other, -1) end, function()
 		return wheel == 1, `the wheel turned {wheel} times`
 	end)
@@ -100,7 +142,7 @@ for each = 1, ARGS.rounds do
 		return box.Text == "hi", `the box says "{box.Text}"`
 	end)
 	box:ReleaseFocus()
-	pressed = 0
+	pressed, touchesDown, touchesUp = 0, 0, 0
 	check("Touch", function() input:Touch(button) end, function()
 		return touchesDown == 1 and touchesUp == 1 and pressed == 1, `{touchesDown} down, {touchesUp} up, pressed {pressed} times`
 	end)

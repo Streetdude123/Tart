@@ -689,6 +689,7 @@ function handleContext(
 	const params = ((msg as JsonRpcRequest).params ?? {}) as {
 		key?: string;
 		value?: unknown;
+		was?: unknown;
 		from?: string;
 		text?: string;
 		who?: string;
@@ -702,9 +703,12 @@ function handleContext(
 				replyError(socket, msg, TartErrorCode.InvalidParams, "ctx/set needs a key");
 				return;
 			}
-			const seq = context.set(params.key, params.value, params.from ?? caller.role);
-			publishContext(owner, "ctx/set", { key: params.key, value: params.value, seq }, caller);
-			replyOk(socket, msg, { seq });
+			const { key, was, from = caller.role } = params;
+			const { seq, value, merged } =
+				was === undefined ? { seq: context.set(key, params.value, from), value: params.value, merged: false } : context.change(key, was, params.value, from);
+			// A writer whose value was merged takes the broadcast like the others, so its own write gets no place.
+			publishContext(owner, "ctx/set", { key, value, seq }, merged ? undefined : caller);
+			replyOk(socket, msg, merged ? {} : { seq });
 			return;
 		case "ctx/note":
 			if (typeof params.text === "string") context.note(params.text);

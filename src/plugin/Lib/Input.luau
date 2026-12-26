@@ -25,6 +25,8 @@ local SWIPE_SECONDS = 0.2
 local SEEN_SECONDS = 2
 -- Once the display is off, each call only looks whether it's back.
 local ASLEEP_SECONDS = 0.1
+-- How much longer than asked a stroke may take before that is said.
+local LATE_SECONDS = 0.5
 
 type Key = { code: Enum.KeyCode, holders: { [Scope.Scope]: boolean } }
 -- `at` is where it was last, since letting go of a button over the top bar throws.
@@ -154,6 +156,69 @@ local function place(what: string, isPress: boolean, values: { any }, at: number
 	return fail(what, `it wants x, y or a GuiObject, not {typeof(value)}`)
 end
 
+-- Nothing may follow `at`: what a method doesn't take would be dropped without a word.
+local function nothingAfter(what: string, values: { any }, at: number, advice: string)
+	for index in values do
+		if index > at then fail(what, `it can't take {values[index]} there. {advice}`) end
+	end
+end
+
+local function secondsOf(what: string, value: any): number?
+	if value == nil then return nil end
+	if type(value) ~= "number" or not (value >= 0 and value < math.huge) then fail(what, `it wants how many seconds to take, not {value}`) end
+	return value
+end
+
+-- The points of {x, y, gui, x, y, ...}.
+local function pathOf(what: string, places: { any }, isPress: boolean): { Vector2 }
+	local path: { Vector2 } = {}
+	local index = 1
+	repeat
+		local point: Vector2
+		point, index = place(what, isPress and index == 1, places, index)
+		table.insert(path, point)
+	until index > #places
+	return path
+end
+
+local function pointAt(path: { Vector2 }, progress: number): Vector2
+	local along = progress * (#path - 1)
+	local nearest = math.round(along)
+	if math.abs(along - nearest) < 1e-6 then return path[nearest + 1] end
+	local leg = math.floor(along) + 1
+	return path[leg]:Lerp(path[leg + 1], along - leg + 1)
+end
+
+-- Goes along all paths at once for `seconds`. A game that draws rarely is handed only what was sent last, or all of it at
+-- once, so at each corner this waits until a frame had it, however long that makes the stroke.
+local function follow(what: string, paths: { { Vector2 } }, seconds: number, goTo: (index: number, at: Vector2) -> ())
+	local corners: { number } = {}
+	for _, path in paths do
+		for corner = 1, #path - 1 do
+			local progress = corner / (#path - 1)
+			if not table.find(corners, progress) then table.insert(corners, progress) end
+		end
+	end
+	table.sort(corners)
+
+	local started = os.clock()
+	for _, corner in corners do
+		local progress: number
+		repeat
+			task.wait()
+			progress = if seconds > 0 then math.min((os.clock() - started) / seconds, corner) else corner
+			for index, path in paths do
+				if #path > 1 then goTo(index, pointAt(path, progress)) end
+			end
+		until progress >= corner
+		seen()
+	end
+	local took = os.clock() - started
+	if not frozen and took > seconds + LATE_SECONDS then
+		warn(string.format("[Tart] input.%s took %.1fs, not %gs: each of its %d corners waits for a frame, and the game draws slowly", what, took, seconds, #corners))
+	end
+end
+
 local function press(what: string, name: string, by: Scope.Scope, at: Vector2): Press
 	send(what, "SendMousePosition", at)
 	send(what, "SendMouseButton", at, BUTTONS[name], true)
@@ -181,7 +246,8 @@ local function hold(what: string, name: string): Scope.Scope
 	return by
 end
 
-function methods.Hold(name: string)
+function methods.Hold(name: string, ...: any)
+	nothingAfter("Hold", { ... }, 0, `It holds until Release or the end of the code; Tap("{name}", seconds) lets go by itself`)
 	hold("Hold", name)
 end
 
@@ -190,15 +256,18 @@ function methods.Release(name: string)
 end
 
 function methods.Tap(name: string, seconds: number?)
+	local length = secondsOf("Tap", seconds) or TAP_SECONDS
 	local by = hold("Tap", name)
-	task.wait(seconds or TAP_SECONDS)
+	task.wait(length)
 	if keyUp(name, by) then seen() end
 end
 
 function methods.Move(...: any)
 	local values = { ... }
 	withMouse("Move", function()
-		send("Move", "SendMousePosition", (place("Move", false, values, 1)))
+		local at, after = place("Move", false, values, 1)
+		nothingAfter("Move", values, after - 1, "It moves at once; Drag takes seconds")
+		send("Move", "SendMousePosition", at)
 		pointed("Move")
 	end)
 end
@@ -209,52 +278,55 @@ function methods.Click(...: any)
 		local at, after = place("Click", true, values, 1)
 		local name = values[after] or "left"
 		if not BUTTONS[name] then fail("Click", `no mouse button is named "{name}"`) end
+		nothingAfter("Click", values, after, "To hold a button, Drag from a place to the same place")
 		local pressed = press("Click", name, by, at)
 		task.wait(TAP_SECONDS)
 		if buttonUp(name, pressed) then pointed("Click") end
 	end)
 end
 
+-- From one place to another, or through a list of them as for Touch, in `seconds`.
 function methods.Drag(...: any)
 	local values = { ... }
 	withMouse("Drag", function(by)
-		local from, second = place("Drag", true, values, 1)
-		local to, after = place("Drag", false, values, second)
-		local count = math.ceil(math.max(values[after] or 10, 1))
-		local pressed = press("Drag", "left", by, from)
-		-- The steps keep the same pace in every window: only where they start and end has to be seen.
-		for step = 1, count do
-			if step > 1 then task.wait() end
+		local path: { Vector2 }
+		local after = 2
+		if typeof(values[1]) == "table" then
+			path = pathOf("Drag", values[1], true)
+			if #path < 2 then fail("Drag", "a drag goes through two places or more") end
+		else
+			local from, second = place("Drag", true, values, 1)
+			local to
+			to, after = place("Drag", false, values, second)
+			path = { from, to }
+		end
+		local seconds = secondsOf("Drag", values[after]) or SWIPE_SECONDS
+		nothingAfter("Drag", values, after, "More than two places go in one list: input.Drag({x, y, x, y, ...}, seconds)")
+
+		local pressed = press("Drag", "left", by, path[1])
+		local ok, problem = pcall(follow, "Drag", { path }, seconds, function(_: number, at: Vector2)
 			-- Teardown lets go of a button whose event is still going.
 			if buttons.left ~= pressed then return end
-			local point = from:Lerp(to, step / count)
-			local ok, problem = pcall(send, "Drag", "SendMousePosition", point)
-			if not ok then
-				buttonUp("left", pressed)
-				error(problem, 0)
-			end
-			pressed.at = point
-		end
-		seen()
-		if buttonUp("left", pressed) then pointed("Drag") end
+			send("Drag", "SendMousePosition", at)
+			pressed.at = at
+		end)
+		local wasDown = buttonUp("left", pressed)
+		if not ok then error(problem, 0) end
+		if wasDown then pointed("Drag") end
 	end)
 end
 
 -- A finger is the places it goes through, {x, y, x, y, ...}; pass a list of them for several. They touch
 -- down together, move for `seconds` and lift together, so one point is a tap or a hold and two a drag.
-function methods.Touch(gesture: any, seconds: number?)
+function methods.Touch(gesture: any, seconds: number?, ...: any)
 	local by = user("Touch")
+	secondsOf("Touch", seconds)
+	nothingAfter("Touch", { ... }, 0, "Places go in one list: input.Touch({x, y, x, y, ...}, seconds)")
 	local paths: { { Vector2 } } = {}
 	local longest = 0
 	if typeof(gesture) ~= "table" then gesture = { gesture } end
 	for _, places in if typeof(gesture[1]) == "table" then gesture else { gesture } do
-		local path: { Vector2 } = {}
-		local index = 1
-		repeat
-			local point: Vector2
-			point, index = place("Touch", #places == 1, places, index)
-			table.insert(path, point)
-		until index > #places
+		local path = pathOf("Touch", places, #places == 1)
 		longest = math.max(longest, #path)
 		table.insert(paths, path)
 	end
@@ -287,27 +359,20 @@ function methods.Touch(gesture: any, seconds: number?)
 	seen()
 
 	local length = seconds or (if longest > 1 then SWIPE_SECONDS else TAP_SECONDS)
-	local started = os.clock()
-	local progress = 0
-	while progress < 1 do
-		task.wait()
-		progress = if length > 0 then math.min((os.clock() - started) / length, 1) else 1
-		for index, path in paths do
-			local id, pressed = touching[index].id, touching[index].press
-			-- Teardown lifts a finger whose event is still going.
-			if #path == 1 or fingers[id] ~= pressed then continue end
-			local along = progress * (#path - 1)
-			local leg = math.min(math.floor(along) + 1, #path - 1)
-			local at = path[leg]:Lerp(path[leg + 1], along - leg + 1)
-			sendOrLift(id, Enum.UserInputState.Change, at)
-			pressed.at = at
-		end
-	end
+	if longest == 1 then task.wait(length) end
+	follow("Touch", paths, length, function(index: number, at: Vector2)
+		local id, pressed = touching[index].id, touching[index].press
+		-- Teardown lifts a finger whose event is still going.
+		if fingers[id] ~= pressed then return end
+		sendOrLift(id, Enum.UserInputState.Change, at)
+		pressed.at = at
+	end)
 	if lift() then pointed("Touch") end
 end
 
 function methods.Type(text: string)
 	user("Type")
+	if type(text) ~= "string" then fail("Type", `it wants the text to type, not {typeof(text)}`) end
 	send("Type", "SendTextInput", text)
 	seen()
 end
@@ -316,6 +381,7 @@ function methods.Scroll(...: any)
 	local values = { ... }
 	withMouse("Scroll", function()
 		local at, after = place("Scroll", false, values, 1)
+		if type(values[after]) ~= "number" then fail("Scroll", "after the place it wants how far to scroll: 1 is one notch up, -1 one down") end
 		send("Scroll", "SendPointerAction", at, { Wheel = values[after] })
 		pointed("Scroll")
 	end)

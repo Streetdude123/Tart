@@ -8,7 +8,7 @@ import { editConnections, leavesNothing, playAgain, serverOff, soloConnections, 
 import { swapTwo, swapWith, toolsEngine, touch } from "./engine.mjs";
 import { withSink } from "./facts.mjs";
 import { filmChecks, filmInRun, filmTwo } from "./film.mjs";
-import { input, timelineEnd } from "./input.mjs";
+import { input, timelineEnd, timelineLimits, timelineLong, timelineTables } from "./input.mjs";
 import { otherTart, STREAMS } from "./neighbour.mjs";
 import { measurePicture, savePicture } from "./pictures.mjs";
 import { IN_PLUGIN_VM, SERVER, client, firstLine, median, ms, sleep } from "./studio.mjs";
@@ -400,15 +400,24 @@ const screenshots = [
 
 const editView = needsView({
 	name: "edit-view",
-	proves: "six cameras of the edit place come back in one sheet, and Studio's camera stays where it was",
+	proves: "eight cameras and an angle of the edit place come back on two sheets, what couldn't be taken is named, and Studio's camera stays where it was",
 	async run(run) {
 		const pose = () => run.studio.luau("return tostring(workspace.CurrentCamera.CFrame)");
 		const before = await pose();
-		const cameras = Array.from({ length: 6 }, (_, index) => ({ ...atRedWall.cameras[0], name: `red ${index + 1}` }));
+		const cameras = Array.from({ length: 8 }, (_, index) => ({ ...atRedWall.cameras[0], name: `red ${index + 1}` }));
 		const asked = Date.now();
-		const shot = await picture(run, "edit-view", { context: "plugin", player: undefined, cameras });
+		const { text, images } = await run.studio.raw(
+			`return await studio.capture_view(${JSON.stringify({ context: "plugin", cameras: [...cameras, { name: "bad", pos: [1, 2], lookAt: [0, 0, 0] }], angles: ["top", "above"] })});`,
+		);
 		const took = Date.now() - asked;
-		return { ok: shot.red === undefined || (shot.red > 0.6 && before === (await pose())), value: `${percent(shot.red ?? 0)} red wall, ${shot.width}x${shot.height} in ${ms(took)}: ${shot.path}` };
+		const sheets = [];
+		for (const [index, image] of images.entries()) sheets.push(await measured(savePicture(run.out, `edit-view-${index + 1}`, { text, images: [image] })));
+		const isNamed = ['camera "bad" not taken', 'no angle "above"'].every((part) => text.includes(part));
+		const isRed = sheets.every(({ red }) => red === undefined || red > 0.6);
+		return {
+			ok: images.length === 2 && isNamed && isRed && before === (await pose()),
+			value: `${sheets.map(({ red, width, height, path }) => `${percent(red ?? 0)} red wall, ${width}x${height}: ${path}`).join("; ")} in ${ms(took)}. ${text.split("\n")[0]}`,
+		};
 	},
 });
 
@@ -639,7 +648,7 @@ export const phases = [
 		opens: "Play Solo once in the fixture window",
 		prepare: (run) => startWith(run, 1),
 		checks: [
-			oneProcess, ...solo, ...screenshots, ...filmChecks.map(needsView), needsDrawing(touch), needsDrawing(clicks), needsDrawing(input), needsDrawing(timelineEnd), ...soloConnections,
+			oneProcess, ...solo, ...screenshots, ...filmChecks.map(needsView), needsDrawing(touch), needsDrawing(clicks), needsDrawing(input), needsDrawing(timelineEnd), timelineTables, needsDrawing(timelineLimits), ...soloConnections,
 			factsSolo,
 			leavesNothing("solo-leaves-nothing"),
 		],
@@ -664,6 +673,7 @@ export const phases = [
 	{ name: "errors", opens: "Play Solo twice, once with a script of the check's own that throws", checks: runErrors },
 	{ name: "ready", opens: "Play Solo six times, with a game of the check's own that takes a while to build", checks: readyChecks },
 	{ name: "lag-rest", opens: "Play Solo twelve times, each with one slow game of the check's own", onRequest: true, checks: otherLagChecks.map(lagDrawn) },
+	{ name: "long", opens: "Play Solo once, for over a minute", onRequest: true, prepare: (run) => startWith(run, 1), checks: [timelineLong] },
 	{ name: "again", alone: true, opens: "a multiplayer test that is slow to end, and Play Solo meanwhile", onRequest: true, checks: [playAgain] },
 	{ name: "server-off", opens: "Play Solo once (four times with --all), losing the server on the way", checks: [serverOff] },
 	{ name: "undo", opens: "nothing, but it makes and undoes steps in the fixture window", prepare: ({ studio }) => studio.probe("settled"), checks: undo },

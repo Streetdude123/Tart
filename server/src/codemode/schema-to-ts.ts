@@ -174,8 +174,9 @@ return menu ~= nil and menu.Enabled, "the menu isn't up"
 const INPUT_GUIDE = `A player's keys, mouse and fingers
 - tart.input, or plain input, in Luau with context client: run_luau, playtest's client and a timeline's client events. It goes the way a real press does, so keybinds, buttons and the default movement all see it.
 - input.Tap("E"), input.Hold("W"), input.Release("W"), input.Type("hello")
-- input.Click(button, "right"), input.Move(gui), input.Drag(from, to), input.Scroll(list, -3)
-- input.Touch(button, 1), or a path: input.Touch({100, 500, 300, 500}, 0.3)
+- input.Click(button, "right"), input.Move(gui), input.Drag(from, to, 0.5), input.Scroll(list, -3)
+- input.Touch(button, 1). The number is seconds, 0.2 for a stroke when left out.
+- To rub or trace, a path: input.Drag({100, 500, 300, 500, 300, 700}, 1), and the same for Touch. The game gets every corner, in a frame of its own, so many corners take longer in a window that draws slowly.
 - Name a GuiObject, or x, y from the corner of the full screen. One that is only just coming up is waited for.
 - Each returns once the game has seen it, and fails with the reason if it can't be done. What is still held is let go as the code ends.
 - To walk, hold a movement key: Humanoid:Move is undone by the default controls each frame.`;
@@ -205,6 +206,8 @@ export function searchCatalog(tools: readonly Tool[], asked = "", full = false):
 }
 
 const MAX_SHOWN_VALUE = 60;
+/** How far to go or how much to show, where the reply itself says that there is more. */
+const MAY_PASS_ITS_LIMIT = new Set(["timeoutSeconds", "count", "depth", "maxNodes", "maxResults"]);
 
 function isOfType(type: unknown, value: unknown): boolean {
 	switch (type) {
@@ -233,6 +236,10 @@ export function findArgumentProblem(tool: Tool, args: Record<string, unknown>): 
 		if (!schema) return `has no "${key}"`;
 		if (value === null || value === undefined) continue;
 		if (!isOfType(schema.type, value)) return `can't take ${key}: ${JSON.stringify(value).slice(0, MAX_SHOWN_VALUE)}, which isn't ${/^[aio]/.test(schema.type as string) ? "an" : "a"} ${schema.type as string}`;
+		const { minimum = -Infinity, maximum = Infinity } = schema as { minimum?: number; maximum?: number };
+		if (typeof value === "number" && !(value >= minimum && value <= maximum) && !MAY_PASS_ITS_LIMIT.has(key)) {
+			return `can't take ${key}: ${value}, which ${value < minimum ? `is under ${minimum}` : `is over ${maximum}`}`;
+		}
 		if (key === "context" || !Array.isArray(schema.enum)) continue;
 		if (!schema.enum.includes(value)) return `can't take ${key}: ${JSON.stringify(value)}`;
 	}

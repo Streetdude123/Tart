@@ -54,6 +54,19 @@ export function extendPlaytestTool(tool: Tool): Tool {
 	};
 }
 
+const FOR_RUN = Object.keys(RUN_EXTRA_PROPERTIES).filter((name) => name !== "format");
+const FOR_START = ["players", "scripts", "variables", "lag", "device", "ready"];
+const NOT_GIVEN = new Set<unknown>([undefined, null, "", false]);
+
+/** What an action other than run would leave out without a word, as a refusal. */
+export function findUnused(args: Record<string, unknown>): string | undefined {
+	const { action } = args;
+	const unused = (action === "start" ? FOR_RUN : [...FOR_RUN, ...FOR_START]).filter((name) => !NOT_GIVEN.has(args[name]));
+	if (unused.length === 0) return undefined;
+	const isForRun = unused.some((name) => FOR_RUN.includes(name));
+	return `action "${String(action)}" has no use for ${unused.join(", ")}, so nothing was done. ${isForRun ? 'action "run" starts a playtest, runs them and stops it; in one that is open already, use run_luau with context "server" or "client"' : 'They are for action "start" or "run"'}`;
+}
+
 /** What Tools/Playtest.luau says of a start, and bridge/ready.ts adds. */
 interface Launched extends Launch {
 	/** Also after a failure, which can leave the playtest open. */
@@ -89,6 +102,9 @@ export async function runPlaytestOnce(
 	}
 	if (waitUntil !== undefined && (typeof waitUntil !== "string" || !waitUntil)) {
 		return errorResult("waitUntil must be a non-empty string");
+	}
+	if (waitUntil !== undefined && server === undefined && client === undefined) {
+		return errorResult("waitUntil is what server or client waits for, and neither was given");
 	}
 	if (logs !== undefined && typeof logs !== "boolean") {
 		return errorResult("logs must be a boolean");

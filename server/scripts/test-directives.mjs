@@ -160,6 +160,13 @@ test("a job's names never lead out of its folder", async () => {
 	}
 });
 
+test("what a call didn't do as asked is said once, whether or not the script returns its text", async () => {
+	const notice = 'Not as asked: there is no angle "up", only back.';
+	studioAnswers(() => ({ ...text(`Captured back. ${notice}`), notice }));
+	assert.equal(await run("await tart.capture_view({}); return 5;"), `5\n\ncapture_view: ${notice}`);
+	assert.equal(await run("return (await tart.capture_view({})).text;"), `Captured back. ${notice}`);
+});
+
 test("pictures go on the sheet of the agent's own call, whatever tool and however many calls down, with the process known", { skip: process.platform !== "win32" }, async () => {
 	studioAnswers(async ({ id, name, arguments: args }) => {
 		if (name === "get_logs") {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { extendPlaytestTool, runPlaytestOnce } from "../dist/playtest-run.js";
+import { extendPlaytestTool, findUnused, runPlaytestOnce } from "../dist/playtest-run.js";
 
 test("extendPlaytestTool adds run action and fields without mutating input", () => {
 	const original = {
@@ -113,4 +113,12 @@ test("runPlaytestOnce always stops playtest even if server snippet throws", asyn
 	};
 	await assert.rejects(() => runPlaytestOnce(service, "playtest", { action: "run", server: "error('boom')" }), /boom/);
 	assert.deepEqual(actions, ["playtest:start", "run_luau:server", "playtest:stop"]);
+});
+
+test("what an action would leave out is refused, naming the action that takes it", async () => {
+	assert.match(findUnused({ action: "start", players: 2, server: "return 1", waitUntil: "return true" }), /"start" has no use for server, waitUntil.*action "run"/);
+	assert.match(findUnused({ action: "stop", scripts: [] }), /"stop" has no use for scripts/);
+	for (const args of [{ action: "start", players: 2, format: "json", logs: false, server: "" }, { action: "stop" }]) assert.equal(findUnused(args), undefined);
+	const service = { call: () => assert.fail("it started a playtest") };
+	assert.match((await runPlaytestOnce(service, "playtest", { action: "run", waitUntil: "return true" })).content[0].text, /neither was given/);
 });

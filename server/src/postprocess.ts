@@ -4,7 +4,7 @@ import { config, log } from "./config.js";
 import type { ToolResult, ToolResultContent } from "./protocol.js";
 import { decodePng, encodePng, pngSize, rasterize, type Recording, type Surface } from "./image.js";
 import { encodeJpeg } from "./jpeg.js";
-import { receiveNotes, receivePicture, stitchContactSheet, type Taker } from "./capture.js";
+import { receiveNotes, receivePicture, stitchContactSheets, type Taker } from "./capture.js";
 import { renderUiScene, type UiScene } from "./ui.js";
 import { rememberAsset, uploadImage } from "./upload.js";
 
@@ -208,7 +208,7 @@ export function inlinePicture(bytes: Buffer, { mimeType, surface }: Outcome): { 
 	}
 }
 
-/** The tool whose job says how the sheet of its call is laid out. */
+/** The tool whose job says how the sheets of its call are laid out. */
 const LAYS_OUT = "capture_view";
 
 /**
@@ -218,8 +218,8 @@ const LAYS_OUT = "capture_view";
 export async function settle(tool: string, result: ToolResult, call: string): Promise<ToolResult> {
 	const { job, ...rest } = result;
 	const done = job && (await TOOL_JOBS.get(tool)?.(job));
-	const sheet = await stitchContactSheet(call, tool === LAYS_OUT ? job : undefined);
-	return [done, sheet].reduce<ToolResult>((reply, outcome) => (outcome ? withOutcome(reply, outcome) : reply), rest);
+	const sheets = await stitchContactSheets(call, tool === LAYS_OUT ? job : undefined);
+	return [...(done ? [done] : []), ...sheets].reduce<ToolResult>(withOutcome, rest);
 }
 
 function withOutcome(rest: ToolResult, outcome: Outcome): ToolResult {

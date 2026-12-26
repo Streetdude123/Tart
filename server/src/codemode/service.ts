@@ -97,6 +97,9 @@ function tryParseJson(text: string): unknown {
 	}
 }
 
+/** What Exec/Serialize.luau says where it leaves something out. */
+const CUT = / more entries not shown|\.\.\. \(\+\d+ more\)|<table, too deep>/;
+
 /** Enough of it for an agent to see whether it is the one it meant. */
 function gistOf(luau: LuauPayload): string {
 	const starts = (text: string) => JSON.stringify(text.trim().slice(0, 60));
@@ -275,6 +278,8 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		const steps: Step[] = [];
 		const mine = new Set<string>();
 		const notes = new Set<string>();
+		/** What calls didn't do as asked, which their script may not have returned. */
+		const notices = new Set<string>();
 		const deadline = new Deadline(timeoutMs, limits);
 
 		const route = async (base: string, args: Record<string, unknown>, limits: CallLimits, place?: string): Promise<InvokeResult> => {
@@ -360,11 +365,15 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			}
 			const text = textParts.join("\n");
 			if (result.isError) {
-				const why = withErrorHint(text || `${base} failed`, { toolName: base, signature: signature?.() });
+				// The script gets no data of a call that failed, so what its text leaves out is kept.
+				const isCut = result.structuredContent && CUT.test(text);
+				const rest = isCut ? `\nAll of it: tart.out("${spill.hold(JSON.stringify(result.structuredContent, null, 1))}",{grep})` : "";
+				const why = withErrorHint(text || `${base} failed`, { toolName: base, signature: signature?.() }) + rest;
 				failed = { why, images };
 				throw new Error(why);
 			}
 
+			if (typeof result.notice === "string") notices.add(`${base}: ${result.notice}`);
 			// Structured data replaces the text that repeats it. Text that was asked for stays text, even if it would parse.
 			const data = result.structuredContent ?? (args.format === "text" ? undefined : tryParseJson(text));
 			const reply: Record<string, unknown> = data !== undefined ? { data } : { text };
@@ -434,7 +443,9 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		else if (sections.length === 0) sections.push(renderUnreturned("no `return`; what each call gave"));
 		const images = execResult.images.map((index) => collectedImages[index]!);
 		const tip = tips.next(steps);
-		return { content: [{ type: "text", text: [hintOnce(sections.join("\n\n")), ...notes, ...(tip ? [tip] : [])].join("\n\n") }, ...images] };
+		const shown = sections.join("\n\n");
+		const untold = [...notices].filter((notice) => !shown.includes(notice.slice(notice.indexOf(": ") + 2)));
+		return { content: [{ type: "text", text: [hintOnce(shown), ...untold, ...notes, ...(tip ? [tip] : [])].join("\n\n") }, ...images] };
 	};
 
 	return {
@@ -513,7 +524,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 					const { target, note } = typeof place === "string" ? { target: await findTarget(place, hint, limits) } : await findOwn(new Set(), hint, limits);
 					resolveTool(target, name, await readLive());
 					const startedAt = Date.now();
-					const result = await inner.call(nameIn(target, name), own, onProgress, limits);
+					const { notice: _, ...result } = await inner.call(nameIn(target, name), own, onProgress, limits);
 					const tip = result.isError ? undefined : tips.next([{ tool: name, args: own, startedAt, endedAt: Date.now() }]);
 					return { ...result, content: [...result.content, ...[note, tip].flatMap((text) => (text ? [{ type: "text" as const, text }] : []))] };
 				} catch (err) {

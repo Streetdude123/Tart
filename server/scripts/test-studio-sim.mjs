@@ -114,6 +114,12 @@ describe("simulated Studios", { concurrency: 3 }, () => {
 				assert.match(run.text, /ctx:\n  asked = 6\n  got = 7\n  hit = 7\nnotes and output:\n  \[server\] line 1\n/);
 				assert.doesNotMatch(run.text, /writes/);
 
+				const add = (who) => `local log = ctx:Await('log', 3) task.wait(0.3) for i = 1, 3 do table.insert(log, '${who}' .. i) ctx.state.${who} = i ctx.state.last = '${who}' task.wait(0.03) end`;
+				const both = await call(0, "run_timeline", { events: [server("ctx.state = {} ctx.log = { 'start' }"), client(add("one")), client(add("two"), 2)] });
+				assert.deepEqual([...both.data.ctx.log].sort(), ["one1", "one2", "one3", "start", "two1", "two2", "two3"], both.text);
+				assert.deepEqual([both.data.ctx.state.one, both.data.ctx.state.two], [3, 3]);
+				assert.match(both.text, /changed ctx\.state\.last at the same time: "(one|two)" was kept, and client [12]'s "(one|two)" is lost/);
+
 				const cut = await call(0, "run_timeline", { duration: 0, events: [server("task.wait(1)")] });
 				assert.match(cut.text, /1 event\(s\) still running at the end/);
 

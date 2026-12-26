@@ -18,7 +18,7 @@ local Spec = {}
 local function newInput(): (any, { string }, any)
 	local sent: { string } = {}
 	local down: { [any]: boolean } = {}
-	local studio = { isDrawing = true, waits = 0, frames = {} :: { string }, unseen = {} :: { string } }
+	local studio = { isDrawing = true, waits = 0, frame = 1 / 60, frames = {} :: { string }, unseen = {} :: { string } }
 	local function send(what: string)
 		table.insert(studio.unseen, what)
 	end
@@ -50,7 +50,7 @@ local function newInput(): (any, { string }, any)
 			FROZEN = "Studio isn't drawing",
 			Frames = function(_: number, seconds: number): boolean
 				studio.waits += 1
-				task.wait()
+				task.wait(studio.frame)
 				if not studio.isDrawing then
 					task.wait(seconds / 20)
 					return false
@@ -150,7 +150,7 @@ Spec["every call returns once the game has seen it"] = code(function()
 		Tap = function() input:Tap("Q") end,
 		Move = function() input:Move(5, 100) end,
 		Click = function() input:Click(5, 100) end,
-		Drag = function() input:Drag(5, 100, 9, 100, 3) end,
+		Drag = function() input:Drag(5, 100, 9, 100, 0) end,
 		Touch = function() input:Touch({ 5, 100, 9, 100 }, 0) end,
 		Scroll = function() input:Scroll(5, 100, -1) end,
 		Type = function() input:Type("hi") end,
@@ -170,11 +170,37 @@ Spec["a press is still down when a frame ends, however short it is"] = code(func
 	assert(table.concat(studio.frames, "|") == expected, table.concat(studio.frames, "|"))
 end)
 
-Spec["a drag is seen where it ends before the button comes up"] = code(function()
+Spec["a drag takes the seconds it's given, and is seen where it ends before the button comes up"] = code(function()
 	local input, _, studio = newInput()
-	input:Drag(0, 100, 9, 100, 3)
-	local expected = "at 0,MouseButton1 down|at 3,at 6,at 9|MouseButton1 up"
-	assert(table.concat(studio.frames, "|") == expected, table.concat(studio.frames, "|"))
+	local startedAt = os.clock()
+	input:Drag(0, 100, 90, 100, 0.5)
+	local took = os.clock() - startedAt
+	assert(took > 0.5 and took < 0.6, `it took {took}s`)
+	local first, moves, last = table.unpack(studio.frames)
+	assert(first == "at 0,MouseButton1 down" and last == "MouseButton1 up" and string.find(moves, "at 90$"), table.concat(studio.frames, "|"))
+	assert(select(2, string.gsub(moves, "at", "")) > 20, "it jumped")
+end)
+
+Spec["however rarely the game draws, every corner of a path is where the pointer was in some frame"] = code(function()
+	local input, _, studio = newInput()
+	studio.frame = 0.1
+	input:Drag({ 0, 100, 10, 100, 20, 100, 30, 100 }, 0.1)
+	input:Touch({ { 0, 100, 10, 100, 20, 100, 30, 100 }, { 50, 100, 90, 100 } }, 0.1)
+	local seenAt: { string } = {}
+	for _, frame in studio.frames do
+		table.insert(seenAt, string.match(frame, "([^,]+)$") :: string)
+	end
+	assert(table.concat(seenAt, "|") == "MouseButton1 down|at 10|at 20|at 30|MouseButton1 up|2 Begin|2 Change|2 Change|2 Change|2 End", table.concat(seenAt, "|"))
+end)
+
+Spec["what a call doesn't take is refused with what to use instead"] = code(function()
+	local input, sent = newInput()
+	expectContains(why(input.Hold, "W", 2), "Tap(\"W\", seconds)")
+	expectContains(why(input.Drag, 0, 100, 10, 100, 20, 100), "in one list")
+	expectContains(why(input.Drag, { 0, 100 }), "two places")
+	expectContains(why(input.Touch, 0, 100), "it wants x, y")
+	expectContains(why(input.Scroll, 0, 100), "how far to scroll")
+	assert(#sent == 0)
 end)
 
 Spec["a press that failed waits for nothing"] = code(function()
@@ -232,7 +258,7 @@ Spec["code that runs at the same time shares one keyboard and one mouse"] = func
 	local input, _, studio = newInput()
 	local walking = task.spawn(code(function()
 		input.Hold("W")
-		input.Drag(0, 100, 9, 100, 30)
+		input.Drag(0, 100, 9, 100, 0.5)
 		task.wait(1)
 	end))
 	code(function()

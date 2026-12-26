@@ -30,7 +30,7 @@ One `run_timeline` call starts a playtest, runs code everywhere, collects into a
 }
 ```
 
-- `at` is seconds from start. Leave `duration` out: the run ends 1 second after every event of every context has returned, up to 60 seconds after the last one starts. Give it for a watcher that never returns: seconds held **after** the last event starts, whatever is still running.
+- `at` is seconds from start. Leave `duration` out: the run ends 1 second after every event of every context has returned, up to 300 seconds after the last one starts. Give it for a watcher that never returns: seconds held **after** the last event starts, whatever is still running. A run held open long after its last event says so in its notes: what you wanted to see had gone by then.
 - Each `code` is a function body with `ctx` and `tart` in scope. What it returns comes back by the event's `label`, or as `client 1 at 0.5s`. `ctx` is for what other events and the assertion read. For code already on disk, pass `"@path/to/file.luau"`.
 - A last line `game errors: ...` counts what the game's own scripts threw in that playtest outside the output shown, startup included. It doesn't fail the timeline.
 
@@ -54,13 +54,13 @@ if ctx.ready then ... end
 if ctx:Await("ready", 2) == nil then return end
 ```
 
-With several clients, every client gets every write, and the last one to reach the Tart server wins. Give each client its own key: `ctx["hits" .. player.UserId]`. Values travel as plain data. Send an instance as `tart.Serialize.Render(value)`.
+With several clients, every client gets every write, and of two assignments to one key the last to reach the Tart server wins. So collect in a table that one event makes, `ctx.log = {}`, and change it in place: `table.insert(ctx.log, x)`, `ctx.hits[player.Name] = 3`. Changes in place reach the others before this context's next `Await`, `Note`, `Snapshot` or assignment, as the event ends, and about ten times a second meanwhile. What several contexts add to one table is all kept. Only when two change the same field at once does one win, and the notes say which. Values travel as plain data. Send an instance as `tart.Serialize.Render(value)`.
 
 `ctx:Note("text")` adds a report line, `ctx:Snapshot()` copies the table. Don't name keys `Await`, `Note` or `Snapshot`.
 
 ## Assertion
 
-Runs in Studio **after** every context finishes, with `ctx` and `tart`. `true` passes; `false`, nil or an error fails. Any other value is neither: the reply starts with `DONE` and gives it back. In `execute` the reply is `data`: `passed`, `value` (what the assertion returned), `returned` (what the events did), `ctx` and `notes`. With no assertion, a run is `DONE`, or `FAIL` when an event failed.
+Runs in Studio **after** every context finishes, with `ctx` and `tart`. `true` passes; `false`, nil or an error fails. Any other value is neither: the reply starts with `DONE` and gives it back. In `execute` the reply is `data`: `passed`, `value` (what the assertion returned), `returned` (what the events did), `ctx` and `notes`. With no assertion, a run is `DONE`, or `FAIL` when an event failed. A run that fails or is cut short still gives back what it had by then: `ctx`, what events returned, pictures, and what the assertion said.
 
 ## tart library
 
@@ -80,13 +80,16 @@ Drives the real input path, so keybinds, ContextActionService and UI see it like
 input:Tap("W", 0.4)              -- always released
 input:Hold("LeftShift")          -- released when the code ends
 input:Click(hud.Shop.Buy)        -- then "left" | "right" | "middle"
-input:Drag(item, slot)
+input:Drag(item, slot)           -- over 0.2 s; a third argument is the seconds
+input:Drag({100, 500, 300, 500, 300, 700}, 1)                 -- rub or trace: through every point
 input:Touch(button)              -- tap; second argument holds
 input:Touch({100, 500, 300, 500}, 0.3)                        -- swipe through points
 input:Touch({{300, 400, 200, 400}, {500, 400, 600, 400}}, 0.5) -- pinch: one list per finger
 input:Type("hello")
 input:Scroll(list, -3)
 ```
+
+Every corner of a path reaches the game in a drawn frame of its own, so a path of many points takes longer than its seconds in a window that draws slowly, and the output says so.
 
 Each call returns once the game has seen it, so check on the next line. Pass objects: one that isn't up yet is waited for, up to a second. `x, y` counts from above the top bar, unlike `AbsolutePosition`. A call that can't be done (covered, off screen, `Escape`) raises an error that says why; wrap it in `pcall` to go on.
 
@@ -117,7 +120,7 @@ Events normally fire and move on. `"blocking": true` makes the schedule wait. Us
 
 ## Limits
 
-- 200 events, 8 players, and 60 seconds of `duration`. If you give one, make it cover the slowest event, because the report is taken when it ends.
+- 200 events, 8 players, and 300 seconds of `duration`. If you give one, make it cover the slowest event, because the report is taken when it ends.
 - All events compile before the clock starts, so a syntax error stops the run up front.
 - The report's text cuts a string in `ctx` at 400 characters; `data.ctx` has it whole.
 - Slow network or another device: `run_timeline` has no option for either. Start the test first with `playtest { action = "start", lag = 100, device = "phone" }` (`lag` is ms per round trip: 100 is mobile data, 330 a bad one) and the timeline runs in it. `playtest` with `scripts` keeps both when it restarts the test, and Studio's own settings come back afterwards.

@@ -152,7 +152,10 @@ local function record(roll: Roll, film: Film, seconds: number, count: number)
 		local now = os.clock()
 		if Shutter.IsStuck() then break end
 		if now - started >= index * step and Shutter.IsFree() and not View.IsPosed() then
-			if not take(roll, nil) then break end
+			if not take(roll, nil) then
+				roll.left += count - index - 1
+				break
+			end
 			if taken == 0 then first = now end
 			last = now
 			taken += 1

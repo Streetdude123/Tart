@@ -25,7 +25,8 @@ const SPAWN_CONNECT_ATTEMPTS = 50;
 // A bridge that restarts itself is back within about a second, so give it that before starting another.
 const RETURN_CONNECT_ATTEMPTS = 15;
 const WMI_SPAWN_TIMEOUT_MS = 15_000;
-const BUILD_CHECK_MS = 5_000;
+/** Each check looks at every file in dist/, for as long as the bridge runs. */
+const BUILD_CHECK_MS = 15_000;
 /** For the next bridge to load, before the one that started it makes way. */
 const LOADS_WITHIN_MS = 3_000;
 

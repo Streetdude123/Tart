@@ -91,6 +91,36 @@ describe("a tip names the built-in for", () => {
 		assert.equal(tipFor(runs(`${WAIT}r.on or os.clock()-t>8`, { waitUntil: "return true" })), undefined);
 	});
 
+	it("cutting a part out of a script's Source, and not for an edit of it or a look at each line", () => {
+		const LINES = 'local all = game.A.Source:split("\\n") local out = {} ';
+		for (const code of [
+			"local s = game.A.Source return s:sub(100, 900)",
+			'return game:GetService("ServerScriptService").A.Source:sub(3001, 6000)',
+			"return string.sub(game.A.Source, -3000, -1)",
+			'local s = game.A.Source local at = s:find("x", 1, true) return s:sub(math.max(1, at - 200), at + 400)',
+			`${LINES}for i = 120, 180 do out[#out + 1] = all[i] end return out`,
+			'return table.concat(string.split(game.A.Source, "\\n"), "\\n", 120, 180)',
+			'for i, line in game.A.Source:split("\\n") do if i >= 120 and i <= 180 then print(i, line) end end',
+		]) {
+			assert.match(tipFor(runs(code)) ?? "", /^tip: .*scripts: \["ServerScriptService\.Combat:120-180"\]/, code);
+		}
+		for (const code of [
+			"local s = game.A.Source game.A.Source = s:sub(1, 90) .. s:sub(120)",
+			'local s = game.A.Source game:GetService("ScriptEditorService"):UpdateSourceAsync(game.A, function() return s:sub(9) end)',
+			"local s = game.A.Source tart.Edit(game.A, {{s:sub(100, 200), 'x'}})",
+			"local out = {} for _, s in tart.Find('LuaSourceContainer') do out[s.Name] = s.Source:sub(1, 3000) end return out",
+			'return #game.A.Source:split("\\n")',
+			'for _, s in game:QueryDescendants("Script") do local n = #s.Source:split("\\n") if n >= 100 and n <= 500 then print(s, n) end end',
+			`${LINES}for i = 1, #all do if all[i]:find("x") then out[#out + 1] = i end end return out`,
+			"local s, dots = game.A.Source, 0 for i = 1, #s do if game.A.Source:sub(i, i) == '.' then dots += 1 end end return dots",
+			'return game.A.Source:sub(1, 8) == "--!strict"',
+			"local n = game.A.Name return n:sub(1, 3), #game.A.Source",
+			"return [[ game.A.Source:sub(1, 9) ]]",
+		]) {
+			assert.equal(tipFor(runs(code)), undefined, code);
+		}
+	});
+
 	it("each habit once, one to a reply, and never a tool the config hides", () => {
 		const both = steps(runs(LOGS), places(), places("A"));
 		const tips = new Tips(new Set());

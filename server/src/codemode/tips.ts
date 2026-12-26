@@ -50,6 +50,26 @@ function beginsWaiting(luau: string): boolean {
 	return before!.trim() === "" && locals.every((one) => /^[^=]+=[^=]+$/.test(one) && !/\w\s*\(/.test(one.replace(HARMLESS_CALL, "")));
 }
 
+const EDITS_SOURCE = /\bSource\s*=(?!=)|\bUpdateSourceAsync\b|\btart\s*\.\s*Edit\b/;
+/** Not of one character at a time, which is a scan, nor of a few to compare. */
+const TAKES_CHARACTERS = /\.Source\s*:\s*sub\s*\((?!\s*1\s*,)(?!\s*([^,()]+?)\s*,\s*\1\s*\))(?![^()]*\)\s*[=~]=)/;
+const TAKES_LINES = /\.Source\s*:\s*(?:split|gmatch)\s*\(/;
+/** A loop over some of the lines, a table.concat of some, or a line number between two others. */
+const BY_NUMBER = /\bfor\s+(\w+)\s*=(?!\s*1\s*,)[\s\S]{1,200}?\[\s*\1\b|\bconcat\s*\([^\n]*?"",(?!\s*1\s*,)[^",\n]+,[^",\n]+\)|\bfor\s+(\w+)\s*,[\s\S]{1,300}?\b\2\s*>=?\s*\d+\s+and\s+\2\s*<=?\s*\d/;
+
+/**
+ * Whether a snippet takes a part out of a script's Source, and does no more than read it. What starts at 1 is mostly a
+ * limit on how much each script of many may say, and those have no lines to ask for yet.
+ */
+function cutsSource(luau: string): boolean {
+	if (EDITS_SOURCE.test(luau)) return false;
+	const held = new Set([...luau.matchAll(/\b(\w+)\s*=\s*[\w.:()"[\]]*\.Source\b(?!\s*[.:])/g)].map(([, name]) => name));
+	const calls = luau
+		.replace(/\bstring\s*\.\s*(sub|split|gmatch)\s*\(\s*([^,]+?)\s*,/g, "$2:$1(")
+		.replace(/\b\w+(?=\s*:\s*(?:sub|split|gmatch)\b)/g, (name) => (held.has(name) ? ".Source" : name));
+	return TAKES_CHARACTERS.test(calls) || (TAKES_LINES.test(calls) && BY_NUMBER.test(calls));
+}
+
 export const listsWindows = (tool: string): boolean => tool === "tart_places" || tool === "tart_status";
 
 const TIPS: readonly Tip[] = [
@@ -72,6 +92,11 @@ const TIPS: readonly Tip[] = [
 		tool: "run_luau",
 		says: 'tart.Find("Part") in Luau lists the place only, where game:GetDescendants() also has Studio\'s own UI, plugins and styles.',
 		fits: (steps) => steps.some((step) => step.tool === "run_luau" && LISTS_ALL.test(ran(step, "GetDescendants"))),
+	},
+	{
+		tool: "search_scripts",
+		says: 'tart.search_scripts({scripts: ["ServerScriptService.Combat:120-180"]}) reads those lines of a script, numbered, and {query} the lines that match, so no Source needs to be cut by hand.',
+		fits: (steps) => steps.some((step) => step.tool === "run_luau" && cutsSource(ran(step, ".Source"))),
 	},
 	{
 		tool: "open",

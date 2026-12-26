@@ -32,6 +32,7 @@ const QUESTIONS = {
 	clearedBackAfterUndo: ["false", "the same goes for ClearAllChildren", "ClearAllChildren comes back, so only Destroy() needs saying"],
 	unparentedBackAfterUndo: ["true", "Parent = nil is the undoable way to remove", "removals never come back: say so in the reply"],
 	sourceBackAfterUndo: ["false", "Source isn't tracked: Ctrl+Z can't bring a replacement for playtest's scripts back, and apply_fix leaves no step", "Source is tracked: record the swap and apply_fix, and drop Source from WAYS_TO_UNTRACKED in Steps.luau"],
+	editorSourceBackAfterUndo: ["false", "tart.Undo puts back what tart.Edit wrote, as built", "UpdateSourceAsync is tracked: drop Steps.Edited, and record tart.Edit"],
 	signals: [undefined, "whether this place hears of a change at once; the other kind only the specs cover"],
 	destroyedRefusesParent: ["true", "a destroyed instance is told by its locked Parent, as built", "tell it another way in Steps.luau"],
 	removalsHeard: ["true", "each instance of a destroyed tree is heard, and where it was, as built", "count the tree another way in Steps.luau"],
@@ -137,6 +138,26 @@ export const undo = [
 		const { made } = await state();
 		want(made.Slow === 2 && made.Fails === undefined, `left ${JSON.stringify(made)}`);
 	}, { seconds: 1.2 }),
+	check("undo-script", "tart.Edit changes a script for good and answers with the changed lines, open in the editor or not, and tart.Undo() puts it back", async ({ studio, state, run, want }) => {
+		const path = "ServerStorage.LiveUndoSteps.Shop";
+		const source = () => studio.probe("undo_state", { args: { source: path } });
+		await run('tart.Make("ModuleScript", { Name = "Shop", Source = "local a = 1\\nlocal b = 2\\nreturn a" }, game:GetService("ServerStorage").LiveUndoSteps)');
+		const original = await source();
+		for (const isOpen of [false, true]) {
+			const open = isOpen ? `game:GetService("ScriptEditorService"):OpenScriptDocumentAsync(game.${path}) ` : "";
+			const said = await run(`${open}${make("Beside")} return tart.Edit("${path}", {{"b = 2", "b = 3"}, {old = "return a", new = "return b"}})`);
+			want(said.includes(JSON.stringify(`${path}\n2: local b = 3\n3: return b`)), `the edit said: ${said}`);
+			want((await source()) === "local a = 1\nlocal b = 3\nreturn b", `it left ${await source()}`);
+			want(/was not found. Nothing was changed/.test(await run(`return tart.Edit("${path}", {{"b = 3", "b = 4"}, {"gone", ""}})`)), "an edit that doesn't fit didn't say so");
+			await run("return tart.Undo()");
+			want((await source()) === original && !(await state()).made.Beside, `tart.Undo() left ${await source()}`);
+		}
+		const failed = await run(`tart.Edit("${path}", {{"b = 2", "b = 3"}}) error("on purpose")`);
+		want(/tart\.Undo\(\)/.test(failed), `a failed call said: ${failed}`);
+		await run("return tart.Undo()");
+		want((await source()) === original, `tart.Undo() of the failed call left ${await source()}`);
+		await run(`game:GetService("ScriptEditorService"):FindScriptDocument(game.${path}):CloseAsync()`);
+	}, { seconds: 1.5 }),
 	check("undo-redo", "a read keeps what the person can redo", async ({ state, run, want }) => {
 		await run(make("Redone"));
 		await state({ undo: true });

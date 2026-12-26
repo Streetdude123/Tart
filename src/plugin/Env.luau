@@ -15,6 +15,7 @@ local Steps = require(script.Parent.Exec.Steps)
 local Pictures = require(script.Parent.Lib.Pictures)
 local Query = require(script.Parent.Lib.Query)
 local Scene = require(script.Parent.Lib.Scene)
+local ScriptEdit = require(script.Parent.Lib.ScriptEdit)
 
 local state: { [string]: any } = {}
 
@@ -35,6 +36,7 @@ local Env: { [string]: any } = {
 	Rows = Query.Rows,
 	Count = Query.Count,
 	Grep = Query.Grep,
+	Edit = ScriptEdit.Edit,
 	Drawn = Drawn.Frames,
 	Shot = Pictures.Shot,
 	Film = Pictures.Film,

@@ -52,7 +52,7 @@ They imitate Roblox, so confirm the final result in Studio with Tart.
 - **Short answers.** Similar rows share one header, repeated log lines are printed once, and a reply over 12,000 characters becomes an overview of about 2,500, unless leaving out one huge script makes the rest fit. All of it stays available through `tart.out(id)`.
 - **The game's real state.** In a playtest, `run_luau` runs beside the game's own scripts, so `require` returns the module the game is using and not a fresh copy.
 - **Playtests that end.** A test counts as stopped only once its window has closed. Errors the game threw along the way are in the reply, asked for or not.
-- **Undo.** Each edit the agent makes with `run_luau` is one step in Studio's undo history.
+- **Undo.** Each edit the agent makes with `run_luau` is one step in Studio's undo history. That history doesn't hold script text, so `tart.Undo()` puts back what `tart.Edit` changed.
 - **A steady connection.** A small background process on `127.0.0.1:8792` holds the link to Studio, so restarting your agent or opening a second one doesn't drop it.
 
 ## Setup
@@ -109,6 +109,7 @@ In a script, every tool is `await tart.<name>(args)`.
 | `query` | Finds instances by class and returns the path of each with the fields you name, or only a count. |
 | `get_tree` | Shows what is under an instance, with similar siblings on one line. |
 | `search_scripts` | Reads the place's scripts, or those with a word in them: a few small ones and those you name whole, of others the lines and sizes. `drift: true` compares Studio with the files on disk. |
+| `tart.Edit` | Finds and replaces in a script for good, in Luau: `tart.Edit("ServerScriptService.Shop", {{"price = 5", "price = 6"}})`. It answers with the lines that changed. |
 | `count_lines` | Lists scripts by length and marks the ones with hot loops. |
 | `get_logs` | Reads Studio's output. |
 | `define`, `libs` | Keep a Luau module for this place, so later calls can use it as `tart.lib.<Name>`. |

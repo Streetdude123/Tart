@@ -161,6 +161,16 @@ ask("removalsHeard", function()
 	connection:Disconnect()
 	return heard == 2 and (isIn == 2 or not isImmediate)
 end)
+ask("editorSourceBackAfterUndo", function()
+	local module = Instance.new("ModuleScript")
+	module.Source = "return 1"
+	module.Parent = home
+	record(nothing)
+	record(function() game:GetService("ScriptEditorService"):UpdateSourceAsync(module, function() return "return 2" end) end)
+	History:Undo()
+	task.wait(0.1)
+	return module.Source == "return 1"
+end)
 ask("movesHeardAsRemovals", function()
 	local box, part = add("Box"), add("Part")
 	local heard = false

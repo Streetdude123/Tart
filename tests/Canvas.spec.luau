@@ -45,7 +45,7 @@ Spec["tart.Render sends what was drawn, with the pixels unless there are too man
 	end })
 	task.wait(0.5)
 	local modules: any = { Bridge = window.load("Bridge"), Drawn = {}, Host = { UserId = function(): number return 7 end }, Libs = {}, Pictures = {}, Runner = {}, Steps = {}, Query = {}, Reply = Reply }
-	for _, name in { "Scene", "Bench", "Equiv", "Exploit", "Lint", "Load", "Profile", "Remotes", "Style", "Serialize", "GameVm" } do
+	for _, name in { "Scene", "ScriptEdit", "Bench", "Equiv", "Exploit", "Lint", "Load", "Profile", "Remotes", "Style", "Serialize", "GameVm" } do
 		modules[name] = {}
 	end
 	modules.Canvas = load(function() error("not allowed") end)

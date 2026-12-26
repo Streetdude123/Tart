@@ -189,6 +189,60 @@ Spec["what a run made itself or only moved out doesn't stop its rollback"] = fun
 	end
 end
 
+Spec["tart.Undo takes back script edits too, which the history doesn't hold, in the order things were done"] = function()
+	local studio = open()
+	local text = "old"
+	local function edit(new: string, fails: boolean?): string?
+		local before = text
+		local _, _, note = studio.run(`script.Source to {new}`, function()
+			studio.Steps.WillType()
+			studio.typed("Shop")
+			text = new
+			studio.history.signals.ItemChanged.fire(studio.folder.Start, "Source")
+			studio.Steps.Edited(studio.folder.Start, function(): boolean
+				if text ~= new then return false end
+				text = before
+				return true
+			end)
+			if fails then error("broken") end
+		end)
+		task.wait()
+		return note
+	end
+	edit("one")
+	studio.run("part", function() studio.part("New") end)
+	expectContains(edit("two", true) :: string, "tart.Undo() takes them back")
+	assert(studio.Steps.OthersDid() == nil or not string.find(studio.Steps.OthersDid() :: string, "Shop"), "its edit counts as the person's typing")
+	expectContains(studio.Steps.Undo(), "to two")
+	assert(text == "one" and studio.has("New"), text)
+	studio.Steps.Undo()
+	assert(text == "one" and not studio.has("New"), text)
+	-- A person's own step isn't in the way of a script.
+	studio.person("Dragged")
+	expectContains(studio.Steps.Undo(), "to one")
+	assert(text == "old" and studio.has("Dragged"), text)
+	expectContains(select(2, pcall(studio.Steps.Undo)) :: any, "isn't an agent's")
+
+	edit("three")
+	text = "typed since"
+	expectContains(studio.Steps.Undo(), "changed since, so it wasn't put back")
+	assert(text == "typed since")
+end
+
+Spec["tart.Undo of a run that made something and edited a script takes back both"] = function()
+	local studio = open()
+	local text = "new"
+	studio.run("both", function()
+		studio.part("New")
+		studio.Steps.Edited(studio.folder.Start, function(): boolean
+			text = "old"
+			return true
+		end)
+	end)
+	studio.Steps.Undo()
+	assert(text == "old" and not studio.has("New"))
+end
+
 Spec["tart.Undo says what it couldn't bring back, and Studio's lines about it are noise only then"] = function()
 	local studio = open()
 	studio.run("rebuild", function()

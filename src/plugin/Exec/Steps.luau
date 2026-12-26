@@ -8,7 +8,8 @@
 --
 -- A step may hold what others changed while the code waited, so a failed run is taken back only when it never waited.
 -- Undo also can't bring back a destroyed instance or a script's old Source, so a run that lost either keeps the rest too:
--- the place is as it was, or as the run left it.
+-- the place is as it was, or as the run left it. What tart.Edit writes in a script isn't in the history either, so
+-- tart.Undo puts that back itself.
 
 local RunService = game:GetService("RunService")
 -- Only the edit session has a history, and this module is loaded into the game's own VM too, which may not even ask
@@ -45,16 +46,24 @@ type Open = {
 	changed: (() -> boolean)?,
 	hearing: Hearing,
 	mayType: boolean,
+	scope: any,
+	edited: Edited?,
 }
 
+-- The scripts a run edited, and when it last did, among the steps of `madeAt`.
+type Edited = { name: string, at: number, scripts: { Script } }
+-- Puts the old text back, unless the script holds something else by now. Yields.
+type Script = { instance: Instance, putBack: () -> boolean }
+
 -- What an undo of a run so far wouldn't bring back.
-type Hearing = { Lost: () -> string?, Stop: () -> (), Forget: () -> () }
+type Hearing = { Edited: (Instance) -> (), Lost: () -> string?, Stop: () -> (), Forget: () -> () }
 
 local TITLE_LENGTH = 40
 local ROLLED_BACK = "Its changes were rolled back."
 local LEFT = "Its changes are still there: it waited, so others may have edited meanwhile. tart.Undo() takes back the last step, theirs included."
 local NOT_UNDONE = "Its changes are still there; Studio didn't undo them."
 local UNRECORDED = "Any changes it made are still there."
+local EDITED = "Its script edits are still there; tart.Undo() takes them back."
 
 -- What Studio prints for each instance an undo can't put back.
 local LOCKED = "^The Parent property of .* is locked, current parent: "
@@ -79,6 +88,10 @@ local undoneHere: string? = nil
 -- What an undo of each step wouldn't bring back, for those that lost something.
 local lostBy: { [string]: () -> string? } = {}
 local remembered: { string } = {}
+-- Which step came after which edit. The names alone don't tell, since they begin again when the plugin does.
+local clock = 0
+local madeAt: { [string]: number } = {}
+local edits: { Edited } = {}
 local undoing = 0
 local typedUntil = 0
 
@@ -94,7 +107,10 @@ local function cut(name: string): Cut
 	Hands.Own(name)
 	local ok: boolean, problem: any = pcall(History.FinishRecording, History, id, Enum.FinishRecordingOperation.Commit)
 	if not ok then warn(`[Tart] couldn't end an undo step: {problem}`) end
-	return if top() == name then "made" else "empty"
+	if top() ~= name then return "empty" end
+	clock += 1
+	madeAt[name] = clock
+	return "made"
 end
 
 -- Whatever changed since the last step is this one's.
@@ -201,6 +217,10 @@ local function hear(code: string): Hearing
 	end
 
 	local hearing: Hearing = {} :: any
+	local canPutBack: { [Instance]: boolean } = {}
+	function hearing.Edited(instance: Instance)
+		canPutBack[instance] = true
+	end
 	-- Such as "destroyed 41 instances", or nil when an undo brings everything back.
 	function hearing.Lost(): string?
 		local destroyed, scripts, skipped = 0, 0, 0
@@ -217,8 +237,8 @@ local function hear(code: string): Hearing
 		for instance, was in wasArchivable do
 			if instance.Archivable ~= was and not gone[instance] then skipped += 1 end
 		end
-		for _ in rewritten do
-			scripts += 1
+		for instance in rewritten do
+			if not canPutBack[instance] then scripts += 1 end
 		end
 		local parts: { string } = {}
 		if heard > MOST_REMOVALS then
@@ -334,6 +354,7 @@ function Steps.Begin(code: string): Step?
 		left = false,
 		refused = false,
 		mayType = mentions(code, WAYS_TO_TYPE),
+		scope = scope,
 	}
 	-- Whatever changed before now is the run's that was last at work, or nobody's here.
 	local latest: Open? = nil
@@ -379,10 +400,14 @@ function Steps.Begin(code: string): Step?
 				if not wouldLoseRedo() then cut(open.name) end
 			end
 		end
-		if open.ok or step.note or open.isOwn then return end
+		if open.ok or step.note then return end
+		if open.isOwn then
+			step.note = if open.edited then EDITED else nil
+			return
+		end
 		remember(open)
 		local what: string? = open.hearing.Lost()
-		step.note = if open.left then LEFT elseif open.refused or open.changed then UNRECORDED else nil
+		step.note = if open.left then LEFT elseif open.refused or open.changed then UNRECORDED elseif open.edited then EDITED else nil
 		if what then step.note = `{step.note or UNRECORDED} It {what}, which undo can't bring back.` end
 	end
 	local callOff = Scope.Cleanup(finish)
@@ -392,7 +417,7 @@ function Steps.Begin(code: string): Step?
 	end
 
 	local function rollBack()
-		if open.waited or open.isOwn or open.changed then return end
+		if open.waited or open.isOwn or open.changed or open.edited then return end
 		local made: Cut = cutFor(open)
 		if areSignalsDeferred() then
 			task.defer(task.spawn, coroutine.running())
@@ -455,14 +480,71 @@ function Steps.Passing(what: string): Passing
 	} :: any
 end
 
--- What code sees as `tart.Undo`: takes back the last step in the history if it's an agent's, and returns its name.
+local function current(): Open?
+	local scope: any = Scope.Current()
+	while scope do
+		for index = #running, 1, -1 do
+			if running[index].scope == scope then return running[index] end
+		end
+		scope = scope.parent
+	end
+	return nil
+end
+
+-- Before code changes the text in a script's editor, or that would count as the person's typing.
+function Steps.WillType()
+	local open = current()
+	if open then open.mayType = true end
+end
+
+function Steps.Edited(instance: Instance, putBack: () -> boolean)
+	local open = current()
+	if not open then return end
+	local edited: Edited = open.edited or { name = open.name, at = 0, scripts = {} }
+	if not open.edited then
+		open.edited = edited
+		table.insert(edits, edited)
+		if #edits > MOST_REMEMBERED then table.remove(edits, 1) end
+	end
+	clock += 1
+	edited.at = clock
+	table.insert(edited.scripts, { instance = instance, putBack = putBack })
+	open.hearing.Edited(instance)
+end
+
+-- Says which scripts it couldn't put back.
+local function putBack(edited: Edited): string?
+	table.remove(edits, table.find(edits, edited))
+	for _, open in running do
+		if open.edited == edited then open.edited = nil end
+	end
+	Steps.WillType()
+	local kept: { string }, isKept: { [Instance]: boolean } = {}, {}
+	for index = #edited.scripts, 1, -1 do
+		local instance = edited.scripts[index].instance
+		if isKept[instance] or edited.scripts[index].putBack() then continue end
+		isKept[instance] = true
+		table.insert(kept, instance:GetFullName())
+	end
+	return if #kept > 0 then `{table.concat(kept, ", ")} changed since, so it wasn't put back` else nil
+end
+
+-- What code sees as `tart.Undo`: takes back the last step in the history if it's an agent's, with the scripts that run
+-- edited, and returns its name.
 function Steps.Undo(): string
 	if not History then error("only the edit session has undo steps", 2) end
 	local latest: Open? = running[#running]
 	-- An edit of the code that asks is its own last step.
 	if latest and not latest.isOwn and not latest.changed and cutFor(latest) == "made" then remember(latest) end
 	local name: string? = top()
-	if not name or not string.find(name, "^Tart %d+:") then
+	local isAgents: boolean = name ~= nil and string.find(name, "^Tart %d+:") ~= nil
+	local edited: Edited? = edits[#edits]
+	-- Somebody else's step on top may cover one that the run left besides.
+	if edited and edited.name ~= name and (if isAgents then (madeAt[name :: string] or 0) < edited.at else not name or not madeAt[edited.name]) then
+		local problem = putBack(edited)
+		return if problem then `{edited.name} ({problem})` else edited.name
+	end
+	if not name or not isAgents then
 		error(if name then `the last undo step is "{name}", which isn't an agent's` else "there is nothing to undo", 2)
 	end
 	local ok: boolean, problem: any = undoTop()
@@ -470,7 +552,14 @@ function Steps.Undo(): string
 	undoneHere = name
 	local lost = lostBy[name]
 	local what: string? = if lost then lost() else nil
-	return if what then `{name} (it {what}, which undo can't bring back)` else name
+	local kept: string? = nil
+	for _, one in table.clone(edits) do
+		if one.name == name then kept = putBack(one) end
+	end
+	local notes: { string } = {}
+	if what then table.insert(notes, `it {what}, which undo can't bring back`) end
+	if kept then table.insert(notes, kept) end
+	return if #notes > 0 then `{name} ({table.concat(notes, "; ")})` else name
 end
 
 return Steps

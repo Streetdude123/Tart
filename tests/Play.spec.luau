@@ -368,4 +368,23 @@ Spec["a click finds the button that says the words"] = code(function()
 	says(why(me.input.Click, "Buy"), '2 buttons say "Buy": PlayerGui.Hud.One, PlayerGui.Hud.Three')
 end)
 
+Spec["a number alone is what a button says, and two are a place"] = code(function()
+	local me = newPlayer()
+	local clicked: { string } = {}
+	local function click(...: any)
+		me.sent = {}
+		me.input.Click(...)
+		table.insert(clicked, table.concat(me.sent, "|"))
+	end
+	me.gui("TextButton", "Slot", me.hud, { 10, 0, 100, 40 }, { Text = "1" })
+	click("1")
+	click("1", "right")
+	click("120", "170")
+	click(120, 170)
+	for index, button in { "MouseButton1", "MouseButton2", "MouseButton1", "MouseButton1" } do
+		assert(clicked[index] == `{button} down|{button} up`, `{index}: {clicked[index]}`)
+	end
+	says(why(me.input.Click, "7"), 'no button on screen says "7". There are [1]')
+end)
+
 return Spec

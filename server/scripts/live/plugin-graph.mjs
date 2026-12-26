@@ -56,8 +56,9 @@ export class PluginGraph {
 
 	/** The fields that `local` is put in, if a table's fields are all it's used for. */
 	#onlyOffered(text, local) {
-		const uses = text.split("\n").filter((line) => new RegExp(`(?<![\\w."'])${local}\\b(?!["'])`).test(line) && !new RegExp(`^\\s*local ${local}\\b`).test(line));
-		const fields = uses.map((line) => new RegExp(`^\\t+(\\w+) = ${local}(?:\\.\\w+)?,$`).exec(line)?.[1]);
+		const [says, declares, puts] = [`(?<![\\w."'])${local}\\b(?!["'])`, `^\\s*local ${local}\\b`, `^\\t+(\\w+) = ${local}(?:\\.\\w+)?,$`].map((pattern) => new RegExp(pattern));
+		const uses = text.split("\n").filter((line) => says.test(line) && !declares.test(line));
+		const fields = uses.map((line) => puts.exec(line)?.[1]);
 		return uses.length > 0 && fields.every(Boolean) ? fields : undefined;
 	}
 

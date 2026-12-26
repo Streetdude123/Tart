@@ -1,6 +1,6 @@
 # Benchmark: Monumental High Gothic Cathedral Citadel
 
-The results here were measured on Gizmo, before Tart was split off from it. Tart hasn't been put through it.
+The results here were measured on Gizmo, before Tart was split off from it. Tart hasn't been put through it. To do that, read Tart for Gizmo and `tart` for `gizmo` in the protocol.
 
 A repeatable Roblox Studio building benchmark comparing MCP backends (e.g., **Gizmo MCP code mode** vs. **Roblox Studio MCP**) or model/effort configurations on a complex, multi-zone architectural build.
 
@@ -9,7 +9,7 @@ A repeatable Roblox Studio building benchmark comparing MCP backends (e.g., **Gi
 1. **Identical Agents:** Both runs **must use the exact same model and reasoning/effort setting** unless explicitly testing a model comparison.
 2. **Sequential Execution on a Clean Scene:** Run one agent at a time against the same Roblox Studio place. Before starting the next run, archive the previous build (e.g., move it to `ServerStorage`) so `workspace` starts clean while preserving both builds for inspection.
 3. **Full Visual Reference Pack:** Provide every tasked agent with:
-   - All **8 original full-resolution reference screenshots** (overview, low front, elevated front, left side elevation, skybridge/spire close-up, rear apse, interior gallery view, and high interior nave view).
+   - All **8 original full-resolution reference screenshots** (overview, low front, elevated front, left side elevation, skybridge/spire close-up, rear apse, interior gallery view, and high interior nave view). The repo has only four of them, in [one picture](../assets/benchmarks/cathedral/reference.jpg).
    - **2×2 overlapping tiled quadrants** of every screenshot (32 tiles total, ~5% overlap per seam) so fine architectural details (rose window spokes, jamb/knight statues, Greek-key frieze, double-tiered flying buttresses, roof rafters, interior vaulted ribs, wheel chandeliers, compass-rose floor medallion, and pews) are legible at native resolution.
 4. **Strict Tool Isolation:**
    - **Gizmo MCP run:** Only Gizmo MCP (`execute` in code mode, including `gizmo.define`, `gizmo.Scene.Lint` and `gizmo.capture_view`); zero Roblox Studio MCP calls. The 2026-12-14 baseline predates `capture_view` and used Roblox's `screen_capture` for the visual review.

@@ -20,19 +20,14 @@ The user picks refs and direction, sees check-ins and signs off. Between check-i
 | low end | phone copy; for VFX also the lowest graphics level, which you may have to ask the user to set | text under ~11px real, mushy detail, effects vanish |
 | motion | filmstrip of every animated state | an effect hides info or reads as noise |
 | every state | normal, urgent, empty, longest text, error, selected | a state nobody rendered |
-| critic panel | below | lowest panel score under the target bar |
+| critic panel | below | lowest panel score under 8, or the bar the spec sets |
 
 - **Big effects get shown before they're kept.** Motion covering much of the screen or firing often goes to the user as a clip or filmstrip, even if critics like it.
 - **Don't invent style.** A colour, font or effect type the spec or design document doesn't cover goes in Open questions for the next check-in.
 
 ## The quality bar
 
-Check every pass against its kind's full list in [quality-bars.md](references/quality-bars.md). The short version:
-
-| kind | must be true |
-|---|---|
-| UI / HUD | cold read names the right first thing; 3+ value steps; reads in grayscale; same look at min and max size; no [generic tells](../tart-visual-loop/references/ui-library.md); motion only on change |
-| VFX | readable at gameplay distance and low graphics; anticipation, peak, tail; contrasts with the scene; cleans itself up; within the particle budget |
+Check every pass against its kind's list, UI and HUD or VFX, in [quality-bars.md](references/quality-bars.md). A line that doesn't hold goes on the fix list.
 
 ## Juice
 
@@ -69,7 +64,7 @@ Before the first panel, read [critic-panel.md](references/critic-panel.md) for t
 
 - **Stills:** render like the main ref (tart-visual-loop says with which tool), then `pass-sheet.py compare <out> <renders...> --ref <main ref>`. It writes `<out>-gray.png`, `<out>-phone.png` (each render shrunk and blown back up) and `<out>-vs-ref.png`.
 - **Size sweep:** a whole screen is one `capture_view devices=[...]` picture already. For a component, `mount_story` at each `size`, then `pass-sheet.py strip <out>.png <files...> --vertical`.
-- **Motion:** make the effect deterministic (pass the clock in, or expose `Render(view, t)`), draw 6–10 frames, and `pass-sheet.py strip` them with `--labels 0,0.07,0.14`. Live, call `tart.Film(seconds, count)` where the effect starts ([how](../tart-debugging/SKILL.md#what-the-player-sees)): one timed sheet, up to 20 pictures a second with Studio's window in front and 5 behind another.
+- **Motion:** make the effect deterministic (pass the clock in, or expose `Render(view, t)`), draw 6–10 frames, and `pass-sheet.py strip` them with `--labels 0,0.07,0.14`. Live, call `tart.Film(seconds, count)` where the effect starts: one timed sheet, ready for the critics ([how, and how fast it can go](../tart-debugging/SKILL.md#what-the-player-sees)).
 - Save under `refs/passes/` with the pass number.
 
 ## Lessons

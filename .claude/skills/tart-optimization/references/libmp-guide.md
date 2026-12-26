@@ -1,6 +1,6 @@
-# LibMP guide (verbatim from github.com/Roblox/libmp/docs/SKILL.md)
+# LibMP guide (verbatim from github.com/Roblox/libmp/docs/SKILL.md, without its API section)
 
-Concepts, agent notes, and the two reference iterators. The API tables are in `libmp-api.md`; the scope catalogue is in `scopes/`. `execute_luau` in this text means Tart's `run_luau`; `require("@rbx/LibMP")` doesn't exist here -- use `tart.Profile.LibMP()`.
+Concepts, agent notes, and example code for log iterators, counters and long captures. The API tables are in `libmp-api.md`; the scope catalogue is in `scopes/`. `execute_luau` in this text means Tart's `run_luau`; `require("@rbx/LibMP")` doesn't exist here -- use `tart.Profile.LibMP()`.
 
 # Roblox Performance Profiling
 
@@ -661,7 +661,3 @@ if segmentCount > 0 and session:SelectTrack(trackIndex) then
 end
 session:Dispose()
 ```
-
-
----
-

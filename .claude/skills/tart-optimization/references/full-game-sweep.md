@@ -4,8 +4,8 @@ Use this guide for broad discovery, startup analysis, and multi-client baselines
 
 ## Step 0 — ask, then read the ledger
 
-One question before anything runs, because "optimize the game" and "the boss fight stutters"
-are different passes. Ask it with AskUserQuestion, one call, all four at once:
+Ask before anything runs, because "optimize the game" and "the boss fight stutters" are different
+passes. One AskUserQuestion call, all four at once:
 
 1. **Where does it feel slow, and what's the target?** A place, a moment, a system, a player
    count — or "don't know, find it". The target (60 fps on a phone, server heartbeat ≥ 55,
@@ -19,9 +19,9 @@ are different passes. Ask it with AskUserQuestion, one call, all four at once:
 4. **How far on my own?** Stop after each report, or work the whole shortlist and only stop at
    a playtest with `scripts`.
 
-Don't wait on a long answer. "Don't know, find it" is the common one and it's a real answer:
-it means the pass starts with `profile_scripts {}`, then **exploration** in Step 4. If they name a moment ("when a lot of
-enemies are alive"), that moment is your load and everything else is context.
+"Don't know, find it" is a real answer: the pass starts with `profile_scripts {}`, then
+**exploration** in Step 4. If they name a moment ("when a lot of enemies are alive"), that moment is
+your load and everything else is context.
 
 Then:
 
@@ -34,57 +34,51 @@ they stopped. An empty ledger is a fresh pass.
 
 ## Step 1 — base frames: the idle game, fully loaded
 
-Before reading any code, capture what the game spends when nothing is happening: one playtest,
-wait until the character is fully loaded — the game's own controllers and custom setup
-included, not just `CharacterAdded` — then observe a few seconds of a player standing still.
+Before reading any code, capture a few seconds of a player standing still in the loaded game.
 Everything in those frames runs whether anyone plays or not: per-frame loops, polling, idle NPC
 AI, UI refreshes. It's the floor, and it tells the scan where to look first.
 
-**The readiness marker.** `tart.Load.Ready` waits for two attributes on the Player that the game
-sets itself, and each comes with an empty profiler scope of the same name so LibMP can see the
-exact frame it happened in:
+```json
+{ "observe": { "seconds": 4 }, "top": 30, "name": "base" }
+```
+
+With no playtest open, `profile_scripts` starts one and waits until both sides have loaded and stopped
+building. If this game needs longer (controllers that start late, a menu to get past), let a
+`.tart/ready.client.luau` or `.tart/ready.server.luau` say when: `tart.help("ready")`.
+
+Read it like any report ([Reading the report](profiling-howto.md#reading-the-report)). What you want
+out of it: the base frame time and p95, every `Script_<Name>` / `::label` / `$Script` row in the
+top 30, `Lua/GC` and heap.
+
+**Slow joins.** The reply says how long the game took to be ready when that was over 2 s. If it is
+over 5 s, or the user mentioned join lag, stop the test and capture the load itself, which the wait
+above skips:
+
+```json
+{
+  "ready": false,
+  "events": [
+    { "at": 0, "context": "client", "code": "ctx.ready = { tart.Load.Ready() }" },
+    { "at": 0, "context": "server", "code": "ctx.load = tart.Profile.Observe(4, { top = 30, dump = true, name = 'load' })" }
+  ]
+}
+```
+
+`tart.Load.Ready` returns how it decided and the seconds it took since Tart connected. Without help that is a guess, `"settled"`:
+the appearance has loaded and nothing was added to the character or PlayerGui for 1.5 s. For the
+exact frame, ask the user to add a marker where setup ends, saying which file and line (it costs
+nothing outside a capture), and pass `{ marker = true }`:
 
 ```lua
--- server: end of per-player setup (data loaded, character set up)
-player:SetAttribute("TartServerReady", true)
-debug.profilebegin("TartServerReady")
-debug.profileend()
-
 -- client: after every controller has started and the character is set up
 Players.LocalPlayer:SetAttribute("TartClientReady", true)
 debug.profilebegin("TartClientReady")
 debug.profileend()
 ```
 
-Grep the repo for `TartClientReady` first. If it's missing, find the end of the client bootstrap
-(after the last controller's start/init, after the character-setup code) and the end of the
-server's per-player setup, and ask the user to add those lines there — say exactly which file and
-line and why, since it's their code. Both cost nothing outside a capture. If setup runs again per respawn and you'll profile
-respawns, set them back to false on `CharacterRemoving`. Without markers, `Ready` falls back to
-"settled": the appearance has loaded and nothing has been added to the character or PlayerGui for
-1.5 s. That's a guess, and the report says which one it was.
-
-One timeline:
-
-```json
-{
-  "players": 1,
-  "keepOpen": true,
-  "events": [
-    { "at": 0, "context": "client", "code": "local how, took = tart.Load.Ready({ marker = true })\nctx.ready = how\nctx.readySeconds = took" },
-    { "at": 0, "context": "server", "blocking": true, "code": "ctx:Await('ready', 40)\ntask.wait(1)\nctx.base = tart.Profile.Observe(4, { top = 30, name = 'base' })" }
-  ]
-}
-```
-
-(`marker = false` when the game has no markers.) Read it like any report ([Reading the
-report](profiling-howto.md#reading-the-report)). What you want out of it: the base frame time and p95, every `Script_<Name>` / `::label`
-/ `$Script` row in the top 30, `Lua/GC` and heap, and the time to ready. A slow ready (> 5 s, or
-the user mentioned join lag) gets a second capture of the load window itself: an `Observe`
-started at `at = 0` without waiting. In that capture the `TartClientReady` /
-`TartServerReady` scope marks the frame setup finished (`FindTimerId("*TartClientReady", true)`,
-then the per-frame snippet in [Digging deeper](profiling-howto.md#digging-deeper)): everything before it is load cost,
-everything after is base frames.
+The server's twin is `TartServerReady` on the Player, at the end of its per-player setup; `marker`
+waits for both. In the capture, `FindTimerId("*TartClientReady", true)` and the per-frame snippet in
+[Digging deeper](profiling-howto.md#digging-deeper) find that frame: everything before it is load cost.
 
 If base frames already blow the Step 0 target, that's the pass: the idle game is too expensive
 before anyone plays.
@@ -92,9 +86,8 @@ before anyone plays.
 ## Step 2 — code analysis: one subagent reads every script
 
 The scan runs in **one subagent**, not in this session: it reads every line of the game's own
-code, and doing that here would fill your context with code that turns out to be fine. That's
-two agents for the scan and the deep read, three with the labeller. Never more unless the user
-asks.
+code, and doing that here would fill your context with code that turns out to be fine. With the deep
+read and the labeller that makes three agents at most, unless the user asks for more.
 
 1. Write the map. It says who calls what; it doesn't decide what gets read.
    ```
@@ -103,11 +96,8 @@ asks.
 2. Send the scan prompt from [scan.md](scan.md) with its slots filled. It runs in the
    background, so take the baseline (Step 4) while it does.
 
-It reads every file in the map in full, plus the scripts that only exist in Studio, and keeps a
-notes file so nothing is lost when its context gets compacted. Then it greps call sites to work
-out how often each function runs, and judges cost × rate × copies. It comes back with coverage, a
-shortlist ranked by multiplier then tier, quick wins, callers, label entry points, existing
-labels, copy counts, style notes, and what it checked and found fine. If COVERAGE is short of the
+It comes back with coverage, a shortlist ranked by multiplier then tier, quick wins, callers, label
+entry points, existing labels, copy counts, style notes, and what it checked and found fine. If COVERAGE is short of the
 map's file count, send a second scan for just the missing files.
 
 Then, in this session:
@@ -148,20 +138,16 @@ the source and stays.
    missing one is an unbalanced pair or code that didn't run in the window. A script that fails
    to compile gets its labels taken back out straight away (git has the previous version).
 
-From here every `Profile.Observe` and `Profile.Hammer` passes these in `labels`. `profile_scripts` has no such option. If the Step 1 base frames were mostly
-`$Script`, re-run that timeline once now: it's one call, and the rank in Step 5 gets names.
+From here every `Profile.Observe` and `Profile.Hammer` passes these in `labels`. `profile_scripts` has
+no such option. If the Step 1 base frames were mostly `$Script`, take them again once now, and the
+rank in Step 5 gets names.
 
 ## Step 3 — the deep read
 
 Once the scan is back, one reviewer reads the worst scripts again: up to 5
 from the shortlist, skipping files whose findings are all micro or run once. The prompt is
-[The deep read](scan.md#the-deep-read--prompt-for-the-step-3-subagent). It reads each script and its callers in full against the
-checklist and [antipatterns.md](antipatterns.md), confirms or dismisses each scan finding, then looks
-past them for anything the scan missed.
-
-What comes back, per script: findings (function, lines, shape, runs, tier, whether the scan
-missed it, confidence, needs OK, readability, why, a fix sketch in the developer's style,
-callers) and DISMISSED (scan findings it thinks are wrong, with why). Drop a dismissed finding
+[The deep read](scan.md#the-deep-read--prompt-for-the-step-3-subagent). It confirms or dismisses each
+scan finding and looks past them for anything the scan missed. Drop a finding it lists as DISMISSED
 from the shortlist unless the base frames name it.
 
 It's still a hypothesis: nothing has run the game. Step 5 ranks it against the baseline, Step 6
@@ -176,15 +162,12 @@ interface and memory causes. This capture adds the frames:
 { "observe": { "seconds": 4 }, "top": 30, "name": "baseline" }
 ```
 
-That captures the game **as it runs** — no hammering — and lists the top scopes by self time, the
-slowest frames and what filled them.
-
-Something has to be driving it during those seconds — and by default **that's you**, not the
-user. Idle observation is only a baseline of the idle game. In order of preference:
+Something has to be driving the game during those seconds, and by default **that's you**, not the
+user. In order of preference:
 
 1. **The moment the user named.** Build it: a timeline whose `server` event puts the game into
    that state (spawn the enemies, set the wave, give the player the item) and whose `client`
-   events act it out (`input:Tap`, `tart.Load.Wander`, the remotes the UI would fire), with the
+   events act it out (`input.WalkTo`, `input.Use`, `input.Click("Buy")`, `tart.Load.Wander`), with the
    `Observe` inside it. Reproducible, so the after-fix capture is the same load.
 2. **Exploration, when nobody named anything.** Learn the game before profiling it, all in a
    couple of calls: `get_tree` on `ReplicatedStorage.Remotes` (or wherever the remotes are) and
@@ -242,3 +225,9 @@ A scan or deep-read finding that shows in neither the base frames nor the baseli
 however confident it is. One that does, at the top, is the next item. Once the Step 0 target is
 met, ask before working the remaining micro groups; until then, keep going until what's left
 measures within noise. Re-rank after every applied fix — removing the top item changes what's next.
+
+Three things move an item up its tier: it grows with uptime; it unblocks others (a presence table for
+state makes polls and guards cheap afterwards); or the engine already complains in the log (a track
+cap, a memory ceiling, a DataStore budget), which is a bug today. The size of the edit is risk, never
+merit. For what you leave alone, report the number: "measured at 0.24 ms/s per entity, below the
+floor" is a finding, "looked fine" is not.

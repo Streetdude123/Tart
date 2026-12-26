@@ -68,7 +68,7 @@ Each turn is one pass. Start the next when the last is judged, not on a timer.
 
 1. **Build** with the matching guide.
 2. **Render in the ref's framing.**
-   - A whole screen: in a playtest, `capture_view devices=["desktop","phone"]`, real pixels on each device in one picture ([what it can't do](../tart-ui/SKILL.md#the-loop)).
+   - A whole screen: in a playtest, `capture_view maxSide=1920`, the player's view, to set beside the ref. Then `capture_view devices=["desktop","phone"]` for both in one smaller picture ([how, and its limits](../tart-ui/SKILL.md#the-loop)).
    - One component: `mount_story`, with `size=[w,h]` for a small one. Its text and plates are approximate ([what it draws](../tart-styling/SKILL.md#looking-at-it)), so don't have fonts or plates scored from it.
    - An icon: the tart-icons workflow.
 
@@ -106,7 +106,7 @@ Every 2 passes, and whenever the cold read gets the purpose wrong, show the late
 - At least half the refs come from shipped non-Roblox games. Most Roblox simulator UI *is* the generic look.
 - Check each ref's year. A live game's UI from two years ago is usually gone, so get current captures (`yt <url> --at`).
 - The user picks the style direction before the main ref.
-- Check every pass on phone and desktop, plus the smallest and largest sizes the mount code's clamps allow.
+- Check every pass at the smallest and largest sizes the mount code's clamps allow, besides phone and desktop.
 - Judge anything animated from [filmstrips](../tart-polish/SKILL.md#capturing), not stills.
 
 ## Match the look, don't copy

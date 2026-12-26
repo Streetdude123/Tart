@@ -26,13 +26,13 @@ src/client/<Name>.client.luau  controller: Stage + Design.Link, mounts the scree
 ## The loop
 
 1. `mount_story story=<component path> controls={...} audit=true` returns the picture and the `audit_ui` report in one call. Add `keep=true` to leave the mount in `StarterGui.TartStory` for `inspect_style`, `run_luau` or a second audit.
-2. A FAIL is fixed before anything else. `mount_story` audits with the default limits. For the limits in `refs/spec.md`, mount with `keep=true` and call `audit_ui limits={...}`.
-3. Edit, let Rojo sync, mount again. Every module the story reaches is loaded fresh from source, so the edit is what runs.
+2. Fix every FAIL before anything else. `mount_story` audits with the default limits. For the limits in `refs/spec.md`, mount with `keep=true` and call `audit_ui limits={...}`.
+3. Edit, let Rojo sync (`tart.sync()` connects the project if nothing does), mount again. Every module the story reaches is loaded fresh from source, so the edit is what runs.
 4. Check rows by numbers ([Alignment](../tart-styling/SKILL.md#alignment)).
-5. Check the whole screen on every device in one picture. In a playtest, open the screen, then `capture_view devices=["desktop","phone","phone portrait","tablet"]`: what the player sees on each, HUD and touch controls included. It takes up to 6, also `console` or a Studio device id, and puts the device back.
+5. Check the whole screen on every device in one picture. In a playtest, open the screen from client code (`input.Click("Shop")` presses the button that says so, `Screen()` lists what is on screen), then `capture_view devices=["desktop","phone","tablet"]`: what the player sees on each, HUD and touch controls included. It takes up to 6, also `phone portrait`, `console` or a Studio device id, and puts the device back.
 6. Before done, look at it in a fresh playtest: some rules reach the edit view but not the client ([Edit view vs playtest](../tart-styling/SKILL.md#edit-view-vs-playtest)).
 
-**What `devices` can't do:** show a mounted story (use `mount_story size=[w,h]`), show more than one view per call, show motion, or measure how fast a real phone runs it. In edit it takes one `cameras` entry with `context="plugin"` and leaves the UI out. An upright device is refused while `StarterGui.ScreenOrientation` is a landscape one. To play a whole test on a device, use `playtest action="start" device="phone"`. `run_timeline` has no `device` of its own and runs in the test that is open.
+**What `devices` can't do:** show a mounted story (use `mount_story size=[w,h]`), show more than one view per call, show motion, or measure how fast a real phone runs it. In edit it takes one `cameras` entry with `context="plugin"` and leaves the UI out. One upright device fails the whole call while `StarterGui.ScreenOrientation` is a landscape one. To play a whole test on a device, use `playtest action="start" device="phone"`.
 
 The human sees the same stories in the UI Labs plugin (asset 14293316215). Use only what both mounts provide.
 
@@ -106,7 +106,7 @@ end,
 **React and Roact stories** (`{ react, reactRoblox, story, controls }`, `{ roact, story, controls }`) work in both mounts too, for a game that already uses one. `story(props)` gets plain values in `props.controls` and returns an element; `story` itself can't be an element. Fusion stories only work in UI Labs.
 
 Story rules:
-- `require(script.Parent)` for the component, and `Design.Link(props.target)` first. Without the link, UI Labs shows grey default labels.
+- `require(script.Parent)` for the component, and `Design.Link(props.target)` first. Without the link, UI Labs shows grey default labels, which `mount_story` hides by linking `Design` itself.
 - Use `props.target` only: no `StarterGui`, `Players` or `tart.*`.
 - Page stories go on `Stage.new(props.target, Vector2.new(1920, 990))`.
 - Never yield. UI Labs abandons yielding stories (`CreateHumanoidModelFromDescription` yields, `Stage.Dummy()` doesn't).
@@ -119,7 +119,7 @@ If [r-interface](https://github.com/Anime-Vanguards/r-interface) is installed (`
 
 `r-interface render --story src/HexStat.story.luau --viewport 844x390 --dir <absolute folder>` (`--out` instead of `--dir` when it was built from source)
 
-For UI that exists only in Studio, `export_rbxm` it and pass `--model <file>` instead of `--story`. StyleSheet rules don't show that way, even with the sheet exported too, so look at styled UI with `screenshot_ui`.
+For UI that exists only in Studio, `export_rbxm` it and pass `--model <file>` instead of `--story`. Its rules show only when the StyleSheets are in the same file, so name both in `paths`.
 
 ## Design module
 
@@ -129,7 +129,7 @@ Rules use tags (`TextLabel.Cyan`), pseudo-instances (`::UIStroke`, `::UICorner`)
 
 ## Shipping
 
-The controller makes the ScreenGui, a full-viewport backdrop, the 1920×1080 stage with `UIScale`, a `StyleLink` to `Design.Build()`, and mounts the top component inside `Vide.root`. Expose runtime state as sources on `_G.<Name>` so `run_luau context=client` can change it.
+The controller makes the ScreenGui, a full-viewport backdrop, the 1920×1080 stage with `UIScale`, a `StyleLink` to `Design.Build()`, and mounts the top component inside `Vide.root`. Keep runtime state as sources in a ModuleScript: `run_luau context=client` gets the live one from `require` and can change it.
 
 ## Things that bite
 
@@ -139,5 +139,4 @@ The controller makes the ScreenGui, a full-viewport backdrop, the 1920×1080 sta
 - `UIGradient` multiplies `BackgroundColor3`: set the base white.
 - A default `UIAspectRatioConstraint` shrinks to fit. Set `AspectType`/`DominantAxis` on purpose.
 - `mount_story` runs in edit: requiring modules is fine, reading `Players.LocalPlayer` isn't.
-- A dotted path can't name a `.story` file (the dot splits it). Pass the component path.
 - Works in `mount_story` but not in UI Labs, or Design sheets breaking under Team Create: read [ui-labs-internals.md](references/ui-labs-internals.md).

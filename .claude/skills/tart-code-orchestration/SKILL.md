@@ -18,7 +18,7 @@ The coordinating agent owns the design, shared contracts, verification, and deci
 
 Before calling a tool, group work whose inputs are already known. Use one call when the tool accepts a list. Send independent reads together where the client supports it. Wait when a result determines the next input or when actions share mutable Studio state.
 
-Put this rule in briefs that include tool use. Use one `run_timeline` for the scheduled actions and checks in a playtest and one `profile_scripts` request for known targets. Finish an audit before replacing the story it reads. A Studio window holds one playtest and one mounted story, so put a single agent in charge of each window. An agent can get a window of its own with `tart.open(file)`. Give each a file of its own, since asking for one that is open gives the same window.
+Put this rule in briefs that include tool use. Use one `run_timeline` for the scheduled actions and checks in a playtest and one `profile_scripts` request for known targets. Finish an audit before replacing the story it reads. A Studio window holds one playtest and one mounted story, so put a single agent in charge of each window. On Windows an agent can get a window of its own with `tart.open(file)`. Give each a file of its own, since asking for one that is open gives the same window. Agents that share one connection to Tart then have several windows between them, so have each call its own by handle: `tart.place(name)`.
 
 ## Close the loop
 

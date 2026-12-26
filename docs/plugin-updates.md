@@ -1,4 +1,4 @@
-# Updates need a click in Studio — both halves
+# Updates need a click in Studio
 
 Nothing updates on its own, not the server and not the plugin: otherwise one compromised commit
 would run on every machine using Tart, with nobody looking.
@@ -8,11 +8,12 @@ Updates need Tart to be [installed from a clone](../README.md#setup).
 ## The Updates section in the panel
 
 Always visible, under the auth token. One row for the server, one for the plugin, each with its
-own **Update** button that's only live when there's something to apply, and a **Check** that asks
-the server again at any time. The server also pushes the state on every connect and the plugin
-prints a line to Output when either half has an update, so you see it without opening the panel.
+own **Update** button that's only live when there's something to apply. A third row, with **Add**, is there
+only while Rojo's plugin needs Tart's script. **Check** asks the server again at any time. The server also
+pushes the state on every connect, from a `git fetch` at most ten minutes old, and the plugin prints a line
+to Output when the server or the plugin has an update, so you see it without opening the panel.
 
-The state is `updates/state { server, plugin, running, head, git }` (pushed) and the reply to
+The state is `updates/state { server, plugin, rojo, running, head, git, gitProblem }` (pushed) and the reply to
 `updates/check` (on demand):
 
 - **server** — `{ from, to, commits }` when the server's git checkout is behind upstream. The
@@ -33,14 +34,13 @@ The state is `updates/state { server, plugin, running, head, git }` (pushed) and
   `rojo/update-apply { sha256 }`. Rojo's updates write its plugin anew, so the sha a person approved is kept, and
   `tart.sync` puts that very script back by itself. Another version of it is offered again.
 - **running / head** — the commit this server process started from vs. what its checkout is at
-  now. After an update the shared bridge restarts itself onto the new build once no call or playtest
+  now. They count as the same while the running build still matches the source. After an update the shared bridge restarts itself onto the new build once no call or playtest
   is running, but a chat that is already open keeps the old one until you start a new session. While
   the two differ the panel says so. Applying the server update also refreshes the plugin row, since the new
   checkout usually brings a new build. If the update changes the protocol version, the restarted bridge
   refuses the old plugin for everything but updates: the panel says `refused`, and its Update buttons still work.
-- **git** — false when the server isn't a git checkout; the row then says to update it by hand.
+- **git** — false when the server isn't a git checkout, git can't be found or `TART_GIT` is `off`. `gitProblem` says
+  which, and the server's row shows it.
 
 Only an authenticated edit session can send any `update-apply`, and only for the exact commit
 or sha it was offered. A proxy process, a playtest peer or a bare socket can't.
-
-`TART_PLUGINS_DIR` overrides where the plugin is written.

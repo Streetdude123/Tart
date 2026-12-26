@@ -20,8 +20,8 @@ Every icon is original art. Write a small generator script in the project that e
 
 What the SVG importer needs:
 
-- **Filled shapes, no stroked curves.** The importer spikes stroked polylines at each vertex. Draw arcs and rings as filled bands, and holes as reverse-wound subpaths.
-- **Opacity and gradients** come through as the SVG has them, on shapes and on groups. Dashed strokes come out solid.
+- **Strokes, opacity and gradients** come through as the SVG has them, line caps and groups included. Dashes come out solid, so draw each dash as its own shape.
+- **Holes** need `fill-rule="evenodd"` or a reverse-wound subpath.
 
 ## 4096, and let Roblox downsample
 
@@ -61,7 +61,7 @@ Panels, buttons, tabs and tiles are plates, not `UICorner` + `UIStroke` frames. 
 - The spec's depth model picks the layers. Skip what the refs don't have. A sleek look may have no plate at all.
 - Outline and lip are part of the art. A `UIStroke` on top doubles the edge.
 - **9-slice:** `SliceCenter` sits inside the corners, the lip and the dot, in pixels of the 4096 export. With the clear edge, a unit `u` of a 256 viewBox lands at `123 + 15.04 × u`, so the plate above takes `Rect.new(545, 635, 3340, 3055)`. `SliceScale` = on-screen corner ÷ source corner (545px shown at 27px is `0.05`). Without it the corners draw enormous.
-- `screenshot_ui` and `mount_story` stretch a plate instead of slicing it. Judge it with `capture_view context=client` in a playtest.
+- `screenshot_ui` and `mount_story` stretch a plate instead of slicing it. Judge it with `capture_view` in a playtest.
 - Texture goes in as low-contrast bands inside the body, never across slice edges.
 
 ## One-offs with the MCP tools
@@ -77,7 +77,7 @@ upload_image file=cp-badge
 - `export_image` without `path` returns it inline (max 1280px). Look before committing to 4K.
 - `scale` may upscale, and `maxEdge` (default 4096) caps it.
 - Draw white for anything a rule tints. Use real colours for a plate that's one fixed picture.
-- `import_svg` reads `<rect>` too and leaves no clear edge, so units map straight to pixels (× 16 for a 256 viewBox). Strip `width="1em"` first, or it becomes a 1×1 frame.
+- `import_svg` reads `<rect>` too and leaves no clear edge, so units map straight to pixels (× 16 for a 256 viewBox).
 - A whole-panel mockup is a reference, not an asset. Render it at Roblox pixel size and compare it with the `mount_story` shot by eye and with the [alignment numbers](../tart-styling/SKILL.md#alignment).
 - A stroke that moves or resizes at runtime is a [Path2D](../tart-ui/references/path2d.md), not an asset.
 
@@ -89,4 +89,4 @@ upload_image file=cp-badge
 
 ## Canvas, pixel data only
 
-`tart.Canvas` wraps `EditableImage` for genuine pixel data (heightmaps, noise, live charts). It's 1024 max, never saved with the place, and a plugin reload kills it. Nothing a player sees comes from it. `upload_image root=<ImageLabel> allowSmall=true` uploads one up to 512×512. For a bigger one, `tart.Render` it and upload the file.
+`tart.Canvas` wraps `EditableImage` for genuine pixel data (heightmaps, noise, live charts). It's 1024 max, never saved with the place, and a plugin reload kills it. Nothing a player sees comes from it. `upload_image root=<ImageLabel> allowSmall=true` uploads one up to 512×512. For a bigger one, `tart.Render` it and upload the file, also with `allowSmall=true`.

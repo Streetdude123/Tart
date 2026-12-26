@@ -13,8 +13,10 @@ Four small Rojo games, each with one thing wrong, and one new headless agent for
 - Tart changed again after trial 3, and that wasn't measured.
 - A call counts as failed when it is an error or its reply holds one, by the pattern in `score.mjs`.
 
+Run it on Windows, in this folder, after `mise run live -- --prepare`, which makes the build of Tart they get.
+
 ```bash
 node make.mjs GAMES          # the four games, each in a folder of its own
 node ask.mjs GAMES OUT all   # opens Studio, and spends about a dollar
-node score.mjs OUT           # `node score.mjs records/trial-3` gives the last row
+node score.mjs OUT           # `node score.mjs records/trial-3` ends with the last row's totals
 ```

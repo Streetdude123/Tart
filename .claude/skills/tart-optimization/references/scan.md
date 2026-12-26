@@ -41,8 +41,7 @@ Speed comes from few turns, not few calls: send every call you can in one messag
 2. **Studio-only scripts.** `count_lines { root = "game", minLines = 1, maxResults = 500 }` lists the
    scripts in Studio, 500 at most (it says how many more there are). The ones that aren't in the map, or that sit under Workspace or inside a model, exist
    only in Studio, often as one copy per NPC or tool. Read them all with one
-   `run_luau { code = "return { [\"<path>\"] = <path>.Source, ... }" }`: it only returns Source
-   and changes nothing. Note every script with more than one copy, on disk or not, since the copy
+   `search_scripts { scripts = { "<path>", ... } }`, which gives each one whole. Note every script with more than one copy, on disk or not, since the copy
    count multiplies every finding in it. If Tart isn't connected, skip this step and say so.
 3. **Find the rate.** Cost depends on how often code runs. For every function that does more than
    trivial work and isn't clearly run once: if a per-frame handler or loop calls it, you have the
@@ -142,7 +141,8 @@ against every player), `event × rate`, `grows with uptime`, or `once`.
    per frame (both walk descendants); `Touched` on many parts; unanchored decorative parts;
    `SetNetworkOwner` or velocity writes every frame; Humanoids on NPCs that don't need one;
    `getfenv`/`setfenv` anywhere in a script (turns off Luau's fast global and builtin lookups for
-   the whole script); math-heavy hot modules without `--!native` (the map shows `native:`). Less
+   the whole script); math-heavy hot modules without `--!native` (the map's `native:yes` can also
+   mean only `--!optimize 2`). Less
    obvious: `Motor6D.C0`/`C1` rewritten per frame for aim or lean instead of `Motor6D.Transform`
    (rebuilds the avatar's FastClusters); parts parented inside the character model, or runtime
    size/scale changes on characters (a long `updateInvalidatedFastClusters` in the profiler);
@@ -325,7 +325,7 @@ Project root: <repo path>
 Style notes: <the scan's STYLE>
 
 The scripts, worst first. Read each one and its callers in full; a Studio path rather than a file
-is read with Tart's `run_luau`, returning its Source and changing nothing.
+is read with Tart's `search_scripts { scripts = { "<path>" } }`.
 
 ### <path>
 Callers: <its line from the scan's CALLERS>

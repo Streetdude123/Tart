@@ -428,7 +428,7 @@ These groups have only 1-2 scopes each. The header shows the profiler group name
 
 - `gatherLights` — gathers the visible lights for the light-grid update
 
-### TartManager
+### GizmoManager
 
 - `collectGizmos` — gathers the active constraint/attachment visualization gizmos to draw
 - `preprocessBudgetedGizmos` — prepares those gizmos for drawing; capped per frame — when more constraints are visible than the budget allows, the closest ones are prioritized by distance

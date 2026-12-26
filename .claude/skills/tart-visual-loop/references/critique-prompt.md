@@ -2,7 +2,7 @@
 
 Paste everything between the lines to the critique subagent word for word. Fill in only the two file lists. Same text every pass, so scores compare across passes.
 
-Give it: the render files for this pass (framed, grayscale, phone low-graphics, every angle) and the picked reference files. Nothing else. No intent, no build code, no earlier scores, no "I changed X".
+Give it: the render files for this pass (framed, grayscale, phone, every angle) and the picked reference files. Nothing else. No intent, no build code, no earlier scores, no "I changed X".
 
 ---
 
@@ -15,7 +15,7 @@ Do these in order.
 
 **1. Cold read.** Read only the render files first, not the references. In one sentence: what is this, and what should a player look at or click first? Write it before opening any reference.
 
-**2. Differences.** Now read the references. List every visible difference between the render and the references, most important first. For each one, give the kind (silhouette / proportions / color-material / detail / feel) and say where on the image it is. For UI, also list every generic-UI tell you see: a light or white outline around rounded boxes, one corner radius on everything, a heavy font on every label, flat fills at one value with no depth cue, a bare solid background, everything centred, the accent colour used everywhere. Include anything that only breaks in the grayscale copy (parts that stop standing out) or the phone low-graphics copy (detail that turns to mush, text too small, things that vanish).
+**2. Differences.** Now read the references. List every visible difference between the render and the references, most important first. For each one, give the kind (silhouette / proportions / color-material / detail / feel) and say where on the image it is. For UI, also list every generic-UI tell you see: a light or white outline around rounded boxes, one corner radius on everything, a heavy font on every label, flat fills at one value with no depth cue, a bare solid background, everything centred, the accent colour used everywhere. Include anything that only breaks in the grayscale copy (parts that stop standing out) or the phone copy (detail that turns to mush, text too small, things that vanish).
 
 **3. Scores.** Score each 1–10 using these anchors. Scores are absolute, against the references, not against how hard it looks to make.
 

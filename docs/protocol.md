@@ -13,10 +13,11 @@ The server listens on `ws://127.0.0.1:8792`. Your plugin dials in — the server
 reaches out, so it doesn't care whether Studio is open.
 
 **Your plugin owns the tools.** You write them in Luau with their own names, descriptions
-and schemas, hand the list to the server when you connect, and they show up in Claude. The
-server adds a few of its own (`status`, `query`, `define`, `libs`) and never needs editing to add yours.
+and schemas, hand the list to the server when you connect, and Claude can call them. The
+server adds a few of its own (`tart_status`, `query`, `define`, `libs`, `open`, `close`, `sync`) and never needs
+editing to add yours.
 
-Every message both ways is one JSON object, [JSON-RPC 2.0](https://www.jsonrpc.org/specification)
+But for the `part` and `peer` frames below, every message both ways is one JSON object, [JSON-RPC 2.0](https://www.jsonrpc.org/specification)
 shaped: `{jsonrpc, id, method, params}` going out, `{jsonrpc, id, result}` or
 `{jsonrpc, id, error}` coming back.
 
@@ -28,7 +29,7 @@ shaped: `{jsonrpc, id, method, params}` going out, `{jsonrpc, id, result}` or
 4. Wait for `tool/call` messages and reply to each with the matching `id`.
 5. Reconnect with backoff when the socket drops.
 
-That's the whole job. Everything after step 4 — progress, re-registering — is
+That's the whole job. The rest — progress, re-registering — is
 optional and can wait until the basics work.
 
 ## Getting the token in
@@ -43,18 +44,8 @@ cd server
 npm run token
 ```
 
-Copy that, and store it with `plugin:SetSetting` so you only do this once per machine:
-
-```lua
--- one-time, from a plugin toolbar button with a text box
-plugin:SetSetting("TartToken", pastedToken)
-
--- every run after that
-local token = plugin:GetSetting("TartToken")
-```
-
-If the token is missing or wrong the socket closes with code `1008`. Don't retry that in a
-loop — it won't start working.
+Paste that into the Token field of the plugin's panel, which keeps it with `plugin:SetSetting("token", …)`, so you only do
+this once per machine.
 
 ## Opening the socket
 
@@ -73,7 +64,7 @@ Three things that matter here:
 - There's a [cap of four live stream clients](https://create.roblox.com/docs/reference/engine/classes/HttpService#CreateWebStreamClient),
   measured to be four for each DataModel, shared by every plugin in it.
   `Close()` the old one before you reconnect or you'll run out.
-- Don't add an `Origin` header. The server refuses any connection carrying one, because a
+- Don't add an `Origin` header. The server refuses any but a `roblox.com` one, because a
   webpage can reach localhost and a plugin never sends it.
 
 You get four events: `Opened(statusCode, headers)`, `MessageReceived(message)`,
@@ -111,8 +102,8 @@ uses, and `index` counting from 1. The texts joined are the message. The server 
 
 **`protocolVersion` is required and must be `6`.** The plugin and the server ship together, so any other version is
 refused at the handshake, with an error that names both and says to update both from the same clone. An edit window's
-connection stays open after that error, for `updates/check` and the two `update-apply` methods only. The server refuses
-anything else it sends. What this takes stays the same across versions; `server/src/protocol.ts` lists it.
+connection stays open after that error, for `updates/check` and the `update-apply` methods only (section 10). The server
+refuses anything else it sends. What this takes stays the same across versions; `server/src/protocol.ts` lists it.
 
 **`sessionId` identifies this Studio window**, and it's what the server keys sessions on.
 Generate one when your plugin loads and reuse it for every reconnect in that window:
@@ -161,34 +152,20 @@ One entry per tool, in `hello` and in `tools/changed`:
 |---|---|
 | `name` | `[A-Za-z0-9_-]`, 1–64 chars, unique within your place |
 | `description` | Non-empty. Claude reads this to decide when to use the tool — write it for a person |
-| `inputSchema` | A JSON Schema object. Forwarded to Claude untouched and **not** enforced by the server |
+| `inputSchema` | A JSON Schema object. Forwarded to Claude untouched |
 | `outputSchema` | Optional JSON Schema for structured results. See `structuredContent` below |
 | `example` | Optional. One line of usage that `tart.help` shows |
 | `tags` | Optional. What the tool does to the place — see the next section |
 | `timeoutMs` | Optional. Overrides the 30s default for this one tool |
 
-The server checks the envelope only. It never validates a tool's arguments — you're the
-only thing that knows what valid means for your tool, so check them yourself and return an
-error result when they're wrong.
+Check the arguments yourself, and return an error result when they're wrong. Only calls from `execute` are held against the
+schema first, and only their names, kinds, limits and enums at the top level (`findArgumentProblem`).
 
-A malformed entry rejects the **whole** registration, so nothing half-registers.
+A malformed entry rejects the **whole** registration, so nothing half-registers. Tart's plugin therefore checks each one
+first (`Bridge/Registry.luau`): a bad tool is left out and named in Studio's Output.
 
-In Luau that definition is just a table:
-
-```lua
-{
-	name = "insert_part",
-	description = "Inserts an anchored part at a world position.",
-	inputSchema = {
-		type = "object",
-		properties = {
-			position = { type = "array", items = { type = "number" }, description = "x, y, z" },
-		},
-		required = { "position" },
-	},
-	tags = { idempotent = true },
-}
-```
+In Luau that is the `Definition` table of a module in `src/plugin/Tools`, beside `Run(arguments, call)`, which returns the
+`result` below.
 
 ## Tags — telling Claude what a tool does
 
@@ -214,13 +191,10 @@ A misspelled tag is an error rather than being ignored, since a silently-dropped
 ### `idempotent` also buys you retry safety
 
 Tag a tool `idempotent` and the server adds a `retryKey` string argument to the schema
-Claude sees, and remembers what each key returned for five minutes. If a call times out and
-Claude retries with the same `retryKey`, it gets the first result back and **your tool
-doesn't run again**.
+Claude sees, and remembers what each key returned for five minutes. A retry with the same `retryKey` and the same
+arguments gets the first result back and **your tool doesn't run again**. Your Luau has nothing to do for it.
 
-You don't have to do anything for this — no `retryKey` handling in your Luau. It's just
-there if the tool is tagged. Timeouts and dropped sessions are never cached, so a genuine
-failure still retries for real.
+Only a call that got its reply is remembered. One that timed out or lost its session runs again.
 
 ## 3. `tool/call` — the server asks you to run something
 
@@ -248,16 +222,14 @@ such instance — same shape with `isError`:
 ```
 
 `isError: true` is almost always what you want. Claude sees the text and can correct itself.
-A JSON-RPC `error` object works too but reads as a hard fault:
+A JSON-RPC `error` object works too but reads as a hard fault.
 
-```json
-{ "jsonrpc": "2.0", "id": "9f2c41aa-7", "error": { "code": -32602, "message": "position needs 3 numbers" } }
-```
+Only text blocks are kept. Pictures are made by the server, see section 11.
 
 **Shorthand while prototyping:** any `result` that isn't a `{content: [...]}` object gets
 wrapped in a text block for you, so `result = "done"` is fine.
 
-If the tool declared an `outputSchema`, add `structuredContent` alongside the text:
+Structured data goes in `structuredContent` alongside the text, and has to when the tool declared an `outputSchema`:
 
 ```json
 { "jsonrpc": "2.0", "id": "9f2c41aa-7", "result": {
@@ -275,8 +247,8 @@ discarded, not misrouted.
 ### When the connection drops during a call
 
 Only the plugin knows whether a call ran, so it remembers the last 50 by `id`, and is
-asked. The server holds a dropped DataModel's open calls for a few seconds (`bridge/calls.ts`),
-then sends each again with the same `id` and `"again"`:
+asked. The server holds a dropped DataModel's open calls for 3.5 s (`bridge/calls.ts`). If it is back by then, each is
+sent again with the same `id` and `"again"`; if not, they fail as calls that may or may not have run:
 
 | The plugin | answers with |
 |---|---|
@@ -296,9 +268,8 @@ so it can ask through the next bridge, which waits up to 15 seconds for the wind
 
 ## 4. `tool/progress` — say you're still working
 
-A tool that takes a while should report progress. Two reasons: Claude sees it instead of
-waiting blind, and **each progress message restarts that call's timeout**, so a long job
-doesn't need a huge `timeoutMs` — it just needs to keep talking.
+A tool that takes a while should report progress: **each message restarts that call's timeout**, so a long job
+doesn't need a huge `timeoutMs`.
 
 Send it as a notification (no `id` of its own) while the call is still running, with `id`
 set to the **tool/call id** you're working on:
@@ -328,14 +299,13 @@ server counts it as running, and repeats the cancel after a reconnect in case it
 ## 5. `tools/changed` — re-register
 
 Send this any time after the handshake to replace your **entire** tool list. It's a full
-replacement, not a merge. Claude's tool list updates without a reconnect, which makes it the
-hot-reload path while you're iterating.
+replacement, not a merge, and needs no reconnect.
 
 ```json
 { "jsonrpc": "2.0", "id": 7, "method": "tools/changed", "params": { "tools": [ /* full list */ ] } }
 ```
 
-Omit `id` if you don't want a reply.
+Omit `id` if you don't want a reply. Tart's own plugin never sends this: it collects its tools anew for each hello.
 
 ## 6. `role` and `test/*` — one plugin, several DataModels
 
@@ -354,7 +324,8 @@ A playtest session (a *peer*) sends that as `role`. The edit session leaves it o
 Only the edit session's tool list is advertised — a peer knows the same tools, and listing them
 again would offer everything twice. What a peer gets instead is routing: a `tool/call` whose
 arguments carry `"context": "server"` or `"client"` goes to that DataModel rather than to the edit
-session. `context: "plugin"`, or no context at all, stays with the edit session.
+session, and `player` says which client, by its number or its player's name. `context: "plugin"`, or no context at all, stays
+with the edit session. Only `capture_view` without one goes to a client while a playtest has any, or with `devices`.
 
 ### The playtest
 
@@ -383,27 +354,31 @@ Stopping "the current one" at the end of a timeline could otherwise end a person
 | `test/return` | `name` | nothing. It is put back, which is noted until Studio has saved it, 3 s later |
 | `test/stop` | — | once the current one is over: `problem` when it couldn't be ended. Others stay open |
 
-Whatever starts a playtest goes through `Session.Launch` in the plugin, which asks these in order: `start`, `await` for
-all its clients, and `ready`, unless its caller passed `ready: false`. The server remembers which call `test/start` came
-from. The reply to that call, and to no other, says how long it took, in words and, if it has `structuredContent`, there
-as `ready`: `seconds`, `by` (the files that said so) and `unsettled` (what kept the game busy to the end). `playtest`'s
-`start` also gives `open`, after a failure too, `players`, `noVariables`, which is why errors come without theirs, and
-`restarted` when it took a running test's place.
+Whatever starts a playtest goes through `Session.Launch` in the plugin, which asks these in order: `refresh`, `start`,
+`breakMode` if errors are to come with their variables, `await` for all its clients, and `ready`, unless its caller
+passed `ready: false`. The server remembers which call `test/start` came from. The reply to that call, and to no other,
+says how the start went, in words where there is something to tell and, if it has `structuredContent`, there as `ready`:
+`seconds`, `by` (the files that said so) and `unsettled` (what kept the game busy to the end), and as `files`, what
+`refresh` did: `updated` (how many), `not` (what the window hasn't got) and `unknown` (why nobody can tell).
+`playtest`'s `start` also gives `open`, after a failure too, `players`, `noVariables`, which is why errors come without
+theirs, and `restarted` when it took a running test's place.
 
-With `scripts`, `Playtest/Swap.luau` writes the changed Source once `test/start` has answered, so never while the test waits
-for its turn or beside another that starts, and takes it back as soon as Studio links the test. `start` replaces a running
-test, and what the call leaves out (players, lag, device, variables) is as it was in that one. `run` ends with its own test,
-so beside a running one it is refused instead: the start it makes says so with `_run`.
+With `scripts`, `Playtest/Swap.luau` writes the changed Source once `test/start` has answered, so never while the test
+waits for its turn or beside another that starts, and takes it back as soon as Studio links the test. Such a `start`
+replaces a running test, where one without `scripts` is refused, and what the call leaves out (players, lag, device,
+variables) is as it was in that one. `run` ends with its own test, so beside a running one it is refused instead: the
+start it makes says so with `_run`.
 
 A playtest's own DataModels send one of these, `test/errors`, as a notification: `total`, how many errors the game's
 scripts have thrown since the DataModel started, and `list`, up to 20 texts with `count`, `at` when the text doesn't say
 where, and `locals`. It goes out as errors happen and before the DataModel ends the test, never for a game without
-errors. The server adds one line on them to replies of `playtest` and `run_timeline`, leaving out what a reply has shown.
+errors. The server adds one line on them to replies of `playtest` and `run_timeline`, and to one of `run_luau` in the game when
+there are more than the last one told of, leaving out what a reply has shown (`bridge/game-errors.ts`).
 
 A playtest is over when the last of its DataModels is gone. One that Tart started also waits for `test/ended`, because
 Studio won't start another before then. From the moment its server is gone it is *closing*: a new DataModel is no longer
-guessed to be part of it, and when it is the current one, `test/*` other than `test/ended` first waits for the rest to go.
-So a `test/stop` that succeeds has left nothing of that test behind.
+guessed to be part of it, and when it is the current one, `test/*` other than `test/ended` first waits up to 5 s for the
+rest to go. So a `test/stop` that succeeds has left nothing of that test behind.
 
 The server and each client of a test with two or more players are Studios of their own, and those start one at a time (section
 12). So `test/start` waits for its turn, telling the call it is part of every 5 s what it waits for, which starts that call's
@@ -432,11 +407,12 @@ says which window the DataModel belongs to and when it's gone, but not which pla
 (`bridge/links.ts`), and belongs to its window because it came through it. Its hello needs only `sessionId`, `role`,
 `alsoClient?` and `uptime?`: the token, place and tools are the window's.
 
-The DataModel names its playtest itself, because neither the link nor the order of links tells two overlapping ones apart.
-Tart passes `{ tart = <id> }` as the test's start arguments, which the test's server reads with
-`StudioTestService:GetTestArgs()`. For a test that a person started, the server makes up a GUID. It puts the id on
-`TestService` as the attribute `TartTest`, which every client has from its first frame, and keeps it in `CoreGui` for when
-its plugin reloads. `CoreGui` is the copy it trusts: a place file saved from inside a test can hold the attribute of an old one.
+The DataModel names its playtest itself, because neither the link nor the order of links tells two overlapping ones
+apart. Tart passes `{ tart = <id> }` as the test's start arguments, which the test's server reads with
+`StudioTestService:GetTestArgs()`. For a test that a person started, the test's server makes up a GUID. It puts the id
+on `TestService` as the attribute `TartTest`, which every client has from its first frame, and keeps it in `CoreGui` for
+when its plugin reloads. `CoreGui` is the copy it trusts: a place file saved from inside a test can hold the attribute
+of an old one.
 
 Until `ready` the server only guesses: it counts the DataModel with the current playtest, or with a new one when that is over
 or closing, so that waiting calls know something is coming. `ready` moves it if the guess was wrong.
@@ -459,7 +435,7 @@ link and stays there. Its session keeps its calls and its
 place in the playtest meanwhile, because those end with the link and not with the socket.
 
 Between the two plugins, the edit session sends `up <greeting>` when it has a server and `down` when it doesn't. The
-test side answers `<greeting> <test>` before its hello, so anything it sent to an earlier connection is told apart and
+test side answers `up <greeting> <test>` before its hello, so anything it sent to an earlier connection is told apart and
 dropped. A client adds ` <own> <studio>`: the number it already has, for a window whose plugin was reloaded, and the one
 Studio gave its player, each 0 when there is none.
 
@@ -516,9 +492,9 @@ DataModel last had it from the server or sent it. The server puts the change tog
 (`bridge/merge.ts`): both sides' new items and fields stay, and where both changed the same thing the later one wins and a note
 says so. When that makes it another value than the writer has, the writer gets the broadcast too, and a reply without `seq`.
 
-`ctx/meet` ends a timeline that was given no `duration`: each context sends it when its own events have returned, and
-goes on for a second after the answer, so it still hears what another context's last event set off. `run_timeline` sends it
-for a context whose part failed to run. A `ctx/clear` answers whoever is still waiting.
+`ctx/meet` ends a timeline of several contexts that was given no `duration`: each sends it when its own events have
+returned, and goes on for a second after the answer, so it still hears what another context's last event set off.
+`run_timeline` sends it for a context whose part failed to run. A `ctx/clear` answers whoever is still waiting.
 
 Luau table access cannot yield. Field reads use the local copy, which includes the calling
 peer's own writes immediately. Use `ctx:Await` for a cross-peer dependency; it wakes on the broadcast.
@@ -565,7 +541,7 @@ The server hashes the file the same way, so the two only differ when the content
 }
 ```
 
-`problem` is `differs`, `not on disk` (a script made in Studio that Rojo has nowhere to write), or
+`problem` is `differs`, `not on disk` (a script in a folder that Rojo syncs, without a file there), or
 `not in studio` (a file that never synced). Paths Rojo doesn't manage are skipped entirely. Refused
 with `-32600` when the chat whose call this is part of has no `default.project.json` — start it from the project
 folder, or point `TART_PROJECT` at one. A request the plugin
@@ -594,26 +570,18 @@ and a write adds `existed`: whether the key was there before.
 
 ## 10. `updates/*` — updates, by consent
 
-After it accepts an edit session's hello, and whenever the plugin sends `updates/check {}`, the
-server *reports* `updates/state { server, plugin, rojo, running, head, git }`: whether its git checkout
-is behind upstream (`server: { from, to, commits }`, applied by `server/update-apply { commit }`,
-which builds that commit aside and then swaps it in), whether the `Tart.rbxmx` bundled next to it differs from the
-installed one (`plugin`, below), and the commit it's running vs. the one on disk:
+After it accepts an edit session's hello, the server sends `updates/state`, a notification of what could be updated. The
+plugin asks for the same at any time with `updates/check`, whose reply has the same fields. Nothing is written until a person
+clicks a button. Then the plugin names what it was shown:
 
-```json
-{ "plugin": { "sha256": "<hex>", "destination": "<path>", "fresh": false, "bytes": 311993 } }
-```
+| method | params | result |
+|---|---|---|
+| `server/update-apply` | `commit` | `note`: where the server's checkout is now, and what restarts |
+| `plugin/update-apply` | `sha256` | `destination`: where the plugin was written |
+| `rojo/update-apply` | `sha256` | `destination`: Rojo's plugin, with Tart's door in it (section 12) |
 
-The plugin shows a button. When a person clicks it, the plugin sends the sha it was shown:
-
-```json
-{ "jsonrpc": "2.0", "id": 9, "method": "plugin/update-apply", "params": { "sha256": "<hex>" } }
-```
-
-The server re-reads the bundled file and writes it only if its sha still matches, replying
-`{ "destination": "<path>" }`, or an `InvalidParams` error when the bytes changed since the offer,
-nothing is pending, or the request didn't come from the edit session. See
-[`plugin-updates.md`](plugin-updates.md). `rojo` is offered and applied the same way, with `rojo/update-apply`.
+Each is refused with `-32602` when nothing is pending, when that isn't what is on offer any more, or when the request
+didn't come from an edit session. [`plugin-updates.md`](plugin-updates.md) has the fields of the state and what each update does.
 
 ## 11. Work the server does for the plugin
 
@@ -629,7 +597,7 @@ A tool in `src/plugin/Tools` hands over work as the second value of its `Run`. I
 ```json
 {
   "jsonrpc": "2.0",
-  "id": "k3f-4",
+  "id": "9f2c41aa-8",
   "result": { "content": [{ "type": "text", "text": "exported 2 roots" }] },
   "job": { "name": "map", "ext": "rbxm", "data": "..." }
 }
@@ -646,10 +614,11 @@ it was asked for and on disk in Unix milliseconds, and maybe `name` and `at`, th
 file's bytes at once, because a playtest that starts, in any window, empties that folder. The reply's `outcome` is what went wrong, or empty.
 `picture_notes` adds lines about them (`notes`).
 
-A picture belongs to the agent's own call, which the server knows from the request's `call`: a call that a tool makes with
-`tool/invoke` counts for the one it came from, however deep. When that call answers, or fails, the server adds a sheet of
-all its pictures, whatever tool it was, or several when one couldn't show them legibly (`stitchContactSheets`). So neither a tool nor the plugin has anything to pass on for it, and every client of
-a timeline adds to the same sheet. `capture_view`'s job is only the layout of its own.
+A picture belongs to the agent's own call, which the server knows from the request's `call`: a call that a tool makes
+with `tool/invoke` counts for the one it came from, however deep. When that call answers, or fails without having been
+stopped, the server adds a sheet of all its pictures, whatever tool it was, or several when one couldn't show them
+legibly (`stitchContactSheets`). So neither a tool nor the plugin has anything to pass on for it, and every client of a
+timeline adds to the same sheet. `capture_view`'s job is only the layout of its own.
 
 A result's `notice` is what wasn't done as asked. The text has it too; the server adds it to the reply of a script that
 returned something else.
@@ -707,11 +676,12 @@ which window, and whether a place knows the project; the door itself refuses to 
 bridge its project as it attaches (`sync` with `unasked`), and the bridge connects windows that know it, now and when they open later. Tart
 ends only servers that it started, once their windows are closed and no other Studio is connected.
 
-A test there never plays old files unawares. Before `test/start` the plugin asks `test/refresh`: the bridge builds the project
-again (0.5 s for a real game) and compares the build with the one the window was opened with (`studio/place-changes.ts`, 0.1 s).
-Scripts and folders that changed go to the plugin with `peer`, action `update`, which touches one only while it holds what Tart may
-have left there. Properties of anything else aren't brought over: many can't be set by a plugin, and references between instances
-would break. The reply names those, and what somebody changed in the window. A project that can't be built starts no test.
+A test in a window that Tart opened never plays old files unawares. Before `test/start` the plugin asks `test/refresh`:
+the bridge builds the project again (0.5 s for a real game) and compares the build with the one the window was opened
+with (`studio/place-changes.ts`, 0.1 s). Scripts and folders that changed go to the plugin with `peer`, action `update`,
+which touches one only while it holds what Tart may have left there. Properties of anything else aren't brought over:
+many can't be set by a plugin, and references between instances would break. The reply names those, and what somebody
+changed in the window. A project that can't be built starts no test.
 
 `open` does the same for a file that is open already. When that isn't enough, or with `discard`, it swaps the window for a new one.
 The old one has to pass everything above, and `open` fails if it doesn't.
@@ -727,33 +697,20 @@ registration and refuses the whole list with a message naming the tool, because 
 that slips through breaks the tool list for *every* tool, not just the bad one.
 
 ```lua
--- refused: "tools[0].inputSchema needs type: \"object\" at its root"
+-- refused: tools[0].inputSchema needs type: "object" at its root (MCP requires it)
 inputSchema = { properties = { text = { type = "string" } } }
-
--- fine
-inputSchema = { type = "object", properties = { text = { type = "string" } } }
 
 -- fine, for a tool that takes no arguments
 inputSchema = { type = "object" }
 ```
 
 **Empty tables encode as `[]`, not `{}`.** `HttpService:JSONEncode({})` gives you an array,
-which isn't a valid schema. The server unpicks the two places this actually happens — a
-wholly empty `inputSchema` becomes `{ type = "object" }`, and an empty `properties` is
-dropped — so both of these work:
-
-```lua
-inputSchema = {}                                  -- becomes { type = "object" }
-inputSchema = { type = "object", properties = {} } -- properties dropped
-```
+which isn't a valid schema. The server unpicks the places this actually happens: a
+wholly empty `inputSchema` becomes `{ type = "object" }`, and an empty `properties`, `outputSchema` or `tags` is
+dropped.
 
 It can't fix a *nested* empty table, though, so don't write `properties = { opts = {} }` —
 give every nested schema a `type` too.
-
-**`required` is a list.** `required = { "position" }` encodes as `["position"]`, which is
-right. A single string won't work.
-
-**Send `id` back exactly as it came.** It is a string such as `9f2c41aa-7`, so `tonumber` loses it.
 
 **Guard your handler.** An error thrown inside `MessageReceived` kills that callback, not the
 socket, and the server sits waiting until the call times out. `pcall` your tool and turn a
@@ -763,28 +720,23 @@ failure into an `isError` result.
 
 | Code | Meaning |
 |---|---|
-| `-32700` | Message wasn't valid JSON |
-| `-32600` | Wrong message for the current state (a second `session/hello`, say) |
+| `-32600` | Not possible now, or not allowed from there, such as a second `session/hello`, or `test/start` beside a running playtest |
 | `-32601` | Unknown method |
 | `-32602` | Bad params — malformed tool definition, bad arguments |
-| `-32603` | Internal error |
+| `-32603` | It was tried and failed, such as a `tool/invoke` that got no answer |
 | `-32000` | Unauthorized — bad token |
-| `-32001` | Timeout — you didn't answer in time |
-| `-32002` | Session closed mid-call |
-| `-32003` | No session for that place |
+| `-32003` | The playtest's edit window isn't connected |
 | `-32004` | Unsupported `protocolVersion` |
 
 | Close code | Meaning | Retry? |
 |---|---|---|
 | `1001` | The bridge was asked to stop. Only the connection that sent `bridge/stop` sees it; others just drop | Yes |
 | `1008` | Bad token, bad handshake, a session of another version, or non-JSON | **No** — fix it first |
-| `1009` | A single frame went over the size cap (8 MB) | No — send it in parts |
+| `1009` | A single frame went over 8 MB | No — send it in parts |
 | `4000` | Superseded by a newer connection for the same `sessionId` | No, that's the new one's job |
 | anything else | Server stopped, network blip | Yes, with backoff |
 
 ## Reconnecting
-
-Yours to handle — the server never dials out.
 
 **You can't read any of those close codes.** `WebStreamClient.Closed` fires with no arguments at
 all, so the table above describes what the server sent, not what your plugin can see. Only
@@ -798,48 +750,43 @@ that reply:
   server restarts it.
 - **Closed without one** — the server stopped, restarted or isn't there yet. Retry every few seconds, and don't give up.
 
-A supersede (`4000`) arrives after a good handshake, so two Studio windows sharing a `sessionId` take it from each other
-again and again.
-
-Generate the `sessionId` per window and never persist it and this stays theoretical — it's only
-reachable when two windows genuinely share one.
-
-While you're disconnected your tools disappear from Claude's list. The server still caches
-your last registered list to `%USERPROFILE%\.tart\tools.json`, and setting
-`TART_LIST_OFFLINE=1` makes it keep listing closed places — marked `[place not open in
-Studio]`, and calling one returns an error telling Claude to open it.
-
-That's off by default because a remembered place counts toward the naming rule below, so
-listing closed places renames every tool as soon as the server has ever seen a second one.
-
 ## What Claude sees
 
-With one place known, tool names pass through bare — `insert_part`. With two or more, they
+`TART_MODE` decides. Whichever it is, your side always sends and receives the bare name.
+
+- `code`, the default: one tool, `execute`, whose scripts call yours as `tart.<tool>()`.
+- `hybrid`: `execute`, and `run_luau`, `query` and `playtest` beside it.
+- `classic`: every tool under its own name.
+
+In `code` and `hybrid` Claude names a window by its handle (`My_Game_a3f1`), which comes
+from the `sessionId`, so it means the same window whatever else is open. For 3.5 seconds after a window's
+socket drops, calls meant for it wait for the same `sessionId` to say hello again.
+
+In `classic`, tool names pass through bare — `insert_part` — while one place is connected. With two or more, they
 get namespaced by sanitized place name (`My_Game__insert_part`), plus a 4-char suffix when
 two of them would collide — either two places sharing a name, or the same place open in two
 Studio windows (`My_Game_a3f1__insert_part`).
 
-Only places that are actually connected count, so opening one place at a time keeps bare
-names. (With `TART_LIST_OFFLINE=1`, remembered places count too.)
-
-Your side never deals with any of this. You always send and receive the bare name.
-
-In Code Mode and hybrid mode Claude names a window by its handle instead (`My_Game_a3f1`), which comes
-from the `sessionId`, so it means the same window whatever else is open. For 3.5 seconds after a window's
-socket drops, calls meant for it wait for the same `sessionId` to say hello again.
+A place's tools leave that list while it is closed. The server caches each place's last list in
+`%USERPROFILE%\.tart\tools.json`, and `TART_LIST_OFFLINE=1` keeps listing those; a call to one is an error that says to
+open the place. That's off by default because a remembered place counts toward the naming, so every tool is renamed as
+soon as the server has ever seen a second one.
 
 ## Libraries that come with a call
 
-A call to `run_luau` or `timeline_part` can carry `_libs` (`{ Name = { hash, source } }`) and `_libsDeleted`
-(a list of names). Store them before doing anything else, and put `libsSynced = true` at the top level of
-the result, next to `content`, even when the call then fails. Until a reply says so they are sent again.
+A call to `run_luau` or `timeline_part` can carry `_libs` (`{ Name = { hash, source } }`) and `_libsDeleted` (a list of
+names). Store them before doing anything else, and put `libsSynced = true` at the top level of the result, next to
+`content`, even when the call then fails. Until a reply says so they are sent again. `define` sends the one it was given
+to `run_luau` as `_defineLib` (`{ name, hash, source }`), which loads it at once and answers with its `exports`.
 
 ## Driving your plugin without Claude
 
-`npm run probe` starts the server and gives you a prompt that does what Claude would —
-`list` to see what registered, `call <tool> <json>` to run one. It prints the server's logs
-alongside, so a rejected handshake or a bad tool definition shows up immediately with its
-reason.
+`npm run probe`, in `server/`, starts the server and gives you a prompt that does what Claude would —
+`list` to see what registered, `call <tool> <json>` to run one. Set these first:
+
+- `TART_MODE=classic`, or `execute` is all there is to call.
+- `TART_NO_DAEMON=1`, and a free `TART_PORT` that the plugin's panel has too. The bridge then runs in the probe's own server and
+  prints its log here, so a rejected handshake or a bad tool definition shows up immediately with its reason.
 
 ```
 tart> call insert_part {"position": [0, 5, 0]}
@@ -853,8 +800,9 @@ same thing with the official MCP Inspector GUI.
 
 ## Testing without Studio
 
-[`server/scripts/fake-plugin.mjs`](../server/scripts/fake-plugin.mjs) is a small Node
-client for the basics: connect, handshake, register `echo`, answer calls and report progress.
+[`server/scripts/fake-plugin.mjs`](../server/scripts/fake-plugin.mjs) is a small Node client for the basics: connect,
+handshake, register a few tools, answer calls and report progress. Give both terminals the same free `TART_PORT`, or it
+connects to the bridge your agents use, and the first `TART_NO_DAEMON=1`, or that leaves a bridge running.
 
 ```
 cd server
@@ -862,5 +810,6 @@ npm start                  # terminal 1
 npm run fake-plugin        # terminal 2 — prints every message both ways
 ```
 
-Watching its `->` / `<-` log is the fastest way to see the exact byte-level conversation your
-plugin needs to reproduce.
+Watching its `->` / `<-` log is the fastest way to see the exact conversation your
+plugin needs to reproduce. For the rest, `server/scripts/test-studio-sim.mjs` runs the real plugin and server against a
+simulated Studio: `mise run test:sim`.

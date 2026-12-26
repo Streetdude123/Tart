@@ -11,8 +11,8 @@ Start here when a baseline or an explicit request has identified the target. Ste
 ```
 
 Every function in `Combat` gets a row: exact calls (counted by breakpoints that never stop), time with
-and without what it calls (sampled 10,000 times a second, which adds about a tenth), and time per call. Functions that never ran
-are named too. `autoSections` combines with `targets` and with `observe`. Sampling can't
+and without what it calls (sampled 10,000 times a second, which adds about a tenth), and time per call.
+Functions that never ran are named too. Sampling can't
 see one slow call among many: for a function's worst frame, cover its body with a `section`.
 
 ### How much and why: `targets` + `sections`
@@ -36,7 +36,7 @@ Put every function from the script in the one call (up to 8 targets, each its ow
 section you want, and `top = 40`.
 
 Before writing a `setup` or `sections`, read [profiling-howto.md](profiling-howto.md) up to and including
-"Reading the report". Use the game's real call rate, not the 300/s above.
+"Reading the report". It says how to size `calls`: use the game's real call rate, not the 300/s above.
 
 ## Step 7 — who else depends on it
 
@@ -53,8 +53,8 @@ each consumer, note what it relies on:
 
 That list becomes Equiv's `state` function and generator (Step 10) and the risk line in the report
 (Step 11). A consumer you can't see (another place, a plugin, a saved data shape) is a risk you
-name, not one you assume away. If the only safe fix changes a consumer, it's a design change:
-propose it with the list, don't build it in this loop.
+name, not one you assume away. If the only safe fix changes a consumer, it goes through Step 8 with
+this list.
 
 ## Step 8 — warn before anything large
 
@@ -93,9 +93,9 @@ and played before anything is applied (Steps 11-13).
 Order of things to try, cheapest and safest first. Each one keeps behaviour identical when done
 right; the note says what to watch.
 
-1. **Do it less often.** Move per-frame work to an event (`:GetPropertyChangedSignal`,
-   `.Changed`, `CollectionService` tag signals, `PlayerAdded`), or throttle to every N frames
-   with an accumulator. Watch: things that relied on "eventually every frame" ordering.
+1. **Do it on the event.** Move per-frame work to `:GetPropertyChangedSignal`, `.Changed`,
+   `CollectionService` tag signals or `PlayerAdded`. Watch: things that relied on "eventually every
+   frame" ordering. Throttling is the last resort: [when it is legitimate](antipatterns.md#cadence-changes-the-weakest-fix-and-when-they-are-legitimate).
 2. **Hoist out of the loop.** Property reads (`part.CFrame`, `humanoid.Health`), service
    lookups, `GetDescendants`, `require`, `string.format` of constants, `Vector3.new` of constants.
    Watch: a property that the loop body itself mutates.
@@ -133,9 +133,7 @@ right; the note says what to watch.
 11. **`pcall` in the wrong place.** Wrap the batch, not the element. Watch: an element that
     errors now aborts the batch — different behaviour, name it.
 
-Keep the fix **local**: same file, same function, same signature. A fix that needs a new module,
-a changed call site, or a different data shape is a design change; propose it, don't do it inside
-this loop.
+Keep the fix **local**: same file, same function, same signature, unless Step 8 got a yes for more.
 
 Write the candidate as the **whole module with the fix applied** — you'll paste it into the
 timeline below as a long string. If the function depends on the module's private upvalues, the
@@ -144,8 +142,8 @@ startup, read it from the live module in `setup` and pass it in.
 
 ### Match the developer, keep it readable
 
-Write the candidate the way `~/.tart/optimization/<pass>/style.md` (Step 2), or the file itself, says this developer writes: their names, casing, module
-shape, comment density, annotations. A reviewer shouldn't be able to tell which lines are yours.
+Write the candidate the way `~/.tart/optimization/<pass>/style.md` (Step 2), or the file itself, says
+this developer writes. A reviewer shouldn't be able to tell which lines are yours.
 
 Skip a micro-optimization that makes the code hard to read — manual inlining, unrolled loops,
 aliasing every global at the top, bit-packing ordinary state, cramming statements — unless it sits
@@ -156,35 +154,11 @@ faster, with one line saying why.
 ### Leave a profiler label on what you changed
 
 The candidate keeps a `debug.profilebegin`/`debug.profileend` pair around the hot section it
-changed, so LibMP sees it by name — in the Step 10 benchmark, the Step 13 re-observe and every
-later pass — instead of it vanishing into `$Script`. Name it `<Module>.<function>`, so numbers line up
-across passes. If the game already has labels there, keep
-them.
-
-```lua
--- wrong: concatenated label allocates a string every call; the early return skips profileend
-debug.profilebegin("Doors." .. name)
-if not enabled then
-	return
-end
-
--- right: static label, closed on every path, around the loop rather than inside it
-function Doors.Update(dt: number)
-	if not enabled then
-		return
-	end
-	debug.profilebegin("Doors.Update")
-	for door in openDoors do
-		...
-	end
-	debug.profileend()
-end
-```
-
-Only around genuinely hot sections (per frame, per entity, per remote fire), never across a yield
-(the scope ends there), and never inside a loop that runs thousands of times a frame — a scope
-costs about a function call. An unbalanced pair zeroes every label in the script; Equiv won't
-catch that, so check the label shows up with `n > 0` in the Step 10 report.
+changed, so the Step 10 benchmark, the Step 13 re-observe and every later pass see it by name. Name
+it `<Module>.<function>`, so numbers line up across passes; labels the game already has stay. The
+rules for placing one are in [the labeller prompt](scan.md#the-labeller--prompt-for-the-step-2-label-pass).
+An unbalanced pair zeroes every label in the script and Equiv won't catch that, so check that the
+label shows up with `n > 0` in the Step 10 report.
 
 ### Structural rewrites: buffers and flat arrays, on request
 
@@ -212,16 +186,14 @@ Planting, hammering old and new, comparing, proving equivalence and checking log
 `run_timeline` call**. One server event (blocking) plants the candidate as `ServerStorage.<Name>_Candidate`, warms both
 versions, runs `Profile.Hammer` on old and new with one shared `setup` body where only the
 `require` differs, `Profile.Compare`s them, and runs `tart.Equiv.Check`. A
-plugin event right after reads `search_scripts { drift = true }` and the server error log. The
-assertion is `ctx.delta.better and ctx.equiv.passed and ctx.serverErrors == 0` plus drift. The
+plugin event right after reads the server error log and whether Studio and the disk have the same version of
+the script (`search_scripts { drift = true }`). The assertion wants all of it to pass. The
 full payload to copy is [the Step 10 timeline](profiling-howto.md#the-step-10-timeline--plant-hammer-compare-prove-in-one-call).
 
 Tag everything `setup` spawns (`rig:SetAttribute('TartTest', true)`) and clean up with
-`QueryDescendants('[$TartTest]')`, never by name — a name match can delete the game's own
-instances.
+`QueryDescendants('[$TartTest]')`: a name match can delete the game's own instances.
 
-The server event is `blocking` because `Hammer` yields for the whole load, so the plugin event's
-`at = 0.5` just means "after it".
+The server event is `blocking`, so the plugin event's `at = 0.5` just means "after it".
 
 - Playtest events run in the game's VM with `tart` in scope, so `tart.Equiv.Check` takes the modules the
   game itself requires. A plain `Source` write fails there, so make the candidate with `tart.Make`.
@@ -229,12 +201,13 @@ The server event is `blocking` because `Hammer` yields for the whole load, so th
   runs once per input, then old and new run in turn, so new sees what old did to a shared rig. Wrap each
   version in a function that resets the rig first. `state` is a snapshot taken after each call and diffed — put
   whatever the function is supposed to change in it. Probes (`arg 2: nil`, `arg 1: string instead
-  of table`, "no arguments") compare how both versions fail; a differing *error message* on a probe
+  of instance`, "no arguments") compare how both versions fail; a differing *error message* on a probe
   is a real finding — usually acceptable, always reported. It makes `passed` false; once you've judged it
   acceptable, rerun with `probes = false`.
 - `Compare` reports ratios. `perCall 0.14` means the new version takes 14% of the time. `better`
   requires over 15% improvement in per-call time or worst frame, or over 25% in allocation.
   Regression limits are 5% for per-call time, 10% for worst frame, and 25% for allocation.
+  A call that errored on either side makes it false too.
 - The candidate goes in `ServerStorage` **inside the playtest**. Nothing is saved.
 - Side-effect functions: `state` in `Equiv`, plus `tart.Remotes.WatchAll` before and
   `Remotes.Calls()` after each version if remotes are involved.
@@ -273,7 +246,7 @@ Numbers (600 calls, 2s, same fake data; baseline under real play had ResolveHit 
   old  avg 3.02ms/call   worst frame 31.1ms   11.2 KB allocated per call
   new  avg 0.41ms/call   worst frame  6.8ms    0.4 KB allocated per call
 
-Behaviour: Equiv.Check passed — identical returns and state over 200 inputs and 9 broken-argument
+Behaviour: Equiv.Check passed — identical returns and state over 200 inputs and 8 broken-argument
 probes. One thing you should know: the old code warned "no hitboxes" via warn()
 on every miss; the new code warns once per rig. Not a gameplay change, but it's a change.
 
@@ -297,7 +270,8 @@ The Step 11 report goes out first. Then, in the same reply, start the playtest t
 { "action": "start", "scripts": [ { "script": "ServerScriptService.Combat", "source": "...the whole module with the fix..." } ] }
 ```
 
-Every script the fix touches goes in the one call. Only the playtest runs the new version; the place
+Every script the fix touches goes in the one call, a small change as `edits = { { old = "...", new = "..." } }`
+instead of `source`. Only the playtest runs the new version; the place
 keeps the original. If a playtest is already up, it's restarted — say so.
 
 Then **stop and wait**. Tell the user what to try: the specific flows that go through the
@@ -315,7 +289,7 @@ Only after the user has played it and said yes.
 ```json
 {
   "script": "ServerScriptService.Combat",
-  "source": "...the whole module with the fix...",
+  "source": "...the whole module with the fix, or edits as in Step 12...",
   "check": "local Old = require(game.ServerStorage.__TART_Previous_Combat)\nlocal New = require(game.ServerScriptService.Combat)\n... same wrappers and generator as Step 10 ...\nlocal r = tart.Equiv.Check(old, new, gen, { n = 100 })\nreturn if r.passed then true else r.text"
 }
 ```
@@ -339,8 +313,8 @@ Either way, write the ledger with the real-load numbers:
 optimization_ledger { action = "write", script = "ServerScriptService.Combat", entry = { status = "applied", summary = "tag hitboxes once, GetTagged in ResolveHit", worstFrameBefore = 31.1, worstFrameAfter = 6.8, perCallBefore = 3.02, perCallAfter = 0.41 } }
 ```
 
-`status = "reverted"` with both sets of numbers when the re-observe sent it back; `"rejected"` and
-the reason for fixes that never got applied; `"profiled"` with the numbers for scripts you measured
+`status = "rejected"` and the reason for fixes that never got applied, or with both sets of numbers
+for one the re-observe sent back; `"profiled"` with the numbers for scripts you measured
 and found fine, so nobody profiles them again next week. Then back to Step 5: re-rank.
 
 ## Then
@@ -387,6 +361,6 @@ step the loop is missing, edit the skill before you move to the next script.
 **LibMP itself:** track `main` of github.com/Roblox/libmp, not releases — main gets commits that
 never get a release. `gh api repos/Roblox/libmp/commits?per_page=10` against the "Build timestamp"
 header in `LibMP.luau`. On new commits, rebuild `LibMP.luau` from main (`src/README.md`), refresh
-`libmp-api.md` / `libmp-guide.md` (from `docs/`) and `examples/` (from
-`examples/luau/`), then reread "Capturing without costing frames" and "Digging deeper" in the how-to against
+`libmp-api.md` / `libmp-guide.md` (from `docs/api-reference.md` and `docs/SKILL.md`), `scopes/` (from
+`docs/ALL-SCOPES.md`) and `examples/` (from `examples/luau/`), then reread "Capturing without costing frames" and "Digging deeper" in the how-to against
 what changed.

@@ -7,7 +7,7 @@ description: Debug Roblox runtime state and review server-side remote handlers w
 
 Laggy, and the cause isn't known: call `profile_scripts {}` while it lags. It names the cause, worst first. Memory that keeps growing: `profile_scripts { memory = 10 }` names the scripts that leak. [tart-optimization](../tart-optimization/SKILL.md) covers what to do next.
 
-Live debugging needs a playtest: `playtest { action = "start" }`, or a `run_timeline` with server or client events starts its own. Source review can start from the edit session or project files.
+Live debugging needs a playtest: `playtest { action = "start" }` keeps one open between calls. `playtest { action = "run" }` with `server`, `client` and `check` code, and a `run_timeline` with server or client events, start and stop their own.
 
 ## A module's real state
 
@@ -23,7 +23,9 @@ return { active = Effects.Active, count = #Effects.Queue }
 
 ## What the player sees
 
-`capture_view { context = "client" }` with nothing else is the player's exact view, HUD included. With `target`, `angles` or `cameras` the HUD is hidden. `devices = { "phone", "tablet" }` shows one view on each of those. For UI alone, use `screenshot_ui`.
+Words, buttons and prompts: `return Screen()` in a client is far cheaper than a picture. [Playing the game](../tart-timeline/SKILL.md#playing-the-game) says how to read it, and how to walk, look and use things as the player.
+
+How it looks: during a playtest, `capture_view {}` is the player's exact view, HUD included. With `target`, `angles` or `cameras` the HUD is hidden. `devices = { "phone", "tablet" }` shows one view on each of those. For UI alone, use `screenshot_ui`.
 
 To see a moment, picture it from the code that knows when it is. `run_luau` in a client:
 
@@ -54,7 +56,7 @@ ctx.traffic = tart.Remotes.Report()
 
 For security audits or changing a server-side handler:
 
-1. Find `OnServerEvent` and `OnServerInvoke` in the project and its remote router. Read each handler and follow its validators and services. Studio-only source: `search_scripts` with `query: "OnServerEvent|OnServerInvoke"`, then the handlers by name in `scripts`. `search_scripts { drift = true }` lists scripts that differ from the files Rojo syncs.
+1. Find `OnServerEvent` and `OnServerInvoke` in the project and its remote router. Read each handler and follow its validators and services. Studio-only source: `search_scripts` with `query: "OnServerEvent|OnServerInvoke"` gives small scripts whole and matching lines of others; read those by name in `scripts`. `search_scripts { drift = true }` lists scripts that differ from the files Rojo syncs.
 2. Check what the server verifies before changing state: permission and ownership, input type and bounds, server-owned currency or progression, rate limits on costly or state-changing actions. Trace shared validation once and check each caller reaches it before the effect.
 3. Report handler and location, the missing or misplaced rule, affected state and the fix. Say what was outside the review. Verify fixes with the project's handler or validator tests: allowed requests pass, rejected ones leave state unchanged.
 
@@ -70,7 +72,7 @@ ctx.hit = tart.Bench.Summarise(report)
 ```
 
 - Other options: `seconds` and `args`. `perFrame` yields between batches like real load.
-- The report has `calls, errors, firstError, totalMs, meanMs, minMs, maxMs, p50Ms, p95Ms, p99Ms, elapsedSeconds`. **Read p99, not mean**; a p99 forty times the median is the hitch.
+- **Read `p99Ms`, not `meanMs`**; a p99 forty times the median is the hitch.
 - Bench says how long, not where the time goes or what else ran. `profile_scripts` with `autoSections` does.
 
 ## Bugs that are hard to reproduce
@@ -81,4 +83,4 @@ ctx.hit = tart.Bench.Summarise(report)
 
 ## Output and errors
 
-`get_logs { context = "server" }` reads the live server's output. Without `context` you get the edit session's, which has none of the game's errors. Timelines fold each context's output into their notes.
+`get_logs { context = "server" }` reads the live server's output. Without `context` you get the edit session's, which has none of the game's errors. The game's output ends with its playtest: `logs = true` on `playtest`'s `stop` or `run` returns both sides' first. Timelines fold each context's output into their notes.

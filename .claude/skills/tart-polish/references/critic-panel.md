@@ -14,7 +14,7 @@ Send every critic in the same turn so they run in parallel.
 ## Merging
 
 1. One line per critic goes into `scores.jsonl` with `"critic":"static-a"` / `"static-b"` / `"motion"` / `"restraint"`.
-2. For each category, the panel score is the **lower** of the two static critics.
+2. For each category, the panel score is the **lower** of the two static critics. Write the pass's own line ([its format](../../tart-visual-loop/SKILL.md#score-log)) with those scores last, since the loop's stop rule reads the last line.
 3. A spread of 3+ on one category: open the renders yourself and decide which critic is right before fixing anything.
 4. The fix list for the next pass, in order: failed gates, then motion problems that hide info, then the panel's lowest category (tart-visual-loop order: silhouette → proportions → colour → craft → detail), then the restraint cuts.
 5. If the two static topFixes agree, that's the fix. If they disagree, fix the one in the lower-scored category.

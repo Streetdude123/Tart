@@ -1,6 +1,12 @@
 # Four products: evidence
 
-Tart, Gizmo, Roblox's own Studio server and Chrrxs' on the same jobs. `node server/scripts/agent-bench/run.mjs` opens a Studio for each run, and leaves nothing behind. It needs Gizmo in `~/Gizmo`, "Enable Studio as MCP server" on, and `npm install --ignore-scripts @chrrxs/robloxstudio-mcp@3.7.0` in `.local/chrrxs`. [EVIDENCE.md](EVIDENCE.md) has the earlier comparison of Tart with Gizmo alone.
+Tart, Gizmo, Roblox's own Studio server and Chrrxs' on the same jobs. `run.mjs` opens a Studio for each run, and leaves nothing behind. It needs Gizmo in `~/Gizmo`, "Enable Studio as MCP server" on, and `npm install --ignore-scripts @chrrxs/robloxstudio-mcp@3.7.0` in `.local/chrrxs`. [EVIDENCE.md](EVIDENCE.md) has the earlier comparison of Tart with Gizmo alone.
+
+The commands on this page run in this folder. `run.mjs` has twenty more tasks since, so name the twenty of this page, and raise the limit of $10 for five rounds:
+
+```bash
+node run.mjs --repeats 5 --limit 40 --out DIR --tasks count-harbor,fix-pricing,ground-crates,fix-shop-ui,live-round,gift-two-players,negative-bait,slow-script,packages-audit,unused-tokens,build-gate,modern-calls,speed-on-client,settled-drop,startup-error,click-order,mosaic-picture,rename-function,watch-payroll,one-crate
+```
 
 ## Result
 
@@ -31,7 +37,7 @@ What these numbers don't cover: one model, one small game, one computer, Studio 
 | 1 Claim | done | Tart may be called cheaper or quicker than one of the others if it gets at least as many answers right, and the 95% range over tasks of what the other takes is above 1.15 times as much. Smallest difference that matters: 15%. |
 | 2 Axes | done | Those of EVIDENCE.md, and who the job comes from: `harbor` (Tart was improved on these), `gizmo` (rebuilt from Gizmo's README), `rivals` (what Roblox's and Chrrxs' servers say they are good at). |
 | 3 Cases | done | Below. Prompts and checks were committed before any product was tried on them. |
-| 4 Measure | done | `run.mjs --repeats 5 --out DIR`. Raw records: [four-way-full](records/four-way-full), and [four-way-fresh](records/four-way-fresh) for the tasks that were run again (below). The numbers against Gizmo and Roblox are `run.mjs --report records/four-way-full`, those against Chrrxs `--report records/four-way-full,records/four-way-fresh`. The row of 12 tasks is the same sum without `harbor`. Everything together cost $37.48. |
+| 4 Measure | done | The command above. Raw records: [four-way-full](records/four-way-full), and [four-way-fresh](records/four-way-fresh) for the tasks that were run again (below). The numbers against Gizmo and Roblox are `run.mjs --report records/four-way-full`, those against Chrrxs `--report records/four-way-full,records/four-way-fresh`. The row of 12 tasks is the same sum without `harbor`. Everything together cost $37.48. |
 | 5 Red | done | `run.mjs --scripted`: on each of the twenty tasks a scripted agent that is right passes and one that is wrong fails, in the real Studio. |
 | 6 Noise floor | done | From round to round, what each product costs beside Tart moves by at most 11% either way (Gizmo 1.15 to 1.40, Roblox 2.83 to 3.33, Chrrxs 1.75 to 2.00), which is under the 15%. Tart on seven tasks run twice over, unchanged: 6% apart. The ranges over tasks are wider, since products differ by task far more than by chance. |
 | 7 Read | done | Below. |

@@ -5,8 +5,8 @@ Decisions about targets, rollout and rollback are in [candidate workflow](candid
 ### Building fake data
 
 `setup` is a Luau body that runs once and `return`s the function to hammer. It runs in the
-**game VM** by default, so `require(game.ServerScriptService.Combat)` gives you the live module
-with whatever state the game built — the same instance the game's own scripts hold.
+**game VM** by default, so `require(game.ServerScriptService.Combat)` gives you the same live module
+the game's own scripts hold.
 
 Ways to get realistic arguments, most to least realistic:
 
@@ -44,10 +44,9 @@ Things that will bite:
 - **Side effects accumulate.** 500 `ResolveHit`s might kill every dummy on call 3 and then
   early-return for the other 497 — then you've profiled the early return. Reset in the function
   (`humanoid.Health = 100`) or pick data that doesn't saturate.
-- **Yielding functions.** If the function yields (`task.wait`, `:WaitForChild`, a remote
-  `InvokeClient`), the profiler scope ends at the yield and the call takes longer than a frame.
-  You'll see small scopes and a long wall time. Use `tart.Bench.Run` for wall time on those, and
-  profile the non-yielding sub-functions instead.
+- **Yielding functions.** The profiler scope ends at a yield (`task.wait`, `:WaitForChild`,
+  `InvokeClient`). Use `tart.Bench.Run` for wall time on those, and profile the non-yielding
+  sub-functions instead.
 - **`vm = "plugin"`** gives a fresh module copy with none of the game's state. Only for pure
   functions.
 
@@ -65,10 +64,8 @@ enough, you cannot choose its rate, and part of a loop's body can't be timed, on
 **2. `autoSections` — when you want every function of a script side by side.** Exact calls with sampled
 time, anonymous functions included.
 
-**3. Extract-and-hammer — when neither can reach it.** Copy the block into a `setup` body, rebind
-its upvalues to real handles, stub what must not run six hundred times, and return it as the
-function to hammer. This is a *reproduction*, not the real thing, and the whole procedure below is
-about keeping it honest.
+**3. Extract-and-hammer — when neither can reach it.** Copy the block into a `setup` body and hammer
+that. It is a *reproduction*, not the real thing, and the procedure below keeps it honest.
 
 #### Extract-and-hammer, step by step
 
@@ -99,19 +96,10 @@ something it expected is missing. Fix the cause, not the symptom:
 - **a `pcall` around the interesting part** → a copied block that throws is silently a cheap
   benchmark. Temporarily replace it with a direct call in the copy so the error surfaces.
 
-**Step 3 — prove it ran the code you think it did.** Put a counter inside the copied
-block and compare it with the calls the tool reports:
-
-```lua
-local ran, calls = 0, 0
-return function(i)
-    calls += 1
-    -- ... copied block, with the expensive path driven by the state you set up ...
-    ran += 1                       -- put this INSIDE the branch you care about, not outside
-end
--- after the run: ran should equal calls (or the fraction you expect). If it is 0,
--- you profiled the early return. Change the setup, not the block.
-```
+**Step 3 — prove it ran the code you think it did.** Put `_G.ran = (_G.ran or 0) + 1` INSIDE
+the branch you care about. Afterwards `run_luau { context = "server", code = "return _G.ran" }` should
+give the calls the tool reports, plus the warmup's 5, or the fraction you expect. If it is nil, you
+profiled the early return. Change the setup, not the block.
 
 **Step 4 — fire it at the real rate, with entity-sized data.** See [Sizing the load](#sizing-the-load). If the block is a **loop body**,
 the loop is the *multiplier*, so hammer the body and then multiply:
@@ -159,10 +147,8 @@ Anything earlier is evicted and you'll be reading the tail of your load. So:
 - `seconds` ≤ frames / 60. Default 2s with 128 frames is the right pairing. (The 60 is a
   playtest's frame rate; the edit DataModel runs far faster, which is why a capture taken there
   covers less wall time than you'd expect.)
-- `calls / (seconds * 60)` is calls per frame; the tool computes it unless you set `perFrame`.
-  20 calls per frame at 0.5ms each is 10ms per frame — visible, but not a lockup. If you want
-  the "one call a frame, what does it cost" number instead, set `perFrame = 1` and lower `calls`.
-- `warmup` (default 5) runs first so the first-call lazy init isn't in the numbers.
+- `calls / (seconds * 60)` is calls per frame; the tool computes it unless you set `perFrame`. For
+  the "one call a frame, what does it cost" number, set `perFrame = 1` and lower `calls`.
 
 ### Capturing without costing frames
 
@@ -221,7 +207,7 @@ of code after `toLine`. Several sections can nest or sit side by side. Rules:
 - Inside a loop a breakpoint is hit once and not on every pass, so cover the whole loop. For the cost per
   pass, divide by the count, or move the body into a function and use `autoSections`.
 - A run that returns early, errors or yields inside the range has no time. It's counted apart, so
-  "40 runs, 200 more returned" means the numbers describe 40 calls out of 240.
+  "40 runs, ...; 200 more returned" means the numbers describe 40 calls out of 240.
 - Every hit costs a little, so a function called thousands of times a frame runs slower while it's
   counted. Compare its sampled time with a run without `autoSections` before quoting it.
 - The user's own breakpoint on one of those lines is replaced, and the reply names it. Tell them, since Tart
@@ -267,11 +253,9 @@ How to read it:
   frame — headroom, not cost. If it's the biggest thing, the load you sent wasn't heavy enough to
   matter at this frame rate. Ignore it and read the next rows; don't try to optimize it away.
 - **`$Script`** is every un-labelled Luau scope. The sampled functions listed under the scopes say
-  which ones it was. Without LibMP in the place, that list is all you get.
-- **`Lua/GC` / `Luau/GC`** climbing with a rising heap delta means the function allocates. The fix is
-  in the allocation, not in the GC.
-- **Heap delta** over 2 seconds is a leak or churn. Look for tables, strings and instances created
-  per call.
+  which ones it was. Without LibMP in the place, that list and your sections are all you get.
+- **`Lua/GC` / `Luau/GC`** climbing with a rising heap delta means the function allocates tables, strings or
+  instances per call. The fix is in the allocation, not in the GC.
 - **Frame ids**: `frame N` is the index in the capture, `abs M` is the engine's frame number. Use
   both when you tell the user; abs is what the MicroProfiler UI shows.
 - **Physics/Render/Network groups** in the top list that have nothing to do with your load are
@@ -279,8 +263,7 @@ How to read it:
   whether they're too high and names the parts or remotes behind them.
 - `n=` is closed scope instances; scopes still open at a frame boundary count their time in that
   frame but not in `n`.
-- `errored` in the load line means your fake data hit an error path — you profiled the error
-  path. Fix `setup` and rerun.
+- `errored` in the load line means you profiled the error path. Fix `setup` and rerun.
 
 ### Digging deeper
 
@@ -371,7 +354,7 @@ The methods are in [libmp-api.md](libmp-api.md). What catches people out:
 - A `$Script` scope can carry its script's name as a scope label, which LibMP 1.1 reads (`Configure({
   TrackScopeLabels = true })`, `iter:GetCurrentScopeLabelCount()`, `:FetchCurrentScopeLabel(i)`).
 
-Offline: the `.gprx` in `~/.tart/profiles/` opens in Lute (github.com/luau-lang/lute) with
+Offline: the `.gprx` in `~/.tart/profiles/` (`tart.Profile.Observe` writes one only with `dump = true`) opens in Lute (github.com/luau-lang/lute) with
 `require("./LibMP").Session.OpenFromFile(path)` and the same API. Use it when the capture is
 bigger than you want to hold in Studio, or to compare two with [diff-captures.luau](examples/diff-captures.luau). `OpenFromFile`
 also takes a MicroProfiler `.x.html` dump, so a capture the user saved from the MicroProfiler
@@ -413,9 +396,9 @@ take it a third time. The third must return to the first, or you measured the GC
     },
     {
       "at": 0.5, "context": "plugin", "label": "verify",
-      "code": "local _, drift = tart.Tool('search_scripts', { drift = true })\nlocal _, logs = tart.Tool('get_logs', { context = 'server', severity = 'error', sinceSeconds = 60 })\nctx.drift = drift\nctx.serverErrors = if logs:find('^no log lines') then 0 else 1"
+      "code": "local _, drift = tart.Tool('search_scripts', { drift = true, root = 'ServerScriptService.Combat' })\nlocal _, logs = tart.Tool('get_logs', { context = 'server', severity = 'error', sinceSeconds = 60 })\nctx.drift = drift\nctx.serverErrors = if logs:find('^no log lines') then 0 else 1"
     }
   ],
-  "assertion": "return ctx.delta.better and ctx.equiv.passed and ctx.serverErrors == 0 and ctx.drift:find('agree on all') ~= nil"
+  "assertion": "ctx.delta.better and ctx.equiv.passed and ctx.serverErrors == 0 and ctx.drift:find('agree on all') ~= nil"
 }
 ```

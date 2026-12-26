@@ -6,9 +6,9 @@ Sources: [ui/styling](https://create.roblox.com/docs/ui/styling), [editor](https
 
 | Class | Role |
 |---|---|
-| `StyleSheet` | holds rules; its **attributes are tokens** (`$Name`) |
-| `StyleRule` | `Selector`, `Priority`, `SetProperties{}` / `SetProperty`, `SetPropertyTransition(s)`, `SelectorError` (read it) |
-| `StyleLink` | under a `ScreenGui`; `StyleSheet` = the sheet. **One sheet per tree.** |
+| `StyleSheet` | holds rules; its **attributes are tokens** (`$Name`). Styles nothing outside the DataModel |
+| `StyleRule` | `Selector`, `Priority`, `SetProperties{}` / `SetProperty`, `SetPropertyTransition(s)`, `SelectorError` |
+| `StyleLink` | under a `ScreenGui`; `StyleSheet` = the sheet. **One sheet per tree**: a link further in replaces the outer one, and of two under one parent the first counts |
 | `StyleDerive` | under a sheet; pulls tokens/rules/themes in from another sheet |
 | `StyleQuery` | a named condition that `@Name` selectors wait for |
 
@@ -78,13 +78,13 @@ Tokens resolve through the derive chain, so a token sheet + theme sheets + a rul
 **Path2D**: Closed, Color3, Thickness, Visible, ZIndex (control points/curve shape aren't
 stylable, so set those directly; see [path2d.md](../../tart-ui/references/path2d.md)) · **CanvasGroup**: GroupColor3, GroupTransparency
 
-Modifiers (also as `::` phantoms): **UICorner** CornerRadius + per-corner radii · **UIGradient** Color, Enabled, Offset, Rotation, Transparency · **UIPadding** PaddingBottom/Left/Right/Top · **UIShadow** BlurRadius, Color, Offset, Spread, Transparency, ZIndex · **UIStroke** ApplyStrokeMode, Color, Enabled, LineJoinMode, Thickness, Transparency
+Modifiers (also as `::` phantoms): **UICorner** CornerRadius + per-corner radii · **UIGradient** Color, Enabled, Offset, Rotation, Transparency · **UIPadding** PaddingBottom/Left/Right/Top · **UIShadow** BlurRadius, Color, Enabled, Offset, Spread, Transparency, ZIndex · **UIStroke** ApplyStrokeMode, Color, Enabled, LineJoinMode, Thickness, Transparency
 
-Layouts: **UIListLayout** HorizontalFlex, HorizontalPadding, ItemLineAlignment, Padding, VerticalFlex, VerticalPadding, Wraps · **UIGridStyleLayout** FillDirection, HorizontalAlignment, SortOrder, VerticalAlignment · **UIGridLayout** CellPadding, CellSize, FillDirectionMaxCells, StartCorner · **UIPageLayout** Animated, Circular, Easing*, GamepadInputEnabled, Padding, ScrollWheelInputEnabled, TouchInputEnabled, TweenTime
+Layouts: **UIListLayout** HorizontalFlex, ItemLineAlignment, Padding, VerticalFlex, Wraps · **UIGridStyleLayout** FillDirection, HorizontalAlignment, SortOrder, VerticalAlignment · **UIGridLayout** CellPadding, CellSize, FillDirectionMaxCells, StartCorner · **UIPageLayout** Animated, Circular, Easing*, GamepadInputEnabled, Padding, ScrollWheelInputEnabled, TouchInputEnabled, TweenTime
 
 Constraints: **UIAspectRatioConstraint** AspectRatio, AspectType, DominantAxis · **UISizeConstraint** MaxSize, MinSize · **UITextSizeConstraint** Max/MinTextSize · **UIScale** Scale · **UIFlexItem** FlexMode, GrowRatio, ItemLineAlignment, ShrinkRatio
 
-Anything not listed is refused silently by `SetProperties` — `tart.Style.Apply` / `Check` return the refused names. "Additional support may be added over time."
+A rule for a property not listed does nothing, with no error. `tart.Style.Apply` and `Check` only name properties the class doesn't have, so one it has but can't style passes them. Roblox adds to this list over time.
 
 ## Editor notes
 

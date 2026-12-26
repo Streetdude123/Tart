@@ -5,9 +5,9 @@ description: Roblox UI stylesheets with Tart. StyleSheet, StyleRule, selectors, 
 
 # Stylesheets
 
-Read [roblox-styling.md](references/roblox-styling.md) for the full grammar: selectors, queries, which properties each class can style, the CSS map and the Style Editor layout. In the [tart-ui](../tart-ui/SKILL.md#design-module) layout the theme is one module, `ReplicatedStorage.Design`, which stories and controllers link and never rebuild. In a game with its own sheets, use those.
+Before writing a selector, a query or a property you haven't styled before, read [roblox-styling.md](references/roblox-styling.md): the full grammar, which properties each class can style, the CSS map and the Style Editor layout. In the [tart-ui](../tart-ui/SKILL.md#design-module) layout the theme is one module, `ReplicatedStorage.Design`, which stories and controllers link and never rebuild. In a game with its own sheets, use those.
 
-`tart.Style` in `run_luau` has `Check`, `Apply` and `Selector` for writing rules, and `Read` for seeing what they did.
+`tart.Style` in `run_luau` has `Check` and `Apply` for writing rules, and `Read` for seeing what they did.
 
 ## Writing rules
 
@@ -15,26 +15,27 @@ Read [roblox-styling.md](references/roblox-styling.md) for the full grammar: sel
 local sheet = Instance.new("StyleSheet")
 sheet:SetAttribute("Accent", Color3.fromRGB(90, 140, 255)) -- a token
 local rule = Instance.new("StyleRule")
-tart.Style.Selector(rule, "TextButton")
+rule.Selector = "TextButton"
 tart.Style.Apply(rule, "TextButton", { BackgroundColor3 = "$Accent", TextSize = 18 })
 rule.Parent = sheet
+sheet.Parent = game.ReplicatedStorage -- outside the DataModel it styles nothing
 local link = Instance.new("StyleLink")
 link.StyleSheet = sheet
 link.Parent = screenGui
 ```
 
-- Selectors: class, `.Tag` (CollectionService), `#Name`, `:Hover`, `:Press`, `@StyleQuery`, joined by `>` (child) and `>>` (descendant). Nested StyleRules merge selectors: `TextButton` inside `.Card` is `.Card TextButton`, a TextButton tagged Card; write `>> TextButton` for one inside it. Compound selectors work (`TextLabel.Center`, `.Tab.Active > .Marker`).
+- Only `>` (child) and `>>` (descendant) reach into another instance; a space doesn't. So a nested rule `TextButton` inside `.Card` is a TextButton tagged Card, and `>> TextButton` is one inside a Card.
 - Other states (selected tab, active panel) are tags you add and remove.
 - Tokens are StyleSheet attributes. Keep tokens in one sheet and rules in another, joined by `StyleDerive`. Swapping attributes reskins everything.
 - `SetPropertyTransition(property, tweenInfo)` is the CSS transition.
 - `::UICorner`, `::UIStroke`, `::UIGradient`, `::UIPadding` and `::UIShadow` spawn phantom children from a rule. `GetStyled` finds a named one only by all of it: `"::UIStroke #Outer"`.
-- **Precedence:** a direct value beats every rule. Among rules, higher `StyleRule.Priority` wins. Roblox's docs promise nothing for a more specific selector, so give state rules explicit priorities (hover 1, active 2).
+- **Precedence:** a direct value beats every rule. Among a sheet's rules the higher `Priority` wins, then the one parented last. A more specific selector counts for nothing, so give state rules explicit priorities (hover 1, active 2). A sheet's own rules beat those of a sheet it derives from, whatever their priority.
 
 ## Silent failures
 
-- **A StyleLink on a tree not yet in StarterGui never resolves.** Parent the ScreenGui, then the link (Parent before `StyleSheet`), then `tart.Drawn()` before any `GetStyled` read.
+- **Styles arrive with the next drawn frame**, and a window in the background draws only every fourth `task.wait()`. After setting a link, rule or tag, call `tart.Drawn()` before you read `GetStyled`. The UI tools wait by themselves.
 - **`SetProperties` silently ignores properties the class lacks.** `tart.Style.Apply` returns the refused names and `Check` does the same without applying. Abstract classes like `GuiObject` can't be checked.
-- **`SelectorError` is never surfaced.** `tart.Style.Selector` returns it, or nil.
+- **`SelectorError` is never surfaced**, and is set only with the next frame, for a sheet in the DataModel. Read any earlier, it is still about the old selector. `inspect_style` on an instance the sheet is linked to lists every one.
 - **Plain property reads never see styled values.** Use `GetStyled("Prop")` or `tart.Style.Read(instance, {...})`. Only computed properties (`AbsoluteSize`, `TextBounds`) reflect styling.
 - **A direct value equal to the class default counts as unset**, so class rules take it. Needing a default against a class rule means its own rule (`TextLabel.Center`).
 - **A rule value equal to the class default can arrive empty in a playtest**, while the edit view shows it. Prefer non-default values. Otherwise re-set it with `rule:SetProperty` from a LocalScript at startup.
@@ -63,14 +64,13 @@ Live patching causes the bake-in trap and half-applied states. Beyond a one-prop
 - Uncovered viewport is a grey checker, and the text names the empty edges. Put a full-size backdrop behind a fixed stage.
 - `UIShadow` and text outlines are left out.
 
-For the real pixels, use `capture_view context=client` in a playtest. With `devices=["desktop","phone","tablet"]` it shows the player's view on each in one picture ([limits](../tart-ui/SKILL.md#the-loop)).
+For the real pixels, use `capture_view` in a playtest: it shows what the player sees. The picture is at most 1120 px wide by default, so pass `maxSide=1920` to judge fonts, baselines and thin lines. `devices` shows the view on several devices ([how, and its limits](../tart-ui/SKILL.md#the-loop)).
 
 ## Fonts
 
 - Never Arimo Legacy (`LegacyArimo`, `Enum.Font.Legacy`/`LegacyArial`). Plain Arimo is fine.
 - Avoid the clichés: Zekton, PressStart2P, Michroma, Orbitron-style wide futurism, and default SourceSans/Gotham/BuilderSans for anything themed.
-- A wrong family name falls back silently. Creator Store fonts load by id (`Font.fromId`).
-- The bundled families (`rbxasset://fonts/families/<Name>.json`): AccanthisADFStd, AmaticSC, Arimo, Balthazar, Bangers, BuilderExtended [300-800], BuilderMono [300/400/700], BuilderSans, ComicNeueAngular, Creepster, DenkOne, Fondamento, FredokaOne, GrenzeGotisch, Guru, HighwayGothic, Inconsolata, IndieFlower, JosefinSans, Jura [300-700], Kalam, LuckiestGuy, Merriweather, Michroma, Montserrat, Nunito, Oswald, PatrickHand, PermanentMarker, PressStart2P, Roboto, RobotoCondensed, RobotoMono, RomanAntique, Sarpanch, SourceSansPro, SpecialElite, TitilliumWeb [200-900], Ubuntu, Zekton.
+- A wrong family name falls back silently. The bundled ones are the files in `content/fonts/families` of Studio's own folder, each listing its weights: `rbxasset://fonts/families/<file>`. Creator Store fonts load by id (`Font.fromId`).
 - Montserrat, BuilderMono and BuilderExtended have no Enum: `Font.new(path, weight)` only.
 - Good pairings: Jura SemiBold + BuilderMono, TitilliumWeb + Inconsolata, BuilderExtended for wide headers.
 - Condensed to wide swaps grow text ~30%. Run a `TextFits` sweep after.
@@ -85,12 +85,9 @@ Check it with numbers: print `AbsolutePosition.Y + AbsoluteSize.Y / 2` for every
 - Equal centres aren't equal baselines across fonts (BuilderMono caps sit high, Jura's low). After the numeric pass, nudge 2–3px and confirm in Studio.
 - Re-check after any font swap. Glyph width moves ink, not frames.
 - A fixed stage under `UIScale` lands on fractional pixels when anchor-centred. Use 1/20 scale steps and `UDim2.fromOffset(floor(...))`.
-- `GetStyled` sees a rule change once Studio has drawn a frame, and a window in the background draws only every fourth `task.wait()`. Call `tart.Drawn()` before probing; the UI tools wait by themselves.
 
 ## Edit view vs playtest
 
 1. **A stale client.** PlayerGui is copied at spawn, so restart the playtest before debugging a mismatch.
 2. **A controller older than its generator.** Diff the live script Source against the generator before assuming a workaround failed.
 3. **A default-valued rule** ([Silent failures](#silent-failures)). It only shows in play, so a rule isn't verified until seen in a fresh playtest.
-
-Every generator edit is followed by a rerun, or a matching live patch to both instances and controller Source, and then a playtest restart before judging.

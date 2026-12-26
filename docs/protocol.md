@@ -560,7 +560,8 @@ in the repo. Refused when the chat has no Rojo project, as above, or Rojo has no
 
 The reply is `{ "file": "<absolute path>", "previous": "<what the file held before>" }`, so the
 caller can put it back. With `base`, it is refused unless the file still holds that text: edits were made to Studio's copy,
-and would take back whatever only the file has.
+and would take back whatever only the file has. Putting it back has the applied text as `base` for the same reason, and
+`isRestore`, which only changes the words of the refusal.
 
 `ledger/read` and `ledger/write` keep a per-place JSON record under
 `~/.tart/optimization/<placeId>.json` for the optimization pass — one object per script path.

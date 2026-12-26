@@ -401,6 +401,10 @@ describe("one bridge", { concurrency: true }, () => {
 					ended.push(await write("put back", id));
 					return text("put back");
 				}
+				if (source === "restore") {
+					const over = (held) => studio.request("source/write", { path, className: "ModuleScript", source: held, base: "candidate", isRestore: true }, id);
+					return text(`${(await over("old")).error?.message}; ${(await over("put back")).error?.message}`);
+				}
 				if (source === "drift") {
 					const drift = await studio.request("source/drift", { scripts: [{ path, className: "ModuleScript", hash: 1 }, { path: "Shop", hash: 1 }] }, id);
 					return text(drift.error?.message ?? drift.result.drift.map(({ path, problem }) => `${path} ${problem}`).join());
@@ -440,6 +444,8 @@ describe("one bridge", { concurrency: true }, () => {
 		await until(() => ended.length > 0);
 		await gone;
 		assert.deepEqual([ended[0].error, first.saved()], [undefined, "put back"], "a cancelled call puts back what it wrote");
+		assert.match(await first.fix("restore"), /Shop[.]luau was edited meanwhile, which that would undo; undefined$/, "only what isn't back already counts as somebody's edit");
+		assert.equal(first.saved(), "put back");
 
 		const before = studio.calls.length;
 		let go;

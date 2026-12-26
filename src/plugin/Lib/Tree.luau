@@ -26,6 +26,8 @@ local SAID: { [string]: boolean } = {
 	LocalTransparencyModifier = true,
 	DiagonalFieldOfView = true,
 	MaxAxisFieldOfView = true,
+	-- Off on all that Roblox itself puts in a running game.
+	Archivable = true,
 }
 local SAID_OF_PART: { [string]: boolean } = { Position = true, Orientation = true, Rotation = true, Size = true, CFrame = true }
 

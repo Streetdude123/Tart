@@ -80,7 +80,7 @@ function sharedPath(rows: readonly Fields[], column: string): string {
 	for (const row of rows) {
 		const cell = row[column];
 		if (typeof cell !== "string") return "";
-		while (prefix && !cell.startsWith(prefix)) prefix = prefix.slice(0, prefix.lastIndexOf(".", prefix.length - 2) + 1);
+		while (prefix.length >= MIN_PREFIX_CHARS && !cell.startsWith(prefix)) prefix = prefix.slice(0, prefix.lastIndexOf(".", prefix.length - 2) + 1);
 		if (prefix.length < MIN_PREFIX_CHARS) return "";
 	}
 	return /\s{2}|\n/.test(prefix) ? "" : prefix;

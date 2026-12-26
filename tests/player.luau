@@ -12,8 +12,9 @@ local EitherWay = require("../src/plugin/Exec/EitherWay")
 local Vector2, Vector3, CFrame, Rect, Enum = roblox.Vector2, roblox.Vector3, roblox.CFrame, roblox.Rect, roblox.Enum
 local STEP = 1 / 60
 local GRAVITY, JUMP_SPEED = 196.2, 50
-local HALF = Vector3.new(1, 2.4, 0.5)
 local ROOT_HEIGHT = 3
+-- What of that its body keeps clear of the floor.
+local CLEAR = 0.6
 -- From the root, and what the camera turns about.
 local HEAD = Vector3.new(0, 1.5, 0)
 local VIEW = Vector2.new(800, 600)
@@ -135,7 +136,13 @@ roblox.implementMethod("Workspace", "Blockcast", function(world: any, at: any, s
 	return cast(world, at.Position, way, size / 2, parameters)
 end)
 
-export type Options = { fps: number?, isFirstPerson: boolean?, floor: any? }
+export type Options = {
+	fps: number?,
+	isFirstPerson: boolean?,
+	floor: any?,
+	-- How far above the floor the root is.
+	rootHeight: number?,
+}
 
 -- One at a time: a new one ends the last.
 local playing: any = nil
@@ -159,6 +166,8 @@ return function(options: Options?): any
 	}
 	playing = me
 	local isFirstPerson = given.isFirstPerson == true
+	local rootHeight = given.rootHeight or ROOT_HEIGHT
+	local bodyHalf = Vector3.new(1, rootHeight - CLEAR, 0.5)
 
 	function me.make(class: string, name: string, parent: any?, more: { [string]: any }?): any
 		local made = roblox.Instance.new(class)
@@ -209,8 +218,8 @@ return function(options: Options?): any
 	local character = me.make("Model", "Me")
 	root = me.make("Part", "HumanoidRootPart", character, { Size = Vector3.new(2, 2, 1) })
 	head = me.make("Part", "Head", character, { Size = Vector3.new(1.2, 1.2, 1.2) })
-	me.put(root, Vector3.new(0, ROOT_HEIGHT, 0))
-	local humanoid = me.make("Humanoid", "Humanoid", character, { WalkSpeed = 16 })
+	me.put(root, Vector3.new(0, rootHeight, 0))
+	local humanoid = me.make("Humanoid", "Humanoid", character, { WalkSpeed = 16, HipHeight = rootHeight - root.Size.Y / 2 })
 	me.root, me.humanoid = root, humanoid
 
 	local playerGui = roblox.Instance.new("PlayerGui")
@@ -352,7 +361,7 @@ return function(options: Options?): any
 	local fall = 0
 	local function overlaps(at: any): any
 		for part, box in boxes do
-			local away, reach = at - box.at, box.half + HALF
+			local away, reach = at - box.at, box.half + bodyHalf
 			if math.abs(away.X) >= reach.X or math.abs(away.Y) >= reach.Y or math.abs(away.Z) >= reach.Z then continue end
 			if part ~= root and part ~= head and part.CanCollide then return part end
 		end

@@ -13,8 +13,10 @@ mise run -f check        # everything; add -c to go on after a failure
 close to the change, and names them; `--all` adds them. It finds what a test uses from the paths written in the code
 (`server/scripts/uses.mjs`), so write them as literals. When nothing names a changed file, it runs everything.
 
-The full check is bound by the processor: much of it Node servers starting. Another order,
-one shared runner or limit, and Node's compile cache made no difference that could be measured.
+The full check is bound by the processor: much of it processes starting, and Windows' virus scanner reading what they
+load. Another order, one shared runner or limit, and Node's compile cache made no difference that could be measured. What
+did was a file whose tests wait one after another: the last file to finish holds up all of it, so give what must run alone
+a file of its own.
 
 ## Rules
 

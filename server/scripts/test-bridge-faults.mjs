@@ -159,7 +159,7 @@ describe("one bridge", { concurrency: true }, () => {
 		};
 		dial();
 		const session = await sessionIn(".");
-		await until(async () => JSON.parse(textOf(await session.execute({ code: "return tart.places()" }))).some((place) => place.startsWith("Fragile")));
+		await until(async () => textOf(await session.execute({ code: "return tart.places()" })).includes('"Fragile'));
 		const startedAt = Date.now();
 		const answer = await session.execute({ code: 'return tart.place("Fragile").run_luau({ code: "fatal", timeoutSeconds: 1, format: "text" })' });
 		const took = Date.now() - startedAt;

@@ -286,6 +286,13 @@ Spec["it clicks a ClickDetector from within its range, and names what covers it"
 	says(why(me.input.Use, bell), "input.Use: Bell.Click: PlayerGui.Hud.Menu is in front of it on screen")
 end)
 
+Spec["the player's own head doesn't cover what it clicks, though the view turns about it"] = code(function()
+	local me = newPlayer()
+	me.make("ClickDetector", "Click", me.part("Bell", Vector3.new(0, 3, 9), Vector3.new(2, 2, 2)))
+	me.input.Use("Bell")
+	assert(#me.clicked == 1)
+end)
+
 Spec["the screen as text has what a person can read, and what they can click"] = code(function()
 	local me = newPlayer()
 	me.humanoid.Health = 40

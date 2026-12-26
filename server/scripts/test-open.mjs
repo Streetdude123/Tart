@@ -1,104 +1,15 @@
 // tart.open and close: which windows are opened, which are never closed, and what a script gets of them.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, test } from "node:test";
 
-process.env.TART_HOME = realpathSync.native(mkdtempSync(join(tmpdir(), "tart-open-")));
-process.env.TART_GIT = "off";
-process.env.TART_PLUGINS_DIR = join(process.env.TART_HOME, "Plugins");
-mkdirSync(process.env.TART_PLUGINS_DIR);
-const PLUGIN = join(process.env.TART_PLUGINS_DIR, "Tart.rbxmx");
-writeFileSync(PLUGIN, "");
-
+const { PLUGIN, isWindows, js, records, titleOf, withStudio } = await import("./fake-studio.mjs");
 const { connectPlugin, serveHere, textOf, until, wait } = await import("./harness.mjs");
-const { OPENED, OpenedWindows, studio } = await import("../dist/studio/opened.js");
 const { WAITING_FOR_ITS_TURN } = await import("../dist/studio/starts.js");
-const { PLACES, findPlace } = await import("../dist/studio/place-files.js");
+const { findPlace } = await import("../dist/studio/place-files.js");
 const { config } = await import("../dist/config.js");
-
-// As in test-windows.mjs: a stand-in that dropped is back sooner than Studio would be.
-config.returnMs = 1_500;
-const RECORD = join(config.stateDir, OPENED);
-const records = () => (existsSync(RECORD) ? JSON.parse(readFileSync(RECORD, "utf8")) : []);
-const titleOf = (file) => `${file} - Roblox Studio`;
-const isWindows = process.platform === "win32";
-let nextId = 4_000_000;
-
-/** The Studios of a machine that has none: each process that opens connects a plugin, as the real one does. */
-class FakeStudio {
-	processes = [];
-	opens = [];
-	ended = [];
-	ports = new Map();
-	/** What the plugin answers when it's asked for what others did. */
-	hands = false;
-	/** What it was given of the files, and what it says it kept of that. */
-	updates = [];
-	kept = [];
-	connects = true;
-
-	run(file, { title = titleOf(file), command = `"C:\\RobloxStudioBeta.exe" "${file}"` } = {}) {
-		const studio = { id: ++nextId, started: Date.now(), name: "RobloxStudioBeta.exe", title, command, file };
-		this.processes.push(studio);
-		writeFileSync(`${file}.lock`, `${studio.id}\nRobloxStudioBeta\n`);
-		return studio;
-	}
-
-	async plug(process, name = basename(process.file)) {
-		const onCall = ({ name: tool, arguments: args }) => (args.action === "update" ? (this.updates.push(args.changes), { structuredContent: { updated: args.changes.length - this.kept.length, kept: this.kept } }) : tool === "peer" && args.action === "others did" ? { structuredContent: { what: this.hands } } : { content: [{ type: "text", text: `from ${process.id}` }] });
-		process.window = await connectPlugin(this.box, { placeName: name, placeId: name, onCall });
-		this.ports.set(process.window.localPort(), process.id);
-		return process;
-	}
-
-	machine = {
-		...studio,
-		list: async () => this.processes.map((each) => ({ ...each })),
-		open: async (file) => {
-			const process = this.run(file);
-			this.opens.push(file);
-			if (this.connects) setTimeout(() => this.plug(process), 5);
-			return process;
-		},
-		isAlive: (id) => this.processes.some((each) => each.id === id),
-		watchLog: () => () => this.trouble,
-		connectedTo: async () => this.ports,
-		endAll: async (isWanted) => {
-			const wanted = this.processes.filter(isWanted);
-			this.processes = this.processes.filter((each) => !wanted.includes(each));
-			for (const each of wanted) {
-				this.ended.push(each.id);
-				await each.window?.close();
-			}
-			return wanted.length;
-		},
-		lookEveryMs: 10,
-		connectWithinMs: 400,
-		noPluginMs: 30,
-	};
-}
-
-async function withStudio(t) {
-	rmSync(RECORD, { force: true });
-	const fake = new FakeStudio();
-	const serve = async () => {
-		const served = await serveHere(t, { opened: (registry) => new OpenedWindows(registry, fake.machine) });
-		fake.box = served.box;
-		return Object.assign(served, { run: async (code) => textOf(await served.execute({ code })) });
-	};
-	const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "tart-places-")));
-	t.after(() => rmSync(folder, { recursive: true, force: true }));
-	const place = (name, text = "place") => {
-		const file = join(folder, name);
-		writeFileSync(file, text);
-		return file;
-	};
-	return { fake, serve, folder, place, ...(await serve()) };
-}
-const js = JSON.stringify;
 
 describe("tart.open", { skip: !isWindows }, () => {
 	test("gives the place itself, which has every tool and close(), and prints as what reaches it later", async (t) => {
@@ -273,84 +184,6 @@ describe("tart.open", { skip: !isWindows }, () => {
 		assert.deepEqual(fake.opens, []);
 		place("Here.rbxl");
 		assert.equal((await findPlace("./Here.rbxl", folder)).file, join(folder, "Here.rbxl"));
-	});
-
-	test("a Rojo project is built, and one whose files changed takes the place of its older window", async (t) => {
-		const { fake, folder, run } = await withStudio(t);
-		// So rokit's rojo runs there, as in anybody's project.
-		writeFileSync(join(folder, "rokit.toml"), readFileSync(new URL("../../rokit.toml", import.meta.url)));
-		const project = join(folder, "default.project.json");
-		const write = (value) => writeFileSync(project, js({ name: "Burrito Shop", tree: { $className: "DataModel", Workspace: { Door: { $className: "StringValue", $properties: { Value: value } } } } }));
-		const open = () => run(`return tart.open(${js(folder)})`);
-		const places = join(config.stateDir, PLACES);
-		write("one");
-		assert.match(await open(), /^<?tart\.place\("Burrito_Shop_/m);
-		const [file] = fake.opens;
-		assert.equal(dirname(file), places);
-		assert.match(await open(), /open already/);
-		assert.equal(fake.opens.length, 1);
-
-		write("two");
-		fake.hands = 'the step "Move Door" in its undo history';
-		assert.match(await open(), /without what .*default\.project\.json holds now.*Move Door/);
-		assert.deepEqual([fake.ended.length, readdirSync(places).filter((name) => name.includes(".new"))], [0, []]);
-		fake.hands = false;
-		assert.match(await open(), /files had changed, so the window it was open in was closed/);
-		assert.deepEqual([fake.opens, fake.ended.length], [[file, file], 1]);
-
-		writeFileSync(project, "{ nonsense");
-		assert.match(await open(), /rojo couldn't build[\s\S]*default\.project\.json/);
-		assert.equal(fake.processes.length, 1);
-
-		// What somebody saved over the build is theirs.
-		writeFileSync(file, "saved by hand");
-		assert.match(await run("return tart.place((await tart.places())[0]).close()"), /saved in it before: .*saved .*\.rbxl/);
-		assert.deepEqual(readdirSync(places).filter((name) => name.startsWith("Burrito_Shop")).length, 1);
-	});
-
-	test("a window gets the scripts that changed in its files before a playtest, and for the next open, and says what it lacks", async (t) => {
-		const { fake, folder, run, place, registry } = await withStudio(t);
-		writeFileSync(join(folder, "rokit.toml"), readFileSync(new URL("../../rokit.toml", import.meta.url)));
-		const project = join(folder, "default.project.json");
-		const write = (source, door = "shut") => {
-			writeFileSync(join(folder, "Prices.luau"), source);
-			writeFileSync(project, js({ name: "Fresh Shop", tree: { $className: "DataModel", ServerStorage: { Prices: { $path: "Prices.luau" } }, Workspace: { Door: { $className: "StringValue", $properties: { Value: door } } } } }));
-		};
-		const open = () => run(`return tart.open(${js(folder)})`);
-		write("return 1");
-		await open();
-		assert.equal(JSON.parse(readFileSync(RECORD, "utf8"))[0].tools, process.env.PATH, "the next build finds rojo where this chat does");
-		const { window } = fake.processes[0];
-		const refresh = async (call) => (await window.request("test/refresh", {}, call)).error?.message;
-		const startAs = async (call) => {
-			assert.equal(await refresh(call), undefined);
-			return window.request("test/start", { players: 1 }, call);
-		};
-		await startAs("a");
-		assert.deepEqual(fake.updates, [], "nothing had changed");
-
-		write("return 2");
-		assert.equal(await refresh("b"), undefined);
-		const change = { path: [["ServerStorage", "ServerStorage"], ["Prices", "ModuleScript"]], from: [{ source: "return 1" }], to: { source: "return 2" } };
-		assert.deepEqual(fake.updates.pop(), [change]);
-		assert.match(await open(), /playtest is running/, "which still has the old files");
-		await window.request("test/ended", { id: (await window.request("test/status", {})).result.id });
-
-		write("return 3");
-		assert.match(await open(), /open already and got 1 change in the files/);
-		assert.deepEqual(fake.updates.pop(), [{ ...change, from: [{ source: "return 1" }, { source: "return 2" }], to: { source: "return 3" } }]);
-		assert.deepEqual([fake.opens.length, fake.ended.length], [1, 0]);
-
-		writeFileSync(project, "{ nonsense");
-		assert.match(await refresh("c"), /rojo couldn't build/);
-		fake.kept = ["ServerStorage.Prices (changed in the window)"];
-		write("return 4", "open");
-		assert.deepEqual(await registry.refresh(registry.all()[0]), { updated: 0, not: ["ServerStorage.Prices (changed in the window)", "Workspace.Door (Value)"] });
-
-		const theirs = place("Theirs.rbxl");
-		await fake.plug(fake.run(theirs));
-		writeFileSync(theirs, "newer");
-		assert.equal(await registry.refresh(registry.all()[1]), undefined, "nobody's but theirs");
 	});
 });
 

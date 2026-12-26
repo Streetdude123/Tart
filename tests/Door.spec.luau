@@ -17,7 +17,7 @@ local function thing(path: string, className: string): any
 	return { path = path, ClassName = className, GetFullName = function() return path end }
 end
 
-local function open(patch: Patch, options: { before: string?, lockedBy: string?, isUnknown: boolean?, fails: string? }?): any
+local function open(patch: Patch, options: { before: string?, lockedBy: string?, isUnknown: boolean?, fails: string?, removesStudios: boolean? }?): any
 	local with = options or {}
 	local studio = { sessions = 0, synced = 0, asked = 0, applied = 0 }
 	local modules: { [any]: any } = {}
@@ -39,6 +39,7 @@ local function open(patch: Patch, options: { before: string?, lockedBy: string?,
 			local map = { fromIds = { root = studio.game, mod = thing("ServerStorage.Mod", "ModuleScript") }, fromInstances = instances }
 			if self.__userConfirmCallback(map, patch, { projectName = "game" }) ~= "Accept" then return self.tell("Disconnected", "Aborted Rojo sync operation") end
 			studio.applied += 1
+			studio.deleted = #patch.removed
 			self.tell("Connected", "game")
 		end)
 	end
@@ -88,12 +89,17 @@ local function open(patch: Patch, options: { before: string?, lockedBy: string?,
 		if module == "App" and not modules.App then modules.App = makeApp() end
 		return assert(modules[module], tostring(module))
 	end
+	local workspace = { CurrentCamera = thing("Workspace.Camera", "Camera"), Terrain = thing("Workspace.Terrain", "Terrain") }
+	if with.removesStudios then
+		table.insert(patch.removed, 1, workspace.CurrentCamera)
+		table.insert(patch.removed, workspace.Terrain)
+	end
 	studio.game = { path = "game", ClassName = "DataModel", GetFullName = function() return "game" end, GetService = function() return { IsEdit = function() return true end } end }
 	local door = { Destroy = function() end } :: any
 	luau.load(SOURCE, {
 		debugName = "Door",
 		environment = {
-			game = studio.game, script = start, require = load, task = task,
+			game = studio.game, workspace = workspace, script = start, require = load, task = task,
 			plugin = { Unloading = { Connect = function() end } },
 			Instance = { new = function() return door end },
 			typeof = function(value: any) return if type(value) == "table" and value.path then "Instance" else typeof(value) end,
@@ -104,6 +110,13 @@ local function open(patch: Patch, options: { before: string?, lockedBy: string?,
 	if App.init then
 		studio.app = setmetatable({}, App)
 		studio.app:init()
+	end
+	-- As Rojo does while it loads, in a place that was connected before.
+	studio.reconnect = function(withoutWait: boolean?)
+		studio.app.setHost("localhost")
+		studio.app.setPort("34872")
+		studio.app:startSession()
+		if not withoutWait then task.wait(CONNECTS_AFTER * 2) end
 	end
 	studio.look = function() return door.OnInvoke() end
 	studio.connect = function(to: { [string]: any }?)
@@ -155,6 +168,34 @@ Spec["Rojo's own reconnect beside it starts no second session"] = function()
 	local studio = open(edits(), { before = "game" })
 	task.delay(CONNECTS_AFTER / 2, function() studio.app:startSession() end)
 	assert(studio.connect({ isKnown = true }).status == "Connected" and studio.sessions == 1, `{studio.sessions} sessions`)
+end
+
+Spec["Studio's own camera and terrain are neither deleted nor asked about"] = function()
+	local studio = open(edits(), { removesStudios = true })
+	assert(studio.connect({ isKnown = true }).status == "Connected" and studio.asked == 0 and studio.deleted == 0)
+	studio = open(deletes(), { removesStudios = true })
+	studio.reconnect()
+	local changes = studio.look().changes
+	assert(changes.deleted == 1 and changes.deletes[1] == "ServerStorage.Mine (Folder)")
+end
+
+Spec["a question of Rojo's own reconnect is told as one, and answered only where Tart would not have asked"] = function()
+	local studio = open(edits(), { before = "game" })
+	studio.reconnect()
+	local now = studio.look()
+	assert(now.status == "Asking" and now.address == "http://localhost:34872" and now.changes.edited == 1, now.status)
+	assert(studio.connect({ isKnown = true, port = "34873", withinSeconds = 0.1 }).status == "Asking", "it took another project's")
+	assert(studio.connect({ withinSeconds = 0.1 }).status == "Asking", "it went into a place it doesn't know")
+	assert(studio.connect({ isKnown = true }).status == "Connected" and studio.sessions == 1)
+
+	studio = open(edits(), { before = "game" })
+	studio.reconnect(true)
+	assert(studio.connect({ isKnown = true }).status == "Connected" and studio.sessions == 1, "asked while it was waited for")
+
+	studio = open(deletes(), { before = "game" })
+	studio.reconnect()
+	assert(studio.connect({ isKnown = true, isUnasked = true, withinSeconds = 0.1 }).status == "Asking" and studio.applied == 0)
+	assert(studio.connect({ isSure = true }).status == "Connected" and studio.sessions == 1)
 end
 
 Spec["why it couldn't connect is told"] = function()

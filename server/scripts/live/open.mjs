@@ -210,15 +210,20 @@ export const syncs = {
 			write("one");
 			const made = JSON.parse(readFileSync(file, "utf8"));
 			made.tree.ServerScriptService = { Game: { $path: "src" } };
+			// Rojo then takes out all of Workspace that has no file, and would Studio's own camera.
+			mkdirSync(join(folder, "world"), { recursive: true });
+			made.tree.Workspace.$path = "world";
 			writeFileSync(file, JSON.stringify({ ...made, servePort: 34_899 }));
 			put("Prices.luau", "return 'first'");
 			await say("open", 'await tart.open("."); return "open"');
 			if (!/true/.test(await say("a way into Rojo", luau("return game.CoreGui:WaitForChild('TartRojoDoor', 10) ~= nil")))) return { skip: "Rojo's plugin here can't be connected by Tart yet: press Add beside Rojo in the Tart panel" };
 
+			await say("mark the camera", luau("workspace.CurrentCamera:SetAttribute('Same', true)"));
 			put("Prices.luau", "return 'second'");
 			put("New.luau", "return 0");
 			want(await say("sync", "return tart.sync();"), /in sync with .* now[^]*1 added; 1 changed \(ServerScriptService\.Game\.Prices: Source\)/, "the first sync");
 			want(await say("the files", luau("local g = game.ServerScriptService.Game return g.Prices.Source .. tostring(g:FindFirstChild('New'))")), /second'New/, "the files in Studio");
+			want(await say("the camera", luau("return workspace.CurrentCamera:GetAttribute('Same')")), /true/, "Studio's own camera");
 			want(await say("sync again", "return tart.sync();"), /in sync with .* already/, "a second sync");
 			put("Prices.luau", "return 'third'");
 			want(await say("a change on disk", luau("local p = game.ServerScriptService.Game.Prices for _ = 1, 100 do if p.Source:find('third') then return 'came' end task.wait(0.05) end return p.Source")), /came/, "a change on disk");

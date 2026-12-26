@@ -133,7 +133,7 @@ function fakeDoor({ before, changes = { deletes: [], deleted: 0, edits: [], edit
 	const said = () => ({ status: door.status, address: door.address, before: door.before, project: door.project, failure: door.failure, changes: door.status === "NotConnected" ? undefined : changes });
 	door.onCall = ({ arguments: { action, to } }) => {
 		if (action !== "rojo") return undefined;
-		if (door.isMissing) return { structuredContent: {} };
+		if (door.isMissing) return { content: [] };
 		if (to) {
 			door.asked.push(to);
 			const isFree = to.isSure || (to.isKnown && changes.deleted === 0);
@@ -225,11 +225,13 @@ describe("tart.sync", () => {
 		assert.deepEqual(doors.Other.asked, []);
 	});
 
-	test("leaves a window alone that is syncing with something else", async (t) => {
-		const door = fakeDoor({ before: "game", status: "Connected", address: "http://localhost:5000" });
-		const { syncOf } = await setUp(t, { Mine: door });
-		assert.match(await syncOf(project()), /is syncing with game at http:\/\/localhost:5000, and not with/);
-		assert.deepEqual(door.asked, []);
+	test("leaves a window alone that is syncing with something else, or that Rojo asks about something else", async (t) => {
+		for (const status of ["Connected", "Asking"]) {
+			const door = fakeDoor({ before: "game", status, address: "http://localhost:5000" });
+			const { syncOf } = await setUp(t, { Mine: door });
+			assert.match(await syncOf(project(), ", overwrite: true"), /is syncing with game at http:\/\/localhost:5000, and not with/);
+			assert.deepEqual(door.asked, []);
+		}
 	});
 
 	test("an older plugin of Tart's isn't sent what it would take for a stop", async (t) => {
@@ -244,12 +246,14 @@ describe("tart.sync", () => {
 	test("by itself: a place that had this project last, now or when it opens later, but none that somebody disconnected", async (t) => {
 		const own = project();
 		const [here, stopped, unknown, later] = [fakeDoor({ before: "game" }), fakeDoor({ before: "game", status: "Disconnected" }), fakeDoor(), fakeDoor({ before: "game" })];
-		const { sync, plug, chats, on } = await setUp(t, { Here: here, Stopped: stopped, Unknown: unknown });
+		// Rojo reconnects a place by itself too, and then asks.
+		const [rojos, elsewhere] = [34872, 5000].map((port) => fakeDoor({ before: "game", status: "Asking", address: `http://localhost:${port}` }));
+		const { sync, plug, chats, on } = await setUp(t, { Here: here, Stopped: stopped, Unknown: unknown, Rojos: rojos, Elsewhere: elsewhere });
 		sync.want(own, 1);
-		await until(() => here.status === "Connected");
+		await until(() => here.status === "Connected" && rojos.status === "Connected");
 		await plug("Later", later);
 		await until(() => later.status === "Connected");
-		assert.deepEqual([stopped.asked, unknown.asked], [[], []]);
+		assert.deepEqual([stopped.asked, unknown.asked, elsewhere.asked], [[], [], []]);
 		assert.equal(on.commands.length, 1);
 
 		chats.clear();

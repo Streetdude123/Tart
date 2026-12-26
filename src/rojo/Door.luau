@@ -12,6 +12,8 @@ if plugin and game:GetService("RunService"):IsEdit() then
 	local app: any
 	local asking: any
 	local applied: any
+	local wanted: any
+	local guard: (session: any, to: any) -> ()
 	local failure: string?
 	-- Rojo's App shows these only once its panel is drawn, which with the display off is never.
 	local last = { status = "NotConnected" } :: any
@@ -44,8 +46,14 @@ if plugin and game:GetService("RunService"):IsEdit() then
 		-- Rojo's own reconnect as it loads doesn't look whether something else was quicker, and two sessions add everything twice.
 		local startSession = class.startSession
 		function class.startSession(self)
-			if last.status ~= "Connecting" and last.status ~= "Connected" then
-				startSession(self)
+			if last.status == "Connecting" or last.status == "Connected" then
+				return
+			end
+			applied = nil
+			startSession(self)
+			-- It is nil where Rojo couldn't start one.
+			if self.serveSession then
+				guard(self.serveSession, wanted)
 			end
 		end
 		local init = class.init
@@ -98,35 +106,38 @@ if plugin and game:GetService("RunService"):IsEdit() then
 		return {
 			status = if asking then "Asking" else last.status,
 			project = if isConnected then last.detail else nil,
-			address = if isConnected then last.address else nil,
+			address = if last.status == "NotConnected" or last.status == "Disconnected" then nil else last.address,
 			failure = if last.status == "Disconnected" and last.detail then tostring(last.detail) else nil,
 			before = app:getPriorSyncInfo().projectName,
 			changes = asking or applied,
 		}
 	end
 
-	local function start(to: any)
-		app.setHost(to.host)
-		app.setPort(to.port)
-		applied = nil
-		local isFree, owner = app:isSyncLockAvailable()
-		if not isFree then
-			last = { status = "Disconnected", detail = `{owner} is syncing this place already` }
-			return
-		end
-		app:startSession()
-		local session = app.serveSession
+	local function mayAccept(changes: any, to: any): boolean
+		return to.isSure or (to.isKnown and changes.deleted == 0)
+	end
+
+	-- Every session comes through here, also one that Rojo or a person started, for which `to` is nil.
+	function guard(session: any, to: any)
 		local ask = session.__userConfirmCallback
 		session:setConfirmCallback(function(instanceMap, patch, server)
-			local project = server.projectName
+			-- Studio makes these two itself, so a Workspace kept in files often lacks them. Without them Rojo often has nothing left to ask.
+			for at = #patch.removed, 1, -1 do
+				local gone = patch.removed[at]
+				if gone == workspace.CurrentCamera or gone == workspace.Terrain then
+					table.remove(patch.removed, at)
+				end
+			end
 			local changes = changesIn(instanceMap, patch)
 			local answer = "Accept"
-			if not to.isSure and (changes.deleted > 0 or not to.isKnown) then
-				if to.isUnasked then
+			if not to or not mayAccept(changes, to) then
+				if to and to.isUnasked then
 					return "Abort"
 				end
-				-- Rojo asks no more about a project that this window has synced with.
-				app.knownProjects[project] = nil
+				if to then
+					-- Rojo asks no more about a project that this window has synced with.
+					app.knownProjects[server.projectName] = nil
+				end
 				asking = changes
 				answer = ask(instanceMap, patch, server)
 				asking = nil
@@ -136,18 +147,37 @@ if plugin and game:GetService("RunService"):IsEdit() then
 		end)
 	end
 
+	local function start(to: any)
+		app.setHost(to.host)
+		app.setPort(to.port)
+		local isFree, owner = app:isSyncLockAvailable()
+		if not isFree then
+			last = { status = "Disconnected", detail = `{owner} is syncing this place already` }
+			return
+		end
+		wanted = to
+		app:startSession()
+		wanted = nil
+	end
+
+	-- Rojo's own session may be with another server than the one meant.
+	local function isAnswered(to: any): boolean
+		local isSame = last.address == `http://localhost:{to.port}` or last.address == `http://127.0.0.1:{to.port}`
+		return asking ~= nil and isSame and mayAccept(asking, to)
+	end
+
 	function door.OnInvoke(to: any): any
 		if to and app then
-			if asking and to.isSure then
-				app.confirmationBindable:Fire("Accept")
-			elseif last.status == "NotConnected" or last.status == "Disconnected" then
+			if last.status == "NotConnected" or last.status == "Disconnected" then
 				start(to)
 			end
 			local ends = os.clock() + to.withinSeconds
 			repeat
+				if isAnswered(to) then
+					app.confirmationBindable:Fire("Accept")
+				end
 				task.wait()
-				local now = look().status
-			until (now ~= "Connecting" and not (now == "Asking" and to.isSure)) or os.clock() > ends
+			until last.status ~= "Connecting" or (asking and not isAnswered(to)) or os.clock() > ends
 		end
 		return look()
 	end

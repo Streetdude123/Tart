@@ -36,6 +36,7 @@ interface Changes {
 interface Look {
 	status: "NotConnected" | "Connecting" | "Connected" | "Disconnected" | "Asking" | "Broken";
 	project?: string;
+	/** Of the server it is connected or connecting to. */
 	address?: string;
 	/** The project that this place synced with last, by Rojo's own memory. */
 	before?: string;
@@ -104,7 +105,8 @@ export class Syncing {
 		if (!/"rojo"/.test(JSON.stringify(session.tools.find(({ name }) => name === "peer")))) throw new Error("the Tart plugin in that window is too old for this. Ask the user to press Update beside Plugin in its Tart panel");
 		const reply = await session.call("peer", { action: "rojo", ...(waitMs && { seconds: waitMs / 1_000 }), ...(to && { to }) }, undefined, limits);
 		if (reply.isError) throw new Error(textOf(reply.content));
-		return (reply.structuredContent as { rojo?: Look }).rojo;
+		// Studio leaves an empty one out.
+		return (reply.structuredContent as { rojo?: Look } | undefined)?.rojo;
 	}
 
 	/** Whether this very project is what the place had last, so that its files may go in without a question. */
@@ -155,8 +157,10 @@ export class Syncing {
 		const served = `${serving.name} is served on port ${serving.port}`;
 		look ??= await this.doorIn(session, served, limits);
 		if (look.status === "Broken") throw new Error(`${served}, but Tart can't connect this version of Rojo's plugin (${look.failure}). Ask the user to ${OWN_CONNECT} in ${handle}`);
+		if (look.address !== undefined && portOf(look.address) !== serving.port) {
+			throw new Error(`${handle} is syncing with ${look.project ?? "a project"} at ${look.address}, and not with ${asked.config}. Ask the user whether to ${look.status === "Asking" ? "press Abort" : "press Disconnect"} in Rojo's panel there, then repeat this call`);
+		}
 		if (look.status === "Connected") {
-			if (portOf(look.address) !== serving.port) throw new Error(`${handle} is syncing with ${look.project} at ${look.address}, and not with ${asked.config}. Ask the user whether to press Disconnect in Rojo's panel there, then repeat this call`);
 			this.remember(session, asked, serving);
 			return `${handle} is in sync with ${served} already, and gets each change to its files by itself`;
 		}
@@ -225,10 +229,13 @@ export class Syncing {
 		try {
 			const look = await this.look(session, { waitMs: findRojoPlugin()?.door === undefined ? undefined : this.on.loadsWithinMs });
 			const isIdle = look?.status === "NotConnected" || (look?.status === "Disconnected" && look.failure !== undefined);
-			if (!look || !isIdle) return;
+			// Rojo reconnects by itself too, and would leave its question about it to somebody who may not be there.
+			const isStarting = look?.status === "Connecting" || look?.status === "Asking";
+			if (!look || !(isIdle || isStarting)) return;
 			for (const project of possible) {
 				if (!(await this.isKnown(session, project, look))) continue;
 				const serving = await this.servers.serve(project);
+				if (look.address !== undefined && portOf(look.address) !== serving.port) return;
 				log(await this.connect(session, { ...project, unasked: true }, serving, look));
 				return;
 			}

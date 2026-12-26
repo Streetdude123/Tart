@@ -1,7 +1,7 @@
 /**
  * Prints what a script returned in as few tokens as it can while still saying exactly what it was.
- * No two different values print alike: a string that would read as something else is quoted, or labelled
- * with its length when quoting would cost more. Lists of similar objects name their fields once, and a
+ * No two different values print alike: a string that would read as something else is quoted, or stands as it is
+ * under a label with its length when quoting would cost more. One that holds JSON prints as that value after `json`. Lists of similar objects name their fields once, and a
  * 32-bit float prints as the number someone typed (0.3) and not as the double it became (0.30000001192092896).
  */
 
@@ -15,6 +15,9 @@ const MIN_PREFIX_CHARS = 8;
 /** How much of a list is printed both ways to see whether a table is shorter. */
 const SAMPLE_ROWS = 50;
 const SAMPLE_CHARS = 4_000;
+
+/** Shorter ones cost less quoted. */
+const MIN_JSON_CHARS = 60;
 
 /** A string shorter than this is never cut to make room for others. */
 const MIN_STRING_SHARE = 600;
@@ -190,15 +193,21 @@ class Printer {
 			else if (content.value === NIL) this.put("nil");
 			else this.value(content.value, name);
 		} else if (isFields(value)) this.fields(value);
-		else if (typeof value === "string" && value.length > this.share) this.shorten(value);
+		else if (typeof value === "string") this.string(value);
 		else this.put(scalar(value));
 	}
 
+	private string(text: string): void {
+		if (text.length > this.share) return this.shorten(text);
+		const json = jsonIn(text);
+		if (json === undefined) return this.put(quotedOrRaw(text));
+		this.put("json ");
+		this.value(json);
+	}
+
 	private shorten(text: string): void {
-		// Quoting makes a script longer, and that counts as its share too.
-		const quoted = JSON.stringify(text.slice(0, this.share)).length;
-		const { text: kept } = clipText(text, Math.floor((this.share * this.share) / quoted));
-		this.put(`${JSON.stringify(kept)}<+${text.length - kept.length} characters>`);
+		const { text: kept } = clipText(text, this.share);
+		this.put(`${quotedOrRaw(kept)}<+${text.length - kept.length} characters>`);
 		this.shortened += 1;
 	}
 
@@ -256,10 +265,26 @@ class Printer {
 	}
 }
 
+/** What a string holds, when that is JSON as `JSON.stringify` writes it and long enough to print better than it quotes. */
+function jsonIn(text: string): object | undefined {
+	if (text.length < MIN_JSON_CHARS || !/^(?:\{"[^]*\}|\[[^]*\])$/.test(text)) return undefined;
+	try {
+		const value = JSON.parse(text) as object;
+		return JSON.stringify(value) === text ? value : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** A string inside a value. A script has so many line ends, tabs and quotes that it is shorter, and easier to read, as it is. */
+function quotedOrRaw(text: string): string {
+	const quoted = JSON.stringify(text);
+	const raw = `string(${text.length}):\n${text}\n`;
+	return raw.length < quoted.length && !READS_AS_SECTION.test(text) ? raw : quoted;
+}
+
 function scalar(value: unknown): string {
 	switch (typeof value) {
-		case "string":
-			return JSON.stringify(value);
 		case "number":
 			return renderNumber(value);
 		case "bigint":
@@ -271,7 +296,7 @@ function scalar(value: unknown): string {
 
 // How every other kind of value starts, or for a short one, all of it.
 const READS_AS_VALUE =
-	/^\s*(?:$|"|\[\s*(?:[[\]{"<,\d-]|(?:true|false|null|nil|undefined|NaN|Infinity|Map|Set)\b)|\{\s*(?:[}"]|cols:)|(?:Map|Set)\(|string\(\d+\):|<(?:function|symbol|circular|promise|tart|\w*Error)\b|(?:true|false|null|nil|undefined|-?(?:NaN|Infinity|\d+(?:\.\d+)?(?:e[+-]?\d+)?)n?)\s*$)/;
+	/^\s*(?:$|"|\[\s*(?:[[\]{"<,\d-]|(?:true|false|null|nil|undefined|NaN|Infinity|Map|Set)\b)|\{\s*(?:[}"]|cols:)|(?:Map|Set)\(|string\(\d+\):|json [[{]|<(?:function|symbol|circular|promise|tart|\w*Error)\b|(?:true|false|null|nil|undefined|-?(?:NaN|Infinity|\d+(?:\.\d+)?(?:e[+-]?\d+)?)n?)\s*$)/;
 /** What this server puts on a line of its own around a value. */
 const READS_AS_SECTION = /^(?:\[(?:output|note|console)\b|…\[)/m;
 
@@ -325,7 +350,8 @@ export function printReturn(value: unknown, limit = Number.POSITIVE_INFINITY): P
 		return { ...inner, sections: [inner.sections, sections].filter(Boolean).join("\n") };
 	}
 	if (value === NIL) return { text: "nil", sections: "" };
-	const clipped = typeof value === "string" ? clipText(renderString(value), limit) : new Printer(limit).print(value instanceof Envelope ? { ...value.fields } : value);
+	const isText = typeof value === "string" && jsonIn(value) === undefined;
+	const clipped = isText ? clipText(renderString(value), limit) : new Printer(limit).print(value instanceof Envelope ? { ...value.fields } : value);
 	return { ...clipped, sections: "" };
 }
 

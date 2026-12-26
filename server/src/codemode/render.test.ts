@@ -15,7 +15,7 @@ class Reader {
 
 	static read(text: string): unknown {
 		const label = /^string\((\d+)\):\n/.exec(text);
-		if (label) return text.slice(label[0].length, label[0].length + Number(label[1]));
+		if (label && label[0].length + Number(label[1]) === text.length) return text.slice(label[0].length);
 		const reader = new Reader(text.trim());
 		try {
 			const value = reader.value();
@@ -53,6 +53,13 @@ class Reader {
 		if (this.take("Map(")) return new Map(this.closing(this.value()) as [unknown, unknown][]);
 		if (this.take("Set(")) return new Set(this.closing(this.value()) as unknown[]);
 		if (this.take("[")) return this.list("]", () => this.value());
+		if (this.take("json ")) return JSON.stringify(this.value());
+		const raw = this.match(/string\(\d+\):\n/);
+		if (raw !== undefined) {
+			this.at += Number(/\d+/.exec(raw)![0]);
+			this.need("\n");
+			return this.text.slice(this.at - 1 - Number(/\d+/.exec(raw)![0]), this.at - 1);
+		}
 		const quoted = this.match(/"(?:[^"\\]|\\.)*"/);
 		if (quoted !== undefined) return JSON.parse(quoted);
 		const number = this.match(/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/);
@@ -106,6 +113,8 @@ const AWKWARD = [
 	"", " ", "nil", "null", "true", "false", "undefined", "NaN", "42", "-0", "1e9", "12n", " 7 ", "hi", "ok, returned nil", "returned nil",
 	"[1,2]", "[]", "{}", '{"text":"hi"}', '{"a":1', "{cols:[\"a\"],rows:[\n[1]]}", '"quoted"', "string(3):\nabc", "Map([])", "Set([1])", "[info] started",
 	"{ Name = 1 }", "done\n[output]\n  [info] x", "[console]\nx", "[note] y", "a\n…[8000/9000 chars", "tab\there", "Ω \u2028 é", "line one\nline two\n", "<circular>", "$",
+	"json {}", "json", '--!strict\nlocal function f()\n\t\tprint("hi")\n\t\tprint("ho")\nend', '\n"]],[1\n\n\n\n\n\n\n\n\n\n\n', '{"ok":true,"logs":[],"value":{"name":"Pricing","source":"a\\nb\\nc\\nd"}}',
+	'{ "ok" : true, "logs" : [], "value" : { "name" : "spaced out, so not as JSON.stringify writes it" } }', `[${'{"name":"Coin"},'.repeat(6)}{"name":"Gem"}]`,
 ];
 
 type Dice = ReturnType<typeof dice>;
@@ -227,8 +236,8 @@ describe("what a return prints", () => {
 		const scripts = [["Library", "x = 1\n".repeat(20_000)], ["Pricing", "return price * count"], ["Shop", 'print("a")\n'.repeat(100)]];
 		const { text, left, hasGaps } = printReturn(scripts, 8_000);
 		assert.ok(text.length <= 8_000);
-		assert.ok(text.includes(JSON.stringify(scripts[1])) && text.includes(JSON.stringify(scripts[2])));
-		assert.match(text, /"<\+\d+ characters>\]/);
+		assert.ok(text.includes(JSON.stringify(scripts[1])) && text.includes(scripts[2]![1]!));
+		assert.match(text, /\n<\+\d+ characters>\]/);
 		assert.equal(left, "1 long string cut short");
 		assert.ok(hasGaps, "the next page can't start where this text ends");
 		assert.equal(printReturn(scripts, 200_000).left, undefined);
@@ -251,7 +260,18 @@ describe("what a return prints", () => {
 		const report = "Checked 40 parts.\n".repeat(200);
 		assert.equal(renderReturn(report), report);
 		const json = JSON.stringify(Array.from({ length: 200 }, (_, i) => ({ name: `Part${i}` })));
-		assert.equal(renderReturn(json), `string(${json.length}):\n${json}`);
+		assert.equal(renderReturn(json), `json ${renderReturn(JSON.parse(json))}`);
+	});
+
+	it("shows a script inside a value as it is, so its line ends and tabs cost one character each", () => {
+		const source = 'local Shop = {}\n\nfunction Shop.open()\n\tprint("open")\n\tprint("for business")\nend\n\nreturn Shop';
+		assert.equal(renderReturn([["Shop", source], ["Bag", "x = 1"]]), `[["Shop",string(${source.length}):\n${source}\n],["Bag","x = 1"]]`);
+		assert.match(renderReturn([`a\n[output]\n${source}`]), /^\["a\\n\[output/);
+	});
+
+	it("prints the text of a reply that is JSON like its data, and keeps it told apart", async () => {
+		const data = { ok: true, value: { rows: Array.from({ length: 5 }, (_, i) => ({ name: `Part${i}`, size: i })) }, logs: [] };
+		assert.equal(await printed("return { text: (await tart.run_luau({})).text };", data), `{"text":json ${renderReturn(data)}}`);
 	});
 
 	it("names what has no value, and waits for a call left unawaited", async () => {

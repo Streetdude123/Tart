@@ -81,6 +81,9 @@ Spec["an edit that doesn't fit changes nothing and says why"] = function()
 		local ok, problem = pcall(open("a", case[1]).Edit, case[2], { { "a", "b" } })
 		assert(not ok and string.find(problem, case[3], 1, true), problem)
 	end
+	-- What a FindFirstChild that found nothing hands on.
+	local ok, problem = pcall(open("a").Edit, nil, { { "a", "b" } })
+	assert(not ok and problem == "tart.Edit got nil for the script: there is no such instance", tostring(problem))
 end
 
 return Spec

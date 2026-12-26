@@ -59,9 +59,12 @@ local function loadTool(name: string, place: any, modules: { [string]: any }?): 
 	return loadPlugin(`Tools/{name}`, { modules = stubs, globals = { game = place.game } })
 end
 
+local Fold = loadPlugin("Log/Fold", { modules = { Buffer = {} } })
+
 local function readLogs(entries: { any }, arguments: any?): string
 	local tool = loadPlugin("Tools/GetLogs", {
 		modules = {
+			Fold = Fold,
 			Buffer = {
 				Since = function(): ({ any }, number)
 					return entries, 0
@@ -95,7 +98,7 @@ Spec["get_logs says how many older lines Studio logged that are gone"] = functio
 		end },
 	} })
 	Buffer.Start()
-	local tool = loadPlugin("Tools/GetLogs", { modules = { Buffer = Buffer } })
+	local tool = loadPlugin("Tools/GetLogs", { modules = { Buffer = Buffer, Fold = Fold } })
 	local text: string = textOf(tool.Run({ count = 1, raw = true }))
 	assert(string.find(text, "^%-%- the last 1 of 500 lines, 12 older no longer held\n.*line 512$"), text)
 	text = textOf(tool.Run({ match = "^line 12$" }))
@@ -299,7 +302,7 @@ Spec["get_logs keeps the lines that match, and says what is wrong with a pattern
 	local text: string = readLogs(entries, { match = "coins %d" })
 	assert(string.match(text, "coins 5\ncoins 9$") and not string.find(text, "loading", 1, true), text)
 	assert(readLogs(entries, { match = "gems" }) == "no log lines matched")
-	local reply = loadPlugin("Tools/GetLogs", { modules = { Buffer = { Since = function(): ({ any }, number)
+	local reply = loadPlugin("Tools/GetLogs", { modules = { Fold = Fold, Buffer = { Since = function(): ({ any }, number)
 		return entries, 0
 	end } } }).Run({ match = "%" })
 	assert(reply.isError and string.find(textOf(reply), "isn't a valid pattern", 1, true), textOf(reply))

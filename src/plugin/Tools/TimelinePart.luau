@@ -8,6 +8,7 @@ local RunService = game:GetService("RunService")
 
 local Bridge = require(script.Parent.Parent.Bridge)
 local Deadline = require(script.Parent.Parent.Exec.Deadline)
+local excerpt = require(script.Parent.Parent.Log.Excerpt)
 local GameVm = require(script.Parent.Parent.Exec.GameVm)
 local Libs = require(script.Parent.Parent.Exec.Libs)
 local Reply = require(script.Parent.Parent.Exec.Reply)
@@ -16,7 +17,6 @@ local Settle = require(script.Parent.Parent.Log.Settle)
 local Wire = require(script.Parent.Parent.Exec.Wire)
 local Part = require(script.Parent.Parent.Timeline.Part)
 
-local MAX_LOG_LINES = 60
 -- For everything before the first event: reaching the game and loading libraries.
 local PREPARE_SECONDS = 10
 -- Well within the time a call may go without a sign of life.
@@ -107,13 +107,9 @@ local function runEvents(arguments: Arguments): Result
 
 	-- Output goes back as context notes rather than in this reply, because run_timeline reads the
 	-- context and never sees the individual replies.
-	if gone > 0 then note(`... {gone} earlier lines of output are lost`) end
-	for index, entry in logged do
-		if index > MAX_LOG_LINES then
-			note(`... and {#logged - MAX_LOG_LINES} more lines of output`)
-			break
-		end
-		note(`[{entry.severity}] {entry.text}{if entry.locals then `\n    {entry.locals}` else ""}`)
+	-- Without a word on get_logs: the playtest, and its log, may be gone by the time anybody reads this.
+	for _, line in (excerpt(logged, gone, "")) do
+		note((string.gsub(line, "^  ", "")))
 	end
 
 	local result = Reply.Text(outcome.report, not outcome.succeeded)

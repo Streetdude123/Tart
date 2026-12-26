@@ -130,9 +130,11 @@ local function describe(logged: { Logged }): string
 	return table.concat(lines, "\n")
 end
 
+local Fold = loadPlugin("Log/Fold", { modules = { Buffer = {} } })
+
 local function readLogs(entries: { any }, arguments: any): string
 	local tool = loadPlugin("Tools/GetLogs", {
-		modules = { Buffer = { Since = function(): ({ any }, number) return entries, 0 end } },
+		modules = { Fold = Fold, Buffer = { Since = function(): ({ any }, number) return entries, 0 end } },
 	})
 	return tool.Run(arguments).content[1].text
 end
@@ -287,7 +289,7 @@ Spec["no two keys of a table become one in JSON"] = function()
 end
 
 Spec["run_luau's output is whole, or says how many messages and characters are gone"] = function()
-	local excerpt = loadPlugin("Log/Excerpt", { modules = { Buffer = {}, Serialize = Serialize } })
+	local excerpt = loadPlugin("Log/Excerpt", { modules = { Buffer = {}, Fold = Fold, Serialize = Serialize } })
 	eachRound(function()
 		local size: number = pick({ 5, 40, 3000 })
 		local logged: { any } = {}
@@ -302,16 +304,31 @@ Spec["run_luau's output is whole, or says how many messages and characters are g
 
 		local messages: number, gone: number, cut: boolean = 0, 0, false
 		local index: number = 0
+		local totals: { [string]: number }, counted: { [string]: number } = {}, {}
 		for _, line in string.split(reply, "\n") do
+			local number: string?, total: string?, afterTotal: string? = string.match(line, "^  #(%d+) %((%d+) total%) (.*)$")
+			if number then
+				totals[number], counted[number] = tonumber(total) :: number, 0
+				line = `  {afterTotal}`
+			end
+			local run: string?, afterRun: string? = string.match(line, "^  x(%d+) (.*)$")
+			if run then line = `  {afterRun}` end
+			local times: number = tonumber(run or "1") :: number
+			local again: string? = string.match(line, "^  #(%d+)$")
+			local mark: string? = again or number
+			if mark then
+				assert(counted[mark], `#{mark} points at nothing`)
+				counted[mark] += times
+			end
 			local dropped: string? = string.match(line, "^  …%(%+(%d+) lines dropped")
 			if dropped then
 				gone, cut = tonumber(dropped) :: number, true
 				index += gone
 			elseif lost > 0 and index == 0 and string.find(line, "^  …%(7 earlier lines are lost") then
 				cut = true
-			elseif string.find(line, "^  %[print%] ") then
-				messages += 1
-				index += 1
+			elseif again or string.find(line, "^  %[print%] ") then
+				messages += times
+				index += times
 			else
 				assert(line == "" or string.find(line, "^    ") or #lines == 0, `reads as something else: {line}`)
 			end
@@ -322,9 +339,24 @@ Spec["run_luau's output is whole, or says how many messages and characters are g
 				assert(kept > 2290 and kept <= 2300, `{kept} characters kept`)
 			end
 		end
+		for mark, total in totals do assert(counted[mark] == total, `said #{mark} comes {total} times, showed {counted[mark]}`) end
 		assert(messages + gone == #logged, `{#logged} messages, {messages} shown, {gone} said to be gone`)
 		assert(clipped == cut, "the flag and the words disagree")
 	end)
+end
+
+Spec["what a run printed over and over takes one line, and leaves the rest its room"] = function()
+	local logged: { any } = {}
+	local function log(severity: string, text: string) table.insert(logged, { cursor = 0, time = #logged, severity = severity, text = text }) end
+	log("print", "start")
+	for _ = 1, 200 do log("print", "tick") end
+	log("error", "Shop:12: boom")
+	for _, line in { "Stack Begin", "Script 'Shop', Line 12 - function buy", "Script 'Main', Line 4", "Stack End" } do log("info", line) end
+	for _ = 1, 200 do log("print", "tick") end
+	log("print", "end")
+	local lines: { string }, clipped: boolean = loadPlugin("Log/Excerpt", { modules = { Buffer = {}, Fold = Fold, Serialize = Serialize } })(logged, 0)
+	local text: string = table.concat(lines, "\n")
+	assert(not clipped and text == "  [print] start\n  #2 (400 total) x200 [print] tick\n  [error] Shop:12: boom\n    at Shop:12 buy < Main:4\n  x200 #2\n  [print] end", text)
 end
 
 Spec["a printed table says how many entries it left out"] = function()

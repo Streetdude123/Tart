@@ -159,6 +159,7 @@ describe("tart.open", { skip: !isWindows }, () => {
 		const file = place("Slow.rbxl");
 		const open = () => run(`return tart.open(${js(file)})`);
 		fake.connects = false;
+		fake.machine.connectWithinMs = 400;
 		assert.match(await open(), /didn't connect within .*press Connect in its Tart panel/);
 		rmSync(PLUGIN);
 		assert.match(await open(), /plugin isn't in .*Ask the user to install it/);

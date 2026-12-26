@@ -72,7 +72,7 @@ class FakeStudio {
 			return wanted.length;
 		},
 		lookEveryMs: 10,
-		connectWithinMs: 400,
+		connectWithinMs: 10_000,
 		noPluginMs: 30,
 	};
 }

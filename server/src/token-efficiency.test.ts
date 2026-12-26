@@ -502,6 +502,13 @@ describe("codeModeService token efficiency", () => {
 		assert.match(await run("return tart.search_scripts({ query: /a/ })"), /can't take query/);
 	});
 
+	it("takes several words to search for as a list", async () => {
+		const { run, calls } = serve(pluginTools, ok);
+		await run("return tart.search_scripts({ query: ['Coins', 'Gems'] })");
+		assert.deepEqual(calls.at(-1)?.args.query, "Coins|Gems");
+		assert.match(await run("return tart.search_scripts({ query: ['Coins', 2] })"), /can't take query/);
+	});
+
 	it("answers in whole characters, though a script cut one in half", async () => {
 		const { run } = serve(pluginTools, ok);
 		for (const code of ["return { a: 'x' + '🎁'.repeat(9_000) }", "return { a: '🎁'.repeat(9_000) }", "return ['x' + '🎁'.repeat(300), 'y'.repeat(20_000)]"]) {

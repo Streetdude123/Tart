@@ -59,6 +59,29 @@ Spec["Tree says of each instance what it is, where it is and what was set on it,
 	assert(not pcall(Tree, "Harbor"), "a path isn't an Instance")
 end
 
+Spec["Tree says once what most children share, and of each only what differs"] = function()
+	local place: any = Instance.new("DataModel")
+	local crates = make("Folder", "Crates", place:GetService("Workspace"))
+	for index = 1, 4 do
+		local crate = make("Part", `Crate{index}`, crates, { Position = Roblox.Vector3.new(index, 0, 0), Size = Roblox.Vector3.new(4, 4, if index == 3 then 9 else 4), Anchored = index ~= 4 or nil })
+		if index ~= 2 then crate:SetAttribute("Price", 5) end
+		crate:SetAttribute("Row", 1)
+	end
+	make("Folder", "Lids", crates)
+	expect(
+		load(place)(crates),
+		"Crates (Folder), each a Part with size 4,4,4 Anchored=true @Row=1 unless it says otherwise:\n Crate1 at 1,0,0 @Price=5\n Crate2 at 2,0,0\n Crate3 at 3,0,0 size 4,4,9 @Price=5\n Crate4 at 4,0,0 @Price=5 Anchored=false\n Lids (Folder)"
+	)
+end
+
+Spec["Tree doesn't list Roblox's own windows in a player's screen"] = function()
+	local place: any = Instance.new("DataModel")
+	local screen = make("PlayerGui", "PlayerGui", place)
+	make("Frame", "Bar", make("ScreenGui", "Chat", screen))
+	make("Folder", "Bar", make("Folder", "Shop", screen))
+	expect(load(place)(screen, 5), "PlayerGui\n Chat (ScreenGui) +1 inside\n Shop (Folder)\n  Bar (Folder)\n-- 1 more not listed: Tree(one of these), or Tree(root, depth) for all down to a depth")
+end
+
 Spec["Tree goes as deep as is short enough to read, and says how much it left out"] = function()
 	local place: any = Instance.new("DataModel")
 	local city = make("Folder", "City", place:GetService("Workspace"))
@@ -70,7 +93,7 @@ Spec["Tree goes as deep as is short enough to read, and says how much it left ou
 	end
 	local Tree = load(place)
 	local lines = string.split(Tree(city), "\n")
-	assert(#lines == 32 and lines[2] == " House1 (Folder) +10 inside", lines[2])
+	assert(#lines == 32 and lines[1] == "City (Folder), each a Folder:" and lines[2] == " House1 +10 inside", lines[2])
 	assert(string.find(lines[32], "^%-%- 300 more not listed"), lines[32])
 	assert(#string.split(Tree(city, 2), "\n") == 331, "a depth that was asked for is given")
 

@@ -3,6 +3,7 @@
 -- The camera, borrowed. `View.With` runs one job at a time against the 3D view and puts the camera
 -- and selection back however the job ends, in edit and in a running game alike.
 
+local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local Selection = game:GetService("Selection")
 
@@ -16,6 +17,7 @@ export type Aim = (position: Vector3, lookAt: Vector3, fov: number?) -> ()
 
 local LEND = "TartViewLend"
 local TAKE = "TartViewTake"
+local MOST_NAMED = 5
 
 local View = {}
 
@@ -31,6 +33,28 @@ end
 function View.WhyFrozen(): string
 	if RunService:IsRunning() or not Session.IsRunning() then return Drawn.FROZEN end
 	return "a playtest is running, so Studio isn't drawing the edit view; use context client"
+end
+
+-- The player's ScreenGuis that are off, which no picture can tell from ones that aren't there.
+function View.SwitchedOff(): { [string]: true }
+	local names: { [string]: true } = {}
+	local player = Players.LocalPlayer
+	local guis: any = player and player:FindFirstChildOfClass("PlayerGui")
+	for _, gui: any in if guis then guis:QueryDescendants("ScreenGui") else {} do
+		if not gui.Enabled then names[gui.Name] = true end
+	end
+	return names
+end
+
+function View.SaySwitchedOff(off: { [string]: true }): string?
+	local names: { string } = {}
+	for name in off do
+		table.insert(names, name)
+	end
+	if #names == 0 then return nil end
+	table.sort(names)
+	local more = #names - MOST_NAMED
+	return `not shown, as Enabled is false: {table.concat(names, ", ", 1, math.min(#names, MOST_NAMED))}{if more > 0 then ` and {more} more` else ""}`
 end
 
 -- Errors from `job` come back as the second value once everything is restored.

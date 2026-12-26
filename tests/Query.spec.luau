@@ -131,6 +131,12 @@ Spec["Find means the place by game too, and none of Studio's own"] = function()
 	local query = loadPlugin("Lib/Query", { globals = { game = place, typeof = (Roblox :: any).typeof or typeof } })
 	local found: { any } = query.Find(place, "Script")
 	assert(#found == 1 and found[1] == own, `found {#found}`)
+	found = query.Find("Script")
+	assert(#found == 1 and found[1] == own, `by class alone it found {#found}`)
+	for _, wrong in { { "Workspace.Map" }, { "Workspace", "Part" } } do
+		local ok, problem = pcall(query.Find, table.unpack(wrong))
+		assert(not ok and string.find(problem, `not the path "{wrong[1]}"`, 1, true), problem)
+	end
 end
 
 return Spec

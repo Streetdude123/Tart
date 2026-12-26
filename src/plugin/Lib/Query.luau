@@ -162,8 +162,12 @@ local function buildFields(fields: { [any]: any }?): { Field }
 end
 
 -- Descendants of each root, filtered by IsA or a predicate. Without roots, or for game, the place's services and all
--- they hold.
-function Query.Find(roots: (Instance | { Instance })?, filter: Filter?): { Instance }
+-- they hold. A lone string is the class.
+function Query.Find(roots: (Instance | { Instance } | string)?, filter: Filter?): { Instance }
+	if type(roots) == "string" then
+		if filter ~= nil or string.find(roots, ".", 1, true) then error(`tart.Find takes a class, or Instances and a class, not the path "{roots}"`, 2) end
+		roots, filter = nil, roots
+	end
 	local matches: { Instance } = {}
 	local isPlace: boolean = roots == nil or roots == game
 	local within: any = if isPlace then Query.Services() elseif typeof(roots) == "Instance" then { roots } else roots

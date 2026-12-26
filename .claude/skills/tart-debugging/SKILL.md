@@ -54,7 +54,7 @@ ctx.traffic = tart.Remotes.Report()
 
 For security audits or changing a server-side handler:
 
-1. Find `OnServerEvent` and `OnServerInvoke` in the project and its remote router. Read each handler and follow its validators and services. Studio-only source: one `search_scripts` per binding pattern, sent together. `search_scripts { drift = true }` lists scripts that differ from the files Rojo syncs.
+1. Find `OnServerEvent` and `OnServerInvoke` in the project and its remote router. Read each handler and follow its validators and services. Studio-only source: `search_scripts` with `query: "OnServerEvent|OnServerInvoke"`, then the handlers by name in `scripts`. `search_scripts { drift = true }` lists scripts that differ from the files Rojo syncs.
 2. Check what the server verifies before changing state: permission and ownership, input type and bounds, server-owned currency or progression, rate limits on costly or state-changing actions. Trace shared validation once and check each caller reaches it before the effect.
 3. Report handler and location, the missing or misplaced rule, affected state and the fix. Say what was outside the review. Verify fixes with the project's handler or validator tests: allowed requests pass, rejected ones leave state unchanged.
 

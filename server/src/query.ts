@@ -27,7 +27,7 @@ export function queryTool(name: string): Tool {
 	return {
 		name,
 		description:
-			"Reads instances without Luau. Dotted root or roots, scope defaults to descendants. Filter by class (IsA); exclude takes paths. Return fields (properties, path, lines) for up to 60 matches plus total, or count:true for class totals.",
+			"Reads instances without Luau. Dotted root or roots, scope defaults to descendants. Filter by class (IsA); exclude takes paths. Return each one's path and fields (properties, lines) for up to 60 matches plus total, or count:true for class totals.",
 		inputSchema: { type: "object", properties: { ...properties, ...ROUTING }, additionalProperties: false },
 		annotations: { readOnlyHint: true },
 		_meta: { "anthropic/alwaysLoad": true },
@@ -50,9 +50,12 @@ function literal(value: unknown): string {
 	return JSON.stringify(value);
 }
 
-function list(value: unknown): string {
+/** `always` comes first, however the list may spell it. */
+function list(value: unknown, always?: string): string {
 	if (!Array.isArray(value) || !value.length || value.length > 32) throw new Error("Expected 1–32 strings.");
-	return "{" + value.map(literal).join(",") + "}";
+	const named = value.map(literal);
+	const all = always === undefined ? named : [literal(always), ...named.filter((name) => name.toLowerCase() !== literal(always))];
+	return "{" + all.join(",") + "}";
 }
 
 export function queryCode(args: Record<string, unknown>): string {
@@ -70,7 +73,7 @@ export function queryCode(args: Record<string, unknown>): string {
 	const source = wholePlace ? "tart.Find()" : scope === "self" ? "{root}" : scope === "children" ? "root:GetChildren()" : "root:GetDescendants()";
 	const filter = args.class === undefined ? "" : `if not instance:IsA(${literal(args.class)}) then continue end`;
 	const excluded = args.exclude === undefined ? "{}" : list(args.exclude);
-	const fields = list(args.fields === undefined ? ["path", "ClassName"] : args.fields);
+	const fields = list(args.fields === undefined ? ["ClassName"] : args.fields, "path");
 	return `
 local function resolve(path: string): Instance
 	local instance: Instance = game

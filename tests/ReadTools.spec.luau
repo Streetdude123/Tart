@@ -174,12 +174,69 @@ end
 Spec["search_scripts reads the place's own scripts and clips a minified line around the match"] = function()
 	local place = makePlace()
 	place.shop.Source = `\tlocal price = 5\nreturn \{{string.rep("x,", 400)}price,{string.rep("y,", 400)}}`
-	local text: string = textOf(loadTool("SearchScripts", place).Run({ pattern = "price" }))
+	local text: string = textOf(loadTool("SearchScripts", place).Run({ pattern = "price", contextLines = 0 }))
 	local lines: { string } = string.split(text, "\n")
 	assert(#lines == 3, text)
-	expect(lines[1], place.shop:GetFullName())
 	expect(lines[2], "1: local price = 5")
 	assert(#lines[3] < 300 and string.find(lines[3], "x,price,y", 1, true), lines[3])
+end
+
+-- Three small scripts, and a library that alone is more than anyone reads.
+local function makeShops(): any
+	local place = makePlace()
+	place.shop.Source = "local Shop = {}\nfunction Shop.sell(fish)\n\treturn 1\nend\nreturn Shop\n"
+	local folder = make("Folder", "Shared", place.game:GetService("ReplicatedStorage"))
+	make("ModuleScript", "Pricing", folder).Source = "return { ten = '10%' }"
+	make("ModuleScript", "Fish", folder).Source = "return { 'Cod' }"
+	make("ModuleScript", "Library", folder).Source = string.rep("local x = 1 -- Cod\n", 1000)
+	return place
+end
+
+Spec["search_scripts gives the few small scripts that match whole, and of more only the lines and the sizes"] = function()
+	local place = makeShops()
+	local function search(arguments: any): string return textOf(loadTool("SearchScripts", place).Run(arguments)) end
+	expect(search({ query = "Shop%.sell" }), "=== ServerScriptService.Shop (Script, 67 characters)\nlocal Shop = {}\nfunction Shop.sell(fish)\n\treturn 1\nend\nreturn Shop")
+	expect(search({ pattern = "Shop%.sell", contextLines = 0 }), "ServerScriptService.Shop (Script, 67 characters)\n2: function Shop.sell(fish)")
+	expect(
+		search({ query = "Cod", maxResults = 2 }),
+		"ReplicatedStorage.Shared.Fish (ModuleScript, 16 characters)\n1: return { 'Cod' }\nReplicatedStorage.Shared.Library (ModuleScript, 19000 characters)\n1: local x = 1 -- Cod\n-- 2 of 1001 lines; narrow the query or the root"
+	)
+end
+
+Spec["search_scripts without a query reads the place, all but the huge scripts, and named ones whole"] = function()
+	local place = makeShops()
+	local tool = loadTool("SearchScripts", place)
+	local text: string = textOf(tool.Run({}))
+	for _, part in { "return { 'Cod' }", "function Shop.sell", "ten = '10%'", "\nReplicatedStorage.Shared.Library (ModuleScript, 19000 characters)\n-- only sizes" } do
+		assert(string.find(text, part, 1, true), text)
+	end
+	assert(#text < 600, text)
+	for _, name in { "Fish", "game.ReplicatedStorage.Shared.Fish", "Shared.Fish" } do
+		expect(textOf(tool.Run({ scripts = { name } })), "=== ReplicatedStorage.Shared.Fish (ModuleScript, 16 characters)\nreturn { 'Cod' }")
+	end
+	assert(#textOf(tool.Run({ scripts = { "Library" } })) > 18000)
+	assert(#string.split(textOf(tool.Run({ scripts = { "Shared" } })), "=== ") == 4)
+	assert(tool.Run({ scripts = { "Fihs" } }).isError)
+	for index = 1, 20 do
+		make("Script", `More{index}`, place.shop).Source = string.rep("-- more\n", 100)
+	end
+	text = textOf(tool.Run({}))
+	assert(string.find(text, "Shop.More20 (Script, 800 characters)", 1, true) and not string.find(text, "===", 1, true), text)
+end
+
+Spec["search_scripts takes a query the way that finds something, and says which that was"] = function()
+	local place = makeShops()
+	for query, expected in {
+		["ten = '10%'"] = "-- found as plain text\n=== ReplicatedStorage.Shared.Pricing",
+		["sell("] = "-- found as plain text\n=== ServerScriptService.Shop",
+		["shop.SELL"] = "-- found as plain text in any case\n=== ServerScriptService.Shop",
+		["Shop%.sell|'10%'"] = "-- found either side of |\n=== ServerScriptService.Shop",
+		["return 1\nend"] = "=== ServerScriptService.Shop",
+		["gems"] = "no script under the place matched",
+	} do
+		local text: string = textOf(loadTool("SearchScripts", place).Run({ query = query }))
+		assert(string.sub(text, 1, #expected) == expected, `{query}: {text}`)
+	end
 end
 
 Spec["count_lines counts a per-frame connection once, and lines as tart.Rows does"] = function()
@@ -319,7 +376,7 @@ Spec["a scan of a big place stops when its call is cancelled"] = function()
 	for name, arguments in { SearchScripts = { pattern = "x" }, CountLines = {}, LintHotpaths = {}, ["SearchScripts "] = { drift = true } } :: any do
 		local scope = Scope.Root(deadline, 0)
 		-- As if it had been working since the start.
-		scope.breathedAt = 0
+		scope.breathedAt = -math.huge
 		Scope.Adopt(scope)
 		local ok, problem = pcall(loadTool((string.gsub(name, " ", "")), place, { Lint = Lint, Bridge = bridge }).Run, arguments)
 		assert(not ok and string.find(problem, "stopped when the call was cancelled", 1, true), `{name}: {problem}`)

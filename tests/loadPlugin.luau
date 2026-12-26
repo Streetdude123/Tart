@@ -18,6 +18,8 @@ local SHARED: { [string]: any } = {
 
 local NO_STEPS = {
 	Begin = function() return nil end,
+	WillType = function() end,
+	Edited = function() end,
 	Passing = function(): any
 		return { Made = function() end, TakeBack = function(undo: () -> any): any return undo() end }
 	end,

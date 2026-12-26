@@ -59,6 +59,7 @@ type Options = {
 	failShot: number?,
 	width: number?,
 	still: boolean?,
+	guis: { any }?,
 	-- Frames the UI keeps moving for after the device changed.
 	slides: number?,
 	held: string?,
@@ -146,8 +147,8 @@ local function studio(options: Options): World
 
 	local services: any = {
 		Players = { LocalPlayer = { FindFirstChildOfClass = function(): any
-			return { ScreenOrientation = { Name = options.held or "Sensor" }, QueryDescendants = function(): { any }
-				return { { AbsolutePosition = { X = slides, Y = 0 }, AbsoluteSize = { X = 9, Y = 9 } } }
+			return { ScreenOrientation = { Name = options.held or "Sensor" }, QueryDescendants = function(_: any, class: string): { any }
+				return if class == "ScreenGui" then options.guis or {} else { { AbsolutePosition = { X = slides, Y = 0 }, AbsoluteSize = { X = 9, Y = 9 } } }
 			end }
 		end } },
 		StudioDeviceSimulatorService = {
@@ -274,6 +275,13 @@ function Spec.AClientWithNothingAskedShowsWhatThePlayerSees()
 	expect("HUD in it", world.seen[1].ui, "all")
 	expect("never held", world.camera.CFrame.Y, 2)
 	expect("unmarked", resultJob.plain, true)
+	expect("nothing off", result.content[1].text, "What client 1 sees.")
+	local guis = {}
+	for index = 1, 7 do
+		guis[index] = { Name = `Gui{index}`, Enabled = index == 7 }
+	end
+	world = studio({ running = true, guis = guis })
+	expect("some off", world.Tool.Run({ context = "client" }).content[1].text, "What client 1 sees. Not shown, as Enabled is false: Gui1, Gui2, Gui3, Gui4, Gui5 and 1 more.")
 end
 
 function Spec.PosedViewsOfARunningGameLeaveTheHudOutAndGiveTheCameraBack()

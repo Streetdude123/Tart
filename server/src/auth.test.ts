@@ -36,3 +36,18 @@ test("processes that start together share one token, and a broken file is replac
 		rmSync(home, { recursive: true, force: true });
 	}
 });
+
+test("a token made anew while the bridge runs is let in beside its own, which a Studio window still has", async () => {
+	const home = (process.env.TART_HOME = mkdtempSync(join(tmpdir(), "tart-token-")));
+	const { isValidToken, loadOrCreateToken } = await import("./auth.js");
+	try {
+		const own = loadOrCreateToken();
+		rmSync(join(home, "token"));
+		assert.equal(isValidToken(own), true);
+		const [anew] = await tokensOf(home, 1);
+		assert.notEqual(anew, own);
+		assert.deepEqual([own, anew, "0".repeat(64), ""].map((token) => isValidToken(token)), [true, true, false, false]);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});

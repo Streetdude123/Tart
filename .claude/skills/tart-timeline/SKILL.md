@@ -92,6 +92,23 @@ Each call returns once the game has seen it, so check on the next line. Pass obj
 
 `tart.input` is the same thing under its full name, a dot or a colon calls its methods, and any client code has it, `run_luau` included. A client has one keyboard and one mouse. Code that runs at the same time shares them: a key is up once the last holder lets go, and mouse gestures take turns. When a call's code ends, so does everything it held.
 
+### Playing the game
+
+```lua
+input.WalkTo(workspace.Shop.Counter)   -- with the movement keys, round what is in the way
+input.LookAt(workspace.Sign)           -- turns the view with the mouse
+input.Use("Open")                      -- the nearest prompt that says so: goes there, faces it, holds its key
+input.Click("Buy")                     -- the button on screen that says so
+task.wait(0.5)
+return Screen()                        -- what the player sees now, as text
+```
+
+- Targets are parts, models, prompts, ClickDetectors, players, positions, or the words on a prompt. Prefer the words `Screen()` showed.
+- They move and look only as a player can, so a failure is a finding about the game first. The error says where the player stopped and what is in the way, or why the prompt didn't show: too far, off, another one shown, the view of it blocked.
+- `Screen()` lists `[buttons]` in brackets, prompts with key and hold time, and labels in the world with their position. `+` marks what is new since the last `Screen()`. Return it after each step, and take a `Shot()` only for how something looks.
+- Walking takes the time it takes a player: raise `timeoutSeconds` for a long way.
+- Hold `LeftShift`, or whatever the game sprints with, around a `WalkTo` to run.
+
 ## blocking
 
 Events normally fire and move on. `"blocking": true` makes the schedule wait. Use it for setup at `at: 0` only; a long blocking event pushes everything after it.

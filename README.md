@@ -48,7 +48,7 @@ They imitate Roblox, so confirm the final result in Studio with Tart.
 
 ## What you get
 
-- **Little to read up front.** The tool list and instructions together stay under 2,800 characters, and a test fails if they grow past that. They don't change when Studio windows open and close, so the prompt cache stays valid. An agent looks up a tool's arguments with `tart.help("playtest")` when it needs them.
+- **Little to read up front.** The tool list and instructions together stay under 3,100 characters, and a test fails if they grow past that. They don't change when Studio windows open and close, so the prompt cache stays valid. An agent looks up a tool's arguments with `tart.help("playtest")` when it needs them.
 - **Short answers.** Similar rows share one header, repeated log lines are printed once, and a reply is cut at 12,000 characters. The rest stays available through `tart.out(id)`.
 - **The game's real state.** In a playtest, `run_luau` runs beside the game's own scripts, so `require` returns the module the game is using and not a fresh copy.
 - **Playtests that end.** A test counts as stopped only once its window has closed. Errors the game threw along the way are in the reply, asked for or not.
@@ -128,6 +128,8 @@ In a script, every tool is `await tart.<name>(args)`.
 |---|---|
 | `capture_view` | Puts one to six camera views on one labeled picture. In a playtest it can show exactly what the player sees, also on several devices at once. |
 | `tart.input` | The player's real keys, mouse and fingers in any client Luau: `tart.input.Click(button)`, `tart.input.Hold("W")`. What the code held is let go of when it ends. |
+| `input.WalkTo(part)`, `input.LookAt(part)`, `input.Use(prompt)` | Play the game as a player does. They walk with the movement keys along a path, turn the view with the mouse, and hold a prompt's key as long as it takes. When a player couldn't do it, the error says why: the door in the way, a prompt out of range or turned off. |
+| `tart.Screen()` | What the player sees, as a few lines of text: what is written on screen and in the world, which buttons can be clicked, the prompts in range, and what changed since the last look. |
 | `tart.Shot(label?)`, `tart.Film(seconds, count?)` | Not tools, but calls inside the Luau you run: they picture what the player sees at the very moment your code picks. All pictures of one call come back on one labeled, timed sheet, also when the code fails. |
 | `mount_story` | Shows a UI Labs story in Studio. |
 | `screenshot_ui` | Draws a `ScreenGui` or one of its parts to a PNG. |

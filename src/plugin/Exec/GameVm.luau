@@ -28,6 +28,7 @@ local Deadline = require(script.Parent.Deadline)
 local Host = require(script.Parent.Host)
 local Libs = require(script.Parent.Libs)
 local Pictures = require(script.Parent.Parent.Lib.Pictures)
+local Prompts = require(script.Parent.Parent.Lib.Play.Prompts)
 local Query = require(script.Parent.Parent.Lib.Query)
 local Scope = require(script.Parent.Scope)
 local Sampler = require(script.Parent.Parent.Lib.Sampler)
@@ -54,6 +55,7 @@ local ANSWERS: { [string]: { string } } = {
 	Bridge = { "CtxMeet", "CtxNote", "CtxRead", "CtxSet", "CtxSnapshot", "Invoke", "Post" },
 	Host = { "NewScript", "UserId" },
 	Pictures = { "Rest", "TakeFilm", "TakeShot" },
+	Prompts = { "Shown" },
 	Query = { "Grep", "Rows" },
 	Sampler = { "Read", "Start", "Stop" },
 }
@@ -98,7 +100,7 @@ local function answerGame(call: string, target: string, method: string, ...: any
 		if method == "Invoke" then return Wire.Pack(Bridge.Invoke(given[1], given[2], given[3], true)) end
 		return Wire.Pack((Bridge :: any)[method](table.unpack(given, 1, given.n)))
 	end
-	local modules: { [string]: any } = { Host = Host, Pictures = Pictures, Query = Query, Sampler = Sampler }
+	local modules: { [string]: any } = { Host = Host, Pictures = Pictures, Prompts = Prompts, Query = Query, Sampler = Sampler }
 	return modules[target][method](...)
 end
 

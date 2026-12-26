@@ -13,6 +13,7 @@ local Runner = require(script.Parent.Exec.Runner)
 local Scope = require(script.Parent.Exec.Scope)
 local Steps = require(script.Parent.Exec.Steps)
 local Pictures = require(script.Parent.Lib.Pictures)
+local Play = require(script.Parent.Lib.Play)
 local Query = require(script.Parent.Lib.Query)
 local Scene = require(script.Parent.Lib.Scene)
 
@@ -38,6 +39,7 @@ local Env: { [string]: any } = {
 	Drawn = Drawn.Frames,
 	Shot = Pictures.Shot,
 	Film = Pictures.Film,
+	Screen = Play.Screen,
 	OnEnd = Scope.OnEnd,
 	Undo = Steps.Undo,
 	input = require(script.Parent.Lib.Input),

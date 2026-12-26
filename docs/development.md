@@ -38,6 +38,16 @@ a file of its own.
 - Work on several things at once in worktrees under `.local/wt/`. They find the repo's own `node_modules`, so they need
   no install: `git worktree add .local/wt/<name> -b <name>`, then `mise run build` there.
 
+## Pull requests
+
+Every pull request carries benchmarks in its description, and a check on GitHub fails without them:
+
+- **Speed, always.** `mise run bench-pr` measures your build against the commit you left `main` at and prints the table
+  to paste. It is free and takes about a minute, without Studio. The same code twice came within 5%.
+- **Real agents, when they see or do something different:** tools, replies, tips, skills. Run the tasks your change affects
+  [with real agents](#with-real-agents), once on `main` and once on your branch, with `--products this`, and paste both
+  reports. It costs money and needs Studio, so when agents can't notice the change, write `Not needed: ` and why.
+
 ## In Studio
 
 Most changes need no Studio. For what only Studio can answer:

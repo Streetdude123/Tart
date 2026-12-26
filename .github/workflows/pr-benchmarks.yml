@@ -1,0 +1,25 @@
+name: Pull request
+
+# With _target the check comes from main, so a pull request can't change it. Never check out or run the pull request's code here.
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  benchmarks:
+    name: Benchmarks attached
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+        run: |
+          gh api --paginate "$FILES" --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/files"
+          node server/scripts/check-pr.mjs "$GITHUB_EVENT_PATH" "$RUNNER_TEMP/files"

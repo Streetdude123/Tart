@@ -35,7 +35,7 @@ run = "lune run tests/run"
 [tasks."test:server"]
 description = "The server's own tests"
 depends = ["build"]
-sources = ["server/src/**/*", "server/scripts/*", "server/plugin-tools.json", "tests/edits.json", "package-lock.json"]
+sources = ["server/src/**/*", "server/scripts/*", "server/plugin-tools.json", "tests/edits.json", ".github/pull_request_template.md", "package-lock.json"]
 run = 'cd server && node --import ./scripts/temp-folder.mjs --test --test-timeout=120000 --test-force-exit --test-reporter=dot "dist/**/*.test.js" "scripts/test-!(live-runner|docs|studio-sim|studio-sim-settings|agent-bench|compare).mjs"'
 
 [tasks."test:docs"]
@@ -49,6 +49,13 @@ description = "Server and plugin together, against a simulated Studio"
 depends = ["build"]
 sources = ["server/src/**/*", "server/scripts/*", "server/scripts/agent-bench/**/*", "server/scripts/live/**/*", "server/plugin-tools.json", "src/plugin/**/*", "tests/**/*", "package-lock.json", "rokit.toml"]
 run = "cd server && node --import ./scripts/temp-folder.mjs --test --test-timeout=120000 --test-force-exit --test-reporter=dot scripts/test-studio-sim.mjs scripts/test-studio-sim-settings.mjs scripts/test-agent-bench.mjs scripts/test-live-runner.mjs scripts/test-compare.mjs"
+
+[tasks.bench-pr]
+description = "The speed table a pull request needs: this checkout against main"
+depends = ["build"]
+quiet = true
+raw = true
+run = "node server/scripts/bench-pr.mjs"
 
 [tasks.live]
 description = "The checks in a real Studio, which it opens and closes: mise run live -- --only undo"

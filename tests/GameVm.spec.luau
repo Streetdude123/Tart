@@ -42,6 +42,20 @@ Spec["run_luau returns what was logged, and spends no frame on code that can't l
 	assert(#world.tool("RunLuau", { code = "return 1", format = "json", _quiet = true }).structuredContent.logs == 0)
 end
 
+Spec["code known to only read is given no undo step"] = function()
+	local world = fakePlaytest({ isEdit = true })
+	local recorded: { string } = {}
+	-- Sets the real one.
+	world.plugin("Env")
+	world.plugin("Exec/Runner").Record = function(code: string): any
+		table.insert(recorded, code)
+		return nil
+	end
+	assert(run(world, "return 'read'", { _readOnly = true }).value == "read")
+	assert(run(world, "return 'may edit'").ok)
+	assert(#recorded == 1 and recorded[1] == "return 'may edit'", table.concat(recorded, " | "))
+end
+
 Spec["edit mode runs in the plugin, and vm = game says why it can't"] = function()
 	local world = fakePlaytest({ isEdit = true })
 	assert(run(world, "return 7").value == 7 and #world.container.children == 0)

@@ -27,6 +27,7 @@ test("invalid query shapes fail before calling Studio", () => {
 
 test("what the server reads from any call never reaches the query's own checks", () => {
 	const plain = queryCall({ class: "Part" });
+	assert.equal(plain._readOnly, true, "a read makes an undo step");
 	assert.deepEqual(queryCall({ class: "Part", retryKey: "k", ifRevision: "r" }), plain);
 	assert.deepEqual(queryCall({ class: "Part", context: "client", player: 2 }), { ...plain, context: "client", player: 2 });
 });

@@ -97,6 +97,8 @@ type Arguments = {
 	_defineLib: { name: string, hash: string, source: string }?,
 	-- The server sets this for code it knows can't log, which skips the wait for trailing output.
 	_quiet: boolean?,
+	-- And this for code it knows only reads, which then leaves the undo history alone.
+	_readOnly: boolean?,
 }
 
 local function run(arguments: Arguments): Result
@@ -134,6 +136,7 @@ local function run(arguments: Arguments): Result
 		waitUntil = waitUntil,
 		deadline = deadline,
 		format = if wantsJson then "json" else "text",
+		readOnly = arguments._readOnly,
 	}
 	local function runCode(): Snippet.Outcome
 		return if vm == "game" then GameVm.Snippet(request) else Snippet.Run(request)

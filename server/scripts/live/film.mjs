@@ -54,6 +54,22 @@ const both = (results) => (results.includes(undefined) ? { skip: NO_POWERSHELL }
 
 export const filmChecks = [
 	{
+		name: "switched-off",
+		seconds: 1,
+		proves: "a picture's note names a ScreenGui of the player's that is off, and none that is on",
+		async run({ studio, out }) {
+			const reply = await studio.raw(`return await studio.run_luau({ code: luau, ...${JSON.stringify(PLAYER)} });`, `
+for name, isOn in { LiveOff = false, LiveOn = true } do
+	local gui = Instance.new("ScreenGui")
+	gui.Name, gui.Enabled, gui.Parent = name, isOn, game:GetService("Players").LocalPlayer.PlayerGui
+	tart.OnEnd(gui)
+end
+tart.Shot()`);
+			savePicture(out, "switched-off", reply);
+			return { ok: /Enabled is false: [^\]]*LiveOff/.test(reply.text) && !reply.text.includes("LiveOn"), value: reply.text };
+		},
+	},
+	{
 		name: "shots",
 		seconds: 10,
 		proves: "tart.Shot shows the frame its code asked for, from both VMs through run_luau and from run_timeline and in a call that code makes in turn, on one sheet a call, also when the code then fails",

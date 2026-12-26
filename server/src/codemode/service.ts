@@ -13,7 +13,7 @@ import { QuickJsExecutor, type CodeExecutor, type InvokeResult, type Returned } 
 import { withErrorHint } from "./error-hints.js";
 import { LuauHistory, type LuauEdit, type LuauPayload } from "./luau-history.js";
 import { setupTip } from "../init.js";
-import { luauFiles } from "../luau-files.js";
+import { luauFiles, namesFile, snippetsIn } from "../luau-files.js";
 import { limitOf, pluginTools } from "./plugin-tools.js";
 import { printReturn, renderReturn } from "./render.js";
 import { OwnWindows } from "./own-windows.js";
@@ -270,6 +270,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		luau: LuauPayload | undefined,
 		maxReturnChars: number,
 		lent: LuauPayload | undefined,
+		sent: readonly string[],
 		limits: CallLimits,
 		onProgress?: (update: ProgressUpdate) => void,
 	): Promise<CallToolResult> => {
@@ -435,6 +436,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		if (execResult.logs.length > 0) sections.push(`[console]\n${spill.cap(execResult.logs.join("\n"), Math.min(MAX_CONSOLE_CHARS, maxReturnChars / 2))}`);
 
 		if (execResult.error) {
+			tips.note(steps, sent);
 			sections.push(withErrorHint(execResult.error, { code }));
 			// Those calls did what they do, and without their answers the agent would make them all again to know.
 			if (given.length > 0) sections.push(renderUnreturned("these calls had already answered", MAX_BEFORE_ERROR_CHARS));
@@ -448,7 +450,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		if (returned) sections.push(show(returned, maxReturnChars, () => returned.chars));
 		else if (sections.length === 0) sections.push(renderUnreturned("no `return`; what each call gave"));
 		const images = execResult.images.map((index) => collectedImages[index]!);
-		const tip = tips.next(steps);
+		const tip = tips.next(steps, sent);
 		const shown = sections.join("\n\n");
 		const untold = [...notices].filter(([notice]) => !shown.includes(notice)).map(([notice, tool]) => `${tool}: ${notice}`);
 		return { content: [{ type: "text", text: [hintOnce(shown), ...untold, ...notes, ...(tip ? [tip] : [])].join("\n\n").toWellFormed() }, ...images] };
@@ -460,6 +462,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			if (name === "execute") {
 				const rawLuau = args.luau;
 				let luau: LuauPayload | undefined;
+				let sent: string[] = [];
 				if (rawLuau !== undefined) {
 					if (typeof rawLuau === "string") {
 						luau = rawLuau;
@@ -475,6 +478,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 					} else {
 						return errorResult("`luau` must be a string or Record<string, string>.");
 					}
+					sent = (typeof luau === "string" ? [luau] : Object.values(luau)).filter((text) => !namesFile(text));
 					try {
 						luau = luauFiles.load(luau);
 					} catch (err) {
@@ -518,7 +522,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 				isShared ||= running > 0;
 				running += 1;
 				try {
-					return await runExecute(code, luau, maxReturnChars, lent, limits, onProgress);
+					return await runExecute(code, luau, maxReturnChars, lent, sent, limits, onProgress);
 				} finally {
 					running -= 1;
 				}
@@ -531,7 +535,9 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 					resolveTool(target, name, await readLive());
 					const startedAt = Date.now();
 					const { notice: _, ...result } = await inner.call(nameIn(target, name), own, onProgress, limits);
-					const tip = result.isError ? undefined : tips.next([{ tool: name, args: own, startedAt, endedAt: Date.now() }]);
+					const [steps, sent] = [[{ tool: name, args: own, startedAt, endedAt: Date.now() }], snippetsIn(own)];
+					if (result.isError) tips.note(steps, sent);
+					const tip = result.isError ? undefined : tips.next(steps, sent);
 					return { ...result, content: [...result.content, ...[note, tip].flatMap((text) => (text ? [{ type: "text" as const, text }] : []))] };
 				} catch (err) {
 					return errorResult((err as Error).message);

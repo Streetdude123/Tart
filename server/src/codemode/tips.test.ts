@@ -121,6 +121,36 @@ describe("a tip names the built-in for", () => {
 		}
 	});
 
+	it("a block of Luau sent in a third snippet, and not a snippet rerun, a script's text or what is already kept", () => {
+		const block = (name: string) => Array.from({ length: 12 }, (_, at) => `\tlocal ${name}${at} = make("Part", ${at})`).join("\n");
+		const helper = block("wall");
+		const send = (tips: Tips, ...sent: string[]) => tips.next(steps(...sent.map((code) => runs(code))), sent);
+		const sendAll = (...sent: string[]) => {
+			const tips = new Tips(new Set());
+			return sent.map((luau) => send(tips, luau) !== undefined);
+		};
+		const uses = [1, 2, 3, 4].map((at) => `${helper}\nreturn wall${at}`);
+
+		const tips = new Tips(new Set());
+		assert.deepEqual([send(tips, uses[0]!), send(tips, `print(1)\n${helper.replaceAll("\t", "  ")}\r\n`)], [undefined, undefined]);
+		assert.match(send(tips, uses[2]!) ?? "", /^tip: .*tart\.define\(.*tart\.lib\.<name>/);
+		assert.equal(send(tips, uses[3]!), undefined);
+
+		assert.deepEqual(sendAll(uses[0]!, uses[0]!, uses[0]!, uses[0]!), [false, false, false, false]);
+		assert.deepEqual(sendAll(uses[0]!, uses[0]!, uses[1]!, uses[2]!), [false, false, false, true]);
+		assert.deepEqual(sendAll(...uses.map((use) => use.slice(use.indexOf("wall8") - 7))), [false, false, false, false]);
+		assert.deepEqual(sendAll(...[1, 2, 3].map((at) => `game.A.Source = [[\n${helper}\n]]\nreturn ${at}`)), [false, false, false]);
+		assert.deepEqual(sendAll(...[1, 2, 3].map((at) => `${helper}\n${helper}\nreturn ${at}`)), [false, false, true]);
+
+		const kept = new Tips(new Set());
+		kept.next(steps({ tool: "define", args: { name: "Kit", source: helper } }), [helper]);
+		kept.next(steps({ tool: "define", args: { libs: { Other: block("roof") } } }), []);
+		for (const use of [...uses, ...uses.map((one) => one.replaceAll("wall", "roof"))]) assert.equal(send(kept, use), undefined);
+
+		const passedOn = new Tips(new Set());
+		for (const at of [1, 2, 3]) assert.equal(passedOn.next(steps(runs(`return ${at}`, { args: { source: helper } })), [`return ${at}`, `${helper}\nreturn ${at}`]), undefined);
+	});
+
 	it("each habit once, one to a reply, and never a tool the config hides", () => {
 		const both = steps(runs(LOGS), places(), places("A"));
 		const tips = new Tips(new Set());
@@ -136,8 +166,9 @@ describe("a tip names the built-in for", () => {
 
 describe("a tip ends the reply", () => {
 	const LOGS = "return game.LogService:GetLogHistory()";
-	const serving = (reply: CallToolResult) => {
-		const inner: ToolService = { list: () => [...pluginTools], call: async () => reply, onChanged: () => {}, offChanged: () => {} };
+	const serving = (...replies: CallToolResult[]) => {
+		const call = async () => (replies.length > 1 ? replies.shift()! : replies[0]!);
+		const inner: ToolService = { list: () => [...pluginTools], call, onChanged: () => {}, offChanged: () => {} };
 		return codeModeService(inWindows(inner), { hybrid: true });
 	};
 	const texts = ({ content }: CallToolResult) => content.map((block) => (block.type === "text" ? block.text : ""));
@@ -147,6 +178,23 @@ describe("a tip ends the reply", () => {
 		assert.match(texts(await scripted.call("execute", { luau: LOGS }))[0]!, /ok[\s\S]*\n\ntip: tart\.get_logs[^\n]*$/);
 		assert.deepEqual(texts(await scripted.call("run_luau", { code: LOGS })), ["ok"]);
 		assert.match(texts(await serving({ content: [{ type: "text", text: "ok" }] }).call("run_luau", { code: LOGS }))[1]!, /^tip: /);
+	});
+
+	it("when Luau is sent a third time, counting a call that failed but no rerun of what is still here", async () => {
+		const kit = Array.from({ length: 12 }, (_, at) => `local wall${at} = make("Part", ${at})`).join("\n");
+		const service = serving({ content: [{ type: "text", text: "error: x" }], isError: true }, { content: [{ type: "text", text: "ok" }] });
+		const reply = async (name: string, args: Record<string, unknown>) => texts(await service.call(name, args)).join("\n");
+		for (const [name, args] of [
+			["execute", { luau: `${kit}\nreturn 1` }],
+			["run_luau", { code: `${kit}\nreturn 2` }],
+			["execute", { edits: [{ old: "return 1", new: "return 3" }] }],
+			["execute", { edits: [{ old: "return 3", new: "return 4" }] }],
+			["execute", { code: "return await tart.run_luau({ code: luau + ' + 1' })" }],
+		] as const) {
+			assert.doesNotMatch(await reply(name, args), /tip: /);
+		}
+		const joined = await reply("execute", { code: "return await tart.run_luau({ code: luau.kit + luau.use })", luau: { kit, use: "\nreturn 5" } });
+		assert.match(joined, /\n\ntip: [^\n]*tart\.define[^\n]*$/);
 	});
 
 	it("but not of one that failed, whose own hint matters more", async () => {

@@ -1,4 +1,5 @@
 import { snippetsIn } from "../luau-files.js";
+import { SentBlocks } from "./sent-blocks.js";
 
 /** One call of a chat's, in the order they were made. */
 export interface Step {
@@ -16,7 +17,7 @@ interface Tip {
 	tool: string;
 	says: string;
 	/** A tip that doesn't fit costs more than one that is missed, so each of these leaves out whatever could mean something else. */
-	fits: (steps: readonly Step[]) => boolean;
+	fits: (steps: readonly Step[], timesSent: number) => boolean;
 }
 
 const LOAD_WAIT_MS = { least: 1_000, most: 10_000 };
@@ -72,7 +73,14 @@ function cutsSource(luau: string): boolean {
 
 export const listsWindows = (tool: string): boolean => tool === "tart_places" || tool === "tart_status";
 
+const KEEP: Tip = {
+	tool: "define",
+	says: "a block of this Luau has now come in three snippets. tart.define({name, source}) keeps it as tart.lib.<name>, and later calls need only that.",
+	fits: (_, timesSent) => timesSent >= 3,
+};
+
 const TIPS: readonly Tip[] = [
+	KEEP,
 	{
 		tool: "get_logs",
 		says: 'tart.get_logs({context: "server"}) reads that output, with `match`, `severity` and `sinceSeconds` to narrow it, and playtest\'s run takes `logs: true`. LogService isn\'t needed.',
@@ -129,6 +137,7 @@ const TIPS: readonly Tip[] = [
 /** Names the built-in to an agent whose calls worked but went around it. One of these serves one chat: it says each tip once. */
 export class Tips {
 	private readonly left: Set<Tip>;
+	private readonly blocks = new SentBlocks();
 	private askedSetup = false;
 
 	/** `setup` says what the chat's game still lacks. It comes before any other. */
@@ -136,15 +145,29 @@ export class Tips {
 		this.left = new Set(TIPS.filter(({ tool }) => !disabled.has(tool)));
 	}
 
-	/** At most one line, so the others wait until they fit again. */
-	next(steps: readonly Step[]): string | undefined {
+	/** How many snippets of this chat had a block of Luau that `sent` has too. For calls that failed as well: they were sent. */
+	note(steps: readonly Step[], sent: readonly string[]): number {
+		if (!this.left.has(KEEP)) return 0;
+		const ranAll = steps.flatMap(({ args }) => snippetsIn(args));
+		for (const { tool, args, endedAt } of steps) {
+			if (tool !== "define" || endedAt === undefined) continue;
+			for (const source of [args.source, ...Object.values(args.libs ?? {})]) if (typeof source === "string") this.blocks.leaveOut(source);
+		}
+		// What none of them ran may be the text of a script, which is no helper of the chat's.
+		const own = sent.filter((luau) => ranAll.some((snippet) => snippet.includes(luau))).join("\n");
+		return this.blocks.add(/\[=*\[|`/.test(own) ? own.replace(LUAU_TEXT, (text) => (text.includes("\n") ? "" : text)) : own);
+	}
+
+	/** At most one line, so the others wait until they fit again. `sent` is the Luau that the agent wrote for these calls. */
+	next(steps: readonly Step[], sent: readonly string[] = []): string | undefined {
+		const timesSent = this.note(steps, sent);
 		if (!this.askedSetup) {
 			this.askedSetup = true;
 			const says = this.setup();
 			if (says) return `tip: ${says}`;
 		}
 		for (const tip of this.left) {
-			if (!tip.fits(steps)) continue;
+			if (!tip.fits(steps, timesSent)) continue;
 			this.left.delete(tip);
 			return `tip: ${tip.says}`;
 		}

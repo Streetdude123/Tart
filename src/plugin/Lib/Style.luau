@@ -9,6 +9,8 @@
 
 local CollectionService = game:GetService("CollectionService")
 
+local Drawn = require(script.Parent.Parent.Exec.Drawn)
+
 local TOKEN_HOPS = 8
 
 local Style = {}
@@ -25,6 +27,7 @@ export type Compound = {
 -- One selector of one rule, with what it nests in and each side of a comma apart.
 export type Selected = {
 	rule: StyleRule,
+	sheet: StyleSheet,
 	selector: string,
 	compound: Compound,
 	-- The phantom it makes ("UICorner", or "UIStroke #Outer" for one with a name) instead of styling the instance itself.
@@ -85,6 +88,9 @@ end
 -- Sets a selector and hands back whatever the engine made of it. An empty return means it parsed.
 function Style.Selector(rule: StyleRule, selector: string): string?
 	rule.Selector = selector
+	-- Studio reads a selector only with the next drawn frame, and until then the error is still the old selector's.
+	if not rule:IsDescendantOf(game) then return "not read yet: Studio reads a selector only once the rule's sheet is in the DataModel" end
+	if not Drawn.Frames() then return "not read yet: Studio reads a selector with the next frame it draws, and it drew none" end
 	local complaint = rule.SelectorError
 	return if complaint ~= "" then complaint else nil
 end
@@ -104,35 +110,51 @@ function Style.Read(instance: Instance, names: { string }): { [string]: any }
 	return out
 end
 
--- Every sheet the instance can see: the StyleLinks on it and its ancestors, plus what those
--- sheets derive from.
-function Style.Sheets(instance: Instance): { StyleSheet }
-	local out, seen = {}, {}
-	local function add(sheet: StyleSheet?)
-		if not sheet or seen[sheet] then
-			return
-		end
-		seen[sheet] = true
-		table.insert(out, sheet)
-		for _, derive in sheet:GetChildren() do
-			if derive:IsA("StyleDerive") then
-				add(derive.StyleSheet)
-			end
-		end
+-- Sorts rules or derives, given in their order in the tree, the weakest first: the higher Priority wins, then the later one.
+local function rank(given: { any })
+	local orderOf: { [any]: number } = {}
+	for index, one in given do
+		orderOf[one] = index
 	end
-	local node: Instance? = instance
-	while node do
-		for _, child in node:GetChildren() do
-			if child:IsA("StyleLink") then
-				add(child.StyleSheet)
-			end
+	table.sort(given, function(a, b)
+		if a.Priority ~= b.Priority then return a.Priority < b.Priority end
+		return orderOf[a] < orderOf[b]
+	end)
+end
+
+-- A sheet and what it derives from, the strongest first: a sheet nearer in the chain beats one further along, and a
+-- rule's own Priority never lifts it over a stronger sheet.
+local function chainOf(sheet: StyleSheet): { StyleSheet }
+	local out: { StyleSheet } = { sheet }
+	local at = 1
+	while at <= #out do
+		local derives: { StyleDerive } = {}
+		for _, child in out[at]:GetChildren() do
+			if child:IsA("StyleDerive") then table.insert(derives, child) end
 		end
-		node = node.Parent
+		rank(derives)
+		for index = #derives, 1, -1 do
+			local from = derives[index].StyleSheet
+			if from and not table.find(out, from) then table.insert(out, from) end
+		end
+		at += 1
 	end
 	return out
 end
 
-local function readSelector(rule: StyleRule, selector: string): Selected
+-- The sheets that style the instance, the strongest first. Only the nearest link counts, and the first under one parent.
+function Style.Sheets(instance: Instance): { StyleSheet }
+	local node: Instance? = instance
+	while node do
+		local link = node:FindFirstChildOfClass("StyleLink")
+		local sheet = link and link.StyleSheet
+		if sheet then return chainOf(sheet) end
+		node = node.Parent
+	end
+	return {}
+end
+
+local function readSelector(rule: StyleRule, sheet: StyleSheet, selector: string): Selected
 	local base, phantom = string.match(selector, "^(.-)%s*::%s*(%w.*)$")
 	local own = string.match(base or selector, "([^>]*)$") :: string
 	local plain, conditions = string.gsub(own, "[:@][%w_]+", "")
@@ -150,21 +172,34 @@ local function readSelector(rule: StyleRule, selector: string): Selected
 	for tag in string.gmatch(plain, "%.([%w_%-]+)") do
 		table.insert(compound.tags, tag)
 	end
-	return { rule = rule, selector = selector, compound = compound, phantom = phantom }
+	return { rule = rule, sheet = sheet, selector = selector, compound = compound, phantom = phantom }
 end
 
--- Every selector in the sheets, the weakest priority first. A rule inside a rule adds to the outer one's selector.
+-- The rules right under a sheet or a rule, the weakest first.
+local function rulesUnder(parent: Instance): { StyleRule }
+	local rules: { StyleRule } = {}
+	local function gather(from: Instance)
+		for _, child in from:GetChildren() do
+			if child:IsA("StyleRule") then
+				table.insert(rules, child)
+			else
+				gather(child)
+			end
+		end
+	end
+	gather(parent)
+	rank(rules)
+	return rules
+end
+
+-- Every selector in the sheets, the weakest first, for sheets given the strongest first. A rule inside a rule adds to
+-- the outer one's selector and beats it, and its Priority counts only among the rules beside it.
 function Style.Rules(sheets: { StyleSheet }): { Selected }
 	local out: { Selected } = {}
-	local orderOf: { [Selected]: number } = {}
-	local function walk(parent: Instance, outer: { string })
-		for _, child in parent:GetChildren() do
-			if not child:IsA("StyleRule") then
-				walk(child, outer)
-				continue
-			end
+	local function walk(sheet: StyleSheet, parent: Instance, outer: { string })
+		for _, rule in rulesUnder(parent) do
 			local full: { string } = {}
-			for _, own in string.split(child.Selector, ",") do
+			for _, own in string.split(rule.Selector, ",") do
 				own = string.match(own, "^%s*(.-)%s*$") :: string
 				for _, before in outer do
 					-- A space keeps names apart and asks nothing of ancestors: only `>` and `>>` do.
@@ -173,20 +208,14 @@ function Style.Rules(sheets: { StyleSheet }): { Selected }
 				end
 			end
 			for _, selector in full do
-				local selected = readSelector(child, selector)
-				table.insert(out, selected)
-				orderOf[selected] = #out
+				table.insert(out, readSelector(rule, sheet, selector))
 			end
-			walk(child, full)
+			walk(sheet, rule, full)
 		end
 	end
-	for _, sheet in sheets do
-		walk(sheet, { "" })
+	for index = #sheets, 1, -1 do
+		walk(sheets[index], sheets[index], { "" })
 	end
-	table.sort(out, function(a, b)
-		if a.rule.Priority ~= b.rule.Priority then return a.rule.Priority < b.rule.Priority end
-		return orderOf[a] < orderOf[b]
-	end)
 	return out
 end
 
@@ -243,14 +272,18 @@ function Style.Fits(compound: Compound, instance: Instance): boolean
 	return true
 end
 
--- What a "$Token" stands for in these sheets, which can be another token. Nil when none of them has it.
-function Style.Resolve(value: any, sheets: { StyleSheet }): any
+-- What a "$Token" in a rule of this sheet stands for, which can be another token. Each is looked up from the rule's own
+-- sheet along what that derives from, never in a sheet that derives from it. Nil when none of them has it.
+function Style.Resolve(value: any, sheet: StyleSheet): any
+	local sheets: { StyleSheet }? = nil
 	for _ = 1, TOKEN_HOPS do
 		if type(value) ~= "string" or string.sub(value, 1, 1) ~= "$" then return value end
+		local chain = sheets or chainOf(sheet)
+		sheets = chain
 		local name: string = string.sub(value, 2)
 		value = nil
-		for _, sheet in sheets do
-			value = sheet:GetAttribute(name)
+		for _, from in chain do
+			value = from:GetAttribute(name)
 			if value ~= nil then break end
 		end
 	end

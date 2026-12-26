@@ -123,10 +123,12 @@ function Tool.Run(arguments: { root: string, properties: { string }? }): Result
 				continue
 			end
 			if selected.phantom and not table.find(phantoms, selected.phantom) then table.insert(phantoms, selected.phantom) end
-			local resolved = Style.Resolve(value, sheets)
+			local resolved = Style.Resolve(value, selected.sheet)
 			local meaning = if value == resolved then show(value) else `{value} ({if resolved == nil then "NO SUCH TOKEN" else show(resolved)})`
 			local risk = if defaults and resolved == default and onInstance then " (class default: may not reach a client)" else ""
-			table.insert(fits, `  [{selected.rule.Priority}] {selected.selector} = {meaning}{risk}`)
+			-- Without the sheet, a [0] listed over a [9] looks like a mistake.
+			local from = if selected.sheet == sheets[1] then "" else `, in {selected.sheet.Name}`
+			table.insert(fits, `  [{selected.rule.Priority}] {selected.selector} = {meaning}{risk}{from}`)
 		end
 
 		if not onInstance then

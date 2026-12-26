@@ -62,7 +62,7 @@ rule:SetProperties({ BackgroundColor3 = "$ButtonBgColor" })
 rule:SetPropertyTransitions({ BackgroundColor3 = TweenInfo.new(1, Enum.EasingStyle.Cubic, Enum.EasingDirection.Out) })
 ```
 
-Tokens resolve through the derive chain, so a token sheet + theme sheets + a rules sheet is the normal split.
+A token is looked up from the sheet its rule is in, then along what that sheet derives from: a deriving sheet can't override a token for the rules of a base sheet. So a token sheet + theme sheets + a rules sheet is the normal split.
 
 ## What can be styled (compatibility page)
 

@@ -156,22 +156,72 @@ end
 
 Spec["tart.Style names what Studio would have ignored: a property the class lacks, a selector it can't read"] = function()
 	local destroyed = 0
-	local Style = loadPlugin("Lib/Style", { globals = { game = { GetService = function() end }, Instance = { new = function(class: string): any
+	local readBy: any = nil
+	local drawing = { Frames = function(): boolean return readBy() end }
+	local Style = loadPlugin("Lib/Style", { drawn = drawing, globals = { game = { GetService = function() end }, Instance = { new = function(class: string): any
 		assert(DEFAULTS[class], "Unable to create")
 		return node(class, class, nil, { Destroy = function() destroyed += 1 end })
 	end } } })
 	local set: any = nil
-	local made = { SelectorError = "unknown state", SetProperties = function(_: any, properties: any) set = properties end }
+	local drawn, isInGame = 0, true
+	local made: any = { SelectorError = "", IsDescendantOf = function() return isInGame end, SetProperties = function(_: any, properties: any) set = properties end }
 	local missing = Style.Apply(made, "TextLabel", { TextSize = 18, Colour = "$Accent", Bold = true })
 	assert(table.concat(missing, " ") == "Bold Colour" and set.TextSize == 18 and set.Colour == nil and destroyed == 1)
 	set = nil
 	local _, problem = Style.Apply(made, "GuiObject", { TextSize = 18 })
 	assert(set == nil and string.find(problem, `can't check against "GuiObject"`, 1, true), problem)
+	-- As in Studio, a drawn frame is what sets the error.
+	readBy = function(): boolean
+		drawn += 1
+		made.SelectorError = if made.Selector == "Frame:Hver" then "unknown state" else ""
+		return true
+	end
 	assert(Style.Selector(made, "Frame:Hver") == "unknown state" and made.Selector == "Frame:Hver")
-	made.SelectorError = ""
-	assert(Style.Selector(made, "Frame:Hover") == nil)
+	assert(Style.Selector(made, "Frame:Hover") == nil and drawn == 2)
+	readBy = function(): boolean return false end
+	contains(Style.Selector(made, "Frame:Hver"), "it drew none")
+	isInGame = false
+	contains(Style.Selector(made, "Frame:Hver"), "in the DataModel")
 	local read = Style.Read(node("TextLabel", "A", nil, { styled = { TextSize = 20 } }), { "TextSize", "Colour" })
 	assert(read.TextSize == 20 and read.Colour == 'no property "Colour"')
+end
+
+Spec["inspect_style lists rules in the order Studio ranks them: the nearer sheet, the derive, then the priority"] = function()
+	local gui, sheet = screen({ Clear = 0.1 })
+	local function derived(from: any, name: string, priority: number, tokens: any?): any
+		local made = node("StyleSheet", name, nil, { tokens = tokens })
+		node("StyleDerive", "StyleDerive", from, { StyleSheet = made, Priority = priority })
+		return made
+	end
+	local first, last = derived(sheet, "First", 0, { Clear = 0.4 }), derived(sheet, "Last", 0)
+	local raised, deep = derived(sheet, "Raised", 1), derived(last, "Deep", 9)
+	node("StyleDerive", "StyleDerive", deep, { StyleSheet = sheet, Priority = 0 })
+	rule(deep, "Frame", { BackgroundTransparency = 0.5 }, 9)
+	rule(first, "Frame", { BackgroundTransparency = "$Clear" }, 9)
+	rule(last, "Frame", { BackgroundTransparency = 0.3 })
+	rule(raised, "Frame", { BackgroundTransparency = 0.2 })
+	local outer = rule(sheet, "Frame", { BackgroundTransparency = 0.6 }, 1)
+	rule(outer, ".Card", { BackgroundTransparency = 0.7 }, -5)
+	rule(rule(sheet, "Frame", {}), ".Card", { BackgroundTransparency = 0.8 }, 9)
+	local text = run("InspectStyle", node("Frame", "A", gui, { tags = { "Card" } }), { root = "x", properties = { "BackgroundTransparency" } })
+	contains(text, table.concat({
+		"  [-5] Frame.Card = 0.7", "  [1] Frame = 0.6", "  [9] Frame.Card = 0.8", "  [0] Frame = 0.2, in Raised",
+		"  [0] Frame = 0.3, in Last", "  [9] Frame = $Clear (0.4), in First", "  [9] Frame = 0.5, in Deep",
+	}, "\n"))
+end
+
+Spec["inspect_style goes by the nearest link that has a sheet, the first of two under one parent"] = function()
+	local gui, sheet = screen()
+	rule(sheet, "Frame", { Visible = false }, 9)
+	local inner, other = node("StyleSheet", "Inner", nil), node("StyleSheet", "Other", nil)
+	rule(inner, ".Inner", { Visible = false })
+	local box = node("Frame", "Box", gui)
+	node("StyleLink", "StyleLink", box, { StyleSheet = inner })
+	node("StyleLink", "StyleLink", box, { StyleSheet = other })
+	contains(run("InspectStyle", node("Frame", "A", box), { root = "x" }), "1 rule(s) in 1 sheet(s)")
+	local empty = node("Frame", "Empty", box)
+	node("StyleLink", "StyleLink", empty, { StyleSheet = false })
+	contains(run("InspectStyle", empty, { root = "x", properties = { "Visible" } }), "1 rule(s) that don't fit: .Inner")
 end
 
 Spec["inspect_style doesn't call a value direct when the class has no defaults to compare with"] = function()

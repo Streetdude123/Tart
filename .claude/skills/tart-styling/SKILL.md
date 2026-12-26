@@ -7,7 +7,7 @@ description: Roblox UI stylesheets with Tart. StyleSheet, StyleRule, selectors, 
 
 Before writing a selector, a query or a property you haven't styled before, read [roblox-styling.md](references/roblox-styling.md): the full grammar, which properties each class can style, the CSS map and the Style Editor layout. In the [tart-ui](../tart-ui/SKILL.md#design-module) layout the theme is one module, `ReplicatedStorage.Design`, which stories and controllers link and never rebuild. In a game with its own sheets, use those.
 
-`tart.Style` in `run_luau` has `Check` and `Apply` for writing rules, and `Read` for seeing what they did.
+`tart.Style` in `run_luau` has `Check`, `Apply` and `Selector` for writing rules, and `Read` for seeing what they did.
 
 ## Writing rules
 
@@ -29,13 +29,13 @@ link.Parent = screenGui
 - Tokens are StyleSheet attributes. Keep tokens in one sheet and rules in another, joined by `StyleDerive`. Swapping attributes reskins everything.
 - `SetPropertyTransition(property, tweenInfo)` is the CSS transition.
 - `::UICorner`, `::UIStroke`, `::UIGradient`, `::UIPadding` and `::UIShadow` spawn phantom children from a rule. `GetStyled` finds a named one only by all of it: `"::UIStroke #Outer"`.
-- **Precedence:** a direct value beats every rule. Among a sheet's rules the higher `Priority` wins, then the one parented last. A more specific selector counts for nothing, so give state rules explicit priorities (hover 1, active 2). A sheet's own rules beat those of a sheet it derives from, whatever their priority.
+- **Precedence:** a direct value beats every rule. Among a sheet's rules the higher `Priority` wins, then the one parented last. A more specific selector counts for nothing, so give state rules explicit priorities (hover 1, active 2). A nested rule beats the one it is in, and its priority counts only among the rules beside it. A sheet's own rules beat those of a sheet it derives from, whatever their priority; of two derived sheets the higher `StyleDerive.Priority` wins, then the later derive.
 
 ## Silent failures
 
 - **Styles arrive with the next drawn frame**, and a window in the background draws only every fourth `task.wait()`. After setting a link, rule or tag, call `tart.Drawn()` before you read `GetStyled`. The UI tools wait by themselves.
 - **`SetProperties` silently ignores properties the class lacks.** `tart.Style.Apply` returns the refused names and `Check` does the same without applying. Abstract classes like `GuiObject` can't be checked.
-- **`SelectorError` is never surfaced**, and is set only with the next frame, for a sheet in the DataModel. Read any earlier, it is still about the old selector. `inspect_style` on an instance the sheet is linked to lists every one.
+- **`SelectorError` is never surfaced**, and is set only with the next frame, for a sheet in the DataModel. Read any earlier, it is still about the old selector. `tart.Style.Selector(rule, selector)` sets one, waits for the frame and returns the error, or nil when it parsed. `inspect_style` on an instance the sheet is linked to lists every one.
 - **Plain property reads never see styled values.** Use `GetStyled("Prop")` or `tart.Style.Read(instance, {...})`. Only computed properties (`AbsoluteSize`, `TextBounds`) reflect styling.
 - **A direct value equal to the class default counts as unset**, so class rules take it. Needing a default against a class rule means its own rule (`TextLabel.Center`).
 - **A rule value equal to the class default can arrive empty in a playtest**, while the edit view shows it. Prefer non-default values. Otherwise re-set it with `rule:SetProperty` from a LocalScript at startup.

@@ -366,9 +366,18 @@ test("the style checks pass on the answers hoped for, and each fails on one that
 			missingStroke: "raised GetStyled: Selector segment 'UIStroke' not found (pseudo-instance does not exist)",
 		},
 		tokens: { one: "21", two: "21", stored: "$LiveAlias" },
+		sheets: {
+			own: "1", later: "2", nearer: "1", level: "2", tie: "2", nestOuter: "2", nestLow: "2", nestHigh: "1", nestTie: "2", derivePriority: "1",
+			tokenOver: "2", tokenHop: "1", tokenBase: "3", tokenLater: "5", tokenNearer: "1", tokenUp: "0", tokenBeside: "0", tokenPriority: "1",
+			linkItself: "2", linkInside: "2", linkPair: "2", linkEmpty: "1", linkOuter: "0", linkSecond: "0", helper: "agrees",
+		},
+		selector: {
+			atOnce: "", drawn: "Unknown state `Hver`", stale: "Unknown state `Hver`", fixed: "", unlinked: "Unknown state `Hver`", loose: "",
+			helper: "Unknown state `Hver`", helperFixed: "nil", helperLoose: "not read yet: Studio reads a selector only once the rule's sheet is in the DataModel",
+		},
 		soon: { ms: 16, value: "31", corner: "0, 8" },
 	};
-	const spoiled = { unset: { ok: false }, nested: { class: "0" }, phantom: { missingCorner: "0, 8" }, tokens: { two: "0" }, soon: { value: "0" } };
+	const spoiled = { unset: { ok: false }, nested: { class: "0" }, phantom: { missingCorner: "0, 8" }, tokens: { two: "0" }, sheets: { helper: "own 2" }, selector: { helper: "nil" }, soon: { value: "0" } };
 	const plain = (red, green, blue) => {
 		const surface = new Surface(2, 2);
 		surface.pixels.set(Array.from({ length: 4 }, () => [red, green, blue, 255]).flat());

@@ -59,6 +59,15 @@ export const styles = [
 		corner: "0, 9", off: "false", named: "4", gradient: "true", shadow: "true", missingCorner: MISSING, missingStroke: MISSING, plain: "0",
 	}),
 	asks("style-tokens", "tokens", "a token can stand for another token, and a rule gives back the token rather than its value", { one: "21", two: "21", stored: "$LiveAlias" }),
+	asks("style-sheets", "sheets", "the nearest link's sheet counts, then the nearer sheet, the derive's priority and the later derive, then a rule's priority beside its siblings; a token is looked up from the rule's own sheet; and tart.Style names the same winner", {
+		own: "1", later: "2", nearer: "1", level: "2", tie: "2", nestOuter: "2", nestLow: "2", nestHigh: "1", nestTie: "2", derivePriority: "1",
+		tokenOver: "2", tokenHop: "1", tokenBase: "3", tokenLater: "5", tokenNearer: "1", tokenUp: "0", tokenBeside: "0", tokenPriority: "1",
+		linkItself: "2", linkInside: "2", linkPair: "2", linkEmpty: "1", linkOuter: "0", linkSecond: "0", helper: "agrees",
+	}),
+	asks("style-selector", "selector", "a selector's error comes with the next drawn frame, in a linked sheet or not, and never outside the DataModel, and tart.Style.Selector waits for it", {
+		atOnce: "", drawn: /Unknown state/, stale: /Unknown state/, fixed: "", unlinked: /Unknown state/, loose: "",
+		helper: /Unknown state/, helperFixed: "nil", helperLoose: /not read yet.*DataModel/,
+	}),
 	{
 		name: "style-soon",
 		proves: "a linked sheet's styles can be read after one drawn frame, and audit_ui, inspect_style and screenshot_ui called right after they are set give the styled answer",

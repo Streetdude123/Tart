@@ -33,7 +33,7 @@ local function link()
 end
 local function settle()
 	link()
-	task.wait(0.3)
+	assert(tart.Drawn(3), "Studio drew nothing")
 end
 local function read(instance: any, property: string, phantom: string?): string
 	local ok, value = pcall(function() return instance:GetStyled(property, phantom) end)
@@ -109,6 +109,133 @@ function questions.soon()
 	link()
 	tart.Drawn()
 	return { ms = (os.clock() - startedAt) * 1000, value = read(frame, "Rotation"), corner = read(frame, "CornerRadius", "::UICorner") }
+end
+
+-- Which of several sheets and rules has the say, and whether tart.Style names the same one as Studio does.
+function questions.sheets()
+	local function sheetOf(name: string, tokens: { [string]: any }?): any
+		local made = Instance.new("StyleSheet")
+		made.Name = name
+		for token, value in tokens or {} do
+			made:SetAttribute(token, value)
+		end
+		made.Parent = gui
+		return made
+	end
+	local function derive(from: any, to: any, priority: number?)
+		local made: any = Instance.new("StyleDerive")
+		made.StyleSheet = to
+		made.Priority = priority or 0
+		made.Parent = from
+	end
+	local function box(...: any): any
+		local made = element("Frame", gui)
+		for _, to in { ... } do
+			local styleLink = Instance.new("StyleLink")
+			styleLink.StyleSheet = if to == "none" then nil else to
+			styleLink.Parent = made
+		end
+		return made
+	end
+	local elements: { [string]: any } = {}
+	-- One element with a tag of its own, and the rules that fight over it: { sheet or rule, Rotation, priority }.
+	local function fight(name: string, parent: any, ...: any)
+		for _, side in { ... } do
+			rule(side[1], `.Live_{name}`, { Rotation = side[2] }, side[3])
+		end
+		elements[name] = element("Frame", parent, `Live_{name}`)
+	end
+
+	local base = sheetOf("Base", { LiveOver = 2, LiveBase = 3, LiveBoth = 5, LiveHop = "$LiveOver" })
+	local second = sheetOf("Second", { LiveBoth = 4, LiveNear = 1, LiveBeside = 8 })
+	local deep, deeper = sheetOf("Deep", { LiveNear = 2 }), sheetOf("Deeper")
+	sheet:SetAttribute("LiveOver", 1)
+	sheet:SetAttribute("LiveOuter", 7)
+	derive(sheet, second)
+	derive(sheet, base)
+	derive(base, deep)
+	derive(second, deeper)
+	fight("own", gui, { sheet, 1, 0 }, { base, 2, 9 })
+	fight("later", gui, { second, 1, 9 }, { base, 2, 0 })
+	fight("nearer", gui, { second, 1, 0 }, { deep, 2, 9 })
+	fight("level", gui, { deeper, 1, 9 }, { deep, 2, 0 })
+	fight("tie", gui, { sheet, 1 }, { sheet, 2 })
+	fight("tokenOver", gui, { base, "$LiveOver" })
+	fight("tokenHop", gui, { sheet, "$LiveHop" })
+	fight("tokenBase", gui, { sheet, "$LiveBase" })
+	fight("tokenLater", gui, { sheet, "$LiveBoth" })
+	fight("tokenNearer", gui, { sheet, "$LiveNear" })
+	fight("tokenUp", gui, { base, "$LiveOuter" })
+	fight("tokenBeside", gui, { base, "$LiveBeside" })
+
+	-- A rule in a rule, with priorities that say the opposite.
+	local function nest(name: string, outer: { any }, inner: { any }, beside: { any }?)
+		local tag = `.Live_{name}`
+		rule(rule(sheet, tag, outer[1], outer[2]), "Frame", { Rotation = inner[1] }, inner[2])
+		if beside then rule(sheet, tag, { Rotation = beside[1] }, beside[2]) end
+		elements[name] = element("Frame", gui, `Live_{name}`)
+	end
+	nest("nestOuter", { { Rotation = 1 }, 5 }, { 2, -5 })
+	nest("nestLow", { {}, 0 }, { 1, 9 }, { 2, 5 })
+	nest("nestHigh", { {}, 5 }, { 1, 0 }, { 2, 3 })
+	nest("nestTie", { {}, 0 }, { 1, 0 }, { 2, 0 })
+
+	local raised, low, top = sheetOf("Raised", { LiveRaised = 1 }), sheetOf("Low", { LiveRaised = 2 }), sheetOf("Top")
+	derive(top, raised, 5)
+	derive(top, low)
+	local topBox = box(top)
+	fight("derivePriority", topBox, { raised, 1, 0 }, { low, 2, 9 })
+	fight("tokenPriority", topBox, { top, "$LiveRaised" })
+
+	local inner, other = sheetOf("Inner"), sheetOf("Other")
+	local itself, pair, emptyFirst = box(inner), box(inner, other), box("none", inner)
+	for index, from in { sheet, inner, other } do
+		rule(from, ".LiveIn", { Rotation = index })
+	end
+	itself:AddTag("LiveIn")
+	elements.linkItself = itself
+	elements.linkInside, elements.linkPair, elements.linkEmpty = element("Frame", itself, "LiveIn"), element("Frame", pair, "LiveIn"), element("Frame", emptyFirst, "LiveIn")
+	fight("linkOuter", itself, { sheet, 1, 9 })
+	fight("linkSecond", pair, { other, 1 })
+	settle()
+
+	local answers: { [string]: string } = {}
+	local wrong: { string } = {}
+	for name, at in elements do
+		answers[name] = read(at, "Rotation")
+		local said: any = 0
+		for _, selected in tart.Style.Rules(tart.Style.Sheets(at)) do
+			local value = selected.rule:GetProperty("Rotation")
+			if value ~= nil and tart.Style.Fits(selected.compound, at) then said = tart.Style.Resolve(value, selected.sheet) or 0 end
+		end
+		if tostring(said) ~= answers[name] then table.insert(wrong, `{name} {said}`) end
+	end
+	answers.helper = if #wrong == 0 then "agrees" else table.concat(wrong, " ")
+	return answers
+end
+
+-- When a selector's error can be read, and that tart.Style.Selector waits for it.
+function questions.selector()
+	local made = rule(sheet, "Frame", { Rotation = 1 })
+	settle()
+	made.Selector = "Frame:Hver"
+	local answers: { [string]: string } = { atOnce = made.SelectorError }
+	tart.Drawn()
+	answers.drawn = made.SelectorError
+	made.Selector = "Frame"
+	answers.stale = made.SelectorError
+	tart.Drawn()
+	answers.fixed = made.SelectorError
+	answers.helper = tostring(tart.Style.Selector(made, "Frame:Hver"))
+	answers.helperFixed = tostring(tart.Style.Selector(made, "Frame"))
+	local unlinked = Instance.new("StyleSheet")
+	unlinked.Parent = gui
+	answers.unlinked = tostring(tart.Style.Selector(rule(unlinked, "Frame", {}), "Frame:Hver"))
+	local loose = rule(nil, "Frame:Hver", {})
+	tart.Drawn(2)
+	answers.loose = loose.SelectorError
+	answers.helperLoose = tostring(tart.Style.Selector(loose, "Frame:Hver"))
+	return answers
 end
 
 -- Left up for the next tool: a card only its rule makes red, and one only its rule takes away.

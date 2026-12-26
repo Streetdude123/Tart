@@ -32,6 +32,31 @@ describe("judging what the running game reported", () => {
 		assert.equal(check({ answer: { coinsBefore: 900, coinsAfter: 800, canCheat: true }, events }).ok, false);
 	});
 
+	it("wants a person's own input where the job is to play", () => {
+		const { check } = task("smoke-the-ham");
+		const answer = { rack: "elm", weightKg: 12.3 };
+		const run = (real) => ({ answer, before: new Map(), after: new Map(), events: [report("ham", { rack: "Elm", weight: 12.3, real })] });
+		assert.equal(check(run(true)).ok, true);
+		assert.equal(check(run(false)).ok, false);
+	});
+
+	it("wants each change in its order, about when it came", () => {
+		const { check } = task("signal-drill");
+		const events = [report("drill", { how: "MouseButton1", changes: [{ at: 2, color: "red" }, { at: 4.5, color: "blue" }] })];
+		const run = (changes) => ({ answer: { changes }, before: new Map(), after: new Map(), events });
+		assert.equal(check(run([{ seconds: 2.8, color: "Red" }, { seconds: 5, color: "blue" }])).ok, true);
+		assert.equal(check(run([{ seconds: 2, color: "blue" }, { seconds: 4.5, color: "red" }])).ok, false);
+		assert.equal(check(run([{ seconds: 2, color: "red" }])).ok, false);
+	});
+
+	it("doesn't take one test's setting for the other's", () => {
+		const { check } = task("storm-settings");
+		const both = [report("storm", { wind: 9, ropes: 8, text: "a" }), report("storm", { wind: 9, ropes: 0, text: "b" })];
+		const run = (events) => ({ answer: { windNine: "a", noRopes: "b" }, before: new Map(), after: new Map(), events });
+		assert.equal(check(run(both)).ok, false);
+		assert.equal(check(run([...both, report("storm", { wind: 3, ropes: 0, text: "b" })])).ok, true);
+	});
+
 	it("doesn't take the module's own defaults for the live round", () => {
 		const { check } = task("live-round");
 		const events = [report("started", {}), report("round", { map: "Reef", target: 512, bonusSpecies: "Marlin" })];

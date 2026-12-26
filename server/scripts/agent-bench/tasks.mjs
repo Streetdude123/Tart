@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { answerIn, leafOf, matchesReport, nothingElse, right, wrong } from "./judge.mjs";
 import { fromGizmo } from "./tasks-gizmo.mjs";
+import { fromPlay } from "./tasks-played.mjs";
 import { fromRivals } from "./tasks-rivals.mjs";
 
 export { answerIn };
@@ -244,4 +245,4 @@ End your reply with this JSON filled in: {"script": "name", "function": "name"}`
 ];
 
 const inGroup = (group, some) => some.map((task) => ({ group, ...task }));
-export const tasks = [...inGroup("harbor", harbor), ...inGroup("gizmo", fromGizmo), ...inGroup("rivals", fromRivals)];
+export const tasks = [...inGroup("harbor", harbor), ...inGroup("gizmo", fromGizmo), ...inGroup("rivals", fromRivals), ...inGroup("played", fromPlay)];

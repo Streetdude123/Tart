@@ -54,7 +54,7 @@ if ctx.ready then ... end
 if ctx:Await("ready", 2) == nil then return end
 ```
 
-With several clients, every client gets every write, and the last one to reach the Tart server wins. Give each client its own key: `ctx["hits" .. player.UserId]`. Values travel as plain data. Send an instance as `tart.Serialize.Render(value)`.
+With several clients, every client gets every write, and of two assignments to one key the last to reach the Tart server wins. So collect in a table that one event makes, `ctx.log = {}`, and change it in place: `table.insert(ctx.log, x)`, `ctx.hits[player.Name] = 3`. Changes in place reach the others before this context's next `Await`, `Note`, `Snapshot` or assignment, as the event ends, and about ten times a second meanwhile. What several contexts add to one table is all kept. Only when two change the same field at once does one win, and the notes say which. Values travel as plain data. Send an instance as `tart.Serialize.Render(value)`.
 
 `ctx:Note("text")` adds a report line, `ctx:Snapshot()` copies the table. Don't name keys `Await`, `Note` or `Snapshot`.
 

@@ -35,3 +35,23 @@ export const timelineEnd = {
 		return { ok, value: `${ms(took)}, ${JSON.stringify(data)}; without tart.: ${bare}` };
 	},
 };
+
+/** Three contexts adding to one list and one table at the same moments, from events and from a handler that outlives its event. */
+export const timelineTables = {
+	name: "timeline-tables",
+	seconds: 6,
+	proves: "what server and client change in place in the same tables of ctx is all in the result, also from a handler after its event, and one that had to win is named",
+	async run({ studio }) {
+		const add = (who) => `local log = ctx:Await("log", 3) task.wait(0.3) for i = 1, 5 do table.insert(log, "${who}" .. i) ctx.state.${who} = i ctx.state.last = "${who}" task.wait(0.05) end`;
+		const events = [
+			{ at: 0, context: "plugin", code: 'ctx.state = {} ctx.log = {} ctx.Await("log")' },
+			{ at: 0, context: "server", code: add("server") },
+			{ at: 0, context: "client", code: `${add("client")} task.delay(0.5, function() table.insert(log, "late") end)` },
+		];
+		const { data } = await studio.tool("run_timeline", { players: 1, keepOpen: true, events });
+		const wanted = [...["client", "server"].flatMap((who) => [1, 2, 3, 4, 5].map((at) => who + at)), "late"].sort();
+		const isWhole = JSON.stringify([...data.ctx.log].sort()) === JSON.stringify(wanted) && data.ctx.state.server === 5 && data.ctx.state.client === 5;
+		const isTold = data.notes.some((note) => /changed ctx\.state\.last at the same time/.test(note));
+		return { ok: isWhole && isTold, value: `${JSON.stringify(data.ctx)}; ${data.notes[0]}` };
+	},
+};

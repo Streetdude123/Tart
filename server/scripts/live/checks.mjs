@@ -8,7 +8,7 @@ import { editConnections, leavesNothing, playAgain, serverOff, soloConnections, 
 import { swapTwo, swapWith, toolsEngine, touch } from "./engine.mjs";
 import { withSink } from "./facts.mjs";
 import { filmChecks, filmInRun, filmTwo } from "./film.mjs";
-import { input, timelineEnd } from "./input.mjs";
+import { input, timelineEnd, timelineTables } from "./input.mjs";
 import { otherTart, STREAMS } from "./neighbour.mjs";
 import { measurePicture, savePicture } from "./pictures.mjs";
 import { IN_PLUGIN_VM, SERVER, client, firstLine, median, ms, sleep } from "./studio.mjs";
@@ -639,7 +639,7 @@ export const phases = [
 		opens: "Play Solo once in the fixture window",
 		prepare: (run) => startWith(run, 1),
 		checks: [
-			oneProcess, ...solo, ...screenshots, ...filmChecks.map(needsView), needsDrawing(touch), needsDrawing(clicks), needsDrawing(input), needsDrawing(timelineEnd), ...soloConnections,
+			oneProcess, ...solo, ...screenshots, ...filmChecks.map(needsView), needsDrawing(touch), needsDrawing(clicks), needsDrawing(input), needsDrawing(timelineEnd), timelineTables, ...soloConnections,
 			factsSolo,
 			leavesNothing("solo-leaves-nothing"),
 		],

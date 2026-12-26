@@ -520,7 +520,9 @@ end
 
 -- The timeline's shared context lives on the server because the edit DataModel, the test server and each test client
 -- are separate processes.
-function Bridge.CtxSet(key: string, value: any, from: string): ()
+-- `was` when `value` is a table changed in place: what it was as plain data when this DataModel last had it from the
+-- server or sent it. The server then puts it together with what others changed in it since.
+function Bridge.CtxSet(key: string, value: any, from: string, was: any?): ()
 	if state.taken ~= "session" then error("timeline disconnected") end
 	if type(key) ~= "string" then error("timeline keys must be strings") end
 
@@ -531,7 +533,7 @@ function Bridge.CtxSet(key: string, value: any, from: string): ()
 	local refused: string? = nil
 	local isWriting: boolean = true
 	-- Nothing may yield inside a metamethod, so the write's place in the order is learned later.
-	ask("ctx/set", { key = key, value = sent, from = from }, Deadline.In(15), function(ok: boolean, payload: any)
+	ask("ctx/set", { key = key, value = sent, from = from, was = was }, Deadline.In(15), function(ok: boolean, payload: any)
 		settle(if ok then payload.seq else nil)
 		if ok then return end
 		refused = `couldn't set ctx.{key}: {payload}`

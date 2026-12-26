@@ -500,7 +500,7 @@ that VM, so such a call may only read (tools tagged `readOnly`) or run code in a
 
 | method | params | result |
 |---|---|---|
-| `ctx/set` | `key`, `value`, `from` | `seq` |
+| `ctx/set` | `key`, `value`, `from`, `was` | `seq` |
 | `ctx/note` | `text` | `ok` |
 | `ctx/meet` | `who`, `of` | `ok`, once `of` contexts have sent it |
 | `ctx/clear` | — | `ok` |
@@ -510,6 +510,11 @@ A write is broadcast to every session of the window, whichever playtest it is in
 and says which of two writes is newer, because a writer can hear another's while its own is on the way. Values cross as JSON. The plugin sends `ctx/set` before its event's reply on the same connection, and
 `ctx/note` as a notification, so neither holds an event up. The server records writes in arrival order. A
 `ctx/clear` is broadcast to every session, whoever asked for it.
+
+`was` comes with a table that code changed in place, as `table.insert(ctx.log, x)` does: what the table was when that
+DataModel last had it from the server or sent it. The server puts the change together with what others did to the table since
+(`bridge/merge.ts`): both sides' new items and fields stay, and where both changed the same thing the later one wins and a note
+says so. When that makes it another value than the writer has, the writer gets the broadcast too, and a reply without `seq`.
 
 `ctx/meet` ends a timeline that was given no `duration`: each context sends it when its own events have returned, and
 goes on for a second after the answer, so it still hears what another context's last event set off. `run_timeline` sends it

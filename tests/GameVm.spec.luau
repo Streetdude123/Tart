@@ -814,6 +814,32 @@ Spec["a game that is slow to start is waited for again, not started over"] = fun
 	assert(world.container:FindFirstChild("__TART_GameBridge") == bridge)
 end
 
+Spec["what code changes in place in a table of ctx reaches the others: before it waits, as its event ends, and from a handler after that"] = function()
+	local world = fakePlaytest()
+	world.hear("log", { "first" })
+	local seen: { string } = {}
+	local function look(at: number)
+		task.delay(at, function() table.insert(seen, table.concat(world.ctx.log, " ")) end)
+	end
+	look(0.3)
+	look(0.7)
+	timeline(world, {
+		{ at = 0, code = [[
+			local log = ctx.log
+			table.insert(log, "waiting")
+			ctx:Await("never", 0.5)
+			table.insert(log, "over")
+			task.delay(0.3, function() table.insert(log, "late") end)
+		]] },
+		{ at = 0, code = "ctx.own = {} ctx.own.n = 1 local t = ctx.own t.m = 2 ctx.own = t" },
+	}, { duration = 1.5 })
+	assert(table.concat(seen, "|") == "first waiting|first waiting over", table.concat(seen, "|"))
+	assert(table.concat(world.ctx.log, " ") == "first waiting over late" and world.ctx.own.n == 1 and world.ctx.own.m == 2)
+
+	timeline(world, { { at = 0, code = "ctx.list = {} local t = {} t.t = t for _ = 1, 101 do t = { t } end ctx.list.deep = t" } }, { duration = 0.2 })
+	expectContains(table.concat(world.notes, "\n"), "what was changed in ctx.list is lost: ")
+end
+
 Spec["a ctx write the plugin couldn't pass on gives way to what the plugin holds"] = function()
 	local world = fakePlaytest()
 	world.beforeWrite = function()

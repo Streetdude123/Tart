@@ -78,6 +78,16 @@ Spec["a call without pictures has no sheet"] = function()
 	assert(#world.bridgeCalls == 0)
 end
 
+Spec["a ScreenGui that is off in all of a call's pictures is named, once"] = function()
+	local world = client()
+	world.guis = { { Name = "Hud", Enabled = false }, { Name = "Shop", Enabled = false }, { Name = "Menu", Enabled = true } }
+	run(world, "show('start') tart.Shot() task.wait(0.1) tart.Shot()")
+	assert(table.concat(sheetOf(world).notes, "; ") == "not shown, as Enabled is false: Hud, Shop", table.concat(sheetOf(world).notes, "; "))
+	table.clear(world.bridgeCalls)
+	run(world, "show('start') tart.Shot() task.wait(0.1) show('shop') tart.Shot()")
+	assert(table.concat(sheetOf(world).notes, "; ") == "not shown, as Enabled is false: Hud", table.concat(sheetOf(world).notes, "; "))
+end
+
 Spec["shots Studio can't take one after another wait instead of being lost, and say how late they are"] = function()
 	local world = client()
 	run(world, "for index = 1, 3 do show(index) tart.Shot(index) tart.Shot('again') task.wait() end")

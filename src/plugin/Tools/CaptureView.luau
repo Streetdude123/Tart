@@ -339,6 +339,8 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 	end
 
 	local summary = if asSeen then `What client {Bridge.Connection().player} sees{if devices then ` on {table.concat(captured, ", ")}` else ""}.` else `Captured {table.concat(captured, ", ")}{subject}.`
+	local off = if asSeen then View.SaySwitchedOff(View.SwitchedOff()) else nil
+	if off then summary ..= ` {string.upper(string.sub(off, 1, 1))}{string.sub(off, 2)}.` end
 	if #errors > 0 then
 		summary ..= ` Errors: {table.concat(errors, "; ")}`
 	end

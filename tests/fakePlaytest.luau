@@ -202,6 +202,7 @@ return function(options: Options?): any
 	world.captures = Captures(function(): any
 		return world.view
 	end)
+	world.guis = {}
 	local isDrawing = false
 	local function draw()
 		local apart = given.heartbeatsPerFrame or 1
@@ -230,6 +231,11 @@ return function(options: Options?): any
 		Players = { LocalPlayer = {
 			FindFirstChild = function(): any
 				return container
+			end,
+			FindFirstChildOfClass = function(): any
+				return { QueryDescendants = function(): { any }
+					return if world.view == "shop" then { { Name = "Hud", Enabled = false } } else world.guis
+				end }
 			end,
 		} },
 		CaptureService = world.captures.service,

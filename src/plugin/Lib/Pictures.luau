@@ -36,6 +36,8 @@ type Roll = {
 	waited: { { name: string?, at: number, exposure: any } },
 	left: number,
 	notes: { string },
+	-- The ScreenGuis that were off in every shot.
+	off: { [string]: true }?,
 }
 
 local Pictures = {}
@@ -86,6 +88,8 @@ local function finish(roll: Roll)
 		table.insert(roll.notes, `shown late, as Studio takes a picture every {Shutter.FRAMES_APART} frames: {table.concat(late, ", ")}`)
 	end
 	if roll.left > 0 then table.insert(roll.notes, `{roll.left} more weren't taken: a call can have {MOST}`) end
+	local off: string? = if roll.off then View.SaySwitchedOff(roll.off) else nil
+	if off then table.insert(roll.notes, off) end
 	if #roll.notes > 0 then Bridge.Post({ kind = "picture_notes", notes = roll.notes }) end
 end
 
@@ -125,6 +129,11 @@ local function take(roll: Roll, name: string?): boolean
 		last.name = if last.name and name then `{last.name}, {name}` else last.name or name
 		return true
 	end
+	local off: { [string]: true } = View.SwitchedOff()
+	for name in roll.off or {} do
+		if not off[name] then (roll.off :: any)[name] = nil end
+	end
+	roll.off = roll.off or off
 	local shot: Shot = { name = name, zero = roll.zero, exposure = exposure, isFiled = false }
 	table.insert(roll.shots, shot)
 	Scope.Spawn(roll.scope, function()

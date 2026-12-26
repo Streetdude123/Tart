@@ -128,7 +128,7 @@ In a script, every tool is `await tart.<name>(args)`.
 | Look | |
 |---|---|
 | `capture_view` | Puts up to 24 camera views on labeled pictures, up to six on each. In a playtest it can show exactly what the player sees, also on several devices at once. |
-| `tart.input` | The player's real keys, mouse and fingers in any client Luau: `tart.input.Click(button)`, `tart.input.Hold("W")`. What the code held is let go of when it ends. |
+| `tart.input` | The player's real keys, mouse and fingers in any client Luau: `tart.input.Click(button)`, `tart.input.Hold("W", 1.5)`. What the code held is let go of when it ends. |
 | `tart.Shot(label?)`, `tart.Film(seconds, count?)` | Not tools, but calls inside the Luau you run: they picture what the player sees at the very moment your code picks. All pictures of one call come back on one labeled, timed sheet, also when the code fails. |
 | `mount_story` | Shows a UI Labs story in Studio. |
 | `screenshot_ui` | Draws a `ScreenGui` or one of its parts to a PNG. |

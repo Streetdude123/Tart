@@ -82,7 +82,7 @@ const CORE: { name: string; note: string; omit?: string[] }[] = [
 	{
 		name: "run_luau",
 		omit: ["format"],
-		note: 'data:{ok,value,logs}. Its changes are one undo step already. On tart in Luau: Find(class) (the place only: game:GetDescendants() adds Studio\'s own) Rows(list,{\'Name\',\'path\'}) input.Click(gui) input.Hold(\'W\') Make(class,props,parent) Edit(script,{{old,new}}) (stays; returns changed lines) state lib Shot(label?) Film(seconds,count?). Shot and Film put the player\'s view in images; Film doesn\'t wait',
+		note: 'data:{ok,value,logs}. Its changes are one undo step already. On tart in Luau: Find(class) (the place only: game:GetDescendants() adds Studio\'s own) Rows(list,{\'Name\',\'path\'}) input.Click(gui) input.Hold(\'W\',seconds?) Make(class,props,parent) Edit(script,{{old,new}}) (stays; returns changed lines) state lib Shot(label?) Film(seconds,count?). Shot and Film put the player\'s view in images; Film doesn\'t wait',
 	},
 	{ name: "query", note: "reads without Luau. data:{total,rows|counts}" },
 	{ name: "search_scripts", omit: ["pattern", "root", "contextLines", "maxResults", "drift"], note: "read scripts: whole if few or named, else matching lines and sizes" },
@@ -174,7 +174,7 @@ return menu ~= nil and menu.Enabled, "the menu isn't up"
 /** Everything a player can do, for whoever knows only the two methods named up front. */
 const INPUT_GUIDE = `A player's keys, mouse and fingers
 - tart.input, or plain input, in Luau with context client: run_luau, playtest's client and a timeline's client events. It goes the way a real press does, so keybinds, buttons and the default movement all see it.
-- input.Tap("E"), input.Hold("W"), input.Release("W"), input.Type("hello")
+- input.Tap("E"), input.Hold("W", 1.5) for that long, input.Hold("W") until input.Release("W"), input.Type("hello")
 - input.Click(button, "right"), input.Move(gui), input.Drag(from, to, 0.5), input.Scroll(list, -3)
 - input.Touch(button, 1). The number is seconds, 0.2 for a stroke when left out.
 - To rub or trace, a path: input.Drag({100, 500, 300, 500, 300, 700}, 1), and the same for Touch. The game gets every corner, in a frame of its own, so many corners take longer in a window that draws slowly.

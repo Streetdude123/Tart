@@ -193,9 +193,18 @@ Spec["however rarely the game draws, every corner of a path is where the pointer
 	assert(table.concat(seenAt, "|") == "MouseButton1 down|at 10|at 20|at 30|MouseButton1 up|2 Begin|2 Change|2 Change|2 Change|2 End", table.concat(seenAt, "|"))
 end)
 
+Spec["a key held for some seconds is let go after them, while the code goes on"] = code(function()
+	local input, _, studio = newInput()
+	local startedAt = os.clock()
+	input.Hold("W", 0.5)
+	local took = os.clock() - startedAt
+	assert(took > 0.5 and took < 0.6, `it took {took}s`)
+	assert(table.concat(studio.frames, "|") == "W down|W up", table.concat(studio.frames, "|"))
+	expectContains(why(input.Hold, "W", "long"), "how many seconds")
+end)
+
 Spec["what a call doesn't take is refused with what to use instead"] = code(function()
 	local input, sent = newInput()
-	expectContains(why(input.Hold, "W", 2), "Tap(\"W\", seconds)")
 	expectContains(why(input.Drag, 0, 100, 10, 100, 20, 100), "in one list")
 	expectContains(why(input.Drag, { 0, 100 }), "two places")
 	expectContains(why(input.Touch, 0, 100), "it wants x, y")

@@ -246,9 +246,16 @@ local function hold(what: string, name: string): Scope.Scope
 	return by
 end
 
-function methods.Hold(name: string, ...: any)
-	nothingAfter("Hold", { ... }, 0, `It holds until Release or the end of the code; Tap("{name}", seconds) lets go by itself`)
-	hold("Hold", name)
+local function holdFor(what: string, name: string, seconds: number)
+	local by = hold(what, name)
+	task.wait(seconds)
+	if keyUp(name, by) then seen() end
+end
+
+-- Without seconds until Release or the end of the code.
+function methods.Hold(name: string, seconds: number?)
+	local length = secondsOf("Hold", seconds)
+	if length then holdFor("Hold", name, length) else hold("Hold", name) end
 end
 
 function methods.Release(name: string)
@@ -256,10 +263,7 @@ function methods.Release(name: string)
 end
 
 function methods.Tap(name: string, seconds: number?)
-	local length = secondsOf("Tap", seconds) or TAP_SECONDS
-	local by = hold("Tap", name)
-	task.wait(length)
-	if keyUp(name, by) then seen() end
+	holdFor("Tap", name, secondsOf("Tap", seconds) or TAP_SECONDS)
 end
 
 function methods.Move(...: any)

@@ -14,7 +14,7 @@ import WebSocket, { WebSocketServer } from "ws";
 
 process.env.TART_HOME = mkdtempSync(join(tmpdir(), "tart-faults-"));
 
-const { PLAYTEST, agentOf, connectPlugin, pluginTools, sandbox, startClient, textOf, until, wait } = await import("./harness.mjs");
+const { PLAYTEST, agentOf, connectPlugin, pluginTools, sandbox, startClient, stdioClient, textOf, until, untilOwner, wait } = await import("./harness.mjs");
 const { loadOrCreateToken } = await import("../dist/auth.js");
 const { BridgeLink, RefusedError } = await import("../dist/bridge-link.js");
 const { CARRY, peerFrame, readPeerFrame, say } = await import("../dist/bridge/peer-frames.js");
@@ -176,6 +176,18 @@ describe("one bridge", { concurrency: true }, () => {
 		assert.equal(textOf(await run(12_000_000)), "12000000");
 		await assert.rejects(run(22_000_000), /that request is 21 MB and Tart takes 20 MB, so nothing ran/);
 		assert.equal(textOf(await run(5)), "5");
+	});
+
+	test("a session ends when its client's end of stdin does, whether the bridge is in it or not", async (t) => {
+		const own = await sandbox();
+		t.after(own.remove);
+		const start = () => stdioClient(process.execPath, [entry], { env: own.env, endsWithInput: true });
+		const [owner, session] = [start(), start()];
+		await untilOwner(owner);
+		await session.initialize();
+		await session.execute({ code: "return tart.status();" });
+		assert.equal(await session.stop(), 0);
+		assert.equal(await owner.stop(), 0);
 	});
 
 	test("a plugin or session of another version is told to update both, in one line", async () => {

@@ -201,6 +201,8 @@ async function main(): Promise<void> {
 	const shutdown = () => process.exit(0);
 	process.on("SIGINT", shutdown);
 	process.on("SIGTERM", shutdown);
+	// All that some clients do to end a session, and all that is left of one that was killed.
+	process.stdin.once("end", shutdown);
 }
 
 main().catch((err) => {

@@ -45,6 +45,7 @@ end
 Bridge.Init(script.Tools, { GetPlaceGuid = getPlaceGuid })
 
 if not RunService:IsEdit() then
+	if RunService:IsClient() then require(script.Lib.Play.Prompts).Listen() end
 	require(script.Playtest.Attach).Start()
 	-- studio caps live WebStreamClients per process and an unclosed one keeps its slot after the test ends
 	plugin.Unloading:Connect(Bridge.Unload)

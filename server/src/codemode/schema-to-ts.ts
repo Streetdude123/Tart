@@ -82,7 +82,7 @@ const CORE: { name: string; note: string; omit?: string[] }[] = [
 	{
 		name: "run_luau",
 		omit: ["format"],
-		note: 'data:{ok,value,logs}. Its changes are one undo step already. On tart in Luau: Find(class) (the place only: game:GetDescendants() adds Studio\'s own) Rows(list,{\'Name\',\'path\'}) input.Click(gui) input.Hold(\'W\',seconds?) Make(class,props,parent) Edit(script,{{old,new}}) (stays; returns changed lines) state lib Shot(label?) Film(seconds,count?). Shot and Film put the player\'s view in images; Film doesn\'t wait',
+		note: 'data:{ok,value,logs}. Its changes are one undo step already. On tart in Luau: Find(class) (the place only: game:GetDescendants() adds Studio\'s own) Rows(list,{\'Name\',\'path\'}) input.Click(gui) input.Hold(\'W\',seconds?) input.WalkTo(part) input.LookAt(part) input.Use(prompt) Screen() Make(class,props,parent) Edit(script,{{old,new}}) (stays; returns changed lines) state lib Shot(label?) Film(seconds,count?). Screen() returns what the player sees as short text: words, buttons, prompts in range, what changed. Shot and Film put it in images; Film doesn\'t wait',
 	},
 	{ name: "query", note: "reads without Luau. data:{total,rows|counts}" },
 	{ name: "search_scripts", omit: ["pattern", "root", "contextLines", "maxResults", "drift"], note: "read scripts: whole if few or named, else matching lines and sizes" },
@@ -171,7 +171,7 @@ local menu = game.Players.LocalPlayer.PlayerGui:FindFirstChild("Menu")
 return menu ~= nil and menu.Enabled, "the menu isn't up"
 - For one call only, run_luau and playtest's action "run" take waitUntil.`;
 
-/** Everything a player can do, for whoever knows only the two methods named up front. */
+/** Everything a player can do, for whoever knows only the few methods named up front. */
 const INPUT_GUIDE = `A player's keys, mouse and fingers
 - tart.input, or plain input, in Luau with context client: run_luau, playtest's client and a timeline's client events. It goes the way a real press does, so keybinds, buttons and the default movement all see it.
 - input.Tap("E"), input.Hold("W", 1.5) for that long, input.Hold("W") until input.Release("W"), input.Type("hello")
@@ -180,7 +180,16 @@ const INPUT_GUIDE = `A player's keys, mouse and fingers
 - To rub or trace, a path: input.Drag({100, 500, 300, 500, 300, 700}, 1), and the same for Touch. The game gets every corner, in a frame of its own, so many corners take longer in a window that draws slowly.
 - Name a GuiObject, or x, y from the corner of the full screen. One that is only just coming up is waited for.
 - Each returns once the game has seen it, and fails with the reason if it can't be done. What is still held is let go as the code ends.
-- To walk, hold a movement key: Humanoid:Move is undone by the default controls each frame.`;
+
+Playing the game
+- input.WalkTo(part): walks there with the movement keys, round what is in the way. Takes a part, model, prompt, player, Vector3, or the words on a prompt; a second argument is how close, in studs. It moves in no other way, so where it gets stuck a player would, and the error says where and on what.
+- input.LookAt(part): turns the view with the mouse. input.Turn(x, y) turns it by so many pixels of the mouse.
+- input.Use(prompt): goes in range of a ProximityPrompt, faces it, holds its key as long as it takes, and returns once it triggered. input.Use("Open") finds the nearest prompt that says so. It takes a ClickDetector too, or a part or model that has one of either.
+- input.Click("Buy") clicks the button on screen that says so.
+- Screen(): what the player sees now, as text. [Buy] can be clicked, "hold E 0.5s" is a prompt that is shown, + marks what is new or changed since the last Screen(), gone: what went. Screen(4000) allows more than 1500 characters. It can't read pictures, nor Roblox's own chat and leaderboard: use Shot() for how things look.
+- Act, then read, in one call: input.Use("Open") task.wait(0.5) return Screen()
+- A long way needs more than run_luau's 10 seconds: pass timeoutSeconds, up to 60.
+- By hand, hold a movement key: Humanoid:Move is undone by the default controls each frame.`;
 
 const TOPICS: Readonly<Record<string, string>> = { build: BUILD_GUIDE, building: BUILD_GUIDE, file: FILES_GUIDE, files: FILES_GUIDE, ready: READY_GUIDE, input: INPUT_GUIDE };
 

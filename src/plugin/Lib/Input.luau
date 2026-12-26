@@ -27,6 +27,8 @@ local SEEN_SECONDS = 2
 local ASLEEP_SECONDS = 0.1
 -- How much longer than asked a stroke may take before that is said.
 local LATE_SECONDS = 0.5
+-- The default camera locks the mouse two frames after the right button goes down.
+local LOCK_FRAMES = 5
 
 type Key = { code: Enum.KeyCode, holders: { [Scope.Scope]: boolean } }
 -- `at` is where it was last, since letting go of a button over the top bar throws.
@@ -276,6 +278,35 @@ function methods.Move(...: any)
 	end)
 end
 
+-- Turns a view that follows the mouse: moves a locked mouse, or else drags with the right button, as in third person.
+-- `x` may be a function, asked for each next move until it has none.
+function methods.Turn(x: any, y: number?)
+	withMouse("Turn", function(by)
+		local dragged: Press? = nil
+		if UserInputService.MouseBehavior == Enum.MouseBehavior.Default then
+			dragged = press("Turn", "right", by, Aim.Free())
+			for _ = 1, LOCK_FRAMES do
+				if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then break end
+				seen()
+			end
+		end
+		local ok, problem = pcall(function()
+			if UserInputService.MouseBehavior == Enum.MouseBehavior.Default then
+				fail("Turn", "this view doesn't turn: the mouse isn't locked, and the right button doesn't lock it (a menu, or a camera of the game's own)")
+			end
+			local move: Vector2? = if type(x) == "function" then x() else Vector2.new(x, y or 0)
+			while move do
+				send("Turn", "SendMouseDelta", move)
+				seen()
+				move = if type(x) == "function" then x() else nil
+			end
+		end)
+		if dragged and buttonUp("right", dragged) then seen() end
+		if not ok then error(problem, 0) end
+		if frozen then pointed("Turn") end
+	end)
+end
+
 function methods.Click(...: any)
 	local values = { ... }
 	withMouse("Click", function(by)
@@ -393,4 +424,5 @@ end
 
 local Input: any = {}
 EitherWay(Input, methods, Input)
-return table.freeze(Input)
+-- Lib/Play adds to it.
+return Input

@@ -173,4 +173,30 @@ function Aim.Reach(target: Instance, isPress: boolean, isMouse: boolean): (Vecto
 	end
 end
 
+-- What of the player's own UI takes a press at a point of the full screen.
+function Aim.Over(point: Vector2): GuiObject?
+	local playerGui: any = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	local at = point + GuiService:GetInsetArea(Enum.ScreenInsets.None).Min
+	for _, gui in if playerGui then playerGui:GetGuiObjectsAtPosition(at.X, at.Y) else {} do
+		if takesInput(gui) then return gui end
+	end
+	return nil
+end
+
+-- A point of the full screen where a press reaches the world, the middle if there is one there.
+function Aim.Free(): Vector2
+	local size = workspace.CurrentCamera.ViewportSize
+	for _, y in { 0.5, 0.35, 0.65 } do
+		for _, x in { 0.5, 0.35, 0.65, 0.2, 0.8 } do
+			local point = Vector2.new(math.floor(size.X * x), math.floor(size.Y * y))
+			if not Aim.Over(point) then return point end
+		end
+	end
+	return size // 2
+end
+
+-- For what reads the screen as it aims at it.
+Aim.Styled, Aim.NameOf, Aim.BoxOf, Aim.BoxOfRect = styled, nameOf, boxOf, boxOfRect
+Aim.Overlap, Aim.MiddleOf, Aim.Clips = overlap, middleOf, clips
+
 return Aim

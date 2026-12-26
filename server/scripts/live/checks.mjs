@@ -20,6 +20,7 @@ import { deviceChecks } from "./device-questions.mjs";
 import { lagChecks, otherLagChecks } from "./lag-questions.mjs";
 import { leakChecks } from "./leak-questions.mjs";
 import { oneAtATime, openAndClose, playsItsFiles, syncs } from "./open.mjs";
+import { play } from "./play.mjs";
 import { readyChecks } from "./ready.mjs";
 import { recovery } from "./recovery.mjs";
 import { reactStory } from "./stories.mjs";
@@ -666,7 +667,7 @@ export const phases = [
 		opens: "Play Solo once in the fixture window",
 		prepare: (run) => startWith(run, 1),
 		checks: [
-			oneProcess, ...solo, ...screenshots, ...filmChecks.map(needsView), needsDrawing(touch), needsDrawing(clicks), needsDrawing(input), needsDrawing(timelineEnd), timelineTables, needsDrawing(timelineLimits), ...soloConnections,
+			oneProcess, ...solo, ...screenshots, ...filmChecks.map(needsView), needsDrawing(touch), needsDrawing(clicks), needsDrawing(input), needsDrawing(play), needsDrawing(timelineEnd), timelineTables, needsDrawing(timelineLimits), ...soloConnections,
 			factsSolo,
 			leavesNothing("solo-leaves-nothing"),
 		],

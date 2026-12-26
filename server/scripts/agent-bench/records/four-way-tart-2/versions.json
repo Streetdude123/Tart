@@ -1,0 +1,11 @@
+{
+	"at": "2026-12-26T09:36:01.221Z",
+	"model": "claude-sonnet-5-6",
+	"effort": "medium",
+	"maxTurns": 30,
+	"claude": "2.1.353 (Claude Code)",
+	"studio": "version-9a13f27ba28b4ee5 245775312",
+	"products": {
+		"this": "Tart f35a989 The README and the benchmark's page say what the last update saves, with its records with uncommitted edits"
+	}
+}

@@ -38,7 +38,24 @@ What these numbers don't cover: one model, one small game, one computer, Studio 
 
 ## Tart since then
 
-The four products were compared with Tart 79e5d4e and haven't been since. On 26 December 2026 Tart 268c54f and b3fec04 did eight tasks of `tasks-played.mjs`, twice each, one version after the other on the same computer, model and Studio. All 32 answers were right.
+Everything above is about Tart 79e5d4e. On 26 December 2026 Tart f35a989 did the same twenty tasks again, twice each, and got 40 of 40 right. The other three weren't run again. Times as much as Tart f35a989, the middle over tasks and the 95% range over tasks:
+
+| | Tart 79e5d4e | Gizmo | Roblox | Chrrxs |
+|---|---|---|---|---|
+| cost | 1.17 (1.02 to 1.35) | 1.58 (1.25 to 2.07) | 3.85 (3.24 to 4.54) | 2.20 (1.89 to 2.54) |
+| cost from cold | 1.13 (1.03 to 1.25) | 1.46 (1.22 to 1.79) | 3.11 (2.74 to 3.52) | 1.67 (1.50 to 1.87) |
+| cost, 9 tasks with a running game | 1.19 (0.98 to 1.42) | 2.33 (1.63 to 3.46) | 5.13 (4.49 to 5.92) | 2.70 (2.38 to 3.06) |
+| cost, 11 tasks in edit only | 1.16 (0.96 to 1.44) | 1.15 (0.97 to 1.37) | 3.04 (2.50 to 3.69) | 1.86 (1.52 to 2.27) |
+| cost, the 12 tasks this update wasn't tuned on | 1.13 (0.93 to 1.40) | 1.60 (1.17 to 2.32) | 3.95 (3.15 to 4.90) | 2.27 (1.82 to 2.80) |
+
+- **Against the older Tart** the lead isn't sure enough to claim on these tasks, by the rule in step 1. Most of it comes from a few tasks: `unused-tokens` costs 0.4 times as much as before, `speed-on-client` 1.5 times.
+- **Two rounds on another day** are weaker than five rounds side by side, though model, Claude Code and Studio were the same versions.
+- **Time isn't compared.** The twenty tasks took 403 s, and 373 s before. A Roblox game was running on the computer, and the same playtest in `live-round` took 6.7 s instead of 4.6. Versions 268c54f and f35a989, run in turn under that load, started playtests equally fast (medians of three: 7.3 s and 6.8 s).
+- **Records:** [four-way-tart-2](records/four-way-tart-2).
+
+### On tasks it was never tuned on
+
+Tart 268c54f and b3fec04 did eight tasks of `tasks-played.mjs`, twice each, one version after the other on the same computer, model and Studio, with a Roblox game running during both. All 32 answers were right.
 
 | Whole round of 8 tasks | 268c54f | b3fec04 |
 |---|---:|---:|

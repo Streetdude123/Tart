@@ -20,6 +20,8 @@ const MOST_FRAMES = 24;
 const MOST_VIEWS = 6;
 /** Drawing 24 pictures takes 540 ms on this thread, which other calls wait on, 210 on four others and 150 on eight. */
 const THREADS = 6;
+/** Starting threads for so few takes longer than they save. */
+const MOST_DRAWN_HERE = 4;
 
 interface Picture {
 	name?: string;
@@ -95,9 +97,8 @@ function labelsOf(pictures: readonly Picture[]): string[] {
 	);
 }
 
-/** One picture is drawn here: starting a thread takes nearly as long. */
 async function draw(sheet: Surface, drawings: Drawing[]): Promise<void> {
-	if (drawings.length === 1) return drawAll(sheet, drawings);
+	if (drawings.length <= MOST_DRAWN_HERE) return drawAll(sheet, drawings);
 	const { width, height, pixels } = sheet;
 	const threads = Math.min(THREADS, drawings.length);
 	await Promise.all(

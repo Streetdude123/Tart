@@ -41,6 +41,19 @@ test("pictures become one JPEG, on disk and in the reply, and one that left no f
 	assert.equal(await stitchContactSheet("b1"), undefined, "it is made once");
 });
 
+test("threads are started only for more pictures than one draws faster alone", async (t) => {
+	let started = 0;
+	const count = () => (started += 1);
+	process.on("worker", count);
+	t.after(() => process.off("worker", count));
+	for (const [pictures, threads] of [[4, 0], [5, 5]] as const) {
+		started = 0;
+		for (let index = 0; index < pictures; index += 1) await receivePicture(studioWrites(816, 800_000 + index * 1000), by("w1", 816));
+		await stitchContactSheet("w1");
+		assert.equal(started, threads);
+	}
+});
+
 test("one picture of what a player sees is smaller than one of the place, unless asked for", async () => {
 	const widths = [];
 	for (const [call, at, views] of [["p1", 0.5, undefined], ["p2", undefined, { plain: true }], ["p3", undefined, {}], ["p4", undefined, { plain: true, maxSide: 1600 }]] as const) {

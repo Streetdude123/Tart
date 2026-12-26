@@ -109,6 +109,16 @@ describe("serving", () => {
 		assert.deepEqual(on.commands, ['rojo serve "default.project.json" --port 40000']);
 	});
 
+	test("a server that is gone isn't taken for another project's on its port, when its number is some other process's by now", async () => {
+		const own = project({ rojo: { servePort: 34900 } });
+		const on = fakeMachine((command) => ({ serves: Number(/--port (\d+)/.exec(command)[1]) }));
+		assert.equal((await new Servers(on).serve(own)).port, 34900);
+		on.ports.set(34900, "another");
+		assert.deepEqual(await new Servers(on).serve(own), { port: 40_000, name: "game" });
+		assert.equal((await new Servers(on).serve(own)).port, 40_000);
+		assert.equal(on.commands.length, 2);
+	});
+
 	test("a server ends once its windows are closed, unless some other Studio is on it", async () => {
 		const own = project();
 		const on = rogen();

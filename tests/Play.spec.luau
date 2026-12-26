@@ -64,6 +64,14 @@ Spec["it stops at a place, however fast the player is"] = code(function()
 	end
 end)
 
+Spec["a place is reached on the floor it is on, however tall the player is"] = code(function()
+	assert(newPlayer({ rootHeight = 9 }).input.WalkTo(Vector3.new(0, 0, 9)))
+	local me = newPlayer()
+	assert(me.input.WalkTo(me.part("Lamp", Vector3.new(0, 8, 9), Vector3.new(1, 1, 1))), "a thing overhead doesn't count")
+	says(why(me.input.WalkTo, Vector3.new(0, 12, 9)), "and 9 up from 0, 12, 9")
+	says(why(me.input.WalkTo, Vector3.new(0, -8, 9)), "and 11 down from 0, -8, 9")
+end)
+
 Spec["it follows a path round a wall, and jumps where the path does"] = code(function()
 	local me = newPlayer({ fps = 11 })
 	me.part("Wall", Vector3.new(0, 6, -20), Vector3.new(24, 12, 1))

@@ -46,7 +46,7 @@ describe("SpillStore", () => {
 		assert.equal(store.read(id!, { offset: Number(offset), limit: 200 }).text.split("\n")[1], big.split("\n")[Number(shown)]);
 		assert.equal(store.read(id!, { offset: Number.NaN, limit: Number.NaN }).text, store.read(id!).text);
 		assert.match(store.read(id!, { grep: "line-999" }).text, /^999: line-999:/);
-		assert.match(store.cap("x".repeat(9_000), 8_000), /\n…\[characters 1-8000 of 9000\./);
+		assert.match(store.cap("x".repeat(9_000), 8_000), /\n…\[characters 1-2500 of 9000\./);
 
 		for (let i = 0; i < 20; i++) store.hold(`payload-${i}`);
 		const gone = store.read(id!);

@@ -5,6 +5,8 @@ import { runInNewContext } from "node:vm";
 export const DEFAULT_MAX_RETURN_CHARS = 12_000;
 /** Claude Code moves a result over 50,000 characters into a file. The rest is room for console lines, markers and notices. */
 export const MAX_ALLOWED_RETURN_CHARS = 44_000;
+/** What is shown of a reply over its cap. Shown much more, agents still asked again for less, and never read on. */
+const OVERVIEW_CHARS = 2_500;
 const DEFAULT_MAX_SPILLS = 20;
 const MAX_HELD_CHARS = 32_000_000;
 /** Below the default cap, so a page that is returned isn't clipped again. */
@@ -42,6 +44,8 @@ function lineEnd(text: string, from: number, to: number): number {
 	const newline = text.lastIndexOf("\n", to);
 	return newline > from + (to - from) / 2 ? newline : to;
 }
+
+export const overviewOf = (limit: number): number => Math.min(limit, OVERVIEW_CHARS);
 
 export function clipText(text: string, limit: number): Clipped {
 	if (text.length <= limit) return { text };
@@ -109,8 +113,10 @@ export class SpillStore {
 	}
 
 	cap(text: string, maxChars: number = DEFAULT_MAX_RETURN_CHARS): string {
-		const clipped = clipText(text, Math.max(256, Math.min(maxChars, MAX_ALLOWED_RETURN_CHARS)));
-		return clipped.left === undefined ? text : clipped.text + this.marker(clipped, text);
+		const limit = Math.max(256, Math.min(maxChars, MAX_ALLOWED_RETURN_CHARS));
+		if (text.length <= limit) return text;
+		const clipped = clipText(text, overviewOf(limit));
+		return clipped.text + this.marker(clipped, text);
 	}
 
 	read(id: string, options: ReadSpillOptions = {}): { ok: boolean; text: string } {

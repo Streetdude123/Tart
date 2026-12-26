@@ -49,7 +49,7 @@ They imitate Roblox, so confirm the final result in Studio with Tart.
 ## What you get
 
 - **Little to read up front.** The tool list and instructions together stay under 2,800 characters, and a test fails if they grow past that. They don't change when Studio windows open and close, so the prompt cache stays valid. An agent looks up a tool's arguments with `tart.help("playtest")` when it needs them.
-- **Short answers.** Similar rows share one header, repeated log lines are printed once, and a reply is cut at 12,000 characters. The rest stays available through `tart.out(id)`.
+- **Short answers.** Similar rows share one header, repeated log lines are printed once, and a reply over 12,000 characters becomes an overview of about 2,500, unless leaving out one huge script makes the rest fit. All of it stays available through `tart.out(id)`.
 - **The game's real state.** In a playtest, `run_luau` runs beside the game's own scripts, so `require` returns the module the game is using and not a fresh copy.
 - **Playtests that end.** A test counts as stopped only once its window has closed. Errors the game threw along the way are in the reply, asked for or not.
 - **Undo.** Each edit the agent makes with `run_luau` is one step in Studio's undo history.

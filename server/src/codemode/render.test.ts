@@ -213,9 +213,9 @@ describe("what a return prints", () => {
 			const value = anyValue(rolls, 3, false);
 			const list = Array.isArray(value) ? [...value, ...value, ...value] : value;
 			const full = renderReturn(list);
-			const limit = Math.ceil(rolls.next() * full.length * 1.2) + 1;
-			const { text, left } = printReturn(list, limit);
-			assert.ok(text.length <= limit && full.startsWith(text));
+			const limit = Math.ceil(rolls.next() * full.length * 1.2) + 10;
+			const { text, left, hasGaps } = printReturn(list, limit);
+			assert.ok(text.length <= limit && (hasGaps || full.startsWith(text)));
 			assert.equal(left === undefined, text === full);
 			const [, unit, shown, total, rest] = /^(rows|items) 1-(\d+) of (\d+)(.*)$/.exec(left ?? "") ?? [];
 			if (!unit || rest !== "" || !Array.isArray(list)) continue;
@@ -226,10 +226,26 @@ describe("what a return prints", () => {
 		assert.ok(checked > 50, `only ${checked} lists were cut`);
 	});
 
-	it("names the list it cut and what follows it", () => {
+	it("shows of a value over the limit how a list begins, or what is in it with every size, in far less than the limit", () => {
 		const rows = Array.from({ length: 900 }, (_, i) => ({ path: `Workspace.Map.Part${i}`, size: i }));
-		assert.match(printReturn({ rows, total: 900 }, 1_000).left!, /^rows 1-\d+ of 900 in "rows", and 1 more after it$/);
-		assert.match(printReturn(rows, 1_000).left!, /^rows 1-\d+ of 900$/);
+		const start = printReturn(rows, 12_000);
+		assert.match(start.left!, /^rows 1-\d+ of 900$/);
+		const scripts = Array.from({ length: 30 }, (_, i) => [`ServerScriptService.Script${i}`, `print(${i})\n`.repeat(200 + i)]);
+		const outline = printReturn({ rows, scripts, total: 900 }, 12_000);
+		assert.equal(printReturn(JSON.stringify({ rows, scripts, total: 900 }), 12_005).text, `json ${outline.text}`);
+		assert.ok(outline.hasGaps && Math.max(start.text.length, outline.text.length) <= 2_500);
+		assert.match(outline.text, /\["Part0",0\],[^]*\n<\+\d+ more>\]\},"scripts":\[\["ServerScriptService\.Script0",""<\+1800 characters>\],[^]*<\+\d+ more>\],"total":900\}$/);
+	});
+
+	it("keeps the parts of a joined text whole but the huge one, and names them all when even that is too much", () => {
+		const join = (sizes: number[]) => sizes.map((size, i) => `=== Script${i}\n${"x = 1\n".repeat(size)}`).join("");
+		const whole = join([100, 90, 110]);
+		const huge = printReturn(whole + join([500_000]), 12_000);
+		assert.ok(huge.text.startsWith(whole) && huge.text.length < 2_600);
+		assert.match(huge.text, /<\+\d+ characters>\n$/);
+		const many = printReturn(join(Array.from({ length: 40 }, (_, i) => 100 + i)), 12_000);
+		assert.ok(many.text.length <= 2_500);
+		assert.match(many.text, /=== Script0\n<\+600 characters>\n[^]*=== Script39\n<\+834 characters>\n$/);
 	});
 
 	it("cuts one huge string short instead of leaving out what comes after it", () => {
@@ -241,7 +257,7 @@ describe("what a return prints", () => {
 		assert.equal(left, "1 long string cut short");
 		assert.ok(hasGaps, "the next page can't start where this text ends");
 		assert.equal(printReturn(scripts, 200_000).left, undefined);
-		assert.match(printReturn(Array.from({ length: 100 }, () => "y".repeat(500)), 8_000).left!, /^items 1-\d+ of 100$/);
+		assert.match(printReturn(Array.from({ length: 100 }, () => "y".repeat(500)), 8_000).left!, /^an outline/);
 	});
 
 	it("prints only what it shows of a huge list", () => {

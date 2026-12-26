@@ -5,7 +5,7 @@
  * 32-bit float prints as the number someone typed (0.3) and not as the double it became (0.30000001192092896).
  */
 
-import { clipText, type Clipped } from "../spill.js";
+import { clipText, overviewOf, type Clipped } from "../spill.js";
 import { Envelope, Unprintable } from "./wire.js";
 
 const MIN_TABLE_ROWS = 4;
@@ -16,15 +16,42 @@ const MIN_PREFIX_CHARS = 8;
 const SAMPLE_ROWS = 50;
 const SAMPLE_CHARS = 4_000;
 
+const JSON_LABEL = "json ";
 /** Shorter ones cost less quoted. */
 const MIN_JSON_CHARS = 60;
 
-/** A string shorter than this is never cut to make room for others. */
-const MIN_STRING_SHARE = 600;
-/** More strings than this can't each have that much of any reply. */
+/** A string shorter than this is never one that crowds out the others. */
+const MIN_HUGE_CHARS = 600;
+/** Looking for huge strings among more than this isn't worth it. */
 const MAX_COUNTED_STRINGS = 400;
-/** The rest is for what is around the strings. */
-const STRINGS_SHARE = 0.9;
+/** What is always shown of a huge string. */
+const HEAD_CHARS = 300;
+/** Cutting less than this off a string saves nothing: it has to be said. */
+const MIN_CUT_CHARS = 60;
+/** An object shows more than a list: its fields differ, and their names say what is in it. */
+const FIELDS_PER_ITEM = 3;
+/** The start of a list is an overview by itself once it has this many items. */
+const MIN_START_ITEMS = 8;
+
+/** What a print may take. */
+interface Room {
+	chars: number;
+	/** A string longer than `above` is cut to `head` characters. */
+	above?: number;
+	head?: number;
+	/** How many items of a list are shown. */
+	items?: number;
+}
+
+/** From the most that an overview shows of everything to the least. */
+const OUTLINES = [
+	{ items: 20, head: 200 },
+	{ items: 20, head: 60 },
+	{ items: 24, head: 0 },
+	{ items: 8, head: 60 },
+	{ items: 8, head: 0 },
+	{ items: 3, head: 0 },
+].map((outline) => ({ ...outline, above: Math.max(120, outline.head + MIN_CUT_CHARS) }));
 
 type Fields = Record<string, unknown>;
 
@@ -83,19 +110,14 @@ function countStrings(value: unknown, into: number[]): void {
 	else if (isFields(value)) for (const item of Object.values(value)) countStrings(item, into);
 }
 
-/** The most one string may take, so a single huge one doesn't push out all the others. No limit when that wouldn't help. */
-function shareOf(value: unknown, limit: number): number {
-	const lengths: number[] = [];
-	if (Number.isFinite(limit)) countStrings(value, lengths);
-	if (lengths.length < 2 || lengths.length > MAX_COUNTED_STRINGS) return Number.POSITIVE_INFINITY;
-	let room = limit * STRINGS_SHARE;
-	lengths.sort((a, b) => a - b);
-	for (const [index, length] of lengths.entries()) {
-		const share = room / (lengths.length - index);
-		if (length > share) return share < MIN_STRING_SHARE ? Number.POSITIVE_INFINITY : Math.floor(share);
-		room -= length;
-	}
-	return Number.POSITIVE_INFINITY;
+/** How to cut the strings that alone take a good part of the limit, so all the others can stay whole. Nothing when there are none. */
+function roomForHuge(lengths: readonly number[], limit: number): Room | undefined {
+	const above = Math.max(limit / 4, MIN_HUGE_CHARS);
+	const rest = lengths.filter((length) => length <= above);
+	const huge = lengths.length - rest.length;
+	if (huge === 0 || lengths.length > MAX_COUNTED_STRINGS) return undefined;
+	const left = overviewOf(limit) - rest.reduce((sum, length) => sum + length, 0);
+	return { chars: limit, above, head: Math.max(HEAD_CHARS, Math.floor(left / huge)) };
 }
 
 /** A list or object part of the way through being printed. */
@@ -115,22 +137,26 @@ class Printer {
 	private readonly parts: string[] = [];
 	private readonly open: Open[] = [];
 	private length = 0;
-	private share = Number.POSITIVE_INFINITY;
 	private shortened = 0;
+	private skipped = false;
+	/** It ran out of room. */
+	isFull = false;
+	/** How many items it shows of a value that is a list, up to where it ran out of room. */
+	start = 0;
 
-	constructor(private readonly limit = Number.POSITIVE_INFINITY) {}
+	constructor(private readonly room: Room) {}
 
 	print(value: unknown): Clipped {
-		this.share = shareOf(value, this.limit);
 		const { text, left } = this.finish(() => this.value(value));
+		if (this.skipped) return { text, left: "an outline, with <+…> for what it leaves out", hasGaps: true };
 		if (this.shortened === 0) return { text, left };
 		const strings = `${this.shortened} long string${this.shortened > 1 ? "s" : ""} cut short`;
 		return { text, left: left === undefined ? strings : `${left}, ${strings}`, hasGaps: true };
 	}
 
 	/** How many of `rows` fit, and how long they are. */
-	private static measure(rows: readonly Fields[], write: (printer: Printer, row: Fields) => void): { count: number; length: number } {
-		const printer = new Printer(SAMPLE_CHARS);
+	private measure(rows: readonly Fields[], write: (printer: Printer, row: Fields) => void): { count: number; length: number } {
+		const printer = new Printer({ ...this.room, chars: SAMPLE_CHARS });
 		let count = 0;
 		let length = 0;
 		try {
@@ -152,17 +178,19 @@ class Printer {
 		} catch (err) {
 			if (err !== FULL) throw err;
 		}
+		this.isFull = true;
 		const text = this.parts.join("");
 		// The outermost list that still fills a good part of the limit: its rows are the reply's own units.
-		const cut = this.open.find(({ done, end }) => done > 0 && end >= this.limit / 2);
+		const cut = this.open.find(({ done, end }) => done > 0 && end >= this.room.chars / 2);
 		if (!cut) return { text, left: `the first ${text.length} characters` };
+		if (cut === this.open[0]) this.start = cut.done;
 		const after = this.open.slice(0, this.open.indexOf(cut)).reduce((sum, { total, done }) => sum + total - done - 1, 0);
 		const where = cut.name !== undefined ? ` in ${JSON.stringify(cut.name)}` : cut === this.open[0] ? "" : " in the last list shown";
 		return { text: text.slice(0, cut.end), left: `${cut.unit} 1-${cut.done} of ${cut.total}${where}${after > 0 ? `, and ${after} more after it` : ""}` };
 	}
 
 	private put(text: string): void {
-		const room = this.limit - this.length;
+		const room = this.room.chars - this.length;
 		this.parts.push(text.length > room ? text.slice(0, room) : text);
 		this.length += Math.min(text.length, room);
 		if (text.length > room) throw FULL;
@@ -170,9 +198,15 @@ class Printer {
 
 	private each<T>(unit: Open["unit"], items: readonly T[], separator: string, write: (item: T) => void, name?: string): void {
 		const open: Open = { unit, name, total: items.length, done: 0, end: 0 };
+		const most = (this.room.items ?? Number.POSITIVE_INFINITY) * (unit === "fields" ? FIELDS_PER_ITEM : 1);
 		this.open.push(open);
 		for (const item of items) {
 			if (open.done > 0) this.put(separator);
+			if (open.done >= most) {
+				this.put(`<+${items.length - open.done} more>`);
+				this.skipped = true;
+				break;
+			}
 			write(item);
 			open.done += 1;
 			open.end = this.length;
@@ -198,15 +232,15 @@ class Printer {
 	}
 
 	private string(text: string): void {
-		if (text.length > this.share) return this.shorten(text);
+		if (text.length > (this.room.above ?? Number.POSITIVE_INFINITY)) return this.shorten(text);
 		const json = jsonIn(text);
 		if (json === undefined) return this.put(quotedOrRaw(text));
-		this.put("json ");
+		this.put(JSON_LABEL);
 		this.value(json);
 	}
 
 	private shorten(text: string): void {
-		const { text: kept } = clipText(text, this.share);
+		const { text: kept } = clipText(text, this.room.head!);
 		this.put(`${quotedOrRaw(kept)}<+${text.length - kept.length} characters>`);
 		this.shortened += 1;
 	}
@@ -255,9 +289,9 @@ class Printer {
 	}
 
 	private isShorter(table: Table, rows: readonly Fields[]): boolean {
-		const plain = Printer.measure(rows.slice(0, SAMPLE_ROWS), (printer, row) => printer.fields(row));
+		const plain = this.measure(rows.slice(0, SAMPLE_ROWS), (printer, row) => printer.fields(row));
 		if (plain.count === 0) return false;
-		const tabled = Printer.measure(rows.slice(0, plain.count), (printer, row) => printer.row(table, row));
+		const tabled = this.measure(rows.slice(0, plain.count), (printer, row) => printer.row(table, row));
 		if (tabled.count < plain.count) return false;
 		const scale = rows.length / plain.count;
 		// Between rows: `,` when plain, and `,\n` in a table.
@@ -315,6 +349,60 @@ function renderString(text: string): string {
 	return quoted.length <= labelled.length ? quoted : labelled;
 }
 
+/** Where one of several texts begins that a script joined. */
+const HEADED = /^(?====* ?\S)/m;
+
+/** Text cut to fit: only the huge ones of the parts it has, or else each part to its heading and its size. */
+function fitText(text: string, limit: number): Clipped {
+	if (text.length <= limit) return { text };
+	const parts = text.split(HEADED);
+	const cutParts = ({ above, head }: Pick<Room, "above" | "head">) => {
+		let cut = 0;
+		const shown = parts.map((part) => {
+			if (part.length <= above!) return part;
+			cut += 1;
+			const { text } = clipText(part, part.indexOf("\n") + 1 + head!);
+			const kept = part.slice(0, text.length).trimEnd();
+			return `${kept}\n<+${part.length - kept.length - 1} characters>\n`;
+		});
+		return { text: shown.join(""), left: `${cut} of ${parts.length} parts cut short`, hasGaps: true };
+	};
+	if (parts.length > 2) {
+		const huge = roomForHuge(parts.map(({ length }) => length), limit);
+		const most = huge && cutParts(huge);
+		if (most && most.text.length <= limit) return most;
+		const outline = OUTLINES.map(cutParts).find((one) => one.text.length <= overviewOf(limit));
+		if (outline) return outline;
+	}
+	return clipText(text, overviewOf(limit));
+}
+
+/** All of a value, or without the huge strings in it if the rest fits, or else an overview: how it begins, or what is in it. */
+function fit(value: unknown, limit: number): Clipped {
+	const all = new Printer({ chars: limit });
+	const whole = all.print(value);
+	if (!all.isFull) return whole;
+
+	const lengths: number[] = [];
+	countStrings(value, lengths);
+	const huge = roomForHuge(lengths, limit);
+	if (huge) {
+		const printer = new Printer(huge);
+		const most = printer.print(value);
+		if (!printer.isFull) return most;
+	}
+	const chars = overviewOf(limit);
+	const printer = new Printer({ chars });
+	const start = printer.print(value);
+	if (printer.start >= MIN_START_ITEMS) return start;
+	for (const outline of OUTLINES) {
+		const printer = new Printer({ ...outline, chars });
+		const shown = printer.print(value);
+		if (!printer.isFull) return shown;
+	}
+	return start;
+}
+
 const NIL = Symbol("nil");
 
 function hasOnly(fields: Fields, keys: readonly string[]): boolean {
@@ -350,8 +438,12 @@ export function printReturn(value: unknown, limit = Number.POSITIVE_INFINITY): P
 		return { ...inner, sections: [inner.sections, sections].filter(Boolean).join("\n") };
 	}
 	if (value === NIL) return { text: "nil", sections: "" };
-	const isText = typeof value === "string" && jsonIn(value) === undefined;
-	const clipped = isText ? clipText(renderString(value), limit) : new Printer(limit).print(value instanceof Envelope ? { ...value.fields } : value);
+	const json = typeof value === "string" ? jsonIn(value) : undefined;
+	if (json !== undefined) {
+		const shown = fit(json, limit - JSON_LABEL.length);
+		return { ...shown, text: JSON_LABEL + shown.text, sections: "" };
+	}
+	const clipped = typeof value === "string" ? fitText(renderString(value), limit) : fit(value instanceof Envelope ? { ...value.fields } : value, limit);
 	return { ...clipped, sections: "" };
 }
 

@@ -20,6 +20,9 @@ local Inject = {
 
 local counter = 0
 
+-- The server marks code it read from a file, so errors name that file. Line 1 is still line 1.
+local FILE_MARK = "^%-%-%[%[@([^%]\n]+)%]%]"
+
 local INJECTION_DENIED = "Studio won't let Tart create scripts, so run_luau can't work. Open the "
 	.. "Plugins ribbon, click Plugin Management, and allow script injection for Tart."
 
@@ -57,8 +60,7 @@ function Inject.Compile(source: string, withContext: boolean?): (((...any) -> ..
 	end
 
 	local module: ModuleScript = created
-	-- The server marks code it read from a file, so errors name that file. Line 1 is still line 1.
-	module.Name = string.match(source, "^%-%-%[%[@([^%]\n]+)%]%]") or `chunk{counter}`
+	module.Name = string.match(source, FILE_MARK) or `chunk{counter}`
 	module.Parent = Host.Scratch()
 	local ok, chunk = pcall(require :: any, module)
 	pcall(function()
@@ -80,7 +82,9 @@ end
 -- An expression says as clearly as a body what must be true, and without `return` it never was.
 function Inject.CompileCondition(source: string, withContext: boolean?): (((...any) -> ...any)?, string?)
 	if not string.find(source, "%f[%w_]return%f[^%w_]") or string.find(source, "^%s*%(") then
-		local condition = Inject.Compile(`return {source}`, withContext)
+		-- The file's mark stays first, or an error in it names no file.
+		local mark, body = string.match(source, FILE_MARK .. "(.*)$")
+		local condition = Inject.Compile(if mark then `--[[@{mark}]]return {body}` else `return {source}`, withContext)
 		if condition then return condition, nil end
 	end
 	return Inject.Compile(source, withContext)

@@ -45,8 +45,9 @@ local open = prompt(chest, "Open", { HoldDuration = 0.4, ObjectText = "Chest" })
 sign(chest, "Old chest")
 sign(part("Shed", Vector3.new(0, 1.5, 0), Vector3.new(1, 1, 1)), "Behind the wall")
 local room = make("Folder", "Room", stage)
-for index, at in { Vector3.new(0, 5, 6), Vector3.new(0, 5, -6), Vector3.new(6, 5, 0), Vector3.new(-6, 5, 0) } do
-	part(if index == 1 then "Door" else "Side", Vector3.new(-40, 0, -20) + at, if at.X == 0 then Vector3.new(12, 10, 1) else Vector3.new(1, 10, 12), room)
+-- Over 10 studs a jump at speed 40 sometimes gets.
+for index, at in { Vector3.new(0, 12, 6), Vector3.new(0, 12, -6), Vector3.new(6, 12, 0), Vector3.new(-6, 12, 0) } do
+	part(if index == 1 then "Door" else "Side", Vector3.new(-40, 0, -20) + at, if at.X == 0 then Vector3.new(12, 24, 1) else Vector3.new(1, 24, 12), room)
 end
 prompt(room.Door, "Unlock", { Enabled = false })
 part("Safe", Vector3.new(-40, 1, -20), Vector3.new(2, 2, 2))

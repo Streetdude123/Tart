@@ -146,7 +146,7 @@ export const undo = [
 		for (const isOpen of [false, true]) {
 			const open = isOpen ? `game:GetService("ScriptEditorService"):OpenScriptDocumentAsync(game.${path}) ` : "";
 			const said = await run(`${open}${make("Beside")} return tart.Edit("${path}", {{"b = 2", "b = 3"}, {old = "return a", new = "return b"}})`);
-			want(said.includes(JSON.stringify(`${path}\n2: local b = 3\n3: return b`)), `the edit said: ${said}`);
+			want(said.includes(`${path}\n2: local b = 3\n3: return b`), `the edit said: ${said}`);
 			want((await source()) === "local a = 1\nlocal b = 3\nreturn b", `it left ${await source()}`);
 			want(/was not found. Nothing was changed/.test(await run(`return tart.Edit("${path}", {{"b = 3", "b = 4"}, {"gone", ""}})`)), "an edit that doesn't fit didn't say so");
 			await run("return tart.Undo()");

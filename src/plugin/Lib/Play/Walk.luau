@@ -252,6 +252,8 @@ function Walk.To(goal: Goal)
 	local least, movedAt, tries, framesStill = math.huge, os.clock(), 0, 0
 	local seenAt, triedAt = start, start
 	local aside: Vector3? = nil
+	-- Without a path it feels its way along what stopped it, and may end at something else.
+	local firstBlocker: Instance? = nil
 
 	local function length(from: Vector3): number
 		if not legs or leg > #legs then return flat(thing.point() - from).Magnitude end
@@ -267,6 +269,7 @@ function Walk.To(goal: Goal)
 		sector = nil
 		plans += 1
 		legs, isNarrow = plan(own, goal)
+		if legs then firstBlocker = nil end
 		leg, start, plannedFor = 1, own.root.Position, thing.point()
 		least, movedAt, framesStill = math.huge, os.clock(), 0
 	end
@@ -357,13 +360,14 @@ function Walk.To(goal: Goal)
 		elseif os.clock() - movedAt > STUCK_SECONDS and framesStill > STUCK_FRAMES then
 			tries += 1
 			movedAt, framesStill, triedAt = os.clock(), 0, root
+			if not legs then firstBlocker = firstBlocker or inFront(own, way) end
 			aside = if tries == 1 then clearSide(own, way) else nil
 			if tries == 1 and (aside or canJump(own.humanoid)) then
 				if not aside then Scope.Task.spawn(pcall, Input.Tap, "Space") end
 			elseif tries == 2 and plans < MOST_PLANS then
 				replan()
 			elseif tries >= 2 then
-				local blocker = inFront(own, way)
+				local blocker = firstBlocker or inFront(own, way)
 				local reason = if blocker then Thing.Blocker(blocker)
 					elseif own.humanoid.MoveDirection.Magnitude < 0.1 then "the game doesn't take its movement keys now (a menu, a cutscene, or controls of its own)"
 					elseif isDone then "its path ends here"

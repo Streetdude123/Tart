@@ -106,6 +106,8 @@ export const playsItsFiles = {
 		const src = join(folder, "src");
 		const wrong = [];
 		const took = [];
+		// The server looks for its project once, as it starts.
+		write("one");
 		const agent = await start();
 		const say = async (what, code) => {
 			const at = performance.now();

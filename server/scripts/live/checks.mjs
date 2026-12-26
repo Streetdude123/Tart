@@ -90,6 +90,24 @@ const edit = [
 		},
 	},
 	{
+		name: "place-reads",
+		proves: "search_scripts gives a small script whole by a word in it, by its name and in the whole place, tart.Find a class of the place's own, and a query's rows say whose they are",
+		async run({ studio }) {
+			const path = "ServerScriptService.Fixture.Noisy";
+			const source = await studio.luau(`return game.${path}.Source`);
+			const problems = [];
+			for (const args of [{ query: "noisy failed" }, { query: "nothing here|noisy failed" }, { scripts: ["Noisy"] }, {}]) {
+				const { text = "" } = await studio.tool("search_scripts", args);
+				if (!text.includes(path) || !text.replaceAll("\r", "").includes(source.replaceAll("\r", "").trim())) problems.push(`search_scripts(${JSON.stringify(args)}) said ${text.slice(0, 300)}`);
+			}
+			const found = await studio.luau(`return { table.find(tart.Find("Script"), game.${path}) ~= nil, #tart.Find("PluginGui") }`);
+			if (found[0] !== true || found[1] !== 0) problems.push(`tart.Find gave ${JSON.stringify(found)}`);
+			const { data } = await studio.tool("query", { root: path, scope: "self", fields: ["ClassName"] });
+			if (!JSON.stringify(data?.rows).includes(path)) problems.push(`the query gave ${JSON.stringify(data)}`);
+			return { ok: problems.length === 0, value: problems.join("; ") };
+		},
+	},
+	{
 		name: "studio-services",
 		asksStudio: true,
 		proves: "every service that holds something in a known place is either the place's or on Query.luau's list of Studio's own",

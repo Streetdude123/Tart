@@ -1,5 +1,5 @@
 import { queryCall } from "./query.js";
-import { findUnused, runPlaytestOnce } from "./playtest-run.js";
+import { findUnused, runPlaytestOnce, stopWithLogs } from "./playtest-run.js";
 import { withServerTools } from "./codemode/plugin-tools.js";
 import { codeModeService } from "./codemode/service.js";
 import { createHash } from "node:crypto";
@@ -369,6 +369,7 @@ export function enhancedService(service: ToolService): ToolService {
 				if (args.action === "run") return runPlaytestOnce(service, name, args, onProgress, limits);
 				const unused = findUnused(args);
 				if (unused) return errorResult(unused);
+				if (args.action === "stop" && args.logs === true) return stopWithLogs(service, name, onProgress, limits);
 			}
 			if (/(^|__)query$/.test(name)) {
 				try {

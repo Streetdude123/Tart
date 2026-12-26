@@ -88,7 +88,7 @@ Tool.Definition = {
 			},
 			maxSide = {
 				type = "integer",
-				description = "Max width of a sheet in pixels (default 1568, or 2048 for one of five or six views; never upscales the viewport).",
+				description = "Max width of a sheet in pixels (default 1568, 1120 for the player's view, 2048 for five or six views; never upscales the viewport).",
 				minimum = 384,
 				maximum = 8000,
 			},

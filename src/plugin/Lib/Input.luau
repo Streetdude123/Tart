@@ -146,12 +146,16 @@ local function withMouse(what: string, gesture: (by: Scope.Scope) -> ())
 	if not ok then error(problem, 0) end
 end
 
--- A place in a call is x, y from the corner of the full screen, or a GuiObject. Returns what comes after it too.
+-- A place in a call is x, y from the corner of the full screen, a Vector2, {x, y} or a GuiObject. Returns what comes after it too.
 local function place(what: string, isPress: boolean, values: { any }, at: number): (Vector2, number)
 	local value: any = values[at]
 	if typeof(value) == "Instance" then
 		local point, why = Aim.Reach(value, isPress, what ~= "Touch")
 		return point or fail(what, why), at + 1
+	end
+	if typeof(value) == "Vector2" then return value, at + 1 end
+	if typeof(value) == "table" and #value == 2 and tonumber(value[1]) and tonumber(value[2]) then
+		return Vector2.new(tonumber(value[1]), tonumber(value[2])), at + 1
 	end
 	local x, y = tonumber(value), tonumber(values[at + 1])
 	if x and y then return Vector2.new(x, y), at + 2 end
@@ -326,7 +330,8 @@ function methods.Drag(...: any)
 	withMouse("Drag", function(by)
 		local path: { Vector2 }
 		local after = 2
-		if typeof(values[1]) == "table" then
+		-- Drag({x, y}, {x, y}) is two places, and Drag({x, y, x, y}, seconds) a path.
+		if typeof(values[1]) == "table" and (values[2] == nil or type(values[2]) == "number") then
 			path = pathOf("Drag", values[1], true)
 			if #path < 2 then fail("Drag", "a drag goes through two places or more") end
 		else

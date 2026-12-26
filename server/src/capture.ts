@@ -11,6 +11,8 @@ import type { Share } from "./sheet-worker.js";
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 /** 1568 px is 56 vision patches of 28 px: two columns stay readable for 42% fewer tokens than 2048. */
 const USUAL_SIDE = 1568;
+/** What a player sees, which is looked at again and again: half the tokens, and a HUD made for a phone still reads. */
+const PLAYER_SIDE = 1120;
 const SIDE_FOR_MANY = 2048;
 const MANY = 4;
 /** What a vision model can still read on one sheet: small frames of a film, and views of a scene. */
@@ -138,7 +140,8 @@ export async function stitchContactSheets(call: string, views?: Record<string, u
 
 async function stitch(pictures: Picture[], labels: string[], name: string, directive: Record<string, unknown> = {}): Promise<ContactSheet> {
 	const isPacked = directive.devices === true;
-	const usual = pictures.length > MANY && !isPacked ? SIDE_FOR_MANY : USUAL_SIDE;
+	const isPlayers = pictures.length === 1 && (directive.plain === true || pictures[0]!.at !== undefined);
+	const usual = isPlayers ? PLAYER_SIDE : pictures.length > MANY && !isPacked ? SIDE_FOR_MANY : USUAL_SIDE;
 	const maxSide = typeof directive.maxSide === "number" ? Math.max(384, Math.min(Math.floor(directive.maxSide), 8000)) : usual;
 	try {
 		const sizes = pictures.map(({ png }) => pngSize(png) ?? { width: 16, height: 9 });

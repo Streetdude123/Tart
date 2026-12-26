@@ -285,9 +285,14 @@ describe("what a return prints", () => {
 		assert.match(renderReturn([`a\n[output]\n${source}`]), /^\["a\\n\[output/);
 	});
 
+	it("prints the text of a snippet as what it returned and printed", async () => {
+		assert.equal(await printed("return (await tart.run_luau({})).text", { ok: true, value: "one\ntwo", logs: ["seen"] }), "one\ntwo\nprinted:\nseen");
+		assert.equal(await printed("return (await tart.run_luau({})).text", { ok: true, logs: [] }), '"nil"');
+	});
+
 	it("prints the text of a reply that is JSON like its data, and keeps it told apart", async () => {
 		const data = { ok: true, value: { rows: Array.from({ length: 5 }, (_, i) => ({ name: `Part${i}`, size: i })) }, logs: [] };
-		assert.equal(await printed("return { text: (await tart.run_luau({})).text };", data), `{"text":json ${renderReturn(data)}}`);
+		assert.equal(await printed("return { text: (await tart.run_luau({})).text };", data), `{"text":json ${renderReturn(data.value)}}`);
 	});
 
 	it("names what has no value, and waits for a call left unawaited", async () => {

@@ -82,11 +82,11 @@ const CORE: { name: string; note: string; omit?: string[] }[] = [
 	{
 		name: "run_luau",
 		omit: ["format"],
-		note: 'data:{ok,value,logs}. Its changes are one undo step already. On tart in Luau: Find(class) (the place only: game:GetDescendants() adds Studio\'s own) Rows(list,{\'Name\',\'path\'}) input.Click(gui) input.Hold(\'W\',seconds?) input.WalkTo(part) input.LookAt(part) input.Use(prompt) Screen() Make(class,props,parent) Edit(script,{{old,new}}) (stays; returns changed lines) state lib Shot(label?) Film(seconds,count?). Screen() returns what the player sees as short text: words, buttons, prompts in range, what changed. Shot and Film put it in images; Film doesn\'t wait',
+		note: 'data:{ok,value,logs}. Its changes are one undo step already. On tart in Luau: Find(class) (the place only: game:GetDescendants() adds Studio\'s own) Rows(list,{\'Name\',\'path\'}) input.Click(gui) input.Hold(\'W\',seconds?) input.WalkTo(part) input.LookAt(part) input.Use(prompt) (real keys and mouse) Screen() Make(class,props,parent) Edit(script,{{old,new}}) (stays; returns changed lines) state lib Shot(label?) Film(seconds,count?). Screen() returns what the player sees as short text: words, buttons, prompts in range, what changed. Shot and Film put it in images; Film doesn\'t wait',
 	},
 	{ name: "query", note: "reads without Luau. data:{total,rows|counts}" },
 	{ name: "search_scripts", omit: ["pattern", "root", "contextLines", "maxResults", "drift"], note: "read scripts: whole if few or named, else matching lines and sizes" },
-	{ name: "playtest", omit: ["variables", "lag", "device", "format", "ready", "timeoutSeconds"], note: "run: start, server then client Luau, logs, stop. scripts: for that test only. data:{server:{value,logs},client}" },
+	{ name: "playtest", omit: ["variables", "lag", "device", "format", "ready", "timeoutSeconds"], note: "run: start, server, then client, then check (server) Luau, logs, stop. scripts: for that test only. data:{server:{value,logs},client,check}" },
 	{ name: "capture_view", omit: ["devices"], note: "client default: player view" },
 ];
 
@@ -178,7 +178,7 @@ const INPUT_GUIDE = `A player's keys, mouse and fingers
 - input.Click(button, "right"), input.Move(gui), input.Drag(from, to, 0.5), input.Scroll(list, -3)
 - input.Touch(button, 1). The number is seconds, 0.2 for a stroke when left out.
 - To rub or trace, a path: input.Drag({100, 500, 300, 500, 300, 700}, 1), and the same for Touch. The game gets every corner, in a frame of its own, so many corners take longer in a window that draws slowly.
-- Name a GuiObject, or x, y from the corner of the full screen. One that is only just coming up is waited for.
+- Name a GuiObject, or x, y (or a Vector2) from the corner of the full screen. One that is only just coming up is waited for.
 - Each returns once the game has seen it, and fails with the reason if it can't be done. What is still held is let go as the code ends.
 
 Playing the game

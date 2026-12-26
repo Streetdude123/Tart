@@ -193,6 +193,12 @@ Spec["however rarely the game draws, every corner of a path is where the pointer
 	assert(table.concat(seenAt, "|") == "MouseButton1 down|at 10|at 20|at 30|MouseButton1 up|2 Begin|2 Change|2 Change|2 Change|2 End", table.concat(seenAt, "|"))
 end)
 
+Spec["a place may come as a pair"] = code(function()
+	local input, _, studio = newInput()
+	input:Drag({ 5, 100 }, { 9, 100 }, 0)
+	assert(table.concat(studio.frames, "|") == "at 5,MouseButton1 down|at 9|MouseButton1 up", table.concat(studio.frames, "|"))
+end)
+
 Spec["a key held for some seconds is let go after them, while the code goes on"] = code(function()
 	local input, _, studio = newInput()
 	local startedAt = os.clock()

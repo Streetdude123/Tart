@@ -22,19 +22,20 @@ const MAX_RUN_TIMEOUT_SECONDS = 60;
 const RUN_EXTRA_PROPERTIES: Record<string, unknown> = {
 	server: { type: "string", description: "Luau to run on server." },
 	client: { type: "string", description: "Luau to run on client 1." },
+	check: { type: "string", description: "Luau to run on server after client, such as to read what it changed." },
 	waitUntil: { type: "string", description: "Read-only Luau condition before server/client runs." },
 	timeoutSeconds: {
 		type: "number",
-		description: `Limit for each of server and client. Defaults to ${DEFAULT_RUN_TIMEOUT_SECONDS}, max ${MAX_RUN_TIMEOUT_SECONDS}.`,
+		description: `Limit for each of server, client and check. Defaults to ${DEFAULT_RUN_TIMEOUT_SECONDS}, max ${MAX_RUN_TIMEOUT_SECONDS}.`,
 		minimum: 1,
 		maximum: MAX_RUN_TIMEOUT_SECONDS,
 	},
 	format: { type: "string", enum: ["text", "json"], description: "json gives data.server and data.client." },
-	logs: { type: "boolean", description: "Return server and client logs before stopping." },
+	logs: { type: "boolean", description: "Return server and client logs before stopping. For action stop too." },
 };
 
 const RUN_DESCRIPTION_SUFFIX =
-	" action: run, which all arguments from server on are for, starts a playtest, runs the server then the client Luau, and stops cleanly in one call.";
+	" action: run, which all arguments from server on are for, starts a playtest, runs server, then client, then check, each once the one before is done, and stops cleanly in one call.";
 
 export function extendPlaytestTool(tool: Tool): Tool {
 	const schema = tool.inputSchema;
@@ -61,7 +62,7 @@ const NOT_GIVEN = new Set<unknown>([undefined, null, "", false]);
 /** What an action other than run would leave out without a word, as a refusal. */
 export function findUnused(args: Record<string, unknown>): string | undefined {
 	const { action } = args;
-	const unused = (action === "start" ? FOR_RUN : [...FOR_RUN, ...FOR_START]).filter((name) => !NOT_GIVEN.has(args[name]));
+	const unused = (action === "start" ? FOR_RUN : [...FOR_RUN, ...FOR_START]).filter((name) => !NOT_GIVEN.has(args[name]) && !(action === "stop" && name === "logs"));
 	if (unused.length === 0) return undefined;
 	const isForRun = unused.some((name) => FOR_RUN.includes(name));
 	return `action "${String(action)}" has no use for ${unused.join(", ")}, so nothing was done. ${isForRun ? 'action "run" starts a playtest, runs them and stops it; in one that is open already, use run_luau with context "server" or "client"' : 'They are for action "start" or "run"'}`;
@@ -85,6 +86,16 @@ function snippetData({ structuredContent, content }: CallToolResult): unknown {
 	return Array.isArray(logs) && logs.length > 0 ? { ...rest, logs } : rest;
 }
 
+const bothLogs = (service: ToolCaller, prefix: string, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits) =>
+	Promise.all(["server", "client"].map((context) => service.call(`${prefix}get_logs`, { context }, onProgress, limits))) as Promise<[CallToolResult, CallToolResult]>;
+
+/** They end with the playtest, so they are read before it does. */
+export async function stopWithLogs(service: ToolCaller, playtestName: string, onProgress?: (update: ProgressUpdate) => void, limits?: CallLimits): Promise<CallToolResult> {
+	const logs = await bothLogs(service, playtestName.replace(/playtest$/, ""), onProgress, limits);
+	const stopped = await service.call(playtestName, { action: "stop" }, onProgress, limits);
+	return { ...stopped, content: [...stopped.content, ...logs.map(({ content }, index) => ({ type: "text" as const, text: `${index === 0 ? "server" : "client"}_logs:\n${textOf(content)}` }))] };
+}
+
 /** With `format: "json"` the reply also has what each side gave as data, under its name. */
 export async function runPlaytestOnce(
 	service: ToolCaller,
@@ -93,12 +104,15 @@ export async function runPlaytestOnce(
 	onProgress?: (update: ProgressUpdate) => void,
 	limits: CallLimits = new RequestLimits(),
 ): Promise<CallToolResult> {
-	const { server, client, waitUntil, logs, format, timeoutSeconds = DEFAULT_RUN_TIMEOUT_SECONDS, ...forStart } = args;
+	const { server, client, check, waitUntil, logs, format, timeoutSeconds = DEFAULT_RUN_TIMEOUT_SECONDS, ...forStart } = args;
 	if (server !== undefined && (typeof server !== "string" || !server)) {
 		return errorResult("server must be a non-empty string");
 	}
 	if (client !== undefined && (typeof client !== "string" || !client)) {
 		return errorResult("client must be a non-empty string");
+	}
+	if (check !== undefined && (typeof check !== "string" || !check)) {
+		return errorResult("check must be a non-empty string");
 	}
 	if (waitUntil !== undefined && (typeof waitUntil !== "string" || !waitUntil)) {
 		return errorResult("waitUntil must be a non-empty string");
@@ -160,11 +174,12 @@ export async function runPlaytestOnce(
 			add("client", res);
 			reportStep("client done");
 		}
+		if (typeof check === "string") {
+			add("check", await service.call(prefix + "run_luau", { code: check, context: "server", ...asked }, onProgress, limits));
+			reportStep("check done");
+		}
 		if (logs) {
-			const [serverLogs, clientLogs] = await Promise.all([
-				service.call(prefix + "get_logs", { context: "server" }, onProgress, limits),
-				service.call(prefix + "get_logs", { context: "client" }, onProgress, limits),
-			]);
+			const [serverLogs, clientLogs] = await bothLogs(service, prefix, onProgress, limits);
 			add("server_logs", serverLogs);
 			add("client_logs", clientLogs);
 		}

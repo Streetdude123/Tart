@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { extendPlaytestTool, findUnused, runPlaytestOnce } from "../dist/playtest-run.js";
+import { extendPlaytestTool, findUnused, runPlaytestOnce, stopWithLogs } from "../dist/playtest-run.js";
 
 test("extendPlaytestTool adds run action and fields without mutating input", () => {
 	const original = {
@@ -49,17 +49,19 @@ test("runPlaytestOnce starts, runs server/client + logs, and stops in one call",
 		action: "run",
 		server: "return 1",
 		client: "return 2",
+		check: "return 3",
 		waitUntil: "return true",
 		logs: true,
 	});
 	assert.equal(result.isError, undefined);
 	assert.deepEqual(
 		calls.map((c) => `${c.name}:${c.args.action ?? c.args.context}`),
-		["a__playtest:start", "a__run_luau:server", "a__run_luau:client", "a__get_logs:server", "a__get_logs:client", "a__playtest:stop"],
+		["a__playtest:start", "a__run_luau:server", "a__run_luau:client", "a__run_luau:server", "a__get_logs:server", "a__get_logs:client", "a__playtest:stop"],
 	);
 	const text = result.content[0].text;
 	assert.match(text, /server:\nreturned: server/);
 	assert.match(text, /client:\nreturned: client/);
+	assert.match(text, /check:\nreturned: server/);
 	assert.match(text, /server_logs:\nlog:server/);
 	assert.match(text, /client_logs:\nlog:client/);
 	assert.doesNotMatch(text, /Playtest stopped/);
@@ -113,6 +115,15 @@ test("runPlaytestOnce always stops playtest even if server snippet throws", asyn
 	};
 	await assert.rejects(() => runPlaytestOnce(service, "playtest", { action: "run", server: "error('boom')" }), /boom/);
 	assert.deepEqual(actions, ["playtest:start", "run_luau:server", "playtest:stop"]);
+});
+
+test("a stop that is asked for the logs reads them first", async () => {
+	const calls = [];
+	const service = { call: async (name, { action, context }) => (calls.push(`${name}:${action ?? context}`), { content: [{ type: "text", text: action ? "Playtest stopped." : `log:${context}` }] }) };
+	assert.equal(findUnused({ action: "stop", logs: true }), undefined);
+	const { content } = await stopWithLogs(service, "a__playtest");
+	assert.deepEqual(calls, ["a__get_logs:server", "a__get_logs:client", "a__playtest:stop"]);
+	assert.deepEqual(content.map(({ text }) => text), ["Playtest stopped.", "server_logs:\nlog:server", "client_logs:\nlog:client"]);
 });
 
 test("what an action would leave out is refused, naming the action that takes it", async () => {

@@ -136,8 +136,12 @@ local function matchesFilter(instance: Instance, filter: Filter?): boolean
 end
 
 local function propertyReader(propertyName: string): FieldReader
+	local written: string = if propertyName == "class" then "ClassName" else (string.gsub(propertyName, "^%l", string.upper))
 	return function(instance: Instance): any
 		local readable: boolean, value: any = pcall(readProperty, instance, propertyName)
+		if not readable and written ~= propertyName then
+			readable, value = pcall(readProperty, instance, written)
+		end
 		return if readable then value else nil
 	end
 end

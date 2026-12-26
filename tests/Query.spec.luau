@@ -63,6 +63,8 @@ Spec["Rows reads properties, computed fields and custom readers"] = function()
 		"path",
 		"lines",
 		"Anchored",
+		"class",
+		"anchored",
 		childCount = function(instance: Instance): any
 			return #instance:GetChildren()
 		end,
@@ -70,6 +72,7 @@ Spec["Rows reads properties, computed fields and custom readers"] = function()
 	assert(rows[1].Name == "Design" and rows[1].path == "ReplicatedStorage.Design", "design row is wrong")
 	assert(rows[1].lines == 6, `expected 6 lines, got {rows[1].lines}`)
 	assert(rows[1].Anchored == nil, "a missing property should read as nil")
+	assert(rows[2].class == "Part" and rows[2].anchored == true, "a field written in lower case was not read")
 	assert(rows[2].Anchored == true and rows[2].lines == nil, "part row is wrong")
 	assert(rows[2].childCount == 1, "custom reader was not used")
 end

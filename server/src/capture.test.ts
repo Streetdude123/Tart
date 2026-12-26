@@ -41,6 +41,15 @@ test("pictures become one JPEG, on disk and in the reply, and one that left no f
 	assert.equal(await stitchContactSheet("b1"), undefined, "it is made once");
 });
 
+test("one picture of what a player sees is smaller than one of the place, unless asked for", async () => {
+	const widths = [];
+	for (const [call, at, views] of [["p1", 0.5, undefined], ["p2", undefined, { plain: true }], ["p3", undefined, {}], ["p4", undefined, { plain: true, maxSide: 1600 }]] as const) {
+		await receivePicture({ name: "a", at, ...studioWrites(815, 700_000, 1600, 900) }, by(call, 815));
+		widths.push((await stitchContactSheets(call, views))[0]!.surface!.width);
+	}
+	assert.deepEqual(widths, [1112, 1120, 1568, 1600]);
+});
+
 test("a picture is the last one its own process wrote by then, and never another's", async () => {
 	studioWrites(812, 1_000_000, 11, 9);
 	const own = studioWrites(812, 1_000_300, 12, 9);

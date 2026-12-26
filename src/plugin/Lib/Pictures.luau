@@ -225,8 +225,10 @@ local function request(what: string, ...: any)
 	Scope.Within(code, ask, `Take{what}`, os.clock() - code.began :: number, ...)
 end
 
-function Pictures.Shot(label: any?)
+-- Says something, because code tends to return it or join it to a text.
+function Pictures.Shot(label: any?): string
 	request("Shot", if label == nil then nil else string.sub(tostring(label), 1, LONGEST_NAME))
+	return "[picture]"
 end
 
 function Pictures.Film(seconds: any, count: any?)

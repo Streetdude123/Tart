@@ -5,7 +5,7 @@ const properties = {
 	root: { type: "string" },
 	roots: strings,
 	scope: { type: "string", enum: ["descendants", "children", "self"] },
-	class: { type: "string" },
+	class: { type: ["string", "array"], items: { type: "string" } },
 	exclude: strings,
 	fields: strings,
 	count: { type: "boolean" },
@@ -27,7 +27,7 @@ export function queryTool(name: string): Tool {
 	return {
 		name,
 		description:
-			"Reads instances without Luau. Dotted root or roots, scope defaults to descendants. Filter by class (IsA); exclude takes paths. Return each one's path and fields (properties, lines) for up to 60 matches plus total, or count:true for class totals.",
+			"Reads instances without Luau. Dotted root or roots, scope defaults to descendants. Filter by class (IsA) or a list of them; exclude takes paths. Return each one's path and fields (properties, lines) for up to 60 matches plus total, or count:true for class totals.",
 		inputSchema: { type: "object", properties: { ...properties, ...ROUTING }, additionalProperties: false },
 		annotations: { readOnlyHint: true },
 		_meta: { "anthropic/alwaysLoad": true },
@@ -58,6 +58,12 @@ function list(value: unknown, always?: string): string {
 	return "{" + all.join(",") + "}";
 }
 
+function classTest(wanted: unknown): string {
+	const classes = Array.isArray(wanted) ? wanted : [wanted];
+	if (classes.length === 0 || classes.length > 32) throw new Error("Expected 1–32 classes.");
+	return classes.map((name) => `instance:IsA(${literal(name)})`).join(" or ");
+}
+
 export function queryCode(args: Record<string, unknown>): string {
 	for (const key of Object.keys(args)) {
 		if (!Object.hasOwn(properties, key)) throw new Error("Unknown query field: " + key);
@@ -71,9 +77,9 @@ export function queryCode(args: Record<string, unknown>): string {
 	const wholePlace = args.root === undefined && args.roots === undefined && scope === "descendants";
 	const roots = args.roots === undefined ? [args.root === undefined ? "game" : args.root] : args.roots;
 	const source = wholePlace ? "tart.Find()" : scope === "self" ? "{root}" : scope === "children" ? "root:GetChildren()" : "root:GetDescendants()";
-	const filter = args.class === undefined ? "" : `if not instance:IsA(${literal(args.class)}) then continue end`;
+	const filter = args.class === undefined ? "" : `if not (${classTest(args.class)}) then continue end`;
 	const excluded = args.exclude === undefined ? "{}" : list(args.exclude);
-	const fields = list(args.fields === undefined ? ["ClassName"] : args.fields, "path");
+	const fields = args.count ? "" : list(args.fields === undefined ? ["ClassName"] : args.fields, "path");
 	return `
 local function resolve(path: string): Instance
 	local instance: Instance = game
@@ -113,6 +119,19 @@ for _, path: string in ${list(roots)} do
 		counts[className] = (counts[className] or 0) + 1` : "if total <= 60 then table.insert(selected, instance) end"}
 	end
 end
-${args.count ? "return {total = total, counts = counts}" : `return {total = total, rows = tart.Rows(selected, ${fields})}`}
+${args.count ? "return {total = total, counts = counts}" : `
+local rows = tart.Rows(selected, ${fields})
+local noValue: { string }? = nil
+for _, field: string in ${fields} do
+	local hasValue: boolean = #rows == 0
+	for _, row in rows do
+		if row[field] ~= nil then hasValue = true break end
+	end
+	if not hasValue then
+		noValue = noValue or {}
+		table.insert(noValue :: { string }, field)
+	end
+end
+return {total = total, rows = rows, noValue = noValue}`}
 `;
 }

@@ -103,6 +103,9 @@ Spec["a hung snippet gives the call back, and waitUntil says when code never ran
 	assert(run(world, "return tart.state.n", {
 		waitUntil = "tart.state.n = (tart.state.n or 0) + 1 return tart.state.n >= 3",
 	}).value == 3)
+	for _, expression in { "tart.state.n == 3", "(function() return tart.state.n end)() == 3" } do
+		assert(run(world, "return 1", { timeoutSeconds = 1, waitUntil = expression }).value == 1, expression)
+	end
 end
 
 Spec["libraries reach the game once, update by hash, keep their state, and fail alone"] = function()

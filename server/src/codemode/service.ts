@@ -413,7 +413,10 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			},
 			limit: maxReturnChars,
 			tools: placeTools,
-			invoke: async (base, args, limits, place) => {
+			invoke: async (base, sent, limits, place) => {
+				// execute's own name for it, one level up.
+				const { luau: code, ...others } = sent;
+				const args = base === "run_luau" && typeof code === "string" && others.code === undefined ? { ...others, code } : sent;
 				const step: Step = { tool: base, args, startedAt: Date.now() };
 				steps.push(step);
 				const reply = await route(base, args, limits, place);

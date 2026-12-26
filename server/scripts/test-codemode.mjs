@@ -154,6 +154,11 @@ async function runTests() {
 		assert.ok(res.content[0].text.includes('No tool matches \\"apply_fix\\"'));
 	});
 
+	await test("run_luau takes its code under execute's name for it too", async () => {
+		const res = await svc.call("execute", { code: 'return (await tart.run_luau({ luau: "return 1", context: "client" })).data;' });
+		assert.equal(res.content[0].text, '{"ran":"return 1","context":"client"}');
+	});
+
 	await test("payload deduplication omits duplicate text/structuredContent when JSON data is parsed", async () => {
 		const res = await svc.call("execute", {
 			code: `

@@ -325,6 +325,7 @@ describe("codeModeService token efficiency", () => {
 		assert.match(await run("return tart.run_luau({});"), /needs "code"/);
 		assert.match(await run('return tart.get_logs({ severity: "warning" });'), /can't take severity: "warning"/);
 		assert.match(await run('return tart.playtest({ action: "start", players: "2" });'), /can't take players: "2", which isn't an integer/);
+		assert.match(await run('return tart.playtest({ action: "start", players: 12 });'), /can't take players: 12, which is over 8/);
 		assert.equal(calls.length, 0);
 		await run('return tart.search_scripts({ pattern: "x", context: "server", player: 1 });');
 		assert.equal(calls.length, 1);

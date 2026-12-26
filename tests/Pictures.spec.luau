@@ -159,6 +159,8 @@ Spec["where there is no view, or no call, it says what to do instead"] = functio
 	expectContains(run(world, "tart.Film(1, 99)").content[1].text, "1 to 24 pictures")
 	run(world, "for _ = 1, 30 do tart.Shot() task.wait(0.06) end")
 	expectContains(table.concat(sheetOf(world).notes, "; "), "6 more weren't taken")
+	run(world, "for _ = 1, 20 do tart.Shot() task.wait(0.06) end tart.Film(1, 12)")
+	expectContains(table.concat(sheetOf(world).notes, "; "), "8 more weren't taken")
 end
 
 Spec["a timeline's pictures are timed from its start"] = function()

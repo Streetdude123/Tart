@@ -206,6 +206,8 @@ export function searchCatalog(tools: readonly Tool[], asked = "", full = false):
 }
 
 const MAX_SHOWN_VALUE = 60;
+/** How far to go or how much to show, where the reply itself says that there is more. */
+const MAY_PASS_ITS_LIMIT = new Set(["timeoutSeconds", "count", "depth", "maxNodes", "maxResults"]);
 
 function isOfType(type: unknown, value: unknown): boolean {
 	switch (type) {
@@ -234,6 +236,10 @@ export function findArgumentProblem(tool: Tool, args: Record<string, unknown>): 
 		if (!schema) return `has no "${key}"`;
 		if (value === null || value === undefined) continue;
 		if (!isOfType(schema.type, value)) return `can't take ${key}: ${JSON.stringify(value).slice(0, MAX_SHOWN_VALUE)}, which isn't ${/^[aio]/.test(schema.type as string) ? "an" : "a"} ${schema.type as string}`;
+		const { minimum = -Infinity, maximum = Infinity } = schema as { minimum?: number; maximum?: number };
+		if (typeof value === "number" && !(value >= minimum && value <= maximum) && !MAY_PASS_ITS_LIMIT.has(key)) {
+			return `can't take ${key}: ${value}, which ${value < minimum ? `is under ${minimum}` : `is over ${maximum}`}`;
+		}
 		if (key === "context" || !Array.isArray(schema.enum)) continue;
 		if (!schema.enum.includes(value)) return `can't take ${key}: ${JSON.stringify(value)}`;
 	}

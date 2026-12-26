@@ -218,6 +218,9 @@ function Tool.Run(arguments: {
 	if arguments.duration and not (arguments.duration >= 0 and arguments.duration <= MAX_DURATION) then
 		return Reply.Fail(`duration is 0 to {MAX_DURATION} seconds after the last event starts, not {arguments.duration}`)
 	end
+	if arguments.players and not (arguments.players >= 1 and arguments.players <= MAX_PLAYERS) then
+		return Reply.Fail(`players is 1 to {MAX_PLAYERS}, not {arguments.players}`)
+	end
 	-- How long the events may take and still leave the call time to say what came of them.
 	local function allowed(): number
 		local sent = Deadline.Send(call.deadline)

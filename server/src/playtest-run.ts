@@ -76,6 +76,13 @@ interface Launched extends Launch {
 
 /** Without the lines on the game's errors, which the reply to the stop has for the whole test. */
 function snippetText(result: CallToolResult): string {
+	const { ok, value, logs, note, gameErrors: _errors, ...rest } = result.structuredContent ?? {};
+	if (ok === true && Array.isArray(logs) && Object.keys(rest).length === 0) {
+		const said = [value === undefined ? "nil" : typeof value === "string" ? value : JSON.stringify(value)];
+		if (note !== undefined) said.push(`note: ${String(note)}`);
+		if (logs.length > 0) said.push("printed:", ...logs.map(String));
+		return said.join("\n");
+	}
 	return textOf(result.content.filter((block) => block.type !== "text" || !isErrorLine(block.text))).trim();
 }
 

@@ -88,10 +88,11 @@ test("a run ends with the game's errors, once, and is no failure", async () => {
 
 test("a run passes on how its playtest came up, as data and in words", async () => {
 	const structuredContent = { open: true, players: 1, noVariables: "the debugger can't be used", ready: { seconds: 1.2, by: [".tart/ready.server.luau"] } };
-	const service = { call: async (_, { action }) => (action === "start" ? { content: [{ type: "text", text: "Playtest started." }], structuredContent } : { content: [], structuredContent: { ok: true, value: 1 } }) };
+	const service = { call: async (_, { action }) => (action === "start" ? { content: [{ type: "text", text: "Playtest started." }], structuredContent } : { content: [], structuredContent: { ok: true, value: 1, logs: [] } }) };
 	const { noVariables, ready } = structuredContent;
 	const { content, structuredContent: data } = await runPlaytestOnce(service, "playtest", { action: "run", server: "return 1", format: "json" });
 	assert.deepEqual(data, { noVariables, ready, server: { value: 1 } });
+	assert.match(content[0].text, /^server:\n1\n\n/);
 	assert.match(content[0].text, /No variables: the debugger can't be used\.\n\nReady 1\.2s after connecting, by \.tart\/ready\.server\.luau\./);
 });
 

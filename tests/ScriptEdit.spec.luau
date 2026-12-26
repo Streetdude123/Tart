@@ -26,7 +26,7 @@ local function open(typed: string, options: { [string]: any }?): any
 	studio.Edit = loadPlugin("Lib/ScriptEdit", {
 		modules = {
 			Edits = loadPlugin("Exec/Edits"),
-			Path = { Resolve = function(path: string): (any, string?)
+			Path = { ResolveScript = function(path: string): (any, string?)
 				if path == "ServerScriptService.Shop" then return shop, nil end
 				return nil, `no instance at "{path}"`
 			end },

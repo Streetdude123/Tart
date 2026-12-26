@@ -69,7 +69,7 @@ function ScriptEdit.Edit(target: any, edits: any): string
 	end
 	local list = read(edits)
 	local instance: any, reason = target, nil
-	if type(target) == "string" then instance, reason = Path.Resolve(target) end
+	if type(target) == "string" then instance, reason = Path.ResolveScript(target) end
 	if not instance then error(reason or "tart.Edit got nil for the script: there is no such instance", 0) end
 	if typeof(instance) ~= "Instance" then error(USAGE, 0) end
 	local name: string = instance:GetFullName()

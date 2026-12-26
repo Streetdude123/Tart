@@ -17,7 +17,7 @@ function Replacement.Read(given: any): (Replacement?, string?)
 	if (given.source == nil) == (given.edits == nil) then return nil, `{name} needs \`source\` or \`edits\`, and not both` end
 	if given.source ~= nil and (type(given.source) ~= "string" or given.source == "") then return nil, `{name}: source must be a non-empty string` end
 
-	local instance, unknown = Path.Resolve(name)
+	local instance, unknown = Path.ResolveScript(name)
 	if not instance then return nil, unknown end
 	local before, unreadable = Swap.ReadSource(instance)
 	if not before then return nil, unreadable end

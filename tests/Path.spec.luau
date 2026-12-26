@@ -5,8 +5,8 @@ local loadPlugin = require("./loadPlugin")
 
 local Spec: { [string]: () -> () } = {}
 
-local function make(name: string, parent: any): any
-	local folder = roblox.Instance.new("Folder")
+local function make(name: string, parent: any, class: string?): any
+	local folder = roblox.Instance.new(class or "Folder")
 	folder.Name = name
 	folder.Parent = parent
 	return folder
@@ -58,6 +58,26 @@ Spec["a path that names nothing says how far it got"] = function()
 	make("Shelf", make("Card", storage))
 	local found, why = Path.Resolve("ReplicatedStorage.Card.Shelf.Top.Left")
 	assert(found == nil and string.find(why, `"Top" isn't under ReplicatedStorage.Card.Shelf`, 1, true), why)
+end
+
+Spec["a path that several scripts share names none of them for a change, and still the first for a read"] = function()
+	local Path, storage = resolver()
+	local workspace = storage.Parent:GetService("Workspace")
+	local brain = make("Brain", make("Zombie", workspace), "Script")
+	make("Brain", brain.Parent)
+	assert(Path.ResolveScript("Zombie.Brain") == brain, "a folder of that name isn't a script")
+	make("Brain", make("Zombie", workspace), "Script")
+	make("Zombie.Brain", workspace, "Script")
+	for _, path in { "Workspace.Zombie.Brain", "Zombie.Brain" } do
+		local found, why = Path.ResolveScript(path)
+		assert(found == nil and string.find(why, "3 scripts have the path Workspace.Zombie.Brain, so nothing was changed", 1, true), why)
+		assert(Path.Resolve(path) == brain)
+	end
+
+	local card = make("Card", storage)
+	assert(Path.ResolveScript("ReplicatedStorage.Card") == card, "what isn't a script is for the caller to refuse")
+	local _, why = Path.ResolveScript("ReplicatedStorage.Cart")
+	assert(string.find(why, "no instance at", 1, true), why)
 end
 
 return Spec

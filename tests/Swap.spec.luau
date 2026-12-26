@@ -326,7 +326,7 @@ local function fixer(syncs: boolean?, onInvoke: (() -> ())?, answers: { [string]
 	local modules: any = {
 			Path = {
 				Names = function(): any return { "Shop" } end,
-				Resolve = function(): any
+				ResolveScript = function(): any
 					return {
 						Name = "Shop",
 						ClassName = "ModuleScript",

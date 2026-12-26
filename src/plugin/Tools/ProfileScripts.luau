@@ -334,7 +334,7 @@ local function findLag(player: number): (string, boolean)
 	return Verdict.Describe(sides.server, sides.client), false
 end
 
-local function measureInTest(arguments: any): Result
+local function measureInTest(arguments: any, onStarted: () -> ()): Result
 	local isVerdict = wantsVerdict(arguments)
 	local problem, totalSeconds = checkLoad(arguments)
 	if problem then
@@ -360,6 +360,7 @@ local function measureInTest(arguments: any): Result
 	local reachable: number? = nil
 	if started then
 		local launched = Session.Launch({ players = math.max(arguments.players or 1, player or 1), ready = arguments.ready })
+		if launched.open then onStarted() end
 		if launched.problem then return Reply.Fail(launched.problem) end
 		reachable = launched.player
 		if not arguments.stop then table.insert(notes, 'the playtest is still open: playtest { action = "stop" } ends it') end
@@ -406,9 +407,10 @@ local function measureInTest(arguments: any): Result
 end
 
 local function orchestrate(arguments: any): Result
-	local isTheirs = Session.IsRunning()
-	local result = measureInTest(arguments)
-	if arguments.stop and not isTheirs and Session.IsRunning() then
+	-- Another test can start while this one waits, so only the one it started itself counts.
+	local hasStarted = false
+	local result = measureInTest(arguments, function() hasStarted = true end)
+	if arguments.stop and hasStarted and Session.IsRunning() then
 		local problem = Session.Stop()
 		if problem then return Reply.Text(`{table.concat(Reply.Texts(result), "\n\n")}\n\n-- the playtest didn't end: {problem}`, true) end
 	end

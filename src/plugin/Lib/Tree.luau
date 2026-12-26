@@ -4,6 +4,7 @@
 -- An agent that wants this writes it by hand, property by property, for every class it expects.
 
 local Query = require(script.Parent.Query)
+local Scope = require(script.Parent.Parent.Exec.Scope)
 
 -- What comes back from a call is cut hard past 12,000 characters, so this stops well before it.
 local MAX_LINES = 200
@@ -12,6 +13,8 @@ local MAX_TEXT = 80
 local MAX_DEPTH = 50
 -- As many of an instance's children as are compared for what they share.
 local MAX_COMPARED = 300
+-- Fifty thousand parts that are all the same make one line, and half a minute of reading.
+local MAX_READ = 2_000
 
 -- Said by the line itself, or another way of saying a property that is listed.
 local SAID: { [string]: boolean } = {
@@ -26,16 +29,21 @@ local SAID: { [string]: boolean } = {
 }
 local SAID_OF_PART: { [string]: boolean } = { Position = true, Orientation = true, Rotation = true, Size = true, CFrame = true }
 
-local namesOf: { [string]: { string } } = {}
+-- Each says the same as the other, which is the one to set it by.
+local ALSO: { [string]: { string } } = { AudioContent = { "SoundId" }, ColorMap = { "Texture" }, ColorMapContent = { "ColorMap", "Texture" }, MeshContent = { "MeshId" }, TextureContent = { "Texture", "TextureID", "TextureId" } }
+
+-- `also` has those that say what another in `names` says, if they are no more than an asset's address.
+type Settable = { names: { string }, also: { [string]: boolean } }
+local settableOf: { [string]: Settable } = {}
 
 -- The properties of a class that a person can set. Without Studio's reflection there are none to list.
-local function settable(instance: any): { string }
+local function settable(instance: any): Settable
 	local class: string = instance.ClassName
-	if namesOf[class] then return namesOf[class] end
+	if settableOf[class] then return settableOf[class] end
 	local read: boolean, properties: any = pcall(function(): any
 		return (game :: any):GetService("ReflectionService"):GetPropertiesOfClass(class)
 	end)
-	local names: { string } = {}
+	local names: { string }, also: { [string]: boolean } = {}, {}
 	if read then
 		local has: { [string]: boolean } = {}
 		for _, property in properties do
@@ -45,14 +53,20 @@ local function settable(instance: any): { string }
 		for _, property in properties do
 			local name: string, display: any = property.Name, property.Display
 			if SAID[name] or (isPart and SAID_OF_PART[name]) or (name == "CFrame" and has.Position) or has[string.match(name, "^World(.+)") or ""] or (name == "Transparency" and has.BackgroundTransparency) then continue end
+			if has[`{name}3`] or (name == "BrickColor" and has.Color) then continue end
 			if string.find(name, "^%l") or string.find(name, "Surface$") or string.find(name, " ", 1, true) then continue end
 			if display and display.DeprecationMessage and display.DeprecationMessage ~= "" then continue end
 			table.insert(names, name)
 		end
 		table.sort(names)
+		for _, name in names do
+			for _, other in ALSO[name] or { (string.gsub(name, "Content$", "")) } do
+				if other ~= name and table.find(names, other) then also[name] = true end
+			end
+		end
 	end
-	namesOf[class] = names
-	return names
+	settableOf[class] = { names = names, also = also }
+	return settableOf[class]
 end
 
 local function number(value: number): string
@@ -84,8 +98,6 @@ local WRITTEN: { [string]: (any) -> string? } = {
 	Font = function(font): string return `{string.match(font.Family, "([^/]+)%.json$") or font.Family} {font.Weight.Name}` end,
 	Instance = function(instance): string return instance:GetFullName() end,
 	Content = function(content): string return if content.Uri then `"{content.Uri}"` else content.SourceType.Name end,
-	-- Another property of the same instance says it as a Color3.
-	BrickColor = function(): string? return nil end,
 	["nil"] = function(): string? return nil end,
 }
 
@@ -93,7 +105,14 @@ local function written(value: any): string?
 	local write = WRITTEN[typeof(value)]
 	if write then return write(value) end
 	local text: string = tostring(value)
-	if #text > MAX_TEXT then text = `{string.sub(text, 1, MAX_TEXT)}…(+{#text - MAX_TEXT})` end
+	if not utf8.len(text) then return `<{#text} bytes>` end
+	if #text > MAX_TEXT then
+		local cut: number = MAX_TEXT
+		while string.find(string.sub(text, cut + 1, cut + 1), "[\128-\191]") do
+			cut -= 1
+		end
+		text = `{string.sub(text, 1, cut)}…(+{#text - cut})`
+	end
 	return if type(value) == "string" then `"{string.gsub(text, "\n", "\\n")}"` else text
 end
 
@@ -123,7 +142,7 @@ local function placed(instance: any): (string?, string?)
 	elseif instance:IsA("GuiObject") then
 		return `at {written(instance.AbsolutePosition)} size {written(instance.AbsoluteSize)} px`, nil
 	elseif instance:IsA("LuaSourceContainer") then
-		return `{Query.CountLines(Query.ReadSource(instance))} lines`, nil
+		return `{Query.LinesOf(instance)} lines`, nil
 	end
 	return nil, nil
 end
@@ -151,16 +170,16 @@ local function read(instance: any): Reading
 	local facts: { Fact } = {}
 	local isPlaced: boolean, place: any, size: any = pcall(placed, instance)
 	if isPlaced and size then table.insert(facts, { key = "size", text = size }) end
-	-- One asset can be under three names: ColorMap, Texture and TextureContent.
-	local assets: { [string]: boolean } = {}
-	for _, name in settable(instance) do
+	local own: Settable = settable(instance)
+	for _, name in own.names do
 		-- Some can be listed and not read.
 		local isRead: boolean, text: any = pcall(function(): string?
-			return if instance:IsPropertyModified(name) then valueOf(instance, name) else nil
+			if not instance:IsPropertyModified(name) then return nil end
+			local value: any = instance[name]
+			if own.also[name] and (typeof(value) ~= "Content" or value.Uri) then return nil end
+			return valueOf(instance, name)
 		end)
-		if not isRead or not text or assets[text] then continue end
-		if string.find(text, "^\"rbx") then assets[text] = true end
-		table.insert(facts, { key = name, text = text })
+		if isRead and text then table.insert(facts, { key = name, text = text }) end
 	end
 	if instance:IsA("StyleRule") then add(facts, instance:GetProperties(), "") end
 	add(facts, instance:GetAttributes(), "@")
@@ -256,7 +275,23 @@ local function reach(roots: { Instance }): number
 	return MAX_DEPTH
 end
 
-local function list(roots: { Instance }, depth: number, room: number): (string, number, boolean)
+-- `known` is what was read of each already, for one who asks again with less depth.
+local function list(roots: { Instance }, depth: number, room: number, known: { [Instance]: Reading }): (string, number, boolean)
+	local isWhole: boolean = room == math.huge
+	local reads: number = 0
+	for _ in known do
+		reads += 1
+	end
+	local function readingOf(instance: Instance): Reading
+		local reading: Reading? = known[instance]
+		if reading then return reading end
+		Scope.Breathe()
+		local fresh: Reading = read(instance)
+		known[instance] = fresh
+		reads += 1
+		return fresh
+	end
+
 	local lines: { string } = {}
 	local length: number, unlisted: number, isCut = 0, 0, false
 	local last: string?, times: number = nil, 1
@@ -272,14 +307,15 @@ local function list(roots: { Instance }, depth: number, room: number): (string, 
 		table.insert(lines, line)
 	end
 
-	local function walk(instance: Instance, known: Reading?, level: number, among: Shared?)
-		if length > room then
-			isCut = true
+	local function walk(instance: Instance, level: number, among: Shared?)
+		local isFull: boolean = length > room
+		if isFull or (not isWhole and reads >= MAX_READ and not known[instance]) then
+			isCut = isCut or isFull
 			unlisted += 1 + #instance:GetDescendants()
 			return
 		end
 		local children: { Instance } = if level == 0 then instance:GetChildren() else childrenOf(instance)
-		local line: string = string.rep(" ", level) .. describe(known or read(instance), among)
+		local line: string = string.rep(" ", level) .. describe(readingOf(instance), among)
 		local count: number = if level >= depth or #children == 0 then #instance:GetDescendants() else 0
 		if count > 0 then
 			unlisted += count
@@ -288,16 +324,16 @@ local function list(roots: { Instance }, depth: number, room: number): (string, 
 		end
 		local readings: { Reading } = {}
 		for index = 1, math.min(#children, MAX_COMPARED) do
-			readings[index] = read(children[index])
+			readings[index] = readingOf(children[index])
 		end
 		local common: Shared? = shared(readings)
 		put(if common then line .. common.text else line, #children == 0)
-		for index, child in children do
-			walk(child, readings[index], level + 1, common)
+		for _, child in children do
+			walk(child, level + 1, common)
 		end
 	end
 	for _, root in roots do
-		walk(root, nil, 0)
+		walk(root, 0)
 	end
 	return table.concat(lines, "\n"), unlisted, isCut
 end
@@ -307,12 +343,13 @@ return function(root: (Instance | { Instance })?, depth: number?): string
 	local roots: { Instance } = if root == nil or root == game then Query.Services() elseif typeof(root) == "Instance" then { root :: Instance } else root :: any
 	if type(roots) ~= "table" then error(`tart.Tree takes an Instance, or a list of them, not {typeof(root)}`, 2) end
 	local text: string, unlisted: number, isCut: boolean
+	local known: { [Instance]: Reading } = {}
 	if depth then
-		text, unlisted = list(roots, depth, math.huge)
+		text, unlisted = list(roots, depth, math.huge, known)
 	else
 		local deepest: number = reach(roots)
 		repeat
-			text, unlisted, isCut = list(roots, deepest, MAX_CHARACTERS)
+			text, unlisted, isCut = list(roots, deepest, MAX_CHARACTERS, known)
 			deepest -= 1
 		until not isCut or deepest < 1
 	end

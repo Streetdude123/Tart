@@ -506,7 +506,7 @@ describe("codeModeService token efficiency", () => {
 		const { run, calls } = serve(pluginTools, ok);
 		await run("return tart.search_scripts({ query: ['Coins', 'Gems'] })");
 		assert.deepEqual(calls.at(-1)?.args.query, "Coins|Gems");
-		assert.match(await run("return tart.search_scripts({ query: ['Coins', 2] })"), /can't take query/);
+		for (const query of ["['Coins', 2]", "['Coins', '']", "[]"]) assert.match(await run(`return tart.search_scripts({ query: ${query} })`), /can't take query/);
 	});
 
 	it("answers in whole characters, though a script cut one in half", async () => {

@@ -11,6 +11,9 @@ local Spec = {}
 local PROPERTIES = {
 	Part = { { Name = "Anchored" }, { Name = "Position" }, { Name = "Color" }, { Name = "shape" }, { Name = "TopSurface" }, { Name = "Elasticity", Display = { DeprecationMessage = "gone" } }, { Name = "Mass" } },
 	Decal = { { Name = "Texture" }, { Name = "ColorMap" }, { Name = "Name" } },
+	ImageButton = { { Name = "HoverImage" }, { Name = "Image" }, { Name = "BackgroundColor" }, { Name = "BackgroundColor3" } },
+	BrickColorValue = { { Name = "Value" } },
+	StringValue = { { Name = "Value" } },
 }
 local modified: { [any]: { [string]: boolean } } = {}
 Roblox.implementMethod("Instance", "IsPropertyModified", function(self: any, name: string): boolean
@@ -19,9 +22,11 @@ Roblox.implementMethod("Instance", "IsPropertyModified", function(self: any, nam
 end)
 Roblox.implementMethod("ReflectionService", "GetPropertiesOfClass", function(_: any, class: string): any return PROPERTIES[class] or {} end)
 
+local breaths = 0
+
 local function load(place: any): (...any) -> string
 	local globals = { game = place, typeof = Roblox.typeof or typeof }
-	return loadPlugin("Lib/Tree", { modules = { Query = loadPlugin("Lib/Query", { globals = globals }) }, globals = globals })
+	return loadPlugin("Lib/Tree", { modules = { Query = loadPlugin("Lib/Query", { globals = globals }), Scope = { Breathe = function() breaths += 1 end } }, globals = globals })
 end
 
 local function make(class: string, name: string, parent: any, properties: { [string]: any }?): any
@@ -72,6 +77,34 @@ Spec["Tree says once what most children share, and of each only what differs"] =
 		load(place)(crates),
 		"Crates (Folder), each a Part with size 4,4,4 Anchored=true @Row=1 unless it says otherwise:\n Crate1 at 1,0,0 @Price=5\n Crate2 at 2,0,0\n Crate3 at 3,0,0 size 4,4,9 @Price=5\n Crate4 at 4,0,0 @Price=5 Anchored=false\n Lids (Folder)"
 	)
+end
+
+Spec["Tree leaves out only what another property says, and keeps a long text whole characters"] = function()
+	local place: any = Instance.new("DataModel")
+	local folder = make("Folder", "Values", place:GetService("Workspace"))
+	make("Decal", "Decal", folder, { Texture = "rbxassetid://5", ColorMap = "rbxassetid://5" })
+	make("ImageButton", "Buy", folder, { Image = "rbxassetid://6", HoverImage = "rbxassetid://6", BackgroundColor3 = Roblox.Color3.new(1, 1, 1) })
+	make("BrickColorValue", "Team", folder, { Value = Roblox.BrickColor.new("Bright red") })
+	make("StringValue", "Motto", folder, { Value = `{string.rep("a", 79)}éa` })
+	local lines = string.split(load(place)(folder), "\n")
+	expect(lines[2], " Decal Texture=\"rbxassetid://5\"")
+	assert(string.find(lines[3], "BackgroundColor3=#FFFFFF HoverImage=\"rbxassetid://6\" Image=\"rbxassetid://6\"", 1, true), lines[3])
+	expect(lines[4], " Team (BrickColorValue) Value=Bright red")
+	expect(lines[5], ` Motto (StringValue) Value="{string.rep("a", 79)}…(+3)"`)
+end
+
+Spec["Tree reads only so many of a crowd, lets frames through, and counts the rest"] = function()
+	local place: any = Instance.new("DataModel")
+	local field = make("Folder", "Field", place:GetService("Workspace"))
+	for _ = 1, 2500 do
+		make("Folder", "Grass", field)
+	end
+	breaths = 0
+	local lines = string.split(load(place)(field), "\n")
+	assert(#lines == 3 and lines[2] == " Grass x1999", lines[2])
+	assert(string.find(lines[3], "^%-%- 501 more not listed"), lines[3])
+	assert(breaths == 2000, tostring(breaths))
+	expect(load(place)(field, 1), "Field (Folder), each a Folder:\n Grass x2500")
 end
 
 Spec["Tree doesn't list Roblox's own windows in a player's screen"] = function()

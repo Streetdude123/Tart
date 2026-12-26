@@ -189,7 +189,7 @@ Spec["profile_scripts with stop ends the test that it started, and no other"] = 
 			Session = {
 				IsRunning = function(): boolean return isOpen end,
 				Await = function() end,
-				Launch = function(): any isOpen = true return { player = 1 } end,
+				Launch = function(): any isOpen = true return { open = true, player = 1 } end,
 				Stop = function(): nil isOpen = false stops += 1 return nil end,
 			},
 			Bridge = { Invoke = function(): (boolean, any) return true, { content = { { text = "measured" } } } end },
@@ -199,6 +199,21 @@ Spec["profile_scripts with stop ends the test that it started, and no other"] = 
 		assert(stops == (if shouldStop then 1 else 0), `{stops} stops`)
 		assert((string.find(text, "still open", 1, true) ~= nil) == (not case.stop and not case.isOpen), text)
 	end
+end
+
+Spec["profile_scripts with stop leaves a test that another started while it set up"] = function()
+	local isOpen, stops = false, 0
+	local Tool = profileScripts(true, {
+		Profile = { Find = function(): any return nil end, Install = function(): (any, string?) isOpen = true return {}, nil end },
+		Session = {
+			IsRunning = function(): boolean return isOpen end,
+			Await = function() end,
+			Stop = function(): nil stops += 1 return nil end,
+		},
+		Bridge = { Invoke = function(): (boolean, any) return true, { content = { { text = "measured" } } } end },
+	})
+	assert(not Tool.Run({ observe = {}, stop = true, installLibMP = true }).isError)
+	assert(stops == 0, "it ended a test that isn't its own")
 end
 
 Spec["profile_scripts with no options asks both sides, and says which one failed"] = function()

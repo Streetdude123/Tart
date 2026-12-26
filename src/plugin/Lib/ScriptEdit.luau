@@ -70,7 +70,7 @@ function ScriptEdit.Edit(target: any, edits: any): string
 	local list = read(edits)
 	local instance: any, reason = target, nil
 	if type(target) == "string" then instance, reason = Path.Resolve(target) end
-	if not instance then error(reason, 0) end
+	if not instance then error(reason or "tart.Edit got nil for the script: there is no such instance", 0) end
 	if typeof(instance) ~= "Instance" then error(USAGE, 0) end
 	local name: string = instance:GetFullName()
 	if not instance:IsA("LuaSourceContainer") then error(`{name} is a {instance.ClassName}, not a script`, 0) end

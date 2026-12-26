@@ -295,7 +295,7 @@ Only after the user has played it and said yes.
 ```
 
 If anything goes wrong, or the call is cancelled, the old file is written back and the reply starts with
-`NOT applied:` and why. On success the playtest stays up running the applied code, so tell the user to
+`NOT applied:` and why. A file that somebody edited meanwhile stays as it is, and the reply says so. On success the playtest stays up running the applied code, so tell the user to
 play it once more.
 
 ### Keep it only if the game feels it

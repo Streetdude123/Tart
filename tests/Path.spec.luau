@@ -5,8 +5,8 @@ local loadPlugin = require("./loadPlugin")
 
 local Spec: { [string]: () -> () } = {}
 
-local function make(name: string, parent: any): any
-	local folder = roblox.Instance.new("Folder")
+local function make(name: string, parent: any, class: string?): any
+	local folder = roblox.Instance.new(class or "Folder")
 	folder.Name = name
 	folder.Parent = parent
 	return folder
@@ -25,12 +25,14 @@ end
 Spec["every full name resolves to its instance, dots in names included"] = function()
 	local Path, storage = resolver()
 	local card = make("Card", storage)
-	for _, instance in { card, make("Card.story", card), make("v1.2", make("Card.old", storage)), make("Deep", make("a.b.c", storage)) } do
+	make("Dr", storage)
+	for _, instance in { card, make("Card.story", card), make("v1.2", make("Card.old", storage)), make("Deep", make("a.b.c", storage)), make("Dr.", storage), make("Loading...", storage), make("In", make("..", storage)) } do
 		for _, path in { instance:GetFullName(), `game.{instance:GetFullName()}` } do
 			local found, why = Path.Resolve(path)
 			assert(found == instance, `{path}: {why}`)
 		end
 	end
+	assert(Path.Resolve("") and Path.Resolve("").GetFullName() == "game", "a tool's empty root is the whole place")
 	assert(Path.Resolve("workspace") and Path.Resolve("workspace").ClassName == "Workspace", "workspace is a global in Luau, so people write it")
 end
 
@@ -56,6 +58,26 @@ Spec["a path that names nothing says how far it got"] = function()
 	make("Shelf", make("Card", storage))
 	local found, why = Path.Resolve("ReplicatedStorage.Card.Shelf.Top.Left")
 	assert(found == nil and string.find(why, `"Top" isn't under ReplicatedStorage.Card.Shelf`, 1, true), why)
+end
+
+Spec["a path that several scripts share names none of them for a change, and still the first for a read"] = function()
+	local Path, storage = resolver()
+	local workspace = storage.Parent:GetService("Workspace")
+	local brain = make("Brain", make("Zombie", workspace), "Script")
+	make("Brain", brain.Parent)
+	assert(Path.ResolveScript("Zombie.Brain") == brain, "a folder of that name isn't a script")
+	make("Brain", make("Zombie", workspace), "Script")
+	make("Zombie.Brain", workspace, "Script")
+	for _, path in { "Workspace.Zombie.Brain", "Zombie.Brain" } do
+		local found, why = Path.ResolveScript(path)
+		assert(found == nil and string.find(why, "3 scripts have the path Workspace.Zombie.Brain, so nothing was changed", 1, true), why)
+		assert(Path.Resolve(path) == brain)
+	end
+
+	local card = make("Card", storage)
+	assert(Path.ResolveScript("ReplicatedStorage.Card") == card, "what isn't a script is for the caller to refuse")
+	local _, why = Path.ResolveScript("ReplicatedStorage.Cart")
+	assert(string.find(why, "no instance at", 1, true), why)
 end
 
 return Spec

@@ -28,16 +28,23 @@ local function open(isDeferred: boolean?): any
 		game[name] = service.signals[name]
 	end
 	local warned: { string } = {}
-	local Steps = loadPlugin("Exec/Steps", { globals = {
-		game = game,
-		Instance = service.Instance,
-		os = { clock = function() return os.clock() + later end },
-		warn = function(text: string) table.insert(warned, text) end,
-		Enum = { FinishRecordingOperation = { Commit = "Commit" } },
-	}, modules = { Scope = loadPlugin("Exec/Scope") } })
+	-- `scripts` are those of the place.
+	local studio: any = { scripts = {} }
 	local Runner = loadPlugin("Exec/Runner")
-	Runner.Record = Steps.Begin
-	local studio: any = { folder = folder, history = service, Steps = Steps, warned = warned, Runner = Runner }
+	studio.folder, studio.history = folder, service
+	studio.warned, studio.Runner = warned, Runner
+	-- As the plugin does when it starts, and again when it is reloaded in the same Studio.
+	function studio.load()
+		studio.Steps = loadPlugin("Exec/Steps", { globals = {
+			game = game,
+			Instance = service.Instance,
+			os = { clock = function() return os.clock() + later end },
+			warn = function(text: string) table.insert(warned, text) end,
+			Enum = { FinishRecordingOperation = { Commit = "Commit" } },
+		}, modules = { Scope = loadPlugin("Exec/Scope"), Query = { Scripts = function(): any return studio.scripts end } } })
+		Runner.Record = studio.Steps.Begin
+	end
+	studio.load()
 	function studio.part(name: string): any
 		return Scripts.new("Part", name, folder)
 	end
@@ -71,7 +78,7 @@ local function open(isDeferred: boolean?): any
 	end
 	studio.printed = {}
 	function service.warned(text: string)
-		table.insert(studio.printed, { text = text, isNoise = Steps.IsUndoNoise(text) })
+		table.insert(studio.printed, { text = text, isNoise = studio.Steps.IsUndoNoise(text) })
 	end
 	studio.person("Start")
 	return studio
@@ -88,6 +95,12 @@ Spec["an edit is one named step however long it takes, and a read leaves none"] 
 	studio.steps({ "Start", "Tart 2: Build a shelf" })
 	studio.history:Undo()
 	assert(not studio.has("A") and not studio.has("B"))
+end
+
+Spec["a run in a step still says that it returned more than its first value"] = function()
+	local studio = open()
+	local ok, value, note = studio.run("read", function(): ...any return nil, "no such item" end)
+	assert(ok and value == nil and note == "first of 2 values; return a table for all", note)
 end
 
 Spec["a run that fails without waiting takes back its own changes and nothing before them"] = function()
@@ -425,6 +438,13 @@ Spec["tart.Undo takes back an agent's last step from inside a run, and never the
 	studio.steps({ "Start", "Move" })
 end
 
+Spec["tart.Undo takes back what an agent did before the plugin was reloaded"] = function()
+	local studio = open()
+	studio.run("build", function() studio.part("A") end)
+	studio.load()
+	assert(studio.Steps.Undo() == "Tart 1: build" and not studio.has("A"))
+end
+
 Spec["a change that is put back leaves nothing in the history"] = function()
 	for _, meanwhile in { false, true } do
 		local studio = open()
@@ -491,6 +511,18 @@ Spec["what others did in the place is told from Tart's own work, even under Tart
 	wrote.pass(2)
 	wrote.run("return 1", function() wrote.typed("ServerScriptService.Shop") end)
 	expectContains(wrote.Steps.OthersDid(), "ScriptService.Shop")
+
+	-- A module that code requires may type too, but only one with the words for it.
+	for _, isTyper in { false, true } do
+		for _, isOver in { false, true } do
+			local required = fresh()
+			required.pass(2)
+			required.scripts = { { Source = "return {}" }, { Source = if isTyper then 'game:GetService("ScriptEditorService")' else "return 1" } }
+			required.run("require(game.ReplicatedStorage.Writer)()", function() if not isOver then required.typed("Shop") end end)
+			if isOver then required.typed("Shop") end
+			assert((required.Steps.OthersDid() == nil) == isTyper, `{if isTyper then "the module's" else "the person's"} typing is taken for the other's`)
+		end
+	end
 
 	local before = open()
 	before.Steps.Listen()

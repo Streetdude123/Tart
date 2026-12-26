@@ -12,8 +12,11 @@ local EitherWay = require("../src/plugin/Exec/EitherWay")
 local Vector2, Vector3, CFrame, Rect, Enum = roblox.Vector2, roblox.Vector3, roblox.CFrame, roblox.Rect, roblox.Enum
 local STEP = 1 / 60
 local GRAVITY, JUMP_SPEED = 196.2, 50
-local HALF = Vector3.new(1, 2.4, 0.5)
 local ROOT_HEIGHT = 3
+-- What of that its body keeps clear of the floor.
+local CLEAR = 0.6
+-- From the root, and what the camera turns about.
+local HEAD = Vector3.new(0, 1.5, 0)
 local VIEW = Vector2.new(800, 600)
 local FIELD_OF_VIEW = 70
 local TOP_BAR = 58
@@ -133,7 +136,13 @@ roblox.implementMethod("Workspace", "Blockcast", function(world: any, at: any, s
 	return cast(world, at.Position, way, size / 2, parameters)
 end)
 
-export type Options = { fps: number?, isFirstPerson: boolean?, floor: any? }
+export type Options = {
+	fps: number?,
+	isFirstPerson: boolean?,
+	floor: any?,
+	-- How far above the floor the root is.
+	rootHeight: number?,
+}
 
 -- One at a time: a new one ends the last.
 local playing: any = nil
@@ -157,6 +166,8 @@ return function(options: Options?): any
 	}
 	playing = me
 	local isFirstPerson = given.isFirstPerson == true
+	local rootHeight = given.rootHeight or ROOT_HEIGHT
+	local bodyHalf = Vector3.new(1, rootHeight - CLEAR, 0.5)
 
 	function me.make(class: string, name: string, parent: any?, more: { [string]: any }?): any
 		local made = roblox.Instance.new(class)
@@ -182,9 +193,11 @@ return function(options: Options?): any
 	-- Reading a property of lune's takes long for what is looked at each frame.
 	local boxes: { [any]: { at: any, half: any } } = {}
 	of(world).boxes = boxes
+	local root: any, head: any
 	function me.put(part: any, at: any)
 		part.CFrame, part.Position = CFrame.new(at), at
 		boxes[part] = { at = at, half = part.Size / 2 }
+		if part == root then me.put(head, at + HEAD) end
 	end
 	function me.say(gui: any, text: string)
 		gui.Text, gui.ContentText = text, (string.gsub(text, "<.->", ""))
@@ -203,9 +216,10 @@ return function(options: Options?): any
 	world.CurrentCamera = camera
 	me.part("Floor", Vector3.new(0, -10, 0), given.floor or Vector3.new(400, 20, 400))
 	local character = me.make("Model", "Me")
-	local root = me.make("Part", "HumanoidRootPart", character, { Size = Vector3.new(2, 2, 1) })
-	me.put(root, Vector3.new(0, ROOT_HEIGHT, 0))
-	local humanoid = me.make("Humanoid", "Humanoid", character, { WalkSpeed = 16 })
+	root = me.make("Part", "HumanoidRootPart", character, { Size = Vector3.new(2, 2, 1) })
+	head = me.make("Part", "Head", character, { Size = Vector3.new(1.2, 1.2, 1.2) })
+	me.put(root, Vector3.new(0, rootHeight, 0))
+	local humanoid = me.make("Humanoid", "Humanoid", character, { WalkSpeed = 16, HipHeight = rootHeight - root.Size.Y / 2 })
 	me.root, me.humanoid = root, humanoid
 
 	local playerGui = roblox.Instance.new("PlayerGui")
@@ -234,7 +248,7 @@ return function(options: Options?): any
 		return Vector3.new(math.sin(yaw) * math.cos(pitch), math.sin(pitch), -math.cos(yaw) * math.cos(pitch))
 	end
 	local function place()
-		local focus = root.Position + Vector3.new(0, 1.5, 0)
+		local focus = root.Position + HEAD
 		local from = if isFirstPerson then focus else focus - look() * 12
 		-- lune's CFrame.lookAt faces the wrong way along Z.
 		camera.CFrame = CFrame.new(from) * CFrame.fromEulerAnglesYXZ(math.rad(me.pitch), -math.rad(me.yaw), 0)
@@ -347,9 +361,9 @@ return function(options: Options?): any
 	local fall = 0
 	local function overlaps(at: any): any
 		for part, box in boxes do
-			local away, reach = at - box.at, box.half + HALF
+			local away, reach = at - box.at, box.half + bodyHalf
 			if math.abs(away.X) >= reach.X or math.abs(away.Y) >= reach.Y or math.abs(away.Z) >= reach.Z then continue end
-			if part ~= root and part.CanCollide then return part end
+			if part ~= root and part ~= head and part.CanCollide then return part end
 		end
 		return nil
 	end

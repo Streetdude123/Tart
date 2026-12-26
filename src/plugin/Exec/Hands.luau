@@ -32,7 +32,7 @@ function Hands.Listen(mayBeOurs: () -> boolean)
 	if game:GetService("ChangeHistoryService"):GetCanUndo() then saw("steps in its undo history from before Tart's plugin was loaded") end
 	local editor: any = game:GetService("ScriptEditorService")
 	editor.TextDocumentDidChange:Connect(function(document: any)
-		if mayBeOurs() or document:IsCommandBar() then return end
+		if seen or document:IsCommandBar() or mayBeOurs() then return end
 		local target: Instance? = document:GetScript()
 		saw(`text typed in {if target then target:GetFullName() else "a script"}`)
 	end)

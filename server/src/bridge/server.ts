@@ -258,7 +258,7 @@ function attach(socket: WebSocket, origin: HttpRequest | LinkedSocket, registry:
 			const scripts = (asked.scripts ?? []).filter(
 				(entry) => isNames(entry?.path) && typeof entry?.hash === "number",
 			);
-			replyOk(socket, msg, { projectPath: map.projectPath, drift: map.compare(scripts, isNames(asked.root) ? asked.root : []) });
+			replyOk(socket, msg, { projectPath: map.projectPath, ...map.compare(scripts, isNames(asked.root) ? asked.root : []) });
 			return;
 		}
 
@@ -271,7 +271,7 @@ function attach(socket: WebSocket, origin: HttpRequest | LinkedSocket, registry:
 				replyError(socket, msg, TartErrorCode.InvalidRequest, map);
 				return;
 			}
-			const params = (msg.params ?? {}) as { path?: unknown; className?: unknown; source?: unknown; base?: unknown };
+			const params = (msg.params ?? {}) as { path?: unknown; className?: unknown; source?: unknown; base?: unknown; isRestore?: unknown };
 			if (!isNames(params.path) || typeof params.className !== "string" || typeof params.source !== "string") {
 				replyError(socket, msg, TartErrorCode.InvalidParams, "source/write needs path, className and source");
 				return;
@@ -282,8 +282,9 @@ function attach(socket: WebSocket, origin: HttpRequest | LinkedSocket, registry:
 				return;
 			}
 			const previous = readFileSync(file, "utf8");
-			if (typeof params.base === "string" && !isSameText(previous, params.base)) {
-				replyError(socket, msg, TartErrorCode.InvalidRequest, `${file} isn't what Studio has, so edits to Studio's copy would undo what differs. Sync it with Rojo first`);
+			if (typeof params.base === "string" && !isSameText(previous, params.base) && !isSameText(previous, params.source)) {
+				const why = params.isRestore === true ? "was edited meanwhile, which that would undo" : "isn't what Studio has, so edits to Studio's copy would undo what differs. Sync it with Rojo first";
+				replyError(socket, msg, TartErrorCode.InvalidRequest, `${file} ${why}`);
 				return;
 			}
 			writeFileSync(file, params.source);

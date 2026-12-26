@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { runInNewContext } from "node:vm";
 import { Deadline } from "./deadline.js";
 import { dice } from "./dice.js";
 import { QuickJsExecutor } from "./executor.js";
@@ -270,6 +271,12 @@ describe("what a return prints", () => {
 	it("only nil prints as nil", async () => {
 		assert.equal(await printed("return tart.run_luau({});", { ok: true, logs: [] }), "nil");
 		for (const value of AWKWARD) assert.notEqual(renderReturn(value), "nil");
+	});
+
+	it("ends on paths that begin with a dot, when not all of them do", () => {
+		const rows = [".effects.Beam", ".effects.Smoke", ".effects.Stun", "Spark"].map((path) => ({ path }));
+		// Nothing else would stop a loop that never ends.
+		assert.equal(runInNewContext("print()", { print: () => renderReturn(rows) }, { timeout: 2_000 }), JSON.stringify(rows));
 	});
 
 	it("costs a long plain string nothing, and one that needs marking only its label", () => {

@@ -34,6 +34,7 @@ import { NO_PLACE, findWindows, withWindows, withoutWindows } from "./bridge/win
 import type { ProgressUpdate, Session } from "./bridge/session.js";
 import { OpenedWindows } from "./studio/opened.js";
 import { findPlace } from "./studio/place-files.js";
+import { RobloxTools } from "./studio/roblox-tools.js";
 import { findServable } from "./studio/serving.js";
 import { Syncing } from "./studio/syncing.js";
 import { WAITING_FOR_ITS_TURN } from "./studio/starts.js";
@@ -338,10 +339,13 @@ const HYBRID_MODE_INSTRUCTIONS =
 	"Tart reads, edits, playtests and captures the open Roblox Studio place. Use `query`, `run_luau` or `playtest` for a single step, and `execute` for anything longer.";
 
 /** Adds the tools this server builds out of the plugin's own. */
-export function enhancedService(service: ToolService): ToolService {
+export function enhancedService(service: ToolService, roblox = new RobloxTools()): ToolService {
+	/** How far this chat has read each log, for `onlyNew`. A playtest's log has an id of its own, so a new one is all new. */
+	const readTo: Record<string, number> = {};
 	return {
 		list: async () => withServerTools(await service.list()),
 		call: async (name, given, onProgress, limits) => {
+			if (name === "roblox") return roblox.call(given, onProgress, limits);
 			let args: Record<string, unknown>;
 			try {
 				args = luauFiles.fill(name.replace(/^.*__/, ""), given);
@@ -381,6 +385,12 @@ export function enhancedService(service: ToolService): ToolService {
 				} catch (err) {
 					return errorResult((err as Error).message);
 				}
+			}
+			if (/(^|__)get_logs$/.test(name)) {
+				const { readTo: now, ...reply } = await service.call(name, args.onlyNew === true ? { ...args, _readTo: readTo } : args, onProgress, limits);
+				// Of two reads at once, either may be the first to answer.
+				for (const [log, cursor] of Object.entries(now ?? {})) readTo[log] = Math.max(readTo[log] ?? 0, cursor);
+				return reply;
 			}
 			return service.call(name, args, onProgress, limits);
 		},

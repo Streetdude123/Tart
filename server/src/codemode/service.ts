@@ -13,9 +13,10 @@ import { QuickJsExecutor, type CodeExecutor, type InvokeResult, type Returned } 
 import { withErrorHint } from "./error-hints.js";
 import { LuauHistory, type LuauEdit, type LuauPayload } from "./luau-history.js";
 import { setupTip } from "../init.js";
-import { luauFiles } from "../luau-files.js";
+import { luauFiles, namesFile, snippetsIn } from "../luau-files.js";
 import { limitOf, pluginTools } from "./plugin-tools.js";
 import { printReturn, renderReturn } from "./render.js";
+import { TART_HAS, type RobloxCall } from "../studio/roblox-tools.js";
 import { OwnWindows } from "./own-windows.js";
 import { Tips, listsWindows, type Step } from "./tips.js";
 import { asReply } from "./wire.js";
@@ -100,6 +101,9 @@ function tryParseJson(text: string): unknown {
 /** What Exec/Serialize.luau says where it leaves something out. */
 const CUT = / more entries not shown|\.\.\. \(\+\d+ more\)|<table, too deep>/;
 
+/** What mcp.ts ends a long read with, for `ifRevision`, which no script is told of. */
+const REVISION = /\n\[revision [\w-]{16}\]$/;
+
 /** Enough of it for an agent to see whether it is the one it meant. */
 function gistOf(luau: LuauPayload): string {
 	const starts = (text: string) => JSON.stringify(text.trim().slice(0, 60));
@@ -120,6 +124,12 @@ const EXECUTE_SCHEMA: Tool["inputSchema"] = {
 			items: { type: "object", properties: { old: { type: "string" }, new: { type: "string" } }, required: ["old", "new"] },
 		},
 	},
+};
+
+/** What tart.out takes, which no window serves. */
+const OUT: Tool = {
+	name: "out",
+	inputSchema: { type: "object", properties: { id: { type: "string" }, offset: { type: "number", minimum: 0 }, limit: { type: "number" }, grep: { type: "string" } }, required: ["id"] },
 };
 
 function withPlace(tool: Tool): Tool {
@@ -153,12 +163,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 	/** Agents of one client can share this process, and two scripts at once are the sign of it. */
 	let isShared = false;
 	const spill = options.spillStore ?? defaultSpillStore;
-	let executor = options.executor;
-	if (!executor) {
-		const quickJs = new QuickJsExecutor();
-		quickJs.prepare();
-		executor = quickJs;
-	}
+	const executor = options.executor ?? new QuickJsExecutor();
 
 	const listed = metaTools(hybrid, disabled);
 	let placeTools = [...pluginTools.map(({ name }) => name), "define", "libs"].filter((name) => !disabled.has(name));
@@ -266,6 +271,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		luau: LuauPayload | undefined,
 		maxReturnChars: number,
 		lent: LuauPayload | undefined,
+		sent: readonly string[],
 		limits: CallLimits,
 		onProgress?: (update: ProgressUpdate) => void,
 	): Promise<CallToolResult> => {
@@ -287,19 +293,21 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 				const current = await readLive();
 				const shown = current.windows.open.length > 0 ? current.baseTools : [...current.baseTools, ...pluginTools.filter((tool) => !disabled.has(tool.name))];
 				const asked = typeof args.tool === "string" ? args.tool : typeof args.query === "string" ? args.query : undefined;
+				const [isRoblox, tool] = asked?.trim().match(/^(?:tart\.)?roblox(?:[.\s]+(\w+))?(?:\(.*)?$/s) ?? [];
+				if (isRoblox !== undefined && !disabled.has("roblox")) return callTool("roblox", "roblox", { help: tool && `roblox.${tool}`, full: args.full === true }, limits);
 				return { kind: "reply", value: { text: searchCatalog(shown, asked, args.full === true) } };
 			}
 			if (base === "tart_out") {
-				const read = spill.read(typeof args.id === "string" ? args.id : "", {
-					offset: typeof args.offset === "number" ? args.offset : undefined,
-					limit: typeof args.limit === "number" ? args.limit : undefined,
-					grep: typeof args.grep === "string" ? args.grep : undefined,
-				});
+				const problem = findArgumentProblem(OUT, args);
+				if (problem) throw new Error(`tart.out ${problem}. Use out(id,{offset?,limit?,grep?})`);
+				const { id, offset, limit, grep } = args as { id: string; offset?: number; limit?: number; grep?: string };
+				const read = spill.read(id, { offset, limit, grep });
 				if (!read.ok) throw new Error(read.text);
 				return { kind: "reply", value: { text: read.text } };
 			}
 			if (base === "tart_places") return { value: (await readLive()).windows.open.map((window) => window.handle) };
 			if (disabled.has(base)) throw new Error(`Tool "${base}" is disabled.`);
+			if (base === "roblox") return callRoblox(args, limits, place);
 			if (base === "tart_status") {
 				const reply = await callTool(base, base, args, limits);
 				if (own.handles.length > 0) (reply.value as { text: string }).text += `\nopened by this chat: ${own.handles.join(", ")}`;
@@ -342,6 +350,31 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			return callTool(nameIn(target, base), base, asData ? { ...args, format: "json" } : args, limits, signature);
 		};
 
+		/** Roblox's own server has other names for the windows, so it is told what this one is known by. */
+		const callRoblox = async (args: Record<string, unknown>, limits: CallLimits, place?: string): Promise<InvokeResult> => {
+			// They would give back what the user took away.
+			if (disabled.size > 0 && TART_HAS.has(String(args.tool))) throw new Error(`Some of Tart's own tools are turned off here, and with them Roblox's that do the same, such as ${args.tool}.`);
+			const { open, returning } = (await readLive()).windows;
+			const isGiven = (args.args as { studio_id?: unknown } | undefined)?.studio_id !== undefined;
+			if (args.tool === undefined || isGiven || (place === undefined && own.handles.length + open.length + returning.length === 0)) return callTool("roblox", "roblox", args, limits);
+			const hint = (handle: string) => `tart.place("${handle}").roblox.${args.tool}(...)`;
+			let window: RobloxCall["window"];
+			let note: string | undefined;
+			try {
+				const found = place === undefined ? await findOwn(mine, hint, limits) : { target: await findTarget(place, hint, limits) };
+				window = found.target.window;
+				note = found.note;
+			} catch (err) {
+				limits.signal.throwIfAborted();
+				// Not every tool is for a window, and which are is known only once the server runs.
+				window = (err as Error).message;
+			}
+			const reply = await callTool("roblox", "roblox", { ...args, window }, limits);
+			// One that was refused ran nowhere.
+			if (note) notes.add(note);
+			return reply;
+		};
+
 		const callTool = async (name: string, base: string, args: Record<string, unknown>, limits: CallLimits, signature?: () => string): Promise<InvokeResult> => {
 			limits.signal.throwIfAborted();
 			const running = deadline.startTool(limitOf(base));
@@ -363,7 +396,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 				if (block.type === "image") images.push(block);
 				else if (block.type === "text") textParts.push(block.text);
 			}
-			const text = textParts.join("\n");
+			const text = args.ifRevision === undefined ? textParts.join("\n").replace(REVISION, "") : textParts.join("\n");
 			if (result.isError) {
 				// The script gets no data of a call that failed, so what its text leaves out is kept.
 				const isCut = result.structuredContent && CUT.test(text);
@@ -432,11 +465,12 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		if (execResult.logs.length > 0) sections.push(`[console]\n${spill.cap(execResult.logs.join("\n"), Math.min(MAX_CONSOLE_CHARS, maxReturnChars / 2))}`);
 
 		if (execResult.error) {
+			tips.note(steps, sent);
 			sections.push(withErrorHint(execResult.error, { code }));
 			// Those calls did what they do, and without their answers the agent would make them all again to know.
 			if (given.length > 0) sections.push(renderUnreturned("these calls had already answered", MAX_BEFORE_ERROR_CHARS));
 			// Images of the calls that worked are never attached: they'd cost vision tokens for nothing.
-			const failure = errorResult([spill.cap(sections.join("\n\n"), maxReturnChars), ...notes].join("\n\n"));
+			const failure = errorResult([spill.cap(sections.join("\n\n"), maxReturnChars), ...notes].join("\n\n").toWellFormed());
 			// The script may have caught that one, and ended on something else.
 			return { ...failure, content: [...failure.content, ...(failed && execResult.error.includes(failed.why) ? failed.images : [])] };
 		}
@@ -445,10 +479,10 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		if (returned) sections.push(show(returned, maxReturnChars, () => returned.chars));
 		else if (sections.length === 0) sections.push(renderUnreturned("no `return`; what each call gave"));
 		const images = execResult.images.map((index) => collectedImages[index]!);
-		const tip = tips.next(steps);
+		const tip = tips.next(steps, sent);
 		const shown = sections.join("\n\n");
 		const untold = [...notices].filter(([notice]) => !shown.includes(notice)).map(([notice, tool]) => `${tool}: ${notice}`);
-		return { content: [{ type: "text", text: [hintOnce(shown), ...untold, ...notes, ...(tip ? [tip] : [])].join("\n\n") }, ...images] };
+		return { content: [{ type: "text", text: [hintOnce(shown), ...untold, ...notes, ...(tip ? [tip] : [])].join("\n\n").toWellFormed() }, ...images] };
 	};
 
 	return {
@@ -457,6 +491,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			if (name === "execute") {
 				const rawLuau = args.luau;
 				let luau: LuauPayload | undefined;
+				let sent: string[] = [];
 				if (rawLuau !== undefined) {
 					if (typeof rawLuau === "string") {
 						luau = rawLuau;
@@ -472,6 +507,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 					} else {
 						return errorResult("`luau` must be a string or Record<string, string>.");
 					}
+					sent = (typeof luau === "string" ? [luau] : Object.values(luau)).filter((text) => !namesFile(text));
 					try {
 						luau = luauFiles.load(luau);
 					} catch (err) {
@@ -515,7 +551,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 				isShared ||= running > 0;
 				running += 1;
 				try {
-					return await runExecute(code, luau, maxReturnChars, lent, limits, onProgress);
+					return await runExecute(code, luau, maxReturnChars, lent, sent, limits, onProgress);
 				} finally {
 					running -= 1;
 				}
@@ -528,7 +564,9 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 					resolveTool(target, name, await readLive());
 					const startedAt = Date.now();
 					const { notice: _, ...result } = await inner.call(nameIn(target, name), own, onProgress, limits);
-					const tip = result.isError ? undefined : tips.next([{ tool: name, args: own, startedAt, endedAt: Date.now() }]);
+					const [steps, sent] = [[{ tool: name, args: own, startedAt, endedAt: Date.now() }], snippetsIn(own)];
+					if (result.isError) tips.note(steps, sent);
+					const tip = result.isError ? undefined : tips.next(steps, sent);
 					return { ...result, content: [...result.content, ...[note, tip].flatMap((text) => (text ? [{ type: "text" as const, text }] : []))] };
 				} catch (err) {
 					return errorResult((err as Error).message);

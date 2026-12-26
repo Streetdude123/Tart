@@ -17,12 +17,9 @@ local CLIENT_COPIES: { [string]: string } = {
 
 local Path = {}
 
+-- An empty segment stays, since a name can end in a dot ("Loading...").
 local function split(path: string): { string }
-	local segments: { string } = {}
-	for segment in string.gmatch(path, "[^%.]+") do
-		table.insert(segments, segment)
-	end
-	return segments
+	return if path == "" then {} else string.split(path, ".")
 end
 
 -- The names from the service down. What to send where a path is read by something other than Resolve, since a dotted
@@ -74,6 +71,36 @@ function Path.Resolve(path: string): (Instance?, string?)
 	if inside then return inside, nil end
 	if stuck > missing then reached, missing = further, stuck end
 	return nil, `no instance at "{path}" -- "{segments[missing]}" isn't under {reached:GetFullName()}`
+end
+
+local function scriptsAt(from: Instance, segments: { string }, at: number, found: { Instance })
+	if at > #segments then
+		if from:IsA("LuaSourceContainer") then table.insert(found, from) end
+		return
+	end
+	local children = from:GetChildren()
+	for last = at, #segments do
+		local name = table.concat(segments, ".", at, last)
+		for _, child in children do
+			if child.Name == name then scriptsAt(child, segments, last + 1, found) end
+		end
+	end
+end
+
+-- Like Resolve, for a script that will be changed, so not where several have the path: that would change the first and
+-- say nothing of the others.
+function Path.ResolveScript(path: string): (Instance?, string?)
+	local found, why = Path.Resolve(path)
+	if not found then return nil, why end
+	local service: Instance = found
+	while service.Parent and service.Parent.Parent do
+		service = service.Parent :: Instance
+	end
+	local full = found:GetFullName()
+	local scripts: { Instance } = {}
+	scriptsAt(service, split(string.sub(full, #service.Name + 2)), 1, scripts)
+	if #scripts > 1 then return nil, `{#scripts} scripts have the path {full}, so nothing was changed. Rename one, or give tart.Edit the Instance` end
+	return scripts[1] or found, nil
 end
 
 -- Like Resolve, but on a client it gives the player's own copy, which is the one that runs.

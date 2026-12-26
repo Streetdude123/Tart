@@ -70,9 +70,9 @@ which is after Studio has signed in. Play Solo runs in the window's own process 
 multiplayer test that a check starts past Tart, with `StudioTestService` itself, is in nobody's queue, so start it through
 `playtest`.
 
-A built server is picked up by itself: the background process restarts once no call is running. Open chats keep the old
-one until a new session. Copy `Tart.rbxmx` to Studio's plugins folder. Restart Studio then, unless its
-setting `ReloadLocalPluginsOnChange` is on.
+A built server is picked up by itself in about half a minute: the background process restarts once no call is running.
+Open chats keep the old one until a new session. Copy `Tart.rbxmx` to Studio's plugins folder. Restart Studio then,
+unless its setting `ReloadLocalPluginsOnChange` is on.
 
 ## With real agents
 

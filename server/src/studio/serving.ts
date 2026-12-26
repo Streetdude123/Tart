@@ -186,10 +186,8 @@ export class Servers {
 
 	private async find(project: Project): Promise<Serving> {
 		const mine = this.servers.read().find((server) => samePath(server.config, project.config));
-		if (mine && this.on.isAlive(mine.id)) {
-			const name = await this.on.askRojo(mine.port);
-			if (name !== undefined) return { port: mine.port, name };
-		}
+		// Its number can be some other process's by now, and its port another project's.
+		if (mine && this.on.isAlive(mine.id) && (await this.on.askRojo(mine.port)) === mine.name) return { port: mine.port, name: mine.name };
 		// It says itself when another of its kind serves this very project.
 		if (basename(project.config).endsWith(".rogen.json")) return this.start(project, "rogen");
 		const { servePort: port = ROJO_PORT } = readProject(project.config);

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -20,6 +20,7 @@ const home = process.cwd().split(/[\\\\/]clone(?=[\\\\/]|$)/)[0];
 appendFileSync(home + "/builds.log", version + "\\n");
 for (const folder of ["node_modules", "server/dist"]) mkdirSync(folder, { recursive: true });
 writeFileSync("node_modules/version.txt", version);
+writeFileSync(home + "/path.txt", process.env.PATH);
 if (version === "broken") process.exit(1);
 // It outlives the server that is killed on it, so it gives up by itself if the test never lets it go.
 for (const end = Date.now() + 60_000; version === "slow" && !existsSync(home + "/go") && Date.now() < end; ) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -103,6 +104,7 @@ async function checkout() {
 		start: (commit) => spawn(process.execPath, ["--input-type=module", "-e", `await (await import(${JSON.stringify(url)})).applyServerUpdate("${commit}")`], { stdio: "ignore" }),
 		head: () => commitOn(join(clone, ".git"), "main"),
 		installed: () => ["version.txt", "server/dist/index.js", "node_modules/version.txt", "Tart.rbxmx"].map(read),
+		path: () => readFileSync(join(home, "path.txt"), "utf8").split(delimiter),
 		builds: () => readFileSync(builds, "utf8").split("\n").slice(0, -1),
 		apply: (commit) => applyServerUpdate(commit).catch((err) => `failed: ${err.message}`),
 		isApplying: isApplyingServerUpdate,
@@ -137,7 +139,7 @@ describe("an update", { concurrency: true }, () => {
 		assert.equal(await it.offered(), commit);
 	});
 
-	test("a build that fails leaves the working version", async () => {
+	test("a build that fails leaves the working version, and was given a PATH with npm and rojo on it", async () => {
 		const it = await checkout();
 		const before = it.head();
 		const commit = it.publish("broken");
@@ -145,6 +147,9 @@ describe("an update", { concurrency: true }, () => {
 		assert.deepEqual(it.installed(), all("old"));
 		assert.equal(it.head(), before);
 		assert.equal(it.leftovers(), 0);
+		// A client's own PATH may lack both the npm beside this node and Rokit's rojo.
+		assert.ok(it.path().includes(dirname(process.execPath)));
+		assert.equal(it.path().at(-1), join(homedir(), ".rokit", "bin"));
 	});
 
 	test("a server killed while it builds leaves the working version, and the next click finishes", async () => {

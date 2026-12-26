@@ -465,15 +465,12 @@ const RECOVER_POLL_MS = 50;
 
 /** Where a call goes. One whose window is on its way back waits for it, so a lost connection never looks like a tool that isn't there. */
 async function findTarget(registry: SessionRegistry, name: string, given: Record<string, unknown>, limits?: CallLimits, asked?: AskedCall) {
-	// The lowest open client may not be who it was sent to, unless that is client 1.
-	const args = asked?.again && contextOf(given) === "client" ? { player: 1, ...given } : given;
 	const recoverBy = Date.now() + RECOVER_MS;
 	for (;;) {
 		const exposed = registry.resolve(name);
-		// Studio draws no edit view during a playtest, so there is only the player's to take.
-		const test = /(^|__)capture_view$/.test(name) && contextOf(args) === undefined ? exposed?.session?.tests.about(undefined) : undefined;
-		const isPlayersView = test?.live && test.clients.length > 0;
-		const { target, problem } = exposed?.session?.isOpen ? await routeFor(exposed.session, isPlayersView ? { ...args, context: "client" } : args, asked?.again ? undefined : limits?.signal) : {};
+		// The lowest open client may not be who it was sent to, unless that is client 1.
+		const args = asked?.again && contextOf(name, given, exposed?.session) === "client" ? { player: 1, ...given } : given;
+		const { target, problem } = exposed?.session?.isOpen ? await routeFor(exposed.session, name, args, asked?.again ? undefined : limits?.signal) : {};
 		if (target || problem) return { exposed, target, problem };
 		const until = asked?.again ? recoverBy : registry.expectedBy(name);
 		if (Date.now() >= until || (limits?.signal.aborted && !asked?.again)) return { exposed, target, problem };

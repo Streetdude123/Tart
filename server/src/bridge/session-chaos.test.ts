@@ -183,7 +183,7 @@ class Studio {
 			for (;;) {
 				const window = this.sessions.get(0);
 				const context = player === 0 ? "plugin" : "client";
-				const { target, problem } = window?.isOpen ? await routeFor(window, { context, player }, asked.again ? undefined : limits.signal) : {};
+				const { target, problem } = window?.isOpen ? await routeFor(window, "run_luau", { context, player }, asked.again ? undefined : limits.signal) : {};
 				if (isDead) return died;
 				if (target) return target.call("echo", args, undefined, limits, { ...asked, here: player === 0 }) as Promise<CallToolResult>;
 				if (problem || Date.now() > by) throw new Error(asked.again ? "Studio never came back, so it may or may not have run" : (problem ?? "no window, so it didn't run"));
@@ -592,7 +592,7 @@ test("a player that is neither a number nor a name is refused, rather than run t
 	const window = openSession("window");
 	window.tests.start();
 	for (const player of [1.5, true, [2]]) {
-		const { target, problem } = await routeFor(window, { context: "client", player });
+		const { target, problem } = await routeFor(window, "run_luau", { context: "client", player });
 		assert.equal(target, undefined);
 		assert.ok(problem?.endsWith(`or its player's name, not ${JSON.stringify(player)}`), problem);
 	}

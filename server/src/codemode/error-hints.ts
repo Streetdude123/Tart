@@ -21,7 +21,7 @@ const ERROR_HINTS: readonly ErrorHint[] = [
 	},
 	{
 		pattern: /^error: waitUntil: Requested module experienced an error/m,
-		hint: "waitUntil didn't compile. It is a Luau body, so it must start with `return`, e.g. `return #game.Players:GetPlayers() > 0`.",
+		hint: "waitUntil didn't compile. It is a condition, or a Luau body that returns one, e.g. `return #game.Players:GetPlayers() > 0`.",
 	},
 	{
 		pattern: /^error: Requested module experienced an error/m,

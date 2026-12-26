@@ -2,6 +2,7 @@ import { stripTypeScriptTypes } from "node:module";
 import type { QuickJSContext, QuickJSHandle, QuickJSRuntime, QuickJSWASMModule } from "quickjs-emscripten";
 import { markCleanup } from "./cleanup.js";
 import { printReturn, renderLogged } from "./render.js";
+import { snippetWords } from "../results.js";
 import { RunState, type FromSandbox, type Outcome, type Reply, type Script } from "./thread.js";
 import { PACK_JS, unpack } from "./wire.js";
 
@@ -118,14 +119,7 @@ function encodeOptions(name, options) {
 	});
 }
 
-/** What run_luau says about its Luau, without what every one that worked has. No label is one of render.ts, which quotes a string that has those. */
-function sayOf({ ok, value, logs, note, truncated, ...rest }) {
-	if (ok !== true || !Array.isArray(logs) || Object.keys(rest).length > 0) return undefined;
-	const said = [value === undefined ? "nil" : typeof value === "string" ? value : stringify(value)];
-	if (note !== undefined) said.push("note: " + note);
-	if (logs.length > 0) said.push("printed" + (truncated === true ? " (clipped)" : "") + ":", ...logs);
-	return said.join("\\n");
-}
+${snippetWords.toString()}
 
 /** A reply reads as the object it is, but its text stays outside until the script looks into it: many only pass it on. */
 function openLater(id, names, isSnippet, text, words) {
@@ -145,7 +139,7 @@ function openLater(id, names, isSnippet, text, words) {
 	if (!fields.includes("text")) {
 		// Left out of its fields, so that a returned reply doesn't say everything twice.
 		const own = (value) => void Object.defineProperty(reply, "text", { value, enumerable: true, configurable: true, writable: true });
-		Object.defineProperty(reply, "text", { configurable: true, get: () => (isSnippet ? sayOf(read().data) : undefined) ?? words ?? stringify(read().data), set: own });
+		Object.defineProperty(reply, "text", { configurable: true, get: () => (isSnippet ? snippetWords(read().data, stringify) : undefined) ?? words ?? stringify(read().data), set: own });
 	}
 	envelopes.set(reply, "reply");
 	unopened.set(reply, () => (opened === undefined && Object.keys(reply).join() === names ? id : undefined));

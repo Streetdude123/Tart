@@ -299,7 +299,7 @@ describe("withErrorHint", () => {
 		const hung = withErrorHint("server:\nerror: the snippet was still running after 20s and was cancelled");
 		assert.match(hung, /^hint: .*GetPlayers/);
 		assert.equal(withErrorHint(hung), hung);
-		assert.match(withErrorHint("error: waitUntil: Requested module experienced an error while loading"), /must start with `return`/);
+		assert.match(withErrorHint("error: waitUntil: Requested module experienced an error while loading"), /a Luau body that returns one/);
 		assert.equal(withErrorHint("TypeError: not a function"), "TypeError: not a function");
 	});
 

@@ -4,8 +4,14 @@ import type { LuauPayload } from "./codemode/luau-history.js";
 
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_REMEMBERED = 20;
+/** The Luau of a playtest's run, in the order it goes. */
+export const RUN_STEPS = [
+	{ name: "server", context: "server" },
+	{ name: "client", context: "client" },
+	{ name: "check", context: "server" },
+] as const;
 /** The arguments that hold Luau, in whichever tool has them. */
-const LUAU_ARGUMENTS = new Set(["code", "server", "client", "waitUntil", "assertion", "source"]);
+const LUAU_ARGUMENTS = new Set<string>(["code", ...RUN_STEPS.map(({ name }) => name), "waitUntil", "assertion", "source"]);
 
 /** The Luau a tool's arguments run. A `source` is only kept, and a file isn't opened for this. */
 export function snippetsIn(args: Record<string, unknown>): string[] {

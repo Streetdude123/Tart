@@ -2,9 +2,10 @@ import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { hintIn, isErrorLine } from "./bridge/game-errors.js";
 import { launchNotes, type Launch } from "./bridge/ready.js";
 import type { ProgressUpdate } from "./bridge/session.js";
+import { RUN_STEPS } from "./luau-files.js";
 import { RequestLimits, cleanupLimits, type CallLimits } from "./limits.js";
-import { compact } from "./query.js";
-import { errorResult, textOf } from "./results.js";
+import { compact, withoutServerParams } from "./query.js";
+import { errorResult, snippetWords, textOf } from "./results.js";
 
 export interface ToolCaller {
 	call(
@@ -56,13 +57,15 @@ export function extendPlaytestTool(tool: Tool): Tool {
 }
 
 const FOR_RUN = Object.keys(RUN_EXTRA_PROPERTIES).filter((name) => name !== "format");
-const FOR_START = ["players", "scripts", "variables", "lag", "device", "ready"];
+/** What an action takes besides `action`, for those that take little. */
+const TAKES: Record<string, readonly string[]> = { stop: ["logs"], status: [] };
 const NOT_GIVEN = new Set<unknown>([undefined, null, "", false]);
 
 /** What an action other than run would leave out without a word, as a refusal. */
 export function findUnused(args: Record<string, unknown>): string | undefined {
-	const { action } = args;
-	const unused = (action === "start" ? FOR_RUN : [...FOR_RUN, ...FOR_START]).filter((name) => !NOT_GIVEN.has(args[name]) && !(action === "stop" && name === "logs"));
+	const { action, format: _format, ...given } = withoutServerParams(args);
+	const takes = TAKES[String(action)];
+	const unused = Object.keys(given).filter((name) => !NOT_GIVEN.has(given[name]) && (takes ? !takes.includes(name) : FOR_RUN.includes(name)));
 	if (unused.length === 0) return undefined;
 	const isForRun = unused.some((name) => FOR_RUN.includes(name));
 	return `action "${String(action)}" has no use for ${unused.join(", ")}, so nothing was done. ${isForRun ? 'action "run" starts a playtest, runs them and stops it; in one that is open already, use run_luau with context "server" or "client"' : 'They are for action "start" or "run"'}`;
@@ -76,14 +79,8 @@ interface Launched extends Launch {
 
 /** Without the lines on the game's errors, which the reply to the stop has for the whole test. */
 function snippetText(result: CallToolResult): string {
-	const { ok, value, logs, note, gameErrors: _errors, ...rest } = result.structuredContent ?? {};
-	if (ok === true && Array.isArray(logs) && Object.keys(rest).length === 0) {
-		const said = [value === undefined ? "nil" : typeof value === "string" ? value : JSON.stringify(value)];
-		if (note !== undefined) said.push(`note: ${String(note)}`);
-		if (logs.length > 0) said.push("printed:", ...logs.map(String));
-		return said.join("\n");
-	}
-	return textOf(result.content.filter((block) => block.type !== "text" || !isErrorLine(block.text))).trim();
+	const { gameErrors: _errors, ...data } = result.structuredContent ?? {};
+	return snippetWords(data, JSON.stringify) ?? textOf(result.content.filter((block) => block.type !== "text" || !isErrorLine(block.text))).trim();
 }
 
 /** What a snippet gave, without what every one that worked has, and without the game's errors, which the notes have. */
@@ -111,20 +108,13 @@ export async function runPlaytestOnce(
 	onProgress?: (update: ProgressUpdate) => void,
 	limits: CallLimits = new RequestLimits(),
 ): Promise<CallToolResult> {
-	const { server, client, check, waitUntil, logs, format, timeoutSeconds = DEFAULT_RUN_TIMEOUT_SECONDS, ...forStart } = args;
-	if (server !== undefined && (typeof server !== "string" || !server)) {
-		return errorResult("server must be a non-empty string");
+	const { waitUntil, logs, format, timeoutSeconds = DEFAULT_RUN_TIMEOUT_SECONDS, ...others } = args;
+	const forStart = Object.fromEntries(Object.entries(others).filter(([name]) => !RUN_STEPS.some((step) => step.name === name)));
+	for (const name of ["waitUntil", ...RUN_STEPS.map((step) => step.name)]) {
+		if (args[name] !== undefined && (typeof args[name] !== "string" || !args[name])) return errorResult(`${name} must be a non-empty string`);
 	}
-	if (client !== undefined && (typeof client !== "string" || !client)) {
-		return errorResult("client must be a non-empty string");
-	}
-	if (check !== undefined && (typeof check !== "string" || !check)) {
-		return errorResult("check must be a non-empty string");
-	}
-	if (waitUntil !== undefined && (typeof waitUntil !== "string" || !waitUntil)) {
-		return errorResult("waitUntil must be a non-empty string");
-	}
-	if (waitUntil !== undefined && server === undefined && client === undefined && check === undefined) {
+	const steps = RUN_STEPS.filter(({ name }) => args[name] !== undefined);
+	if (waitUntil !== undefined && steps.length === 0) {
 		return errorResult("waitUntil is what server, client or check waits for, and none was given");
 	}
 	if (logs !== undefined && typeof logs !== "boolean") {
@@ -167,23 +157,10 @@ export async function runPlaytestOnce(
 
 	try {
 		reportStep("playtest started");
-		if (typeof server === "string") {
-			const callArgs: Record<string, unknown> = { code: server, context: "server", ...asked };
-			if (typeof waitUntil === "string") callArgs.waitUntil = waitUntil;
-			const res = await service.call(prefix + "run_luau", callArgs, onProgress, limits);
-			add("server", res);
-			reportStep("server done");
-		}
-		if (typeof client === "string") {
-			const callArgs: Record<string, unknown> = { code: client, context: "client", ...asked };
-			if (typeof waitUntil === "string" && typeof server !== "string") callArgs.waitUntil = waitUntil;
-			const res = await service.call(prefix + "run_luau", callArgs, onProgress, limits);
-			add("client", res);
-			reportStep("client done");
-		}
-		if (typeof check === "string") {
-			add("check", await service.call(prefix + "run_luau", { code: check, context: "server", ...asked, ...(server === undefined && client === undefined && waitUntil !== undefined && { waitUntil }) }, onProgress, limits));
-			reportStep("check done");
+		for (const [index, { name, context }] of steps.entries()) {
+			const wait = index === 0 && waitUntil !== undefined && { waitUntil };
+			add(name, await service.call(prefix + "run_luau", { code: args[name], context, ...asked, ...wait }, onProgress, limits));
+			reportStep(`${name} done`);
 		}
 		if (logs) {
 			const [serverLogs, clientLogs] = await bothLogs(service, prefix, onProgress, limits);

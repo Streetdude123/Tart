@@ -279,7 +279,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		const mine = new Set<string>();
 		const notes = new Set<string>();
 		/** What calls didn't do as asked, which their script may not have returned. */
-		const notices = new Set<string>();
+		const notices = new Map<string, string>();
 		const deadline = new Deadline(timeoutMs, limits);
 
 		const route = async (base: string, args: Record<string, unknown>, limits: CallLimits, place?: string): Promise<InvokeResult> => {
@@ -373,7 +373,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 				throw new Error(why);
 			}
 
-			if (typeof result.notice === "string") notices.add(`${base}: ${result.notice}`);
+			if (typeof result.notice === "string") notices.set(result.notice, base);
 			// Structured data replaces the text that repeats it. Text that was asked for stays text, even if it would parse.
 			const data = result.structuredContent ?? (args.format === "text" ? undefined : tryParseJson(text));
 			const reply: Record<string, unknown> = data !== undefined ? { data } : { text };
@@ -447,7 +447,7 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 		const images = execResult.images.map((index) => collectedImages[index]!);
 		const tip = tips.next(steps);
 		const shown = sections.join("\n\n");
-		const untold = [...notices].filter((notice) => !shown.includes(notice.slice(notice.indexOf(": ") + 2)));
+		const untold = [...notices].filter(([notice]) => !shown.includes(notice)).map(([notice, tool]) => `${tool}: ${notice}`);
 		return { content: [{ type: "text", text: [hintOnce(shown), ...untold, ...notes, ...(tip ? [tip] : [])].join("\n\n") }, ...images] };
 	};
 

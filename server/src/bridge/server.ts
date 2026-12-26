@@ -788,7 +788,7 @@ async function invokeTool(
 		// Through the same finishing pass as a direct MCP call, so a snippet that draws a Canvas
 		// gets the PNG written whichever side asked for the tool.
 		const reply = await whileAsked(socket, msg.id, params.remainingMs, async (limits) => {
-			const { target, problem } = await routeFor(owner, args, limits.signal, about);
+			const { target, problem } = await routeFor(owner, name, args, limits.signal, about);
 			if (!target) throw new Error(problem ?? "the Studio window's connection dropped, so it didn't run");
 			return callWithLibs(owner, target, name, { ...args, __depth: depth + 1, __test: about }, toCall(caller, msg.call), limits, from);
 		});

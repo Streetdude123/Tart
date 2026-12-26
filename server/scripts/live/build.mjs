@@ -155,6 +155,8 @@ function buildRepo(label, repo) {
 		mkdirSync(homeOf(label, window), { recursive: true });
 		writeFileSync(join(homeOf(label, window), "token"), token);
 	}
+	const rojo = join("src", "rojo");
+	if (existsSync(join(repo, rojo))) cpSync(join(repo, rojo), join(dir, rojo), { recursive: true });
 	const entry = join(dir, "plugin", "init.server.luau");
 	cpSync(join(repo, "src", "plugin"), join(dir, "plugin"), { recursive: true });
 	writeFileSync(entry, rewireEntry(readFileSync(entry, "utf8").replaceAll("\r\n", "\n"), label, token));

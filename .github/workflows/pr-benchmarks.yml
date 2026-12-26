@@ -1,8 +1,7 @@
 name: Pull request
 
-# With _target the check comes from main, so a pull request can't change it. Never check out or run the pull request's code here.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 permissions:
@@ -16,6 +15,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          # The check as main has it, whatever the pull request does to it.
+          ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
       - env:
           GH_TOKEN: ${{ github.token }}

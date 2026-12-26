@@ -61,7 +61,8 @@ end
 function methods.Click(first: any, ...: any)
 	local rest = table.pack(...)
 	as("Click", function()
-		local isSaid = type(first) == "string" and not tonumber(first)
+		-- A place takes two numbers, so one is what a button says.
+		local isSaid = type(first) == "string" and not (tonumber(first) and tonumber(rest[1]))
 		click(if isSaid then Screen.Button(first) else first, table.unpack(rest, 1, rest.n))
 	end)
 end

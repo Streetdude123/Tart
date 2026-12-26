@@ -28,16 +28,19 @@ local function open(isDeferred: boolean?): any
 		game[name] = service.signals[name]
 	end
 	local warned: { string } = {}
+	-- `scripts` are those of the place.
+	local studio: any = { scripts = {} }
 	local Steps = loadPlugin("Exec/Steps", { globals = {
 		game = game,
 		Instance = service.Instance,
 		os = { clock = function() return os.clock() + later end },
 		warn = function(text: string) table.insert(warned, text) end,
 		Enum = { FinishRecordingOperation = { Commit = "Commit" } },
-	}, modules = { Scope = loadPlugin("Exec/Scope") } })
+	}, modules = { Scope = loadPlugin("Exec/Scope"), Query = { Scripts = function(): any return studio.scripts end } } })
 	local Runner = loadPlugin("Exec/Runner")
 	Runner.Record = Steps.Begin
-	local studio: any = { folder = folder, history = service, Steps = Steps, warned = warned, Runner = Runner }
+	studio.folder, studio.history, studio.Steps = folder, service, Steps
+	studio.warned, studio.Runner = warned, Runner
 	function studio.part(name: string): any
 		return Scripts.new("Part", name, folder)
 	end
@@ -491,6 +494,18 @@ Spec["what others did in the place is told from Tart's own work, even under Tart
 	wrote.pass(2)
 	wrote.run("return 1", function() wrote.typed("ServerScriptService.Shop") end)
 	expectContains(wrote.Steps.OthersDid(), "ScriptService.Shop")
+
+	-- A module that code requires may type too, but only one with the words for it.
+	for _, isTyper in { false, true } do
+		for _, isOver in { false, true } do
+			local required = fresh()
+			required.pass(2)
+			required.scripts = { { Source = "return {}" }, { Source = if isTyper then 'game:GetService("ScriptEditorService")' else "return 1" } }
+			required.run("require(game.ReplicatedStorage.Writer)()", function() if not isOver then required.typed("Shop") end end)
+			if isOver then required.typed("Shop") end
+			assert((required.Steps.OthersDid() == nil) == isTyper, `{if isTyper then "the module's" else "the person's"} typing is taken for the other's`)
+		end
+	end
 
 	local before = open()
 	before.Steps.Listen()

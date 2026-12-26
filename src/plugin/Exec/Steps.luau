@@ -18,6 +18,7 @@ local hasAnswer: boolean, isEdit: boolean = pcall(RunService.IsEdit, RunService)
 local History: any = if hasAnswer and isEdit then game:GetService("ChangeHistoryService") else nil
 
 local Hands = require(script.Parent.Hands)
+local Query = require(script.Parent.Parent.Lib.Query)
 local Scope = require(script.Parent.Scope)
 
 local Steps = { CanRecord = History ~= nil }
@@ -46,6 +47,8 @@ type Open = {
 	changed: (() -> boolean)?,
 	hearing: Hearing,
 	mayType: boolean,
+	-- What it requires may type too, which only the place's scripts tell.
+	requires: boolean,
 	scope: any,
 	edited: Edited?,
 }
@@ -75,7 +78,8 @@ local MOST_REMOVALS = 200
 local WAYS_TO_UNTRACKED = { "Source", "Archivable", ".lib", "require", ".state" }
 local MOST_REMEMBERED = 10
 -- Code with none of these can't change the text in an open script's editor as typing does: setting its Source isn't heard there.
-local WAYS_TO_TYPE = { "ScriptEditorService", ".lib", "require", ".state" }
+local TYPES = "ScriptEditorService"
+local WAYS_TO_TYPE = { TYPES, ".lib", ".state" }
 local HEARD_WITHIN_SECONDS = 1
 
 local count = 0
@@ -94,6 +98,7 @@ local madeAt: { [string]: number } = {}
 local edits: { Edited } = {}
 local undoing = 0
 local typedUntil = 0
+local requiredUntil = 0
 
 local function top(): string?
 	local can: boolean, name: string? = History:GetCanUndo()
@@ -295,12 +300,23 @@ local function undoTop(): (boolean, any)
 	return ok, problem
 end
 
+-- Whether a script in the place has what it takes to type. It reads every one, so it's asked last, once text did change.
+local function canScriptsType(): boolean
+	for _, script: any in Query.Scripts(game) do
+		local ok: boolean, source: any = pcall(function() return script.Source end)
+		if ok and string.find(source, TYPES, 1, true) then return true end
+	end
+	return false
+end
+
 -- Whether text that changed in a script's editor just now may be code's doing.
 local function mayHaveTyped(): boolean
+	local required: boolean = os.clock() < requiredUntil
 	for _, open in running do
 		if open.mayType then return true end
+		required = required or open.requires
 	end
-	return os.clock() < typedUntil
+	return os.clock() < typedUntil or required and canScriptsType()
 end
 
 -- From the plugin's first moment, or what the person did before it would count as nobody's.
@@ -354,6 +370,7 @@ function Steps.Begin(code: string): Step?
 		left = false,
 		refused = false,
 		mayType = mentions(code, WAYS_TO_TYPE),
+		requires = string.find(code, "require", 1, true) ~= nil,
 		scope = scope,
 	}
 	-- Whatever changed before now is the run's that was last at work, or nobody's here.
@@ -382,6 +399,7 @@ function Steps.Begin(code: string): Step?
 		isOver = true
 		table.remove(running, table.find(running, open))
 		if open.mayType then typedUntil = os.clock() + HEARD_WITHIN_SECONDS end
+		if open.requires then requiredUntil = os.clock() + HEARD_WITHIN_SECONDS end
 		finishCut(open)
 		if open.ok then
 			-- Behind the signals of its last changes, and after the reply.

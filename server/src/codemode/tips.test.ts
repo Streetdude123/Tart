@@ -52,6 +52,13 @@ describe("a tip names the built-in for", () => {
 		assert.equal(tipFor(runs("return game.A.Source == 1"), plays(), runs("return game.A.Source == 1")), undefined);
 	});
 
+	it("going over all of game, Studio's own instances included, and not over one service", () => {
+		const loop = (root: string) => runs(`local out = {} for _, d in ${root}:GetDescendants() do table.insert(out, d.Name) end return out`);
+		assert.match(tipFor(loop("game")) ?? "", /tart\.Find\("Part"\)/);
+		assert.equal(tipFor(loop("workspace")), undefined);
+		assert.equal(tipFor(loop("game.ServerStorage")), undefined);
+	});
+
 	it("polling until a window is there, and not until one is gone", () => {
 		assert.match(tipFor(places("A"), places("A"), places("A", "B")) ?? "", /tart\.open/);
 		assert.match(tipFor(status(), status("B")) ?? "", /tart\.open/);

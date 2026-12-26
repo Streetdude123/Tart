@@ -33,6 +33,8 @@ const inEdit = ({ tool, args }: Step) => tool === "run_luau" && (args.context ==
 const startsTest = ({ tool, args }: Step) => tool === "run_timeline" || (tool === "playtest" && (args.action === "start" || args.action === "run"));
 const writesSource = (step: Step) => inEdit(step) && /\.Source\s*=(?!=)/.test(ran(step, ".Source"));
 
+const LISTS_ALL = /\bgame\s*:\s*GetDescendants\s*\(/;
+
 const TIMED_WAIT = (() => {
 	const late = String.raw`os\.clock\(\)\s*-\s*\w+\s*>=?\s*[\d.]+`;
 	const condition = String.raw`(?:(?!\b(?:return|local|end|repeat|until|task|os)\b)[^;\n]){1,300}?`;
@@ -65,6 +67,11 @@ const TIPS: readonly Tip[] = [
 			const test = first < 0 ? -1 : steps.findIndex((step, at) => at > first && startsTest(step));
 			return test > 0 && steps.slice(test).some(writesSource);
 		},
+	},
+	{
+		tool: "run_luau",
+		says: 'tart.Find("Part") in Luau lists the place only, where game:GetDescendants() also has Studio\'s own UI, plugins and styles.',
+		fits: (steps) => steps.some((step) => step.tool === "run_luau" && LISTS_ALL.test(ran(step, "GetDescendants"))),
 	},
 	{
 		tool: "open",

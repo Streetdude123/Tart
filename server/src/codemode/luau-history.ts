@@ -15,8 +15,11 @@ type EditOutcome = { ok: true; sent: SentLuau; from: LuauPayload } | { ok: false
 const MAX_ENTRIES = 20;
 const PREVIEW_CHARS = 80;
 
+/** Overlaps count too: "0, 0" fits "0, 0, 0" at two places. */
 function countOf(source: string, text: string): number {
-	return source.split(text).length - 1;
+	let count = 0;
+	for (let at = source.indexOf(text); at !== -1; at = source.indexOf(text, at + 1)) count++;
+	return count;
 }
 
 /** With the line ends `source` has, since an agent sees and sends only one kind. */

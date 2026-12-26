@@ -17,13 +17,21 @@ const withoutComments = (text) => text.replace(/--\[(=*)\[[\s\S]*?\]\1\]/g, "").
 const parentOf = (path) => path.split("/").slice(0, -1).join("/");
 const nameOf = (file) => (file.endsWith("/init.luau") ? parentOf(file) : file.replace(/\.luau$/, "")).split("/").at(-1);
 
+/** What each text of a module says of itself: builds that are compared differ in few of them. */
+const known = new Map();
+
 export class PluginGraph {
 	#modules = new Map();
 	/** Modules nobody requires by a path that can be read here, so anything may use them. */
 	loose = [];
 
 	constructor(files) {
-		for (const [file, text] of files) this.#modules.set(file, this.#read(file, withoutComments(text), files));
+		const names = [...files.keys()].join("\n");
+		for (const [file, text] of files) {
+			const key = [file, names, text].join("\n");
+			if (!known.has(key)) known.set(key, this.#read(file, withoutComments(text), files));
+			this.#modules.set(file, known.get(key));
+		}
 		const used = new Set([...this.#modules.values()].flatMap(({ needs, offers }) => [...needs, ...offers.values()]));
 		this.loose = [...this.#modules.keys()].filter((file) => file !== ENTRY && !file.startsWith(TOOLS) && !used.has(file));
 	}

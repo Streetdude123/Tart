@@ -225,6 +225,13 @@ describe("tart.sync", () => {
 		assert.deepEqual(doors.Other.asked, []);
 	});
 
+	test("says so when somebody connected the window already", async (t) => {
+		const door = fakeDoor({ before: "game", status: "Connected", address: "http://localhost:34872" });
+		const { syncOf } = await setUp(t, { Mine: door });
+		assert.match(await syncOf(project()), /is in sync with game \(port 34872\) already/);
+		assert.deepEqual(door.asked, []);
+	});
+
 	test("leaves a window alone that is syncing with something else, or that Rojo asks about something else", async (t) => {
 		for (const status of ["Connected", "Asking"]) {
 			const door = fakeDoor({ before: "game", status, address: "http://localhost:5000" });

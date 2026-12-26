@@ -162,7 +162,7 @@ export class Syncing {
 		}
 		if (look.status === "Connected") {
 			this.remember(session, asked, serving);
-			return `${handle} is in sync with ${served} already, and gets each change to its files by itself`;
+			return `${handle} is in sync with ${serving.name} (port ${serving.port}) already, and gets each change to its files by itself`;
 		}
 		return this.connect(session, asked, serving, look, limits);
 	}

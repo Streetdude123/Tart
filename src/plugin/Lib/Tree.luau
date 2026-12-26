@@ -95,7 +95,7 @@ local WRITTEN: { [string]: (any) -> string? } = {
 		return `{join(c.X, c.Y, c.Z)} rot {join(math.deg(x), math.deg(y), math.deg(z))}`
 	end,
 	EnumItem = function(item): string return item.Name end,
-	Font = function(font): string return `{string.match(font.Family, "([^/]+)%.json$") or font.Family} {font.Weight.Name}` end,
+	Font = function(font): string return `{string.match(font.Family, "([^/]+)%.json$") or font.Family} {font.Weight.Name}{if font.Style == Enum.FontStyle.Italic then " Italic" else ""}` end,
 	Instance = function(instance): string return instance:GetFullName() end,
 	Content = function(content): string return if content.Uri then `"{content.Uri}"` else content.SourceType.Name end,
 	["nil"] = function(): string? return nil end,
@@ -126,21 +126,28 @@ type Shared = { class: string, facts: { [string]: string }, text: string }
 local OWN_WINDOWS: { [string]: boolean } = { BubbleChat = true, Chat = true, Freecam = true }
 
 local function word(fact: Fact): string
-	return if fact.key == "size" then `size {fact.text}` elseif string.sub(fact.key, 1, 1) == "#" then fact.key else `{fact.key}={fact.text}`
+	return if fact.key == "size" then (if fact.text == "none" then "no size" else `size {fact.text}`) elseif string.sub(fact.key, 1, 1) == "#" then fact.key else `{fact.key}={fact.text}`
 end
 
--- Where it is, and how big if that is worth comparing with others.
+local function at(frame: CFrame): string
+	local place: string = `at {written(frame)}`
+	return (string.gsub(place, " rot 0,0,0$", ""))
+end
+
+-- Where it is, and how big.
 local function placed(instance: any): (string?, string?)
 	if instance:IsA("BasePart") then
-		local x, y, z = instance.CFrame:ToOrientation()
-		local turned: string = join(math.deg(x), math.deg(y), math.deg(z))
-		return `at {written(instance.Position)}{if turned == "0,0,0" then "" else ` rot {turned}`}`, written(instance.Size)
+		return at(instance.CFrame), written(instance.Size)
 	elseif instance:IsA("Model") and not instance:IsA("WorldRoot") then
 		local frame: CFrame, size: Vector3 = instance:GetBoundingBox()
 		if size.Magnitude == 0 then return nil, nil end
-		return `at {join(frame.X, frame.Y, frame.Z)}`, written(size)
+		return at(frame), written(size)
 	elseif instance:IsA("GuiObject") then
-		return `at {written(instance.AbsolutePosition)} size {written(instance.AbsoluteSize)} px`, nil
+		-- One in no screen has no place on it yet, and a Size in pixels alone is listed as what was set.
+		local size: Vector2, wanted: UDim2 = instance.AbsoluteSize, instance.Size
+		if size.X == 0 and size.Y == 0 then return nil, nil end
+		local isAsSet: boolean = wanted.X.Scale == 0 and wanted.Y.Scale == 0 and wanted.X.Offset == size.X and wanted.Y.Offset == size.Y
+		return `at {written(instance.AbsolutePosition)}`, if isAsSet then nil else `{written(size)} px`
 	elseif instance:IsA("LuaSourceContainer") then
 		return `{Query.LinesOf(instance)} lines`, nil
 	end
@@ -244,9 +251,12 @@ local function describe(reading: Reading, among: Shared?): string
 			if not said[key] then table.insert(missing, key) end
 		end
 		table.sort(missing)
+		-- What a rule styles is not a property of the rule, and a size is worked out.
+		local isListed: boolean = not reading.instance:IsA("StyleRule")
 		for _, key in missing do
-			local isRead: boolean, text: any = pcall(valueOf, reading.instance, key)
-			table.insert(words, `{key}={if isRead and text then text else "none"}`)
+			local isRead: boolean, text: any = false, nil
+			if isListed and key ~= "size" then isRead, text = pcall(valueOf, reading.instance, key) end
+			table.insert(words, word({ key = key, text = if isRead and text then text else "none" }))
 		end
 	end
 	return table.concat(words, " ")
@@ -352,6 +362,13 @@ return function(root: (Instance | { Instance })?, depth: number?): string
 			text, unlisted, isCut = list(roots, deepest, MAX_CHARACTERS, known)
 			deepest -= 1
 		until not isCut or deepest < 1
+	end
+	if root == nil or root == game then
+		local unknown: { string } = {}
+		for _, service in Query.UnknownServices() do
+			table.insert(unknown, `{service.ClassName} +{#service:GetDescendants()} inside`)
+		end
+		if #unknown > 0 then text = `{text}\n-- not read as part of the place: {table.concat(unknown, ", ")}` end
 	end
 	if unlisted == 0 then return text end
 	return `{text}\n-- {unlisted} more not listed: Tree(one of these), or Tree(root, depth) for all down to a depth`

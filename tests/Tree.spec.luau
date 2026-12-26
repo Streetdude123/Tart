@@ -13,6 +13,7 @@ local PROPERTIES = {
 	Decal = { { Name = "Texture" }, { Name = "ColorMap" }, { Name = "Name" } },
 	ImageButton = { { Name = "HoverImage" }, { Name = "Image" }, { Name = "BackgroundColor" }, { Name = "BackgroundColor3" } },
 	BrickColorValue = { { Name = "Value" } },
+	Model = { { Name = "PrimaryPart" } },
 	StringValue = { { Name = "Value" } },
 }
 local modified: { [any]: { [string]: boolean } } = {}
@@ -48,7 +49,7 @@ end
 Spec["Tree says of each instance what it is, where it is and what was set on it, each thing once"] = function()
 	local place: any = Instance.new("DataModel")
 	local harbor = make("Folder", "Harbor", place:GetService("Workspace"))
-	local dock = make("Part", "Dock", harbor, { Position = Roblox.Vector3.new(1, 2.5, 0), Size = Roblox.Vector3.new(4, 1, 0.1), Anchored = true, Color = Roblox.Color3.new(1, 0, 0) })
+	local dock = make("Part", "Dock", harbor, { CFrame = Roblox.CFrame.new(1, 2.5, 0), Size = Roblox.Vector3.new(4, 1, 0.1), Anchored = true, Color = Roblox.Color3.new(1, 0, 0) })
 	dock:SetAttribute("Price", 5)
 	dock:AddTag("Solid")
 	make("Decal", "Decal", dock, { Texture = "rbxassetid://5" })
@@ -68,7 +69,7 @@ Spec["Tree says once what most children share, and of each only what differs"] =
 	local place: any = Instance.new("DataModel")
 	local crates = make("Folder", "Crates", place:GetService("Workspace"))
 	for index = 1, 4 do
-		local crate = make("Part", `Crate{index}`, crates, { Position = Roblox.Vector3.new(index, 0, 0), Size = Roblox.Vector3.new(4, 4, if index == 3 then 9 else 4), Anchored = index ~= 4 or nil })
+		local crate = make("Part", `Crate{index}`, crates, { CFrame = Roblox.CFrame.new(index, 0, 0), Size = Roblox.Vector3.new(4, 4, if index == 3 then 9 else 4), Anchored = index ~= 4 or nil })
 		if index ~= 2 then crate:SetAttribute("Price", 5) end
 		crate:SetAttribute("Row", 1)
 	end
@@ -91,6 +92,23 @@ Spec["Tree leaves out only what another property says, and keeps a long text who
 	assert(string.find(lines[3], "BackgroundColor3=#FFFFFF HoverImage=\"rbxassetid://6\" Image=\"rbxassetid://6\"", 1, true), lines[3])
 	expect(lines[4], " Team (BrickColorValue) Value=Bright red")
 	expect(lines[5], ` Motto (StringValue) Value="{string.rep("a", 79)}…(+3)"`)
+end
+
+Spec["Tree says which of several has no size, how a model is turned, and where a part is that another names"] = function()
+	local place: any = Instance.new("DataModel")
+	local yard = make("Folder", "Yard", place:GetService("Workspace"))
+	for index = 1, 3 do
+		local cart = make("Model", `Cart{index}`, yard)
+		cart.PrimaryPart = make("Part", "Bed", cart, { CFrame = Roblox.CFrame.new(index, 0, 0) * Roblox.CFrame.Angles(0, if index == 2 then math.rad(90) else 0, 0), Size = Roblox.Vector3.new(4, 4, 4) })
+	end
+	make("Model", "Empty", yard)
+	expect(load(place)(yard, 1), "Yard (Folder), each a Model with size 4,4,4 unless it says otherwise:\n Cart1 at 1,0,0 +1 inside\n Cart2 at 2,0,0 rot 0,90,0 +1 inside\n Cart3 at 3,0,0 +1 inside\n Empty no size\n-- 3 more not listed: Tree(one of these), or Tree(root, depth) for all down to a depth")
+
+	local engine = make("Model", "Engine", place:GetService("Workspace"))
+	local core = make("Part", "Core", engine)
+	engine.PrimaryPart = core
+	modified[engine].PrimaryPart = true
+	assert(string.find(load(place)(engine), "PrimaryPart=Core\n", 1, true), load(place)(engine))
 end
 
 Spec["Tree reads only so many of a crowd, lets frames through, and counts the rest"] = function()

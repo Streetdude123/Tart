@@ -373,6 +373,7 @@ Spec["search_scripts takes a query the way that finds something, and says which 
 		["ten = '10%'"] = "-- found as plain text\n=== ReplicatedStorage.Shared.Pricing",
 		["sell("] = "-- found as plain text\n=== ServerScriptService.Shop",
 		["shop.SELL"] = "-- found as plain text in any case\n=== ServerScriptService.Shop",
+		["nothing|shop.SELL"] = "-- found as plain text in any case\n=== ServerScriptService.Shop",
 		["Shop%.sell|'10%'"] = "-- found either side of |\n=== ServerScriptService.Shop",
 		["return 1\nend"] = "=== ServerScriptService.Shop",
 		["gems"] = "no script under the place matched",

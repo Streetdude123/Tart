@@ -178,7 +178,7 @@ How long single calls take, in one Studio window. This was measured separately, 
 
 | | Roblox | Gizmo | Tart |
 |---|---:|---:|---:|
-| Text an agent gets before any work, tokens | 27,000, or 2,800 where tools load on demand | 1,013 | **751** |
+| Text an agent gets before any work, tokens | 27,000, or 2,800 where tools load on demand | 1,013 | **838** |
 | `run_luau` | 83 ms | 50 ms | **17 ms** |
 | Find, change and verify parts | 83 ms | 49 ms | **17 ms** |
 | `capture_view`, two views | | 2,093 ms | **557 ms** |

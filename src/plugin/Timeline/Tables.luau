@@ -32,6 +32,9 @@ end
 function Tables.New(send: Send, lost: (key: string, problem: any) -> ()): Tables
 	-- Weak, since only code that still has a table can change it.
 	local held: { [any]: Held } = setmetatable({}, { __mode = "k" }) :: any
+	-- When each came, since an old table of a key may have changes that a newer one must not lose to.
+	local came: { [any]: number } = setmetatable({}, { __mode = "k" }) :: any
+	local count = 0
 	-- Changed ones must live until they are sent, even when a newer value has taken their place.
 	local kept: { [any]: boolean } = {}
 	local own = {}
@@ -45,6 +48,8 @@ function Tables.New(send: Send, lost: (key: string, problem: any) -> ()): Tables
 		if not converts then return end
 		under[key] = plain
 		held[value] = under
+		count += 1
+		came[value] = count
 	end
 
 	function own.Has(key: string, value: any): boolean
@@ -53,7 +58,15 @@ function Tables.New(send: Send, lost: (key: string, problem: any) -> ()): Tables
 
 	function own.Send()
 		table.clear(kept)
-		for value, under in table.clone(held) do
+		local values = {}
+		for value in held do
+			table.insert(values, value)
+		end
+		table.sort(values, function(one, other)
+			return came[one] < came[other]
+		end)
+		for _, value in values do
+			local under = held[value]
 			local converts, now = pcall(Serialize.ToJsonValue, value)
 			for key, was in table.clone(under) do
 				if converts and isSame(now, was) then continue end

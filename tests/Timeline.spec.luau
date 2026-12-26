@@ -4,6 +4,7 @@
 
 local expectContains = require("./expectContains")
 local fakePlaytest = require("./fakePlaytest")
+local loadPlugin = require("./loadPlugin")
 
 local Spec = {}
 
@@ -74,6 +75,23 @@ end
 Spec["a field an event doesn't have is named, not ignored"] = function()
 	local _, text = run({ events = { server(0, "return 1", { name = "setup" }) } })
 	expectContains(text, "events[1] can't take name; an event has at, context")
+end
+
+Spec["what code changed in several tables of one key is sent in the order it got them"] = function()
+	local sent: { number } = {}
+	local tables = loadPlugin("Timeline/Tables", {}).New(function(_: string, value: any)
+		table.insert(sent, value.at)
+	end, error)
+	for at = 1, 30 do
+		local value: any = {}
+		tables.Hold("state", value)
+		value.at = at
+	end
+	tables.Send()
+	for index, at in sent do
+		assert(at == index, `number {at} went {index}th`)
+	end
+	assert(#sent == 30)
 end
 
 return Spec

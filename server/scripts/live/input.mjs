@@ -7,7 +7,7 @@ const ROUNDS = 3;
 export const input = {
 	name: "input-seen",
 	seconds: 4,
-	proves: "the line right after each input call sees what the call did, and a press is down for at least one drawn frame; run_luau has it too, and lets go of what the code left down",
+	proves: "the line right after each input call sees what the call did, and a press is down for at least one drawn frame, and a path shows every corner to a game that draws 7 frames a second; run_luau has it too, and lets go of what the code left down",
 	async run({ studio }) {
 		const { wrong = {}, slowest } = await studio.probe("input", { args: { rounds: ROUNDS }, ...client(1), timeoutSeconds: 40 });
 		const problems = Object.entries(wrong).map(([name, why]) => `${name}: ${why}`);

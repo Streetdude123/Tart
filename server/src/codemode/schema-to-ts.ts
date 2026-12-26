@@ -174,8 +174,9 @@ return menu ~= nil and menu.Enabled, "the menu isn't up"
 const INPUT_GUIDE = `A player's keys, mouse and fingers
 - tart.input, or plain input, in Luau with context client: run_luau, playtest's client and a timeline's client events. It goes the way a real press does, so keybinds, buttons and the default movement all see it.
 - input.Tap("E"), input.Hold("W"), input.Release("W"), input.Type("hello")
-- input.Click(button, "right"), input.Move(gui), input.Drag(from, to), input.Scroll(list, -3)
-- input.Touch(button, 1), or a path: input.Touch({100, 500, 300, 500}, 0.3)
+- input.Click(button, "right"), input.Move(gui), input.Drag(from, to, 0.5), input.Scroll(list, -3)
+- input.Touch(button, 1). The number is seconds, 0.2 for a stroke when left out.
+- To rub or trace, a path: input.Drag({100, 500, 300, 500, 300, 700}, 1), and the same for Touch. The game gets every corner, in a frame of its own, so many corners take longer in a window that draws slowly.
 - Name a GuiObject, or x, y from the corner of the full screen. One that is only just coming up is waited for.
 - Each returns once the game has seen it, and fails with the reason if it can't be done. What is still held is let go as the code ends.
 - To walk, hold a movement key: Humanoid:Move is undone by the default controls each frame.`;

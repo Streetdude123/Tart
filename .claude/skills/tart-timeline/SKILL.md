@@ -80,13 +80,16 @@ Drives the real input path, so keybinds, ContextActionService and UI see it like
 input:Tap("W", 0.4)              -- always released
 input:Hold("LeftShift")          -- released when the code ends
 input:Click(hud.Shop.Buy)        -- then "left" | "right" | "middle"
-input:Drag(item, slot)
+input:Drag(item, slot)           -- over 0.2 s; a third argument is the seconds
+input:Drag({100, 500, 300, 500, 300, 700}, 1)                 -- rub or trace: through every point
 input:Touch(button)              -- tap; second argument holds
 input:Touch({100, 500, 300, 500}, 0.3)                        -- swipe through points
 input:Touch({{300, 400, 200, 400}, {500, 400, 600, 400}}, 0.5) -- pinch: one list per finger
 input:Type("hello")
 input:Scroll(list, -3)
 ```
+
+Every corner of a path reaches the game in a drawn frame of its own, so a path of many points takes longer than its seconds in a window that draws slowly, and the output says so.
 
 Each call returns once the game has seen it, so check on the next line. Pass objects: one that isn't up yet is waited for, up to a second. `x, y` counts from above the top bar, unlike `AbsolutePosition`. A call that can't be done (covered, off screen, `Escape`) raises an error that says why; wrap it in `pcall` to go on.
 

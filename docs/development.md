@@ -77,8 +77,8 @@ setting `ReloadLocalPluginsOnChange` is on.
 ## With real agents
 
 What a real agent pays and gets right is measured apart, and costs money: about $0.80 a round of the twenty tasks of
-FOUR-WAY.md for Tart, $5.40 for all four products. The twenty in `tasks-played.mjs`, which play the running game, came later
-and haven't been priced; `--tasks` picks which to run. It stops at `--limit` dollars, 10 unless you say otherwise.
+FOUR-WAY.md for Tart, $5.40 for all four products. The twenty in `tasks-played.mjs`, which play the running game, cost
+about $1.40 a round for Tart; `--tasks` picks which to run. It stops at `--limit` dollars, 10 unless you say otherwise.
 
 ```bash
 node server/scripts/agent-bench/run.mjs --products this,original --repeats 3 --out DIR

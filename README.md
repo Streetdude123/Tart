@@ -174,6 +174,17 @@ Each number is for doing the jobs once, the median of the five rounds. The lowes
 
 Tart costs less than Roblox's server and Chrrxs' at both kinds of work, and less than Gizmo where the game has to run. In the editor alone, the two are about level. Tart isn't best at everything: Chrrxs found unused style tokens for half the cost, and Gizmo fixed a shop screen in half the time. All four got nearly everything right, so these jobs don't show which one is more accurate. This is one model and one small game, without the guides that come with Tart and Gizmo. [How it was measured](server/scripts/agent-bench/FOUR-WAY.md).
 
+The table is from before Tart's largest update for agents, on 26 December 2026, and the four haven't been compared since. That update was measured by itself, with the same model, on eight other jobs that Tart was never tuned on. Seven of them play the running game:
+
+| | Before | After |
+|---|---:|---:|
+| Right answers | 16 of 16 | 16 of 16 |
+| Input tokens, all 8 jobs | 600k | **403k** |
+| Time, all 8 jobs | 406 s | **339 s** |
+| Cost, all 8 jobs, with nothing cached before | $0.77 | **$0.59** |
+
+A job costs 23% less on average, with a 95% range of 13% to 32%. These are other jobs, so don't take that off the numbers in the first table.
+
 How long single calls take, in one Studio window. This was measured separately, without Chrrxs' server. Medians of 30 rounds, or 10 for playtests:
 
 | | Roblox | Gizmo | Tart |

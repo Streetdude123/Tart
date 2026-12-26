@@ -36,6 +36,26 @@ What these numbers don't cover: one model, one small game, one computer, Studio 
 | 6 Noise floor | done | From round to round, what each product costs beside Tart moves by at most 11% either way (Gizmo 1.15 to 1.40, Roblox 2.83 to 3.33, Chrrxs 1.75 to 2.00), which is under the 15%. Tart on seven tasks run twice over, unchanged: 6% apart. The ranges over tasks are wider, since products differ by task far more than by chance. |
 | 7 Read | done | Below. |
 
+## Tart since then
+
+The four products were compared with Tart 79e5d4e and haven't been since. On 26 December 2026 Tart 268c54f and b3fec04 did eight tasks of `tasks-played.mjs`, twice each, one version after the other on the same computer, model and Studio. All 32 answers were right.
+
+| Whole round of 8 tasks | 268c54f | b3fec04 |
+|---|---:|---:|
+| cost from cold | $0.774 | $0.587 |
+| cost | $0.670 | $0.470 |
+| input tokens | 600k | 403k |
+| output tokens | 22.7k | 17.3k |
+| wall time | 406 s | 339 s |
+| tool calls | 47 | 40 |
+| failed calls | 6 | 2 |
+| pictures | 28 | 13 |
+
+- **The claim:** b3fec04 costs 0.77 times as much from cold, the geometric mean over tasks, with a 95% range over tasks of 0.68 to 0.87. No task cost more. Cost from cold was the measure chosen before the runs.
+- **Kept apart:** Tart was changed while reading runs of fourteen other tasks, and checked on six more. These eight were run only at the end, once for each version.
+- **What it doesn't show:** seven of the eight need a running game, so it says little about work in the editor alone. It is two rounds, not five. The other three products never did these tasks, so none of it carries over to the table above.
+- **Records:** [played-before](records/played-before) and [played-after](records/played-after). `run.mjs --report records/played-after` gives the numbers.
+
 ## The twelve new cases
 
 | Task | From | Game | Answer is in | Easy wrong answer | Judged by |

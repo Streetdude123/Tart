@@ -1,0 +1,11 @@
+{
+	"at": "2026-12-26T08:52:13.054Z",
+	"model": "claude-sonnet-5-6",
+	"effort": "medium",
+	"maxTurns": 30,
+	"claude": "2.1.353 (Claude Code)",
+	"studio": "version-9a13f27ba28b4ee5 245775312",
+	"products": {
+		"this": "Tart 268c54f The agent benchmark has twenty more tasks, about playing the running game with a player's own hands"
+	}
+}

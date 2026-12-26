@@ -57,6 +57,11 @@ function View.SaySwitchedOff(off: { [string]: true }): string?
 	return `not shown, as Enabled is false: {table.concat(names, ", ", 1, math.min(#names, MOST_NAMED))}{if more > 0 then ` and {more} more` else ""}`
 end
 
+-- In Edit the engine keeps Focus 20 studs ahead of a Scriptable camera, and turns a Fixed one towards its Focus.
+local function isFocusOfEngine(property: string, value: any, pose: CameraHold.Pose): boolean
+	return property == "Focus" and (value.Position - (pose.CFrame * CFrame.new(0, 0, -20)).Position).Magnitude < 0.1
+end
+
 -- Errors from `job` come back as the second value once everything is restored.
 function View.With(camera: Camera, job: (aim: Aim) -> ()): (boolean, any)
 	local deadline = Scope.Deadline()
@@ -70,7 +75,7 @@ function View.With(camera: Camera, job: (aim: Aim) -> ()): (boolean, any)
 	-- changing it makes the default camera script tear itself down.
 	local still = if RunService:IsRunning() then nil else Enum.CameraType.Scriptable
 	local properties = { "CameraType", "FieldOfView", "Focus", "CFrame" }
-	local hold = CameraHold.new(camera, properties)
+	local hold = CameraHold.new(camera, properties, if still then isFocusOfEngine else nil)
 	local selection = Selection:Get()
 	local connections: { RBXScriptConnection } = {}
 	local giveBack = Scope.Owe(function()

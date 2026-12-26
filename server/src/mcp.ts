@@ -470,7 +470,10 @@ async function findTarget(registry: SessionRegistry, name: string, given: Record
 	const recoverBy = Date.now() + RECOVER_MS;
 	for (;;) {
 		const exposed = registry.resolve(name);
-		const { target, problem } = exposed?.session?.isOpen ? await routeFor(exposed.session, args, asked?.again ? undefined : limits?.signal) : {};
+		// Studio draws no edit view during a playtest, so there is only the player's to take.
+		const test = /(^|__)capture_view$/.test(name) && contextOf(args) === undefined ? exposed?.session?.tests.about(undefined) : undefined;
+		const isPlayersView = test?.live && test.clients.length > 0;
+		const { target, problem } = exposed?.session?.isOpen ? await routeFor(exposed.session, isPlayersView ? { ...args, context: "client" } : args, asked?.again ? undefined : limits?.signal) : {};
 		if (target || problem) return { exposed, target, problem };
 		const until = asked?.again ? recoverBy : registry.expectedBy(name);
 		if (Date.now() >= until || (limits?.signal.aborted && !asked?.again)) return { exposed, target, problem };

@@ -86,7 +86,7 @@ local function resolve(path: string): Instance
 	local parts: { string } = string.split(path, ".")
 	for index: number, part: string in parts do
 		if index == 1 and part == "game" then continue end
-		local child: Instance? = instance:FindFirstChild(part)
+		local child: Instance? = instance:FindFirstChild(part) or (if instance == game then workspace:FindFirstChild(part) else nil)
 		if not child then error("Missing path: " .. path) end
 		instance = child
 	end

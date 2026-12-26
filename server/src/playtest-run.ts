@@ -23,7 +23,7 @@ const RUN_EXTRA_PROPERTIES: Record<string, unknown> = {
 	server: { type: "string", description: "Luau to run on server." },
 	client: { type: "string", description: "Luau to run on client 1." },
 	check: { type: "string", description: "Luau to run on server after client, such as to read what it changed." },
-	waitUntil: { type: "string", description: "Read-only Luau condition before server/client runs." },
+	waitUntil: { type: "string", description: "Read-only Luau condition that the first of server, client and check waits for." },
 	timeoutSeconds: {
 		type: "number",
 		description: `Limit for each of server, client and check. Defaults to ${DEFAULT_RUN_TIMEOUT_SECONDS}, max ${MAX_RUN_TIMEOUT_SECONDS}.`,
@@ -124,8 +124,8 @@ export async function runPlaytestOnce(
 	if (waitUntil !== undefined && (typeof waitUntil !== "string" || !waitUntil)) {
 		return errorResult("waitUntil must be a non-empty string");
 	}
-	if (waitUntil !== undefined && server === undefined && client === undefined) {
-		return errorResult("waitUntil is what server or client waits for, and neither was given");
+	if (waitUntil !== undefined && server === undefined && client === undefined && check === undefined) {
+		return errorResult("waitUntil is what server, client or check waits for, and none was given");
 	}
 	if (logs !== undefined && typeof logs !== "boolean") {
 		return errorResult("logs must be a boolean");
@@ -182,7 +182,7 @@ export async function runPlaytestOnce(
 			reportStep("client done");
 		}
 		if (typeof check === "string") {
-			add("check", await service.call(prefix + "run_luau", { code: check, context: "server", ...asked }, onProgress, limits));
+			add("check", await service.call(prefix + "run_luau", { code: check, context: "server", ...asked, ...(server === undefined && client === undefined && waitUntil !== undefined && { waitUntil }) }, onProgress, limits));
 			reportStep("check done");
 		}
 		if (logs) {

@@ -132,5 +132,5 @@ test("what an action would leave out is refused, naming the action that takes it
 	assert.match(findUnused({ action: "stop", scripts: [] }), /"stop" has no use for scripts/);
 	for (const args of [{ action: "start", players: 2, format: "json", logs: false, server: "" }, { action: "stop" }]) assert.equal(findUnused(args), undefined);
 	const service = { call: () => assert.fail("it started a playtest") };
-	assert.match((await runPlaytestOnce(service, "playtest", { action: "run", waitUntil: "return true" })).content[0].text, /neither was given/);
+	assert.match((await runPlaytestOnce(service, "playtest", { action: "run", waitUntil: "return true" })).content[0].text, /none was given/);
 });

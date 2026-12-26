@@ -1,7 +1,7 @@
 --!strict
 
--- Takes 1-6 pictures of the 3D view, or one on each of 1-6 devices, in edit or in a running test client, and
--- has the Tart server stitch them into one contact sheet: far fewer vision tokens than separate screenshots.
+-- Takes pictures of the 3D view, or one on each of 1-6 devices, in edit or in a running test client, and has
+-- the Tart server stitch up to six of them into one contact sheet: far fewer vision tokens than separate screenshots.
 --
 -- Edit and every test client go through the same steps: aim, wait until Studio has drawn that view, aim the next. The
 -- pictures come out some frames later, and the server reads them from where Studio wrote them.
@@ -38,6 +38,11 @@ for angle in ANGLE_DIRS do
 end
 table.sort(ANGLES)
 
+local MAX_VIEWS = 24
+local CAMERA_FIELDS = { name = true, pos = true, lookAt = true, fov = true }
+-- What Studio's own cameras can do.
+local MIN_FOV, MAX_FOV = 1, 120
+
 -- For a UI that never holds still.
 local UI_TIMEOUT = 0.5
 local AS_SEEN = "player"
@@ -46,7 +51,7 @@ local Tool = {}
 
 Tool.Definition = {
 	name = "capture_view",
-	description = "Captures 1-6 views (preset angles around a target OR custom cameras) into ONE labeled JPEG contact sheet, then restores the camera. context client captures the running game with its HUD hidden; without target, angles or cameras it is exactly what the player sees. Studio must not be minimized.",
+	description = "Captures up to 24 views (custom cameras, preset angles around a target, or both) into labeled JPEG contact sheets of up to six, then restores the camera. context client captures the running game with its HUD hidden; without target, angles or cameras it is exactly what the player sees. Studio must not be minimized.",
 	inputSchema = {
 		type = "object",
 		properties = {
@@ -64,7 +69,7 @@ Tool.Definition = {
 			},
 			cameras = {
 				type = "array",
-				description = "Custom shots (max 6), good for interiors and close-ups. Overrides angles.",
+				description = "Custom shots, good for interiors and close-ups. Without angles too, only these are taken.",
 				items = {
 					type = "object",
 					properties = {
@@ -83,7 +88,7 @@ Tool.Definition = {
 			},
 			maxSide = {
 				type = "integer",
-				description = "Max sheet width in pixels (default 1568, or 2048 past four views; never upscales the viewport).",
+				description = "Max width of a sheet in pixels (default 1568, or 2048 for one of five or six views; never upscales the viewport).",
 				minimum = 384,
 				maximum = 8000,
 			},
@@ -179,64 +184,98 @@ end
 
 type Arguments = { target: string?, angles: { string }?, cameras: { CameraSpec }?, devices: { string }?, maxSide: number? }
 
--- The views asked for and a line about their subject, or what is wrong with the request.
-local function planShots(arguments: Arguments, camera: Camera): ({ ShotPlan }?, string)
+-- The views asked for and a line about their subject, or what is wrong with the request. Whatever isn't done as asked
+-- goes in `unmet`.
+local function planShots(arguments: Arguments, camera: Camera, unmet: { string }): ({ ShotPlan }?, string)
 	local shots: { ShotPlan } = {}
+	local beyond: { string } = {}
 	local names: { [string]: number } = {}
 	local function add(name: string, pos: Vector3?, lookAt: Vector3?, fov: number?)
 		-- So that each can be told by its label.
 		local count = (names[name] or 0) + 1
 		names[name] = count
-		table.insert(shots, { name = if count > 1 then `{name} {count}` else name, pos = pos, lookAt = lookAt, fov = fov })
+		local label = if count > 1 then `{name} {count}` else name
+		if #shots == MAX_VIEWS then table.insert(beyond, label) return end
+		table.insert(shots, { name = label, pos = pos, lookAt = lookAt, fov = fov })
 	end
 
-	if type(arguments.cameras) == "table" and #arguments.cameras > 0 then
-		for index, spec in arguments.cameras do
-			local pos = if type(spec) == "table" then toVec3(spec.pos) else nil
-			local lookAt = if type(spec) == "table" then toVec3(spec.lookAt) else nil
-			if #shots < 6 and pos and lookAt and (pos - lookAt).Magnitude > 0.01 then
-				local name = if type(spec.name) == "string" and spec.name ~= "" then spec.name else `cam_{index}`
-				add(name, pos, lookAt, if type(spec.fov) == "number" then math.clamp(spec.fov, 20, 110) else nil)
-			end
+	for index, spec: any in arguments.cameras or {} do
+		if type(spec) ~= "table" then
+			table.insert(unmet, `camera {index} isn't an object`)
+			continue
 		end
-		if #shots == 0 then
-			return nil, "capture_view: cameras array had no valid {name, pos, lookAt} entries."
+		local name = if type(spec.name) == "string" and spec.name ~= "" then spec.name else `cam_{index}`
+		local pos, lookAt = toVec3(spec.pos), toVec3(spec.lookAt)
+		if not pos or not lookAt then
+			table.insert(unmet, `camera "{name}" not taken: its {if pos then "lookAt" else "pos"} isn't three numbers`)
+			continue
 		end
-		return shots, ""
+		if (pos - lookAt).Magnitude <= 0.01 then
+			table.insert(unmet, `camera "{name}" not taken: its pos and lookAt are the same place`)
+			continue
+		end
+		for field in spec do
+			if not CAMERA_FIELDS[field] then table.insert(unmet, `camera "{name}" has no use for "{field}"`) end
+		end
+		local asked, fov = spec.fov, nil :: number?
+		if type(asked) == "number" and asked == asked then
+			fov = math.clamp(asked, MIN_FOV, MAX_FOV)
+			if fov ~= asked then table.insert(unmet, `camera "{name}" has fov {fov}, not {asked}: a camera goes from {MIN_FOV} to {MAX_FOV}`) end
+		elseif asked ~= nil then
+			table.insert(unmet, `camera "{name}" has the usual fov: {tostring(asked)} isn't a number`)
+		end
+		add(name, pos, lookAt, fov)
 	end
 
-	local hasTarget = type(arguments.target) == "string" and arguments.target ~= ""
-	local hasAngles = type(arguments.angles) == "table" and #arguments.angles > 0
-	if RunService:IsRunning() and not hasTarget and not hasAngles then
-		add(AS_SEEN)
-		return shots, ""
-	end
-
-	local target: Instance = workspace
-	if hasTarget then
-		local resolved, reason = Path.Resolve(arguments.target :: string)
-		if not resolved then
-			return nil, reason or `Could not resolve "{arguments.target}"`
-		end
-		target = resolved
-	end
 	local angles: { string } = {}
-	for _, angle in (if hasAngles then arguments.angles else {}) :: { string } do
-		if #angles < 6 and type(angle) == "string" and ANGLE_DIRS[angle] then
+	for _, angle: any in arguments.angles or {} do
+		if ANGLE_DIRS[angle] then
 			table.insert(angles, angle)
+		else
+			table.insert(unmet, `there is no angle "{tostring(angle)}", only {table.concat(ANGLES, ", ")}`)
 		end
 	end
-	if #angles == 0 then
+
+	local hasTarget = arguments.target ~= nil and arguments.target ~= ""
+	local wantsCameras = arguments.cameras ~= nil and #arguments.cameras > 0
+	local wantsAngles = arguments.angles ~= nil and #arguments.angles > 0
+	if (wantsCameras or wantsAngles) and #shots == 0 and #angles == 0 then
+		return nil, "capture_view: no view to take."
+	end
+	if not wantsCameras and not wantsAngles then
+		if arguments.cameras then table.insert(unmet, "cameras was empty") end
+		if arguments.angles then table.insert(unmet, "angles was empty") end
+		if RunService:IsRunning() and not hasTarget then
+			add(AS_SEEN)
+			return shots, ""
+		end
 		angles = DEFAULT_ANGLES
 	end
 
-	local center, size = computeBounds(target)
-	local radius = math.max(size.Magnitude * 0.5, 4)
-	local distance = (radius / math.sin(math.rad(math.clamp(camera.FieldOfView, 20, 100)) * 0.5)) * 1.15
-	for _, angle in angles do
-		add(angle, center + ANGLE_DIRS[angle] * distance, center)
+	local subject = ""
+	if #angles > 0 then
+		local target: Instance = workspace
+		if hasTarget then
+			local resolved, reason = Path.Resolve(arguments.target :: string)
+			if not resolved then
+				return nil, reason or `Could not resolve "{arguments.target}"`
+			end
+			target = resolved
+		end
+		local center, size = computeBounds(target)
+		local radius = math.max(size.Magnitude * 0.5, 4)
+		local distance = (radius / math.sin(math.rad(math.clamp(camera.FieldOfView, 20, 100)) * 0.5)) * 1.15
+		for _, angle in angles do
+			add(angle, center + ANGLE_DIRS[angle] * distance, center)
+		end
+		subject = ` of {target:GetFullName()} (size {math.floor(size.X)}x{math.floor(size.Y)}x{math.floor(size.Z)})`
+	elseif hasTarget then
+		table.insert(unmet, "target is only what angles go around, so cameras alone don't use it")
 	end
-	return shots, ` of {target:GetFullName()} (size {math.floor(size.X)}x{math.floor(size.Y)}x{math.floor(size.Z)})`
+	if #beyond > 0 then
+		table.insert(unmet, `one call takes {MAX_VIEWS} views, so these are left for another: {table.concat(beyond, ", ")}`)
+	end
+	return shots, subject
 end
 
 local function onDevices(names: { string }, shots: { ShotPlan }): ({ ShotPlan }?, string)
@@ -260,13 +299,15 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 	if not camera then
 		return problem("No CurrentCamera in Workspace.")
 	end
-	local shots, subject = planShots(arguments, camera)
+	local unmet: { string } = {}
+	local shots, subject = planShots(arguments, camera, unmet)
 	local devices = arguments.devices
 	if shots and devices then
 		shots, subject = onDevices(devices, shots)
 	end
+	local notice = if #unmet > 0 then `Not as asked: {table.concat(unmet, "; ")}.` else nil
 	if not shots then
-		return problem(subject)
+		return problem(if notice then `{subject} {notice}` else subject)
 	end
 	if not Drawn.Frames(1) then
 		return problem(View.WhyFrozen())
@@ -340,10 +381,12 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 
 	local summary = if asSeen then `What client {Bridge.Connection().player} sees{if devices then ` on {table.concat(captured, ", ")}` else ""}.` else `Captured {table.concat(captured, ", ")}{subject}.`
 	if #errors > 0 then
-		summary ..= ` Errors: {table.concat(errors, "; ")}`
+		table.insert(unmet, 1, `failed: {table.concat(errors, "; ")}`)
+		notice = `Not as asked: {table.concat(unmet, "; ")}.`
 	end
 	return {
-		content = { { type = "text", text = summary } },
+		content = { { type = "text", text = if notice then `{summary} {notice}` else summary } },
+		notice = notice,
 	}, {
 		maxSide = arguments.maxSide,
 		plain = asSeen,

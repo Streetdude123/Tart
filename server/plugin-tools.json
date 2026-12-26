@@ -98,7 +98,7 @@
     "timeoutMs": 20000
   },
   {
-    "description": "Captures 1-6 views (preset angles around a target OR custom cameras) into ONE labeled JPEG contact sheet, then restores the camera. context client captures the running game with its HUD hidden; without target, angles or cameras it is exactly what the player sees. Studio must not be minimized.",
+    "description": "Captures up to 24 views (custom cameras, preset angles around a target, or both) into labeled JPEG contact sheets of up to six, then restores the camera. context client captures the running game with its HUD hidden; without target, angles or cameras it is exactly what the player sees. Studio must not be minimized.",
     "example": "tart.capture_view({cameras: [{name: \"front\", pos: [0,120,300], lookAt: [0,80,0]}], maxSide: 2048})",
     "inputSchema": {
       "properties": {
@@ -120,7 +120,7 @@
           "type": "array"
         },
         "cameras": {
-          "description": "Custom shots (max 6), good for interiors and close-ups. Overrides angles.",
+          "description": "Custom shots, good for interiors and close-ups. Without angles too, only these are taken.",
           "items": {
             "properties": {
               "fov": {
@@ -168,7 +168,7 @@
           "type": "array"
         },
         "maxSide": {
-          "description": "Max sheet width in pixels (default 1568, or 2048 past four views; never upscales the viewport).",
+          "description": "Max width of a sheet in pixels (default 1568, or 2048 for one of five or six views; never upscales the viewport).",
           "maximum": 8000,
           "minimum": 384,
           "type": "integer"

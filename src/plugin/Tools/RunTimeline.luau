@@ -359,6 +359,7 @@ function Tool.Run(arguments: {
 	local result = Reply.Text(report, passed == false)
 	local converts, plain = pcall(Serialize.ToJsonValue, value)
 	result.structuredContent = { passed = passed, value = if converts then plain else nil, returned = if #answers > 0 then returned else nil, ctx = snapshot.values, notes = snapshot.notes }
+	result.notice = if #remarks > 0 then table.concat(remarks, "; ") else nil
 	return finish(result)
 end
 

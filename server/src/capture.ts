@@ -13,6 +13,9 @@ const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const USUAL_SIDE = 1568;
 const SIDE_FOR_MANY = 2048;
 const MANY = 4;
+/** What a vision model can still read on one sheet: small frames of a film, and views of a scene. */
+const MOST_FRAMES = 24;
+const MOST_VIEWS = 6;
 /** Drawing 24 pictures takes 540 ms on this thread, which other calls wait on, 210 on four others and 150 on eight. */
 const THREADS = 6;
 
@@ -103,17 +106,37 @@ async function draw(sheet: Surface, drawings: Drawing[]): Promise<void> {
 	);
 }
 
-/** One sheet of all the pictures taken for a call. Undefined when there are none and nothing to say about it. */
-export async function stitchContactSheet(call: string, directive: Record<string, unknown> = {}): Promise<{ text: string; png?: Buffer; mimeType?: string; surface?: Surface } | undefined> {
+export interface ContactSheet {
+	text: string;
+	png?: Buffer;
+	mimeType?: string;
+	surface?: Surface;
+}
+
+/** All the pictures taken for a call, on as many sheets as it takes to read them. `views` is the layout of a call that was only for them. */
+export async function stitchContactSheets(call: string, views?: Record<string, unknown>): Promise<ContactSheet[]> {
 	const taken = sheets.get(call);
 	sheets.delete(call);
-	if (!taken) return undefined;
+	if (!taken) return [];
 	const { pictures, notes } = taken;
 	const said = notes.join("; ");
-	if (pictures.length === 0) return { text: `[no pictures: ${said}]` };
+	if (pictures.length === 0) return [{ text: `[no pictures: ${said}]` }];
 
 	pictures.sort((a, b) => a.asked - b.asked);
 	const labels = labelsOf(pictures);
+	const count = Math.ceil(pictures.length / (views ? MOST_VIEWS : MOST_FRAMES));
+	const startOf = (index: number) => Math.ceil((index * pictures.length) / count);
+	const name = `view-${safeSegment(call, String(Date.now()))}`;
+	const made: ContactSheet[] = [];
+	for (let index = 0; index < count; index += 1) {
+		const [from, to] = [startOf(index), startOf(index + 1)];
+		made.push(await stitch(pictures.slice(from, to), labels.slice(from, to), index === 0 ? name : `${name}-${index + 1}`, views));
+	}
+	if (said) made[0]!.text += ` [${said}]`;
+	return made;
+}
+
+async function stitch(pictures: Picture[], labels: string[], name: string, directive: Record<string, unknown> = {}): Promise<ContactSheet> {
 	const isPacked = directive.devices === true;
 	const usual = pictures.length > MANY && !isPacked ? SIDE_FOR_MANY : USUAL_SIDE;
 	const maxSide = typeof directive.maxSide === "number" ? Math.max(384, Math.min(Math.floor(directive.maxSide), 8000)) : usual;
@@ -127,11 +150,11 @@ export async function stitchContactSheet(call: string, directive: Record<string,
 		const jpeg = encodeJpeg(surface);
 		const views = resolve(config.stateDir, "views");
 		mkdirSync(views, { recursive: true });
-		const path = join(views, `view-${safeSegment(call, String(Date.now()))}.jpg`);
+		const path = join(views, `${name}.jpg`);
 		writeFileSync(path, jpeg);
 		log(`wrote ${path}`);
 		const size = `${surface.width}x${surface.height}, ${Math.round(jpeg.length / 1024)} KB`;
-		return { text: `[wrote ${path} (${size})]${said ? ` [${said}]` : ""}`, png: jpeg, mimeType: "image/jpeg", surface };
+		return { text: `[wrote ${path} (${size})]`, png: jpeg, mimeType: "image/jpeg", surface };
 	} catch (err) {
 		return { text: `[the sheet couldn't be made: ${(err as Error).message}]` };
 	}

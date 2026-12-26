@@ -8,7 +8,7 @@ const home = mkdtempSync(join(tmpdir(), "tart-capture-"));
 process.env.TART_HOME = home;
 process.env.LOCALAPPDATA = home;
 after(() => rmSync(home, { recursive: true, force: true }));
-const { receiveNotes, receivePicture, stitchContactSheet } = await import("./capture.js");
+const { receiveNotes, receivePicture, stitchContactSheets } = await import("./capture.js");
 const { settle } = await import("./postprocess.js");
 const { encodePng, Surface } = await import("./image.js");
 const { encodeJpeg } = await import("./jpeg.js");
@@ -27,6 +27,7 @@ function studioWrites(process: number, at: number, width = 64, height = 36) {
 	return { asked: at - 300, written: at + 1 };
 }
 const by = (call: string, process?: number, player?: number) => ({ call, player, process: async () => process });
+const stitchContactSheet = async (call: string) => (await stitchContactSheets(call))[0];
 const sizeOf = async (call: string) => /\((\d+x\d+)/.exec((await stitchContactSheet(call))?.text ?? "")?.[1];
 
 test("pictures become one JPEG, on disk and in the reply, and one that left no file says so", async () => {
@@ -79,4 +80,12 @@ test("every client's pictures of a timeline are on its one sheet, in order of ti
 	assert.deepEqual(await settle("run_timeline", { content: [] }, "none"), { content: [] });
 	receiveNotes({ notes: ["the display is off"] }, by("t2"));
 	assert.equal((await stitchContactSheet("t2"))!.text, "[no pictures: the display is off]");
+});
+
+test("the views of capture_view that one sheet can't show legibly go on more, shared out evenly and in order", async () => {
+	for (let index = 0; index < 13; index += 1) await receivePicture({ name: `v${index}`, ...studioWrites(50, 6_000_000 + index * 1000, 640, 360) }, by("c1", 50));
+	const { content } = await settle("capture_view", { content: [{ type: "text", text: "Captured" }], job: {} }, "c1");
+	assert.deepEqual(content.map(({ type }) => type), ["text", "text", "image", "text", "image", "text", "image"]);
+	const said = content.flatMap((part) => (part.type === "text" ? [part.text] : []));
+	for (const [index, part] of [/view-c1\.jpg \(1920x720/, /view-c1-2\.jpg \(1280x720/, /view-c1-3\.jpg \(1280x720/].entries()) assert.match(said[index + 1]!, part);
 });

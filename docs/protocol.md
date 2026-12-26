@@ -647,9 +647,12 @@ file's bytes at once, because a playtest that starts, in any window, empties tha
 `picture_notes` adds lines about them (`notes`).
 
 A picture belongs to the agent's own call, which the server knows from the request's `call`: a call that a tool makes with
-`tool/invoke` counts for the one it came from, however deep. When that call answers, or fails, the server adds one sheet of
-all its pictures, whatever tool it was. So neither a tool nor the plugin has anything to pass on for it, and every client of
+`tool/invoke` counts for the one it came from, however deep. When that call answers, or fails, the server adds a sheet of
+all its pictures, whatever tool it was, or several when one couldn't show them legibly (`stitchContactSheets`). So neither a tool nor the plugin has anything to pass on for it, and every client of
 a timeline adds to the same sheet. `capture_view`'s job is only the layout of its own.
+
+A result's `notice` is what wasn't done as asked. The text has it too; the server adds it to the reply of a script that
+returned something else.
 
 A file's name has the number of the Studio process that wrote it. The server asks Windows which process is at the other end of
 the DataModel's own connection, so pictures that several Studios take at one moment aren't mixed up. A client that Studio

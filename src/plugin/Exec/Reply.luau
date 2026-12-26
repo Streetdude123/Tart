@@ -6,6 +6,8 @@ export type Result = {
 	content: { { type: "text", text: string } },
 	structuredContent: { [string]: any }?,
 	isError: boolean?,
+	-- What wasn't done as asked, for a script that doesn't return the text.
+	notice: string?,
 }
 
 local Reply = {}

@@ -310,6 +310,32 @@ function Spec.AnErrorMidwayStillRestoresTheView()
 	expect("second run", world.named(), "door|door 2")
 end
 
+function Spec.WhatItCantTakeAsAskedIsNamedAndTheRestIsTaken()
+	local cameras: { any } = {}
+	for index = 1, 23 do
+		cameras[index] = { name = `v{index}`, pos = { 0, 5, 0 }, lookAt = { 0, 5, -10 } }
+	end
+	cameras[1].fov, cameras[2].fov, cameras[3].zoom = 150, 5, 2
+	table.insert(cameras, { name = "flat", pos = { 0, 5 }, lookAt = { 0, 5, -10 } })
+	table.insert(cameras, { name = "still", pos = { 0, 5, 0 }, lookAt = { 0, 5, 0 } })
+	local world = studio({})
+	local result = world.Tool.Run({ cameras = cameras, angles = { "top", "above", "left" } })
+	assert(not result.isError, result.content[1].text)
+	expect("taken", #world.seen, 24)
+	expect("fov", `{world.seen[1].FieldOfView} {world.seen[2].FieldOfView}`, "120 5")
+	expect("notice", result.notice, 'Not as asked: camera "v1" has fov 120, not 150: a camera goes from 1 to 120; '
+		.. 'camera "v3" has no use for "zoom"; camera "flat" not taken: its pos isn\'t three numbers; '
+		.. 'camera "still" not taken: its pos and lookAt are the same place; '
+		.. 'there is no angle "above", only back, front, iso, left, ne, nw, right, top; '
+		.. "one call takes 24 views, so these are left for another: left.")
+	assert(string.find(result.content[1].text, result.notice, 1, true), "the text doesn't have it")
+
+	local none = world.Tool.Run({ angles = { "above" } })
+	assert(none.isError and string.find(none.content[1].text, 'no angle "above"', 1, true), none.content[1].text)
+	expect("no other angles instead", #world.seen, 24)
+	expect("nothing to say", world.Tool.Run({}).notice, nil)
+end
+
 function Spec.ACancelledCaptureStopsBetweenShotsAndGivesTheViewBack()
 	local world = studio({ running = true })
 	local deadline = Deadline.In(nil)

@@ -98,6 +98,8 @@ export type ToolResult = {
 	job?: Record<string, unknown>;
 	/** The plugin stored the `_libs` and `_libsDeleted` that came with this call, whether or not the call then failed. */
 	libsSynced?: boolean;
+	/** What wasn't done as asked. It is in the text too, but a script may return only the data or the pictures. */
+	notice?: string;
 	/** From a tool that restarted the playtest its call was about: the new one, which its caller means from then on. */
 	test?: string;
 };
@@ -271,6 +273,14 @@ export function validateToolDefinitions(value: unknown): ToolDefinition[] {
 	});
 }
 
+function withFlags(result: ToolResult, sent: ToolResult): ToolResult {
+	if (sent.isError) result.isError = true;
+	if (sent.libsSynced === true) result.libsSynced = true;
+	if (typeof sent.notice === "string") result.notice = sent.notice;
+	if (typeof sent.test === "string") result.test = sent.test;
+	return result;
+}
+
 /** A plugin reply is trusted but not blindly forwarded — coerce it into a ToolResult. */
 export function coerceToolResult(value: unknown): ToolResult {
 	if (typeof value === "object" && value !== null && !Array.isArray(value)) {
@@ -290,10 +300,7 @@ export function coerceToolResult(value: unknown): ToolResult {
 			if (content.length > 0) {
 				const result: ToolResult = { content };
 				if (structured) result.structuredContent = structured;
-				if (candidate.isError) result.isError = true;
-				if (candidate.libsSynced === true) result.libsSynced = true;
-				if (typeof candidate.test === "string") result.test = candidate.test;
-				return result;
+				return withFlags(result, candidate);
 			}
 		}
 
@@ -303,10 +310,7 @@ export function coerceToolResult(value: unknown): ToolResult {
 				content: [{ type: "text", text: JSON.stringify(structured) }],
 				structuredContent: structured,
 			};
-			if (candidate.isError) result.isError = true;
-			if (candidate.libsSynced === true) result.libsSynced = true;
-			if (typeof candidate.test === "string") result.test = candidate.test;
-			return result;
+			return withFlags(result, candidate);
 		}
 	}
 

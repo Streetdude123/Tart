@@ -63,6 +63,14 @@ Spec["a run that is cut short, or whose event fails, gives back all it had by th
 	expectContains(why, "FAIL -- server failed; assertion returned 5")
 end
 
+Spec["an assertion may leave out its return"] = function()
+	local events = { server(0, "ctx.got = 5") }
+	for assertion, isPassed in { ["ctx.got == 5"] = true, ["ctx.got == 6"] = false, ["(ctx.got == 5) and ctx.none == nil"] = true } do
+		local reply, text = run({ events = events, assertion = assertion })
+		assert(reply.structuredContent.passed == isPassed, `{assertion}: {text}`)
+	end
+end
+
 Spec["a field an event doesn't have is named, not ignored"] = function()
 	local _, text = run({ events = { server(0, "return 1", { name = "setup" }) } })
 	expectContains(text, "events[1] can't take name; an event has at, context")

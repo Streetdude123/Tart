@@ -3,7 +3,6 @@
 -- Uses a ProximityPrompt or a ClickDetector as a player would, and says why when it can't.
 
 local GuiService = game:GetService("GuiService")
-local Players = game:GetService("Players")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local UserInputService = game:GetService("UserInputService")
 
@@ -41,8 +40,7 @@ local function untilTrue(seconds: number, isTrue: () -> boolean): boolean
 end
 
 local function rootOf(): Vector3
-	local character: any = Players.LocalPlayer.Character
-	local root = character and character:FindFirstChild("HumanoidRootPart")
+	local root = Thing.Root()
 	if not root then error("the player has no character now", 0) end
 	return root.Position
 end
@@ -66,10 +64,6 @@ end
 local function tried(inner: (...any) -> (), ...: any): string?
 	local ok, problem = pcall(inner, ...)
 	return if ok then nil else tostring(problem)
-end
-
-local function isShown(prompt: any): boolean
-	return table.find(Prompts.Shown(), prompt) ~= nil
 end
 
 local function round(seconds: number): string
@@ -143,7 +137,7 @@ end
 -- Goes where the engine shows it, and turns the view to it.
 local function bringUp(thing: Thing, prompt: any)
 	local function isUp(): boolean
-		return isShown(prompt)
+		return table.find(Prompts.Shown(), prompt) ~= nil
 	end
 	if isUp() then return end
 	local within = prompt.MaxActivationDistance * NEAR_ENOUGH
@@ -224,17 +218,9 @@ local function useDetector(thing: Thing, detector: any)
 	end
 end
 
-local function controlsIn(instance: Instance): { any }
-	local found: { any } = {}
-	for _, inside: any in instance:GetDescendants() do
-		if inside:IsA("ProximityPrompt") or inside:IsA("ClickDetector") then table.insert(found, inside) end
-	end
-	return found
-end
-
 local function pick(thing: Thing): Thing
 	if thing.control then return thing end
-	local found = if thing.instance then controlsIn(thing.instance) else {}
+	local found: { any } = if thing.instance then thing.instance:QueryDescendants("ProximityPrompt, ClickDetector") else {}
 	local on: { any } = {}
 	for _, control in found do
 		if control:IsA("ClickDetector") or control.Enabled then table.insert(on, control) end
@@ -251,10 +237,9 @@ end
 
 function Use.It(thing: Thing)
 	local ok, problem = pcall(function()
-		local chosen = pick(thing)
-		thing = chosen
-		local control: any = chosen.control
-		if control:IsA("ClickDetector") then useDetector(chosen, control) else usePrompt(chosen, control) end
+		thing = pick(thing)
+		local control: any = thing.control
+		if control:IsA("ClickDetector") then useDetector(thing, control) else usePrompt(thing, control) end
 	end)
 	if not ok then error(`{thing.name}: {problem}`, 0) end
 end

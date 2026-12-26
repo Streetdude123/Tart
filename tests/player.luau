@@ -62,17 +62,18 @@ roblox.implementMethod("Model", "GetBoundingBox", function(model: any): (any, an
 	local part = model:FindFirstChildWhichIsA("BasePart", true)
 	return part.CFrame, part.Size
 end)
+roblox.implementMethod("Model", "GetPivot", function(model: any): any return model.PrimaryPart.CFrame end)
 for _, name in { "PromptButtonHoldBegan", "PromptButtonHoldEnded", "PromptHidden", "PromptShown", "Triggered" } do
 	hasSignal("ProximityPrompt", name)
 end
 hasSignal("ClickDetector", "MouseClick")
 
-for _, class in { "Workspace", "PlayerGui" } do
-	roblox.implementMethod(class, "QueryDescendants", function(root: any, classes: string): { any }
+for _, class in { "Workspace", "PlayerGui", "BasePart", "Model" } do
+	roblox.implementMethod(class, "QueryDescendants", function(root: any, selectors: string): { any }
 		local found: { any } = {}
 		for _, inside in root:GetDescendants() do
-			for _, wanted in string.split(classes, ", ") do
-				if inside:IsA(wanted) then table.insert(found, inside) end
+			for _, wanted in string.split(selectors, ", ") do
+				if `#{inside.Name}` == wanted or string.sub(wanted, 1, 1) ~= "#" and inside:IsA(wanted) then table.insert(found, inside) end
 			end
 		end
 		return found
@@ -205,10 +206,9 @@ return function(options: Options?): any
 	local root = me.make("Part", "HumanoidRootPart", character, { Size = Vector3.new(2, 2, 1) })
 	me.put(root, Vector3.new(0, ROOT_HEIGHT, 0))
 	local humanoid = me.make("Humanoid", "Humanoid", character, { WalkSpeed = 16 })
-	me.character, me.root, me.humanoid = character, root, humanoid
+	me.root, me.humanoid = root, humanoid
 
 	local playerGui = roblox.Instance.new("PlayerGui")
-	me.playerGui = playerGui
 	me.hud = me.make("ScreenGui", "Hud", playerGui)
 	local player: any = { Character = character, FindFirstChildOfClass = function(): any return playerGui end }
 
@@ -219,7 +219,7 @@ return function(options: Options?): any
 	local service: any = {
 		Enabled = true, PromptShown = signal(), PromptHidden = signal(), PromptTriggered = signal(),
 	}
-	me.mouse, me.service = mouse, service
+	me.service = service
 
 	local down: { [string]: boolean } = {}
 	local pending: { () -> () } = {}

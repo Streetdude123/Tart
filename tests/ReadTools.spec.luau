@@ -18,6 +18,13 @@ Roblox.implementMethod("Instance", "QueryDescendants", function(self: any, selec
 	return found
 end)
 
+-- What was typed in the editor and isn't in the script yet, by script, and which the tools asked for.
+local typed: { [any]: string }, asked: { string } = {}, {}
+Roblox.implementMethod("ScriptEditorService", "GetEditorSource", function(_: any, script: any): string
+	table.insert(asked, script.Name)
+	return typed[script] or script.Source
+end)
+
 local Spec = {}
 
 local function textOf(reply: any): string
@@ -201,6 +208,26 @@ Spec["search_scripts gives the few small scripts that match whole, and of more o
 		search({ query = "Cod", maxResults = 2 }),
 		"ReplicatedStorage.Shared.Fish (ModuleScript, 16 characters)\n1: return { 'Cod' }\nReplicatedStorage.Shared.Library (ModuleScript, 19000 characters)\n1: local x = 1 -- Cod\n-- 2 of 1001 lines; narrow the query or the root"
 	)
+end
+
+Spec["search_scripts reads what the editor holds, and of the scripts it names only those"] = function()
+	local place = makeShops()
+	typed[place.game:FindFirstChild("Fish", true)] = "return 'typed'"
+	table.clear(asked)
+	local text: string = textOf(loadTool("SearchScripts", place).Run({ scripts = { "Fish" } }))
+	expect(text, "=== ReplicatedStorage.Shared.Fish (ModuleScript, 14 characters)\nreturn 'typed'")
+	expect(table.concat(asked, " "), "Fish")
+end
+
+Spec["search_scripts past its lines names only so many of the scripts that match"] = function()
+	local place = makePlace()
+	for index = 1, 100 do
+		make("Script", `More{index}`, place.shop).Source = "-- needle"
+	end
+	local text: string = textOf(loadTool("SearchScripts", place).Run({ query = "needle", maxResults = 5 }))
+	local lines: { string } = string.split(text, "\n")
+	assert(#lines == 5 * 2 + 80 + 2, text)
+	expect(lines[#lines], "-- 15 more scripts matched")
 end
 
 Spec["search_scripts without a query reads the place, all but the huge scripts, and named ones whole"] = function()

@@ -25,10 +25,11 @@ return function(logged: { Buffer.Entry }, gone: number, elsewhere: string?): ({ 
 		clipped = true
 		return `{kept} …(+{#text - #kept} more chars{where})`
 	end
-	local cut: Fold.Message? = nil
+	-- Stands for the lines that are left out.
+	local gap: Fold.Message = { time = 0, severity = "", first = 0, last = 0 }
 	local missing: number = 0
 	local function show(message: Fold.Message): string
-		if message == cut then return `…(+{missing} lines dropped{where})` end
+		if message == gap then return `…(+{missing} lines dropped{where})` end
 		local text: string = `[{message.severity}] {string.gsub(clip(message.text or "", MAX_TEXT), "\n", "\n  ")}`
 		return if message.stack then `{text}\n  at {clip(message.stack, MAX_STACK)}` else text
 	end
@@ -67,8 +68,6 @@ return function(logged: { Buffer.Entry }, gone: number, elsewhere: string?): ({ 
 		if head + tail < total then
 			clipped = true
 			missing = messages[total - tail].last - (if head > 0 then messages[head].last else 0)
-			local gap: Fold.Message = { time = 0, severity = "", first = 0, last = 0 }
-			cut = gap
 			local kept: { Fold.Message } = table.move(messages, 1, head, 1, {})
 			table.insert(kept, gap)
 			-- Folded together, so a mark never points at a line that was left out.

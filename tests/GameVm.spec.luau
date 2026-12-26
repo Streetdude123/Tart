@@ -160,6 +160,7 @@ end
 Spec["tart's names work bare, but for those that the code sets itself"] = function()
 	local world = fakePlaytest()
 	local calls = {
+		{ "return tart.Resolve('ServerScriptService') == game:GetService('ServerScriptService')", "true" },
 		{ "return Shot == tart.Shot and Rows == tart.Rows and Remotes == tart.Remotes and input == tart.input", "true" },
 		{ "for _ = 1, 3 do Count = (Count or 0) + 1 end return Count", "3" }, { "local Count = 4 return Count", "4" }, { "return Shots", "nil" },
 	}

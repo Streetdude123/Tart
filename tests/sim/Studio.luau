@@ -110,13 +110,15 @@ local function transport(life: Life): (options: any) -> any
 end
 
 local function compiler(environment: { [string]: any }): any
+	local function compile(source: string, withContext: boolean?): (any, string?)
+		local ok, run = pcall(function()
+			return luau.load(`return function({if withContext then "ctx, tart" else "tart"}) {source}\nend`, { environment = environment } :: any)()
+		end)
+		return if ok then run else nil, if ok then nil else tostring(run)
+	end
 	return {
-		Compile = function(source: string, withContext: boolean?): (any, string?)
-			local ok, run = pcall(function()
-				return luau.load(`return function({if withContext then "ctx, tart" else "tart"}) {source}\nend`, { environment = environment } :: any)()
-			end)
-			return if ok then run else nil, if ok then nil else tostring(run)
-		end,
+		Compile = compile,
+		CompileCondition = compile,
 		WatchedRequire = function(): (any, () -> string?)
 			return nil, function() return nil end
 		end,

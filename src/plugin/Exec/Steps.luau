@@ -402,7 +402,7 @@ function Steps.Begin(code: string): Step?
 		end
 		if open.ok or step.note then return end
 		if open.isOwn then
-			step.note = if open.edited then EDITED else nil
+			if open.edited then step.note = EDITED end
 			return
 		end
 		remember(open)
@@ -553,8 +553,10 @@ function Steps.Undo(): string
 	local lost = lostBy[name]
 	local what: string? = if lost then lost() else nil
 	local kept: string? = nil
-	for _, one in table.clone(edits) do
-		if one.name == name then kept = putBack(one) end
+	for _, one in edits do
+		if one.name ~= name then continue end
+		kept = putBack(one)
+		break
 	end
 	local notes: { string } = {}
 	if what then table.insert(notes, `it {what}, which undo can't bring back`) end

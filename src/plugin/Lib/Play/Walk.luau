@@ -61,7 +61,7 @@ end
 local function body(): Body
 	local character: any = Players.LocalPlayer.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local root = character and character:FindFirstChild("HumanoidRootPart")
+	local root = Thing.Root()
 	if not humanoid or not root then error("the player has no character to walk with now", 0) end
 	return { character = character, humanoid = humanoid, root = root }
 end
@@ -81,11 +81,7 @@ local function canJump(humanoid: any): boolean
 end
 
 local function floorUnder(at: Vector3, ignored: { Instance }): Vector3?
-	local parameters = RaycastParams.new()
-	parameters.FilterType = Enum.RaycastFilterType.Exclude
-	parameters.FilterDescendantsInstances = ignored
-	parameters.RespectCanCollide = true
-	local hit = workspace:Raycast(at + Vector3.yAxis, Vector3.new(0, -FLOOR_BELOW, 0), parameters)
+	local hit = workspace:Raycast(at + Vector3.yAxis, Vector3.new(0, -FLOOR_BELOW, 0), Thing.Past(ignored, true))
 	return hit and hit.Position
 end
 
@@ -142,19 +138,18 @@ end
 -- All at once: one by one they take ten times as long, some 0.1 s each.
 local function plan(own: Body, goal: Goal): ({ Leg }?, boolean)
 	local spots = spotsFor(own, goal)
-	local routes: { [number]: { Leg } } = {}
+	-- False where there is none.
+	local routes: { [number]: any } = {}
 	local count = #RADII * #spots
-	local left = count
 	for index = 1, count do
 		Scope.Task.spawn(function()
-			routes[index] = route(own, spots[(index - 1) % #spots + 1], RADII[math.ceil(index / #spots)]) :: any
-			left -= 1
+			routes[index] = route(own, spots[(index - 1) % #spots + 1], RADII[math.ceil(index / #spots)]) or false
 		end)
 	end
-	while left > 0 do
-		task.wait()
-	end
 	for index = 1, count do
+		while routes[index] == nil do
+			task.wait()
+		end
 		if routes[index] then return routes[index], index > #spots end
 	end
 	return nil, false
@@ -206,10 +201,7 @@ end
 
 -- What a body would walk into, from here or from `aside` of here.
 local function inFront(own: Body, way: Vector3, aside: Vector3?): Instance?
-	local parameters = RaycastParams.new()
-	parameters.FilterType = Enum.RaycastFilterType.Exclude
-	parameters.FilterDescendantsInstances = { own.character }
-	parameters.RespectCanCollide = true
+	local parameters = Thing.Past({ own.character }, true)
 	local from: Vector3 = own.root.Position + (aside or Vector3.zero)
 	local hit = workspace:Blockcast(CFrame.lookAlong(from, way), Vector3.new(BODY_WIDTH, 3, 0.5), way * IN_FRONT, parameters)
 	return hit and hit.Instance
@@ -365,15 +357,13 @@ function Walk.To(goal: Goal)
 		elseif os.clock() - movedAt > STUCK_SECONDS and framesStill > STUCK_FRAMES then
 			tries += 1
 			movedAt, framesStill, triedAt = os.clock(), 0, root
-			local blocker = inFront(own, way)
 			aside = if tries == 1 then clearSide(own, way) else nil
 			if tries == 1 and (aside or canJump(own.humanoid)) then
 				if not aside then Scope.Task.spawn(pcall, Input.Tap, "Space") end
 			elseif tries == 2 and plans < MOST_PLANS then
-				local count = tries
 				replan()
-				tries = count
 			elseif tries >= 2 then
+				local blocker = inFront(own, way)
 				local reason = if blocker then Thing.Blocker(blocker)
 					elseif own.humanoid.MoveDirection.Magnitude < 0.1 then "the game doesn't take its movement keys now (a menu, a cutscene, or controls of its own)"
 					elseif isDone then "its path ends here"

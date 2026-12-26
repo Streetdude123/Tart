@@ -73,24 +73,15 @@ export function queryCode(args: Record<string, unknown>): string {
 	if (args.count && args.fields !== undefined) throw new Error("Use count or fields.");
 	const scope = args.scope === undefined ? "descendants" : args.scope;
 	if (scope !== "descendants" && scope !== "children" && scope !== "self") throw new Error("Invalid scope.");
-	// game:GetDescendants() is mostly Studio's own CoreGui, so an unnamed root means the place's services.
-	const wholePlace = args.root === undefined && args.roots === undefined && scope === "descendants";
 	const roots = args.roots === undefined ? [args.root === undefined ? "game" : args.root] : args.roots;
-	const source = wholePlace ? "tart.Find()" : scope === "self" ? "{root}" : scope === "children" ? "root:GetChildren()" : "root:GetDescendants()";
+	// game:GetDescendants() is mostly Studio's own CoreGui, where tart.Find(game) is the place's services.
+	const source = scope === "self" ? "{root}" : scope === "children" ? "root:GetChildren()" : "tart.Find(root)";
 	const filter = args.class === undefined ? "" : `if not (${classTest(args.class)}) then continue end`;
 	const excluded = args.exclude === undefined ? "{}" : list(args.exclude);
 	const fields = args.count ? "" : list(args.fields === undefined ? ["ClassName"] : args.fields, "path");
 	return `
 local function resolve(path: string): Instance
-	local instance: Instance = game
-	local parts: { string } = string.split(path, ".")
-	for index: number, part: string in parts do
-		if index == 1 and part == "game" then continue end
-		local child: Instance? = instance:FindFirstChild(part) or (if instance == game then workspace:FindFirstChild(part) else nil)
-		if not child then error("Missing path: " .. path) end
-		instance = child
-	end
-	return instance
+	return tart.Resolve(path) or error("Missing path: " .. path)
 end
 
 local excluded: { Instance } = {}
@@ -121,17 +112,14 @@ for _, path: string in ${list(roots)} do
 end
 ${args.count ? "return {total = total, counts = counts}" : `
 local rows = tart.Rows(selected, ${fields})
-local noValue: { string }? = nil
+local noValue: { string } = {}
 for _, field: string in ${fields} do
 	local hasValue: boolean = #rows == 0
 	for _, row in rows do
 		if row[field] ~= nil then hasValue = true break end
 	end
-	if not hasValue then
-		noValue = noValue or {}
-		table.insert(noValue :: { string }, field)
-	end
+	if not hasValue then table.insert(noValue, field) end
 end
-return {total = total, rows = rows, noValue = noValue}`}
+return {total = total, rows = rows, noValue = if #noValue > 0 then noValue else nil}`}
 `;
 }

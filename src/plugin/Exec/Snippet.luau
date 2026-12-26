@@ -59,21 +59,12 @@ function Snippet.Answer(produced: any, format: string?): Outcome
 	return outcome
 end
 
--- An expression says as clearly as a body what to wait for, and without `return` it never came true.
-local function compileCondition(source: string): (Runner.Chunk?, string?)
-	if not string.find(source, "%f[%w_]return%f[^%w_]") or string.find(source, "^%s*%(") then
-		local condition = Inject.Compile(`return {source}`)
-		if condition then return condition, nil end
-	end
-	return Inject.Compile(source)
-end
-
 function Snippet.Run(request: Request): Outcome
 	local chunk, problem = Inject.Compile(request.code)
 	if not chunk then return failed(problem) end
 	local predicate: Runner.Chunk? = nil
 	if request.waitUntil then
-		local condition, reason = compileCondition(request.waitUntil)
+		local condition, reason = Inject.CompileCondition(request.waitUntil)
 		if not condition then return failed(`waitUntil: {reason}`) end
 		predicate = condition
 	end

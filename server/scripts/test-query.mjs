@@ -6,7 +6,8 @@ test("query plans only read requested fields and count without projecting rows",
 	const rows = queryCode({ roots: ["Workspace", "Lighting"], scope: "self", fields: ["Name"] });
 	assert.match(rows, /tart.Rows\(selected, \{"path","Name"\}\)/, "a row that doesn't say whose it is");
 	assert.match(queryCode({ fields: ["ClassName", "Path"] }), /\{"path","ClassName"\}/);
-	assert.match(rows, /workspace:FindFirstChild\(part\)/);
+	assert.match(rows, /tart\.Resolve\(path\) or error\("Missing path: " \.\. path\)/);
+	assert.match(queryCode({ root: "game" }), /in tart\.Find\(root\) do/, "Studio's own services with the place's");
 	assert.match(rows, /total <= 60/);
 	assert.match(rows, /seen\[instance\]/);
 	const counts = queryCode({ root: "Workspace", scope: "children", class: "Part", count: true });

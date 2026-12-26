@@ -81,24 +81,29 @@ local function clipLine(line: string, matchStart: number): string
 	return `{if first > 1 then "…" else ""}{clipped}… ({#line} chars)`
 end
 
+-- Hands `take` the text of each, and returns how many have none to read.
+local function readEach(scripts: { Instance }, sourceOf: (script: any) -> any, take: (script: Instance, source: string) -> ()): number
+	local unreadable: number = 0
+	for _, instance in scripts do
+		Scope.Breathe()
+		-- Reading Source needs the same script injection permission writing it does.
+		local readable, source = pcall(sourceOf, instance)
+		if readable and type(source) == "string" then take(instance, source) else unreadable += 1 end
+	end
+	return unreadable
+end
+
 local function checkDrift(root: Instance): Result
 	local scripts = {}
-	local unreadable = 0
-	for _, instance in Query.Scripts(root) do
-		Scope.Breathe()
-		local readable, source = pcall(function()
-			return (instance :: any).Source
-		end)
-		if not readable or type(source) ~= "string" then
-			unreadable += 1
-			continue
-		end
+	local unreadable: number = readEach(Query.Scripts(root), function(script: any): any
+		return script.Source
+	end, function(instance, source)
 		table.insert(scripts, {
 			path = Path.Names(instance),
 			className = instance.ClassName,
 			hash = fingerprint(source),
 		})
-	end
+	end)
 
 	local ok, payload = Bridge.Request("source/drift", { scripts = scripts, root = Path.Names(root) }, 30)
 	if not ok then
@@ -131,7 +136,7 @@ local function splitLines(source: string): { string }
 	return string.split(normalizedSource, "\n")
 end
 
-type Read = { path: string, name: string, className: string, source: string }
+type Read = { path: string, className: string, source: string }
 -- Where the text has what is looked for, or nil. Raises for a pattern that is malformed there.
 type Finder = (text: string) -> number?
 
@@ -191,42 +196,30 @@ local function linesWith(find: Finder, read: Read, isAnchored: boolean): { [numb
 	return found
 end
 
-local function readAll(root: Instance): ({ Read }, number)
-	local reads: { Read } = {}
-	local unreadable: number = 0
-	for _, instance in Query.Scripts(root) do
-		Scope.Breathe()
-		-- Reading Source needs the same script injection permission writing it does.
-		local readable, source = pcall(function()
-			return (instance :: any).Source
-		end)
-		if readable and type(source) == "string" then
-			table.insert(reads, { path = instance:GetFullName(), name = instance.Name, className = instance.ClassName, source = source })
-		else
-			unreadable += 1
-		end
-	end
-	return reads, unreadable
-end
+type Listed = { instance: Instance, path: string, name: string }
 
-local function chooseNamed(reads: { Read }, names: { string }): ({ Read }?, string?)
-	local chosen: { Read } = {}
+local function chooseNamed(scripts: { Instance }, names: { string }): ({ Instance }?, string?)
+	local listed: { Listed } = {}
+	for _, instance in scripts do
+		table.insert(listed, { instance = instance, path = instance:GetFullName(), name = instance.Name })
+	end
+	local chosen: { Instance } = {}
 	for _, given in names do
 		local name: string = string.gsub(string.gsub(given, "^game%.", ""), "^workspace%.", "Workspace.")
 		local isKnown: boolean = false
-		local function choose(isIt: (read: Read) -> boolean)
-			for _, read in reads do
-				if not isIt(read) then continue end
+		local function choose(isIt: (script: Listed) -> boolean)
+			for _, script in listed do
+				if not isIt(script) then continue end
 				isKnown = true
-				if not table.find(chosen, read) then table.insert(chosen, read) end
+				if not table.find(chosen, script.instance) then table.insert(chosen, script.instance) end
 			end
 		end
-		choose(function(read)
-			return read.path == name or read.name == name or string.sub(read.path, -#name - 1) == `.{name}`
+		choose(function(script)
+			return script.path == name or script.name == name or string.sub(script.path, -#name - 1) == `.{name}`
 		end)
 		if not isKnown then
-			choose(function(read)
-				return string.find(`.{read.path}`, `.{name}.`, 1, true) ~= nil
+			choose(function(script)
+				return string.find(`.{script.path}`, `.{name}.`, 1, true) ~= nil
 			end)
 		end
 		if not isKnown then return nil, `no script is called {given}, or is in something called that` end
@@ -324,7 +317,18 @@ function Tool.Run(arguments: Arguments): Result
 		return checkDrift(root)
 	end
 
-	local reads, unreadable = readAll(root)
+	local scripts: { Instance } = Query.Scripts(root)
+	local named: { string }? = arguments.scripts
+	if named and #named > 0 and #scripts > 0 then
+		local chosen, problem = chooseNamed(scripts, named)
+		if not chosen then return Reply.Fail(problem :: string) end
+		scripts = chosen
+	end
+	local reads: { Read } = {}
+	-- As the editor has it, which is what tart.Edit looks for text in.
+	local unreadable: number = readEach(scripts, Query.ReadSource, function(instance, source)
+		table.insert(reads, { path = instance:GetFullName(), className = instance.ClassName, source = source })
+	end)
 	local out: { string } = {}
 	local function answer(): Result
 		if unreadable > 0 then
@@ -333,15 +337,8 @@ function Tool.Run(arguments: Arguments): Result
 		return Reply.Text(table.concat(out, "\n"))
 	end
 	if #reads == 0 then
-		table.insert(out, `no script under {if root == game then "the place" else root:GetFullName()}`)
+		if #scripts == 0 then table.insert(out, `no script under {if root == game then "the place" else root:GetFullName()}`) end
 		return answer()
-	end
-
-	local named: { string }? = arguments.scripts
-	if named and #named > 0 then
-		local chosen, problem = chooseNamed(reads, named)
-		if not chosen then return Reply.Fail(problem :: string) end
-		reads = chosen
 	end
 
 	local query: string? = arguments.query or arguments.pattern
@@ -376,18 +373,20 @@ function Tool.Run(arguments: Arguments): Result
 	end
 	local context: number = math.clamp(arguments.contextLines or 0, 0, MAX_CONTEXT)
 	local limit: number = math.clamp(arguments.maxResults or DEFAULT_MAX_RESULTS, 1, HARD_MAX_RESULTS)
-	local hits: number, total: number = 0, 0
+	local hits: number, total: number, unshown: number = 0, 0, 0
 	for _, read in matching do
 		for _ in linesOf[read] do
 			total += 1
 		end
-		if hits >= limit then
-			table.insert(out, heading(read))
-		else
+		if hits < limit then
 			hits += showLines(read, linesOf[read], context, limit - hits, out)
+			continue
 		end
+		unshown += 1
+		if unshown <= MAX_LISTED then table.insert(out, heading(read)) end
 	end
 	if total > limit then table.insert(out, `-- {limit} of {total} lines; narrow the query or the root`) end
+	if unshown > MAX_LISTED then table.insert(out, `-- {unshown - MAX_LISTED} more scripts matched`) end
 	return answer()
 end
 

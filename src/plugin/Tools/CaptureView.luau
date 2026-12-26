@@ -39,7 +39,6 @@ end
 table.sort(ANGLES)
 
 local MAX_VIEWS = 24
-local CAMERA_FIELDS = { name = true, pos = true, lookAt = true, fov = true }
 -- What Studio's own cameras can do.
 local MIN_FOV, MAX_FOV = 1, 120
 
@@ -104,6 +103,8 @@ Tool.Definition = {
 	tags = { title = "Capture 3D Contact Sheet", readOnly = true },
 	timeoutMs = 60000,
 }
+
+local CAMERA_FIELDS: { [string]: any } = Tool.Definition.inputSchema.properties.cameras.items.properties
 
 local function computeBounds(target: Instance): (Vector3, Vector3)
 	if target:IsA("Model") then
@@ -180,6 +181,10 @@ end
 
 local function problem(text: string): { [string]: any }
 	return { content = { { type = "text", text = text } }, isError = true }
+end
+
+local function noticeOf(unmet: { string }): string?
+	return if #unmet > 0 then `Not as asked: {table.concat(unmet, "; ")}.` else nil
 end
 
 type Arguments = { target: string?, angles: { string }?, cameras: { CameraSpec }?, devices: { string }?, maxSide: number? }
@@ -305,8 +310,8 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 	if shots and devices then
 		shots, subject = onDevices(devices, shots)
 	end
-	local notice = if #unmet > 0 then `Not as asked: {table.concat(unmet, "; ")}.` else nil
 	if not shots then
+		local notice = noticeOf(unmet)
 		return problem(if notice then `{subject} {notice}` else subject)
 	end
 	if not Drawn.Frames(1) then
@@ -382,10 +387,8 @@ function Tool.Run(arguments: Arguments): ({ [string]: any }, { [string]: any }?)
 	local summary = if asSeen then `What client {Bridge.Connection().player} sees{if devices then ` on {table.concat(captured, ", ")}` else ""}.` else `Captured {table.concat(captured, ", ")}{subject}.`
 	local off = if asSeen then View.SaySwitchedOff(View.SwitchedOff()) else nil
 	if off then summary ..= ` {string.upper(string.sub(off, 1, 1))}{string.sub(off, 2)}.` end
-	if #errors > 0 then
-		table.insert(unmet, 1, `failed: {table.concat(errors, "; ")}`)
-		notice = `Not as asked: {table.concat(unmet, "; ")}.`
-	end
+	if #errors > 0 then table.insert(unmet, 1, `failed: {table.concat(errors, "; ")}`) end
+	local notice = noticeOf(unmet)
 	return {
 		content = { { type = "text", text = if notice then `{summary} {notice}` else summary } },
 		notice = notice,

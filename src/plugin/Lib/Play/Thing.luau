@@ -31,8 +31,24 @@ function Thing.Short(instance: Instance): string
 	return (string.gsub(instance:GetFullName(), "^Workspace%.", ""))
 end
 
-function Thing.Of(instance: any, control: Instance?): Thing
+-- The player's own, if it has one now.
+function Thing.Root(): any?
+	local character: any = Players.LocalPlayer.Character
+	return character and character:FindFirstChild("HumanoidRootPart")
+end
+
+-- To cast a ray past `ignored`, and with `isSolid` past all that one can walk through.
+function Thing.Past(ignored: { Instance }, isSolid: boolean): RaycastParams
+	local parameters = RaycastParams.new()
+	parameters.FilterType = Enum.RaycastFilterType.Exclude
+	parameters.FilterDescendantsInstances = ignored
+	parameters.RespectCanCollide = isSolid
+	return parameters
+end
+
+function Thing.Of(instance: any): Thing
 	local at: any = instance
+	local control: Instance? = nil
 	if at:IsA("Player") then
 		at = at.Character
 		if not at then error(`{instance.Name} has no character now`, 0) end
@@ -47,6 +63,7 @@ function Thing.Of(instance: any, control: Instance?): Thing
 	if not at:IsDescendantOf(workspace) then
 		error(`{instance:GetFullName()} isn't in this client's workspace. With StreamingEnabled it may be too far away to be there yet: walk to a position near it first`, 0)
 	end
+	local offset: CFrame?, size: Vector3? = nil, nil
 	return {
 		name = Thing.Short(control or at),
 		instance = at,
@@ -57,29 +74,35 @@ function Thing.Of(instance: any, control: Instance?): Thing
 			return placeOf(at).Position
 		end,
 		box = function(): (CFrame, Vector3)
-			if at:IsA("Model") then return at:GetBoundingBox() end
+			if at:IsA("Model") then
+				-- Without a primary part the pivot stays behind when the parts move.
+				if not at.PrimaryPart then return at:GetBoundingBox() end
+				if not offset then
+					local frame, whole = at:GetBoundingBox()
+					offset, size = at:GetPivot():ToObjectSpace(frame), whole
+				end
+				return at:GetPivot() * (offset :: CFrame), size :: Vector3
+			end
 			return placeOf(at), if at:IsA("BasePart") then at.Size else Vector3.zero
 		end,
 	}
 end
 
-local function rootPosition(): Vector3
-	local character: any = Players.LocalPlayer.Character
-	local root = character and character:FindFirstChild("HumanoidRootPart")
-	return if root then root.Position else workspace.CurrentCamera.CFrame.Position
-end
-
-local function nearestOf(instances: { any }): (any?, number)
-	local from = rootPosition()
-	local nearest: any, least = nil, math.huge
-	for _, instance in instances do
+-- Those that have a place in the world.
+local function nearestFirst(instances: { any }): { any }
+	local root = Thing.Root()
+	local from: Vector3 = if root then root.Position else workspace.CurrentCamera.CFrame.Position
+	local placed: { any }, away: { [any]: number }, order: { [any]: number } = {}, {}, {}
+	for index, instance in instances do
 		local ok, found = pcall(Thing.Of, instance)
-		local away = if ok then (found.point() - from).Magnitude else math.huge
-		if away < least then
-			nearest, least = instance, away
-		end
+		if not ok then continue end
+		table.insert(placed, instance)
+		away[instance], order[instance] = (found.point() - from).Magnitude, index
 	end
-	return nearest, least
+	table.sort(placed, function(a: any, b: any): boolean
+		return if away[a] ~= away[b] then away[a] < away[b] else order[a] < order[b]
+	end)
+	return placed
 end
 
 -- What a prompt says to a player: its action, and what it is on.
@@ -100,21 +123,24 @@ local function named(words: string, isUse: boolean): any
 			end
 		end
 	end
-	local found = nearestOf(byWords)
+	local found = nearestFirst(byWords)[1]
 	if found then return found end
 	local byName: { any } = {}
-	for _, instance in workspace:GetDescendants() do
-		if instance.Name == words then table.insert(byName, instance) end
+	-- Any other name is no selector.
+	if string.find(words, "^[%a_][%w_]*$") then
+		byName = workspace:QueryDescendants(`#{words}`)
+	else
+		for _, instance in workspace:GetDescendants() do
+			if instance.Name == words then table.insert(byName, instance) end
+		end
 	end
-	found = nearestOf(byName) or nearestOf(off)
+	found = nearestFirst(byName)[1] or nearestFirst(off)[1]
 	if found then return found end
 
 	local said: { string } = {}
-	while #said < MOST_NAMED and #prompts > 0 do
-		local prompt = nearestOf(prompts)
-		if not prompt then break end
-		table.remove(prompts, table.find(prompts, prompt))
+	for _, prompt in nearestFirst(prompts) do
 		if prompt.Enabled then table.insert(said, `"{Thing.Words(prompt)}"`) end
+		if #said == MOST_NAMED then break end
 	end
 	error(`no prompt says "{words}" and nothing in the workspace is named so`
 		.. (if isUse or #said > 0 then `. Nearest prompts: {if #said > 0 then table.concat(said, ", ") else "none"}` else ""), 0)
@@ -160,12 +186,8 @@ function Thing.Between(from: Vector3, to: Vector3, thing: Thing?, isView: boolea
 		local own = thing.instance
 		table.insert(ignored, if own:IsA("Attachment") then own.Parent :: Instance else own)
 	end
-	local parameters = RaycastParams.new()
-	parameters.FilterType = Enum.RaycastFilterType.Exclude
-	parameters.RespectCanCollide = not isView
 	for _ = 1, MOST_HITS do
-		parameters.FilterDescendantsInstances = ignored
-		local hit = workspace:Raycast(from, to - from, parameters)
+		local hit = workspace:Raycast(from, to - from, Thing.Past(ignored, not isView))
 		if not hit then return nil end
 		if not isView or (hit.Instance :: any).Transparency < SEEN_THROUGH then return hit.Instance end
 		table.insert(ignored, hit.Instance)

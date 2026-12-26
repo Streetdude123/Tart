@@ -69,6 +69,10 @@ function Path.Resolve(path: string): (Instance?, string?)
 	end
 	local found, reached, missing = descend(start, segments, first)
 	if found then return found, nil end
+	-- People leave Workspace out.
+	local inside, further, stuck = descend(game:GetService("Workspace"), segments, if segments[1] == "game" then 2 else 1)
+	if inside then return inside, nil end
+	if stuck > missing then reached, missing = further, stuck end
 	return nil, `no instance at "{path}" -- "{segments[missing]}" isn't under {reached:GetFullName()}`
 end
 

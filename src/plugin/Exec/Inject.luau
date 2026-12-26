@@ -77,4 +77,13 @@ function Inject.Compile(source: string, withContext: boolean?): (((...any) -> ..
 	end, nil
 end
 
+-- An expression says as clearly as a body what must be true, and without `return` it never was.
+function Inject.CompileCondition(source: string, withContext: boolean?): (((...any) -> ...any)?, string?)
+	if not string.find(source, "%f[%w_]return%f[^%w_]") or string.find(source, "^%s*%(") then
+		local condition = Inject.Compile(`return {source}`, withContext)
+		if condition then return condition, nil end
+	end
+	return Inject.Compile(source, withContext)
+end
+
 return Inject

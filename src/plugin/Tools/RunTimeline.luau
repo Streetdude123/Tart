@@ -181,7 +181,7 @@ end
 -- stands. Keeping it out of the timeline is the point: it judges the run, it isn't part of it.
 local function runAssertion(source: string, values: { [string]: any }): (boolean?, string, any)
 	local env = require(script.Parent.Parent.Env)
-	local run, problem = Inject.Compile(source, true)
+	local run, problem = Inject.CompileCondition(source, true)
 	if not run then
 		return false, `the assertion didn't compile: {problem}`
 	end

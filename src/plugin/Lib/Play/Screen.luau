@@ -10,6 +10,7 @@ local UserInputService = game:GetService("UserInputService")
 local Aim: any = require(script.Parent.Parent.Aim)
 local Drawn = require(script.Parent.Parent.Parent.Exec.Drawn)
 local Prompts = require(script.Parent.Prompts)
+local Serialize = require(script.Parent.Parent.Parent.Exec.Serialize)
 local Thing = require(script.Parent.Thing)
 
 local MOST_CHARACTERS = 1500
@@ -35,10 +36,7 @@ local hasLooked = false
 
 local function short(text: string, most: number): string
 	local clean = string.gsub(string.gsub(text, "%s+", " "), "^ *(.-) *$", "%1")
-	if #clean <= most then return clean end
-	-- Not in the middle of a character.
-	local cut = utf8.offset(clean, 0, most) or most
-	return `{string.sub(clean, 1, cut - 1)}…`
+	return if #clean <= most then clean else `{Serialize.Clip(clean, most - 1)}…`
 end
 
 local function wordsOf(gui: any): string
@@ -58,19 +56,19 @@ local function isPressable(gui: any): boolean
 	return Aim.Styled(gui, "Active") == true and gui.GuiState ~= Enum.GuiState.NonInteractable
 end
 
--- Everything a button says is one text of its own.
-local function saidIn(gui: any): string
+-- All that it and what is in it say, as one text.
+local function saidIn(gui: any, separator: string, isLegible: ((at: any) -> boolean)?): string
 	local said: { string } = {}
 	local function visit(at: any)
 		if not isShown(at) then return end
 		local text = short(wordsOf(at), LONGEST)
-		if text ~= "" and not table.find(said, text) then table.insert(said, text) end
+		if text ~= "" and not table.find(said, text) and (not isLegible or isLegible(at)) then table.insert(said, text) end
 		for _, child in at:GetChildren() do
 			if child:IsA("GuiObject") then visit(child) end
 		end
 	end
 	visit(gui)
-	return table.concat(said, " ")
+	return table.concat(said, separator)
 end
 
 local function looksLikeOne(gui: any): boolean
@@ -81,18 +79,22 @@ local function looksLikeOne(gui: any): boolean
 	return gui.BackgroundTransparency < SEEN_THROUGH and gui.Name ~= gui.ClassName
 end
 
--- Where the middle of what shows of it is, if enough of it does and nothing solid lies over that.
-local function shownAt(gui: any, clip: any, playerGui: any): Vector2?
+-- Where the middle of what shows of it is, if enough of it does.
+local function shownAt(gui: any, clip: any): Vector2?
 	local size = gui.AbsoluteSize
 	if size.X < 1 or size.Y < 1 then return nil end
 	local middle, area = Aim.MiddleOf(Aim.Overlap(Aim.BoxOf(gui), clip))
-	if area < size.X * size.Y * LEAST_SHOWN and area < 4000 then return nil end
+	return if area < size.X * size.Y * LEAST_SHOWN and area < 4000 then nil else middle
+end
+
+-- Whether something solid lies over it there.
+local function isCovered(gui: any, middle: Vector2, playerGui: any): boolean
 	for _, over in playerGui:GetGuiObjectsAtPosition(math.floor(middle.X), math.floor(middle.Y)) do
 		if over == gui then break end
 		if over:IsDescendantOf(gui) or gui:IsDescendantOf(over) then continue end
-		if Aim.Styled(over, "BackgroundTransparency") <= SOLID then return nil end
+		if Aim.Styled(over, "BackgroundTransparency") <= SOLID then return true end
 	end
-	return middle
+	return false
 end
 
 local function onScreen(): { Item }
@@ -103,11 +105,13 @@ local function onScreen(): { Item }
 		if not isShown(gui) then return end
 		if gui:IsA("GuiObject") then
 			local isButton = gui:IsA("GuiButton")
-			local text = if isButton then saidIn(gui) else short(wordsOf(gui), LONGEST)
-			if isButton and text == "" and looksLikeOne(gui) then text = `#{gui.Name}` end
-			if text ~= "" then
-				local at = shownAt(gui, clip, playerGui)
-				if at then table.insert(items, { gui = gui, text = text, at = at, layer = layer, isButton = isButton and isPressable(gui) }) end
+			local at = if isButton or gui:IsA("TextLabel") or gui:IsA("TextBox") then shownAt(gui, clip) else nil
+			if at then
+				local text = if isButton then saidIn(gui, " ") else short(wordsOf(gui), LONGEST)
+				if isButton and text == "" and looksLikeOne(gui) then text = `#{gui.Name}` end
+				if text ~= "" and not isCovered(gui, at, playerGui) then
+					table.insert(items, { gui = gui, text = text, at = at, layer = layer, isButton = isButton and isPressable(gui) })
+				end
 			end
 			if isButton then return end
 		end
@@ -155,13 +159,6 @@ local function placeOf(gui: any): (any, Vector3?)
 	return on, if on:IsA("BasePart") then on.Position else nil
 end
 
-local function isInView(point: Vector3, on: any, isOnTop: boolean): boolean
-	local camera: any = workspace.CurrentCamera
-	local _, isOn = camera:WorldToViewportPoint(point)
-	if not isOn then return false end
-	return isOnTop or not Thing.Between(camera.CFrame.Position, point, Thing.Of(on), true)
-end
-
 -- Pixels on screen for each stud, as far away as `point` is.
 local function pixelsPerStud(point: Vector3): number
 	local camera: any = workspace.CurrentCamera
@@ -169,31 +166,12 @@ local function pixelsPerStud(point: Vector3): number
 	return camera.ViewportSize.Y / (2 * math.tan(math.rad(camera.FieldOfView) / 2)) / depth
 end
 
-local function saidOn(gui: any, scale: number): string
-	local said: { string } = {}
-	local function visit(at: any)
-		if not isShown(at) then return end
-		local text = short(wordsOf(at), LONGEST)
-		if text ~= "" then
-			local lines = math.max(1, math.floor(at.TextBounds.Y / math.max(at.TextSize, 1) + 0.5))
-			local high = at.TextBounds.Y / (if at.TextScaled then 1 else lines) * scale
-			if high >= SMALLEST_TEXT and not table.find(said, text) then table.insert(said, text) end
-		end
-		for _, child in at:GetChildren() do
-			if child:IsA("GuiObject") then visit(child) end
-		end
-	end
-	for _, child in gui:GetChildren() do
-		if child:IsA("GuiObject") then visit(child) end
-	end
-	return table.concat(said, " / ")
-end
-
 local function signOf(gui: any): Sign?
 	if not gui.Enabled then return nil end
 	local on, at = placeOf(gui)
 	if not on or not at then return nil end
-	local eye: Vector3 = (workspace.CurrentCamera :: any).CFrame.Position
+	local camera: any = workspace.CurrentCamera
+	local eye: Vector3 = camera.CFrame.Position
 	local scale = 1
 	if gui:IsA("SurfaceGui") then
 		if not on:IsA("BasePart") then return nil end
@@ -207,8 +185,13 @@ local function signOf(gui: any): Sign?
 	end
 	local away = (at - eye).Magnitude
 	if gui.MaxDistance > 0 and away > gui.MaxDistance then return nil end
-	local text = saidOn(gui, scale)
-	if text == "" or not isInView(at, on, gui.AlwaysOnTop) then return nil end
+	local _, isInView = camera:WorldToViewportPoint(at)
+	if not isInView then return nil end
+	local text = saidIn(gui, " / ", function(label: any): boolean
+		local lines = math.max(1, math.floor(label.TextBounds.Y / math.max(label.TextSize, 1) + 0.5))
+		return label.TextBounds.Y / (if label.TextScaled then 1 else lines) * scale >= SMALLEST_TEXT
+	end)
+	if text == "" or not gui.AlwaysOnTop and Thing.Between(eye, at, Thing.Of(on), true) then return nil end
 	return { gui = gui, text = text, at = at, away = away }
 end
 
@@ -258,7 +241,7 @@ end
 
 local function you(isButtonUp: boolean): string
 	local character: any = Players.LocalPlayer.Character
-	local root = character and character:FindFirstChild("HumanoidRootPart")
+	local root = Thing.Root()
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	local look: Vector3 = (workspace.CurrentCamera :: any).CFrame.LookVector
 	local said = if root then `you {where(root.Position)}` else "no character"
@@ -276,21 +259,6 @@ function Screen.Text(most: number?): string
 	local limit = most or MOST_CHARACTERS
 	local seen: { [any]: string } = {}
 	local spent, left = 0, 0
-	local function line(first: string, entries: { { key: any, text: string, shown: string } }): string?
-		local said: { string } = {}
-		for _, entry in entries do
-			seen[entry.key] = entry.text
-			local text = (if hasLooked and lastSeen[entry.key] ~= entry.text then "+" else "") .. entry.shown
-			if spent + #text > limit then
-				left += 1
-				continue
-			end
-			spent += #text + 3
-			table.insert(said, text)
-		end
-		return if #said > 0 then first .. table.concat(said, " | ") else nil
-	end
-
 	local prompts: { any }, labels: { any }, signs: { any } = {}, {}, {}
 	for _, prompt: any in Prompts.Shown() do
 		local ok, thing = pcall(Thing.Of, prompt)
@@ -313,10 +281,24 @@ function Screen.Text(most: number?): string
 	end
 
 	local lines: { string } = { you(isButtonUp) }
-	-- Prompts first: they are few, and what one plays by.
-	for _, said in { line("prompts: ", prompts) or false, line("screen: ", labels) or false, line("world: ", signs) or false } :: { any } do
-		if said then table.insert(lines, said) end
+	local function line(first: string, entries: { { key: any, text: string, shown: string } })
+		local said: { string } = {}
+		for _, entry in entries do
+			seen[entry.key] = entry.text
+			local text = (if hasLooked and lastSeen[entry.key] ~= entry.text then "+" else "") .. entry.shown
+			if spent + #text > limit then
+				left += 1
+				continue
+			end
+			spent += #text + 3
+			table.insert(said, text)
+		end
+		if #said > 0 then table.insert(lines, first .. table.concat(said, " | ")) end
 	end
+	-- Prompts first: they are few, and what one plays by.
+	line("prompts: ", prompts)
+	line("screen: ", labels)
+	line("world: ", signs)
 	if #lines == 1 then table.insert(lines, "no text on screen") end
 	local gone: { string } = {}
 	for key, text in lastSeen do

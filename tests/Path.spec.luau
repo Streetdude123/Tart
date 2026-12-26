@@ -34,6 +34,16 @@ Spec["every full name resolves to its instance, dots in names included"] = funct
 	assert(Path.Resolve("workspace") and Path.Resolve("workspace").ClassName == "Workspace", "workspace is a global in Luau, so people write it")
 end
 
+Spec["a path may leave out Workspace, and one that names nothing there says how far that got"] = function()
+	local Path, storage = resolver()
+	local door = make("Door.v2", make("House", storage.Parent:GetService("Workspace")))
+	for _, path in { "House.Door.v2", "game.House.Door.v2", "workspace.House.Door.v2" } do
+		assert(Path.Resolve(path) == door, path)
+	end
+	local _, why = Path.Resolve("House.Dor")
+	assert(string.find(why, `"Dor" isn't under Workspace.House`, 1, true), why)
+end
+
 Spec["the names of an instance lead back to it, dots in them or not"] = function()
 	local place: any = roblox.Instance.new("DataModel")
 	local story = make("Card.story", make("a.b", place:GetService("ReplicatedStorage")))

@@ -131,6 +131,35 @@ Spec["a walk the call has no time for says how far it got"] = code(function()
 	says(why(newPlayer().input.WalkTo, Vector3.new(0, 0, -150)), "the call's time is up while it was still on its way")
 end, 4)
 
+Spec["it sets off on the best path without waiting for the others to be worked out"] = code(function()
+	local me = newPlayer()
+	me.path = function(_: any, to: any, agent: any): { any }
+		if agent.AgentRadius == 1 then task.wait(60) end
+		return { to }
+	end
+	local began = os.clock()
+	me.input.WalkTo(Vector3.new(0, 0, -16))
+	assert(os.clock() - began < 5, `it took {os.clock() - began}s`)
+end)
+
+Spec["it follows a model that moves, with a primary part to go by and without"] = code(function()
+	for _, hasPrimary in { true, false } do
+		local me = newPlayer()
+		local cart = me.make("Model", "Cart")
+		local bed = me.part("Bed", Vector3.new(0, 2, -20), Vector3.new(2, 2, 2))
+		bed.Parent = cart
+		if hasPrimary then cart.PrimaryPart = bed end
+		task.spawn(function()
+			for _ = 1, 120 do
+				task.wait()
+				me.put(bed, bed.Position + Vector3.new(0.15, 0, 0))
+			end
+		end)
+		me.input.WalkTo(cart)
+		assert(flat(me.root.Position - bed.Position) < 6, "it went to where it was")
+	end
+end)
+
 Spec["it follows a target that walks away"] = code(function()
 	local me = newPlayer()
 	local cart = me.part("Cart", Vector3.new(0, 2, -20), Vector3.new(2, 2, 2))
@@ -257,10 +286,6 @@ Spec["it clicks a ClickDetector from within its range, and names what covers it"
 	says(why(me.input.Use, bell), "input.Use: Bell.Click: PlayerGui.Hud.Menu is in front of it on screen")
 end)
 
-local function screen(me: any, most: number?): string
-	return me.Screen(most)
-end
-
 Spec["the screen as text has what a person can read, and what they can click"] = code(function()
 	local me = newPlayer()
 	me.humanoid.Health = 40
@@ -278,7 +303,7 @@ Spec["the screen as text has what a person can read, and what they can click"] =
 	me.gui("TextLabel", "Row2", list, { 0, 60, 100, 40 }, { Text = "cut off" })
 	me.gui("TextLabel", "Under", me.hud, { 600, 200, 100, 20 }, { Text = "under", ZIndex = 0 })
 	me.gui("Frame", "Cover", me.hud, { 590, 190, 130, 50 }, { BackgroundTransparency = 0 })
-	local said = screen(me)
+	local said = me.Screen()
 	says(said, "you (0, 3, 0), looking 0, -0.3, -1, health 40/100", "\nscreen: 120 coins | [Buy] | [#Settings] | Sold out | Sword")
 	assert(not string.find(said, "\n", string.find(said, "screen: ") :: number, true), said)
 end)
@@ -295,7 +320,7 @@ Spec["it lists the prompts in range and the labels of the world, without those b
 	label("Behind", Vector3.new(0, 3, 60))
 	me.make("ProximityPrompt", "Eat", me.part("Table", Vector3.new(0, 2, -7), Vector3.new(1, 1, 1)), { ActionText = "Eat", ObjectText = "Soup", HoldDuration = 0.5 })
 	task.wait(0.1)
-	local said = screen(me)
+	local said = me.Screen()
 	says(said, 'prompts: hold E 0.5s "Eat, Soup" (0, 2, -7)', "world: Baker (5, 3, -20)")
 	assert(not string.find(said, "Ghost") and not string.find(said, "Behind"), said)
 end)
@@ -305,11 +330,11 @@ Spec["a second look marks what is new and says what is gone"] = code(function()
 	local coins = me.gui("TextLabel", "Coins", me.hud, { 10, 0, 100, 20 }, { Text = "10 coins" })
 	local menu = me.gui("TextLabel", "Menu", me.hud, { 10, 50, 100, 20 }, { Text = "Welcome" })
 	me.gui("TextLabel", "Day", me.hud, { 10, 100, 100, 20 }, { Text = "Day 1" })
-	assert(not string.find(screen(me), "+", 1, true))
+	assert(not string.find(me.Screen(), "+", 1, true))
 	me.say(coins, "15 coins")
 	menu.Visible = false
-	says(screen(me), "screen: +15 coins | Day 1", "gone: Welcome")
-	says(screen(me), "screen: 15 coins | Day 1")
+	says(me.Screen(), "screen: +15 coins | Day 1", "gone: Welcome")
+	says(me.Screen(), "screen: 15 coins | Day 1")
 end)
 
 Spec["it stays short and says how to see the rest"] = code(function()
@@ -317,7 +342,7 @@ Spec["it stays short and says how to see the rest"] = code(function()
 	for index = 1, 100 do
 		me.gui("TextLabel", `Row{index}`, me.hud, { 200 * (index % 4), 5 * index, 100, 20 }, { Text = `row number {index} of many` })
 	end
-	local said = screen(me, 300)
+	local said = me.Screen(300)
 	assert(#said < 500, tostring(#said))
 	says(said, "more left out: tart.Screen(900)")
 end)

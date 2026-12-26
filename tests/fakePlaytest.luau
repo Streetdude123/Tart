@@ -270,6 +270,7 @@ return function(options: Options?): any
 		},
 		ServerScriptService = container,
 		CoreGui = new("CoreGui", plugin),
+		Workspace = new("Workspace", plugin),
 		UserInputService = {
 			CreateVirtualInput = function(): any
 				return { SendKey = function(_: any, isDown: boolean, key: any)

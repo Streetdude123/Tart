@@ -204,7 +204,7 @@ Spec["a timeline that ends with its events gives up on one that never returns, a
 	started = os.clock()
 	timeline(world, { { at = 0, code = "while true do task.wait() end" } }, { duration = 9, parts = 1 })
 	assert(math.abs(os.clock() - started - 9) < 0.5)
-	expectContains(world.notes[1], "1 event(s) still running after 9s, the most a timeline without duration waits")
+	expectContains(world.notes[1], "1 event(s) still running after 9s, the most a timeline waits for its events")
 end
 
 Spec["a value another context writes mid-run is readable without Await"] = function()

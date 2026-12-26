@@ -154,6 +154,11 @@ function Runtime.Run(events: { Event }, ctx: any, tart: any, ending: Ending, not
 	end)
 
 	for index, event in events do
+		if started + event.at > lastAt then
+			note(`{#events - index + 1} event(s) from {event.at}s on never started: the call's time was over`)
+			succeeded = false
+			break
+		end
 		local elapsed = os.clock() - started
 		if event.at > elapsed then
 			task.wait(event.at - elapsed)
@@ -186,7 +191,7 @@ function Runtime.Run(events: { Event }, ctx: any, tart: any, ending: Ending, not
 	end
 	if unfinished > 0 then
 		local advice = if ending.parts
-			then `after {math.floor(ending.duration)}s, the most a timeline without duration waits; pass duration to choose`
+			then `after {math.floor(ending.duration)}s, the most a timeline waits for its events, so what they do next isn't here`
 			else "at the end, so what they do next isn't here; raise duration, or leave it out to wait for them"
 		note(`{unfinished} event(s) still running {advice}`)
 	end

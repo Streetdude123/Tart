@@ -22,6 +22,8 @@ export class SharedContext {
 	private values = new Map<string, { value: unknown; seq: number; from: string }>();
 	private writes: ContextWrite[] = [];
 	private notes: string[] = [];
+	/** Each field that two contexts changed at once, with the first time and how often it happened. */
+	private clashes = new Map<string, { note: string; times: number }>();
 	private notesLost = 0;
 	private writesLost = 0;
 	/** The version of every value: two copies of the context agree on the newer write by comparing it. Starts at the clock so a restart never goes back. */
@@ -45,7 +47,11 @@ export class SharedContext {
 		const held = this.values.get(key);
 		if (!held) return { seq: this.set(key, value, from), value, merged: false };
 		const { value: whole, isMerged, clashes } = mergeChange(was, value, held.value, `ctx.${key}`);
-		for (const { path, kept, lost } of clashes) this.note(`[${from}] ${held.from} changed ${path} at the same time: ${kept} was kept, and ${held.from}'s ${lost} is lost`);
+		for (const { path, kept, lost } of clashes) {
+			const known = this.clashes.get(path);
+			if (known) known.times += 1;
+			else this.clashes.set(path, { times: 1, note: `[${from}] ${held.from} changed ${path} at the same time: ${kept} was kept, and ${held.from}'s ${lost} is lost` });
+		}
 		return { seq: this.set(key, whole, from), value: whole, merged: isMerged };
 	}
 
@@ -58,6 +64,7 @@ export class SharedContext {
 		this.values.clear();
 		this.writes = [];
 		this.notes = [];
+		this.clashes.clear();
 		this.notesLost = 0;
 		this.writesLost = 0;
 		this.letGo();
@@ -91,6 +98,7 @@ export class SharedContext {
 			writes: [...this.writes],
 			notes: [
 				...this.notes,
+				...[...this.clashes.values()].map(({ note, times }) => (times > 1 ? `${note} (the first of ${times} times)` : note)),
 				...(this.notesLost > 0 ? [`... and ${this.notesLost} more notes and lines, past the ${MAX_NOTES} a timeline keeps`] : []),
 				...(this.writesLost > 0 ? [`... only the first ${MAX_WRITES} of ${MAX_WRITES + this.writesLost} ctx writes are listed; the values are the last ones`] : []),
 			],

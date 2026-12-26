@@ -30,7 +30,7 @@ One `run_timeline` call starts a playtest, runs code everywhere, collects into a
 }
 ```
 
-- `at` is seconds from start. Leave `duration` out: the run ends 1 second after every event of every context has returned, up to 60 seconds after the last one starts. Give it for a watcher that never returns: seconds held **after** the last event starts, whatever is still running.
+- `at` is seconds from start. Leave `duration` out: the run ends 1 second after every event of every context has returned, up to 300 seconds after the last one starts. Give it for a watcher that never returns: seconds held **after** the last event starts, whatever is still running. A run held open long after its last event says so in its notes: what you wanted to see had gone by then.
 - Each `code` is a function body with `ctx` and `tart` in scope. What it returns comes back by the event's `label`, or as `client 1 at 0.5s`. `ctx` is for what other events and the assertion read. For code already on disk, pass `"@path/to/file.luau"`.
 - A last line `game errors: ...` counts what the game's own scripts threw in that playtest outside the output shown, startup included. It doesn't fail the timeline.
 
@@ -60,7 +60,7 @@ With several clients, every client gets every write, and of two assignments to o
 
 ## Assertion
 
-Runs in Studio **after** every context finishes, with `ctx` and `tart`. `true` passes; `false`, nil or an error fails. Any other value is neither: the reply starts with `DONE` and gives it back. In `execute` the reply is `data`: `passed`, `value` (what the assertion returned), `returned` (what the events did), `ctx` and `notes`. With no assertion, a run is `DONE`, or `FAIL` when an event failed.
+Runs in Studio **after** every context finishes, with `ctx` and `tart`. `true` passes; `false`, nil or an error fails. Any other value is neither: the reply starts with `DONE` and gives it back. In `execute` the reply is `data`: `passed`, `value` (what the assertion returned), `returned` (what the events did), `ctx` and `notes`. With no assertion, a run is `DONE`, or `FAIL` when an event failed. A run that fails or is cut short still gives back what it had by then: `ctx`, what events returned, pictures, and what the assertion said.
 
 ## tart library
 
@@ -120,7 +120,7 @@ Events normally fire and move on. `"blocking": true` makes the schedule wait. Us
 
 ## Limits
 
-- 200 events, 8 players, and 60 seconds of `duration`. If you give one, make it cover the slowest event, because the report is taken when it ends.
+- 200 events, 8 players, and 300 seconds of `duration`. If you give one, make it cover the slowest event, because the report is taken when it ends.
 - All events compile before the clock starts, so a syntax error stops the run up front.
 - The report's text cuts a string in `ctx` at 400 characters; `data.ctx` has it whole.
 - Slow network or another device: `run_timeline` has no option for either. Start the test first with `playtest { action = "start", lag = 100, device = "phone" }` (`lag` is ms per round trip: 100 is mobile data, 330 a bad one) and the timeline runs in it. `playtest` with `scripts` keeps both when it restarts the test, and Studio's own settings come back afterwards.

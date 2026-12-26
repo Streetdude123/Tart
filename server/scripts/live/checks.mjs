@@ -8,7 +8,7 @@ import { editConnections, leavesNothing, playAgain, serverOff, soloConnections, 
 import { swapTwo, swapWith, toolsEngine, touch } from "./engine.mjs";
 import { withSink } from "./facts.mjs";
 import { filmChecks, filmInRun, filmTwo } from "./film.mjs";
-import { input, timelineEnd, timelineTables } from "./input.mjs";
+import { input, timelineEnd, timelineLimits, timelineLong, timelineTables } from "./input.mjs";
 import { otherTart, STREAMS } from "./neighbour.mjs";
 import { measurePicture, savePicture } from "./pictures.mjs";
 import { IN_PLUGIN_VM, SERVER, client, firstLine, median, ms, sleep } from "./studio.mjs";
@@ -639,7 +639,7 @@ export const phases = [
 		opens: "Play Solo once in the fixture window",
 		prepare: (run) => startWith(run, 1),
 		checks: [
-			oneProcess, ...solo, ...screenshots, ...filmChecks.map(needsView), needsDrawing(touch), needsDrawing(clicks), needsDrawing(input), needsDrawing(timelineEnd), timelineTables, ...soloConnections,
+			oneProcess, ...solo, ...screenshots, ...filmChecks.map(needsView), needsDrawing(touch), needsDrawing(clicks), needsDrawing(input), needsDrawing(timelineEnd), timelineTables, needsDrawing(timelineLimits), ...soloConnections,
 			factsSolo,
 			leavesNothing("solo-leaves-nothing"),
 		],
@@ -664,6 +664,7 @@ export const phases = [
 	{ name: "errors", opens: "Play Solo twice, once with a script of the check's own that throws", checks: runErrors },
 	{ name: "ready", opens: "Play Solo six times, with a game of the check's own that takes a while to build", checks: readyChecks },
 	{ name: "lag-rest", opens: "Play Solo twelve times, each with one slow game of the check's own", onRequest: true, checks: otherLagChecks.map(lagDrawn) },
+	{ name: "long", opens: "Play Solo once, for over a minute", onRequest: true, prepare: (run) => startWith(run, 1), checks: [timelineLong] },
 	{ name: "again", alone: true, opens: "a multiplayer test that is slow to end, and Play Solo meanwhile", onRequest: true, checks: [playAgain] },
 	{ name: "server-off", opens: "Play Solo once (four times with --all), losing the server on the way", checks: [serverOff] },
 	{ name: "undo", opens: "nothing, but it makes and undoes steps in the fixture window", prepare: ({ studio }) => studio.probe("settled"), checks: undo },

@@ -16,8 +16,17 @@ local Scope = require(script.Parent.Parent.Exec.Scope)
 local Serialize = require(script.Parent.Parent.Exec.Serialize)
 
 local MAX_PLAYERS = 8
-local MAX_DURATION = 60
+local MAX_DURATION = 300
 local MAX_EVENTS = 200
+-- What a part may take beyond its duration: reaching the game, and a blocking event that shifts the rest.
+local PART_SECONDS = 60
+-- Of the call's time, for reading the outcome, judging it and stopping the playtest.
+local ENDING_SECONDS = 25
+-- What a part cut short needs to hand over what it has.
+local PART_ENDING_SECONDS = 10
+-- Shorter than this, a run held open by its duration is just looking at what its events set off.
+local IDLE_SECONDS = 3
+local EVENT_FIELDS = { "at", "context", "player", "code", "blocking", "label" }
 
 type Result = Reply.Result
 
@@ -71,7 +80,7 @@ Tool.Definition = {
 			duration = {
 				type = "number",
 				description = "Seconds to keep running after the last event starts. Left out, it runs until every event "
-					.. "has returned, up to 60 s, and 1 s more for trailing effects.",
+					.. "has returned, up to 300 s, and 1 s more for trailing effects.",
 				minimum = 0,
 				maximum = MAX_DURATION,
 			},
@@ -110,6 +119,10 @@ local function validate(events: any): (number, string?)
 	for index, event in events do
 		if type(event) ~= "table" then
 			return 0, `events[{index}] must be an object`
+		end
+		for field in event do
+			if table.find(EVENT_FIELDS, field) then continue end
+			return 0, `events[{index}] can't take {field}; an event has {table.concat(EVENT_FIELDS, ", ")}`
 		end
 		if type(event.at) ~= "number" or event.at < 0 then
 			return 0, `events[{index}].at must be a number of seconds`
@@ -202,6 +215,17 @@ function Tool.Run(arguments: {
 	if problem then
 		return Reply.Fail(problem)
 	end
+	if arguments.duration and not (arguments.duration >= 0 and arguments.duration <= MAX_DURATION) then
+		return Reply.Fail(`duration is 0 to {MAX_DURATION} seconds after the last event starts, not {arguments.duration}`)
+	end
+	-- How long the events may take and still leave the call time to say what came of them.
+	local function allowed(): number
+		local sent = Deadline.Send(call.deadline)
+		return if sent then math.max(sent.left - ENDING_SECONDS, 0) else math.huge
+	end
+	if longest > allowed() then
+		return Reply.Fail(`an event is at {longest}s, and this call has {math.floor(allowed())}s left for events. Nothing ran`)
+	end
 
 	local needsGame = false
 	local clients = 0
@@ -251,15 +275,21 @@ function Tool.Run(arguments: {
 	if not Bridge.CtxClear() then return finish(Reply.Fail("could not reset timeline context")) end
 	-- The tail runs past the last event, so the two add up rather than the payload having to state
 	-- a duration longer than its own schedule.
-	local duration = longest + math.clamp(arguments.duration or MAX_DURATION, 0, MAX_DURATION)
+	local wanted = longest + (arguments.duration or MAX_DURATION)
+	local duration = math.min(wanted, math.max(allowed() - PART_ENDING_SECONDS, 0))
+	local partSeconds = math.min(duration + PART_SECONDS, allowed())
 	local endsWithEvents = arguments.duration == nil
 
-	local running = 0
-	local failures: { string } = {}
+	local running: { [string]: boolean } = {}
+	local overAt: number? = 0
+	local remarks: { string } = {}
+	if arguments.duration and duration < wanted then
+		table.insert(remarks, `it ended after {math.floor(duration)}s of {wanted}s, all that was left of the call's time`)
+	end
 	local failed: { string } = {}
 	local returned: { [string]: any } = {}
 	for _, part in parts do
-		running += 1
+		running[part.origin] = true
 		Scope.Task.spawn(function()
 			local reached, result = Bridge.Invoke("timeline_part", {
 				context = part.context,
@@ -268,46 +298,57 @@ function Tool.Run(arguments: {
 				events = part.events,
 				duration = duration,
 				parts = if endsWithEvents then #parts else nil,
-			}, duration + 60)
+			}, partSeconds)
 
 			if not reached then
 				table.insert(failed, part.origin)
-				table.insert(failures, `{part.origin}: {tostring(result)}`)
+				table.insert(remarks, `{part.origin}: {tostring(result)}`)
 			elseif result.isError then
 				table.insert(failed, part.origin)
 				-- The event that failed already left a note saying which and why.
 				if result.content[1].text ~= "event failed" then
-					table.insert(failures, `{part.origin}: {result.content[1].text}`)
+					table.insert(remarks, `{part.origin}: {result.content[1].text}`)
 				end
 			end
-			for name, given in if reached and result.structuredContent then result.structuredContent.returned or {} else {} do
+			local data = if reached then result.structuredContent or {} else {}
+			for name, given in data.returned or {} do
 				returned[name] = given
 			end
-			running -= 1
+			overAt = if overAt and data.overAt then math.max(overAt, data.overAt) else nil
+			running[part.origin] = nil
 			-- One that didn't get to its end would be waited for.
 			if endsWithEvents and (not reached or result.isError) then Bridge.CtxMeet(part.origin, #parts, 0) end
 		end)
 	end
 
 	-- Each invoke has its own limit, so this always ends.
-	while running > 0 do
+	while next(running) do
 		if Deadline.Passed(call.deadline) then
-			return finish(Reply.Fail("the timeline was cancelled, or out of time, before every context finished"))
+			for origin in running do
+				table.insert(failed, origin)
+				table.insert(remarks, `{origin} hadn't finished {Deadline.Spent(call.deadline)}, so what its events returned isn't here`)
+			end
+			break
 		end
 		task.wait()
+	end
+	local idle = if overAt then duration - overAt else 0
+	if arguments.duration and idle >= IDLE_SECONDS then
+		table.insert(remarks, string.format("every event had returned after %.1fs, and duration held the run open for %.1fs more. Without duration it ends 1s after the last event", overAt :: number, idle))
 	end
 
 	local snapshot = Bridge.CtxSnapshot()
 	if not snapshot then return finish(Reply.Fail("could not read timeline context")) end
-	for _, failure in failures do
-		table.insert(snapshot.notes, failure)
+	for _, remark in remarks do
+		table.insert(snapshot.notes, remark)
 	end
 
 	local passed: boolean?, verdict: string?, value: any = nil, nil, nil
-	if #failed > 0 then
-		passed, verdict = false, `{table.concat(failed, ", ")} failed`
-	elseif arguments.assertion then
+	if arguments.assertion then
 		passed, verdict, value = runAssertion(arguments.assertion, snapshot.values)
+	end
+	if #failed > 0 then
+		passed, verdict = false, `{table.concat(failed, ", ")} failed{if verdict then `; {verdict}` else ""}`
 	end
 
 	local answers = {}

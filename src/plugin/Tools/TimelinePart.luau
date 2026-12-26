@@ -19,6 +19,8 @@ local Part = require(script.Parent.Parent.Timeline.Part)
 local MAX_LOG_LINES = 60
 -- For everything before the first event: reaching the game and loading libraries.
 local PREPARE_SECONDS = 10
+-- Well within the time a call may go without a sign of life.
+local TELL_SECONDS = 5
 
 type Result = Reply.Result
 
@@ -54,9 +56,9 @@ Bridge.OnContext(function(key: string)
 	if partsInGame > 0 then news.Push(key) end
 end)
 
-local function runInGame(request: Part.Request, prepare: Deadline.Deadline): (boolean, string, any)
+local function runInGame(request: Part.Request, prepare: Deadline.Deadline): (boolean, string, any, number?)
 	partsInGame += 1
-	local ok: boolean, succeeded: any, report: any, returned: any = pcall(function(): ...any
+	local ok: boolean, succeeded: any, report: any, returned: any, overAt: any = pcall(function(): ...any
 		GameVm.Call(prepare, "Seed", Bridge.CtxValues())
 		news.Drained()
 		request.prepare = Deadline.Send(prepare)
@@ -64,7 +66,7 @@ local function runInGame(request: Part.Request, prepare: Deadline.Deadline): (bo
 	end)
 	partsInGame -= 1
 	if not ok then error(succeeded, 0) end
-	return succeeded, report, returned
+	return succeeded, report, returned, overAt
 end
 
 type Arguments = { events: any, duration: number?, parts: number?, origin: string? }
@@ -87,13 +89,21 @@ local function runEvents(arguments: Arguments): Result
 		Bridge.CtxNote(`[{request.origin}] {text}`)
 	end
 
-	local outcome, logged, gone = Settle.Run(function(): { succeeded: boolean, report: string, returned: any }
-		local called: boolean, succeeded: any, report: any, returned: any =
+	local startedAt = os.clock()
+	local telling = Scope.Task.spawn(function()
+		while true do
+			task.wait(TELL_SECONDS)
+			Bridge.Tell(os.clock() - startedAt, `the timeline is at {math.round(os.clock() - startedAt)}s`)
+		end
+	end)
+	local outcome, logged, gone = Settle.Run(function(): { succeeded: boolean, report: string, returned: any, overAt: number? }
+		local called: boolean, succeeded: any, report: any, returned: any, overAt: any =
 			pcall(if RunService:IsEdit() then Part.Run else runInGame, request, prepare)
 		return if called
-			then { succeeded = succeeded, report = report, returned = returned }
+			then { succeeded = succeeded, report = report, returned = returned, overAt = overAt }
 			else { succeeded = false, report = tostring(succeeded), returned = nil }
 	end)
+	task.cancel(telling)
 
 	-- Output goes back as context notes rather than in this reply, because run_timeline reads the
 	-- context and never sees the individual replies.
@@ -107,7 +117,7 @@ local function runEvents(arguments: Arguments): Result
 	end
 
 	local result = Reply.Text(outcome.report, not outcome.succeeded)
-	result.structuredContent = { returned = outcome.returned }
+	result.structuredContent = { returned = outcome.returned, overAt = outcome.overAt }
 	return result
 end
 

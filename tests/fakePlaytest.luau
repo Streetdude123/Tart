@@ -406,6 +406,7 @@ return function(options: Options?): any
 		CtxClear = function(): boolean
 			return true
 		end,
+		Tell = function() end,
 		CtxNote = function(text: string): boolean
 			table.insert(world.notes, text)
 			return true

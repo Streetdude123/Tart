@@ -574,6 +574,11 @@ function Bridge.CtxAwait(key: string, timeout: number): any
 	return value
 end
 
+-- Says that the call this is part of is still at work, which starts its timeout over, and those of the calls it is part of.
+function Bridge.Tell(progress: number, what: string)
+	send({ jsonrpc = "2.0", method = "tool/progress", params = { id = Scope.Asked(), progress = progress, message = what } })
+end
+
 -- A notification: it reaches the server ahead of the event's own reply, so nothing has to wait for it.
 function Bridge.CtxNote(text: string): boolean
 	return (send({ jsonrpc = "2.0", method = "ctx/note", params = { text = text } }))

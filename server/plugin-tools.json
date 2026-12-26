@@ -937,8 +937,8 @@
           "type": "string"
         },
         "duration": {
-          "description": "Seconds to keep running after the last event starts. Left out, it runs until every event has returned, up to 60 s, and 1 s more for trailing effects.",
-          "maximum": 60,
+          "description": "Seconds to keep running after the last event starts. Left out, it runs until every event has returned, up to 300 s, and 1 s more for trailing effects.",
+          "maximum": 300,
           "minimum": 0,
           "type": "number"
         },

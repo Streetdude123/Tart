@@ -97,6 +97,9 @@ function tryParseJson(text: string): unknown {
 	}
 }
 
+/** What Exec/Serialize.luau says where it leaves something out. */
+const CUT = / more entries not shown|\.\.\. \(\+\d+ more\)|<table, too deep>/;
+
 /** Enough of it for an agent to see whether it is the one it meant. */
 function gistOf(luau: LuauPayload): string {
 	const starts = (text: string) => JSON.stringify(text.trim().slice(0, 60));
@@ -360,7 +363,10 @@ export function codeModeService(inner: ToolService, options: CodeModeOptions = {
 			}
 			const text = textParts.join("\n");
 			if (result.isError) {
-				const why = withErrorHint(text || `${base} failed`, { toolName: base, signature: signature?.() });
+				// The script gets no data of a call that failed, so what its text leaves out is kept.
+				const isCut = result.structuredContent && CUT.test(text);
+				const rest = isCut ? `\nAll of it: tart.out("${spill.hold(JSON.stringify(result.structuredContent, null, 1))}",{grep})` : "";
+				const why = withErrorHint(text || `${base} failed`, { toolName: base, signature: signature?.() }) + rest;
 				failed = { why, images };
 				throw new Error(why);
 			}

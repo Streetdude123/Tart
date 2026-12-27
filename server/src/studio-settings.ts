@@ -47,13 +47,8 @@ export const borrowed = {
 	giveBack(name: string): void {
 		clearTimeout(returning.get(name));
 		const saved = setTimeout(() => {
-			try {
-				const { [name]: _, ...rest } = readBorrowed();
-				writeBorrowed(rest);
-			} catch {
-				// Something has the file open. The note can't stay, or the next window would undo what the person has chosen by then.
-				borrowed.giveBack(name);
-			}
+			const { [name]: _, ...rest } = readBorrowed();
+			writeBorrowed(rest);
 		}, borrowed.savedWithinMs);
 		returning.set(name, saved.unref());
 	},

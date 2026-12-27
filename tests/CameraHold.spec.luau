@@ -66,30 +66,6 @@ function Spec.AnEngineThatRoundsWhatItStoresDoesNotLoop()
 	expect("restored", camera.FieldOfView, 70)
 end
 
-function Spec.WhatTheEngineSetsMeanwhileIsNotKept()
-	local camera: any = { CameraType = "Fixed", Focus = "focus 1", CFrame = "view 1" }
-	local hold = CameraHold.new(camera, { "CameraType", "Focus", "CFrame" }, function(property, value, pose)
-		return property == "Focus" and value == `ahead of {pose.CFrame}`
-	end)
-	for shot = 1, 2 do
-		hold.Aim({ CameraType = "Scriptable", Focus = `target {shot}`, CFrame = `pose {shot}` })
-		camera.Focus = `ahead of pose {shot}`
-		hold.Changed("Focus")
-		expect("the engine's", camera.Focus, `ahead of pose {shot}`)
-		hold.Lend()
-		expect("lent back", `{camera.CameraType}, {camera.Focus}, {camera.CFrame}`, "Fixed, focus 1, view 1")
-		hold.Take()
-	end
-	for index, property in { "CFrame", "Focus" } do
-		camera[property] = `another plugin's {index}`
-		hold.Changed(property)
-		camera.Focus = "ahead of pose 2"
-		hold.Changed("Focus")
-	end
-	hold.Release()
-	expect("another plugin's", `{camera.CFrame}, {camera.Focus}`, "another plugin's 1, another plugin's 2")
-end
-
 function Spec.AimingAgainKeepsTheGamesValues()
 	local camera, hold = heldCamera()
 	hold.Aim({ CFrame = "pose 1", FieldOfView = 40 })

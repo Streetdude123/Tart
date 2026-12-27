@@ -326,7 +326,7 @@ local function fixer(syncs: boolean?, onInvoke: (() -> ())?, answers: { [string]
 	local modules: any = {
 			Path = {
 				Names = function(): any return { "Shop" } end,
-				ResolveScript = function(): any
+				Resolve = function(): any
 					return {
 						Name = "Shop",
 						ClassName = "ModuleScript",
@@ -353,7 +353,6 @@ local function fixer(syncs: boolean?, onInvoke: (() -> ())?, answers: { [string]
 				Request = function(_: any, asked: any): (boolean, any)
 					table.insert(bases, asked.base or false)
 					local previous = source
-					if asked.base and asked.base ~= source then return false, `Shop.luau was {if asked.isRestore then "edited meanwhile" else "different"}` end
 					source = asked.source
 					table.insert(written, source)
 					return true, { file = "Shop.luau", previous = previous }
@@ -375,7 +374,6 @@ local function fixer(syncs: boolean?, onInvoke: (() -> ())?, answers: { [string]
 		bases = bases,
 		calls = calls,
 		source = function(): string return source end,
-		edit = function(text: string) source = text end,
 		written = written,
 		stops = function(): number return stops end,
 	}
@@ -470,14 +468,6 @@ Spec["apply_fix puts the file back, stops the test and says why, whichever step 
 		assert(string.find(said, expected, 1, true) and string.find(said, "^NOT applied"), said)
 		assert(#fix.written == 2 and fix.source() == "return 1\n-- \"old\"" and fix.stops() == 1, expected)
 	end
-end
-
-Spec["apply_fix that fails keeps what a person wrote in the file meanwhile, and says to look at it"] = function()
-	local fix
-	fix = fixer(nil, function() fix.edit("return 2 -- theirs") end, { ["run_luau game"] = { false, "gone" } })
-	local said = fix.tool.Run({ script = "Shop", source = "return 2", check = "return true" }).content[1].text
-	assert(fix.source() == "return 2 -- theirs" and fix.stops() == 1, fix.source())
-	assert(string.find(said, "^NOT applied") and string.find(said, "the file is NOT back to what it was (Shop.luau was edited meanwhile) -- read Shop.luau before you change it", 1, true), said)
 end
 
 Spec["apply_fix doesn't vouch for lines the log let go of"] = function()

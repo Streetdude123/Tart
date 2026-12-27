@@ -42,20 +42,6 @@ Spec["run_luau returns what was logged, and spends no frame on code that can't l
 	assert(#world.tool("RunLuau", { code = "return 1", format = "json", _quiet = true }).structuredContent.logs == 0)
 end
 
-Spec["code known to only read is given no undo step"] = function()
-	local world = fakePlaytest({ isEdit = true })
-	local recorded: { string } = {}
-	-- Sets the real one.
-	world.plugin("Env")
-	world.plugin("Exec/Runner").Record = function(code: string): any
-		table.insert(recorded, code)
-		return nil
-	end
-	assert(run(world, "return 'read'", { _readOnly = true }).value == "read")
-	assert(run(world, "return 'may edit'").ok)
-	assert(#recorded == 1 and recorded[1] == "return 'may edit'", table.concat(recorded, " | "))
-end
-
 Spec["edit mode runs in the plugin, and vm = game says why it can't"] = function()
 	local world = fakePlaytest({ isEdit = true })
 	assert(run(world, "return 7").value == 7 and #world.container.children == 0)
@@ -292,18 +278,6 @@ Spec["a snippet reported as not run stays that way when its library finishes loa
 		expectContains(text, "lib Slow was still loading after 0.1s. Code did not run.")
 		task.wait(0.3)
 		assert(shop:GetAttribute("ran") == nil, "it ran anyway")
-	end
-end
-
-Spec["a snippet that returned several values says that it shows the first, in either VM and format"] = function()
-	local world = fakePlaytest()
-	for _, vm in { "plugin", "game" } do
-		local code = "return pcall(error, 'boom', 0)"
-		local reply = run(world, code, { vm = vm })
-		assert(reply.value == false and reply.note == "first of 2 values; return a table for all", reply.note)
-		local text = world.tool("RunLuau", { code = code, vm = vm, _quiet = true }).content[1].text
-		assert(text == "returned: false\nnote: first of 2 values; return a table for all", text)
-		assert(run(world, "return 1", { vm = vm }).note == nil)
 	end
 end
 

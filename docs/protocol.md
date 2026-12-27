@@ -524,7 +524,7 @@ disagreements.
 `path` and `root` are lists of names, because a name can hold a dot. `root` is what the plugin looked
 under, empty for the whole place, so files that belong elsewhere aren't reported missing.
 
-`hash` is FNV-1a 32-bit over the source as the script editor has it, with CRLF normalised to LF and trailing whitespace stripped.
+`hash` is FNV-1a 32-bit over the source with CRLF normalised to LF and trailing whitespace stripped.
 The server hashes the file the same way, so the two only differ when the content really does.
 
 ```json
@@ -536,15 +536,13 @@ The server hashes the file the same way, so the two only differ when the content
     "projectPath": "D:\\MyGame\\default.project.json",
     "drift": [
       { "path": "ReplicatedStorage.Shared.Hello", "file": "…/src/shared/Hello.luau", "problem": "differs" }
-    ],
-    "skipped": 3
+    ]
   }
 }
 ```
 
 `problem` is `differs`, `not on disk` (a script in a folder that Rojo syncs, without a file there), or
-`not in studio` (a file that never synced). `skipped` counts the scripts that weren't compared: those Rojo doesn't manage or was
-told to leave alone, and those it makes of a data file or a model, which have no text of their own. Refused
+`not in studio` (a file that never synced). Paths Rojo doesn't manage are skipped entirely. Refused
 with `-32600` when the chat whose call this is part of has no `default.project.json` — start it from the project
 folder, or point `TART_PROJECT` at one. A request the plugin
 makes while it runs a call names that call's id as `call`, beside `method`: that is how the server knows whose it is.
@@ -562,8 +560,7 @@ in the repo. Refused when the chat has no Rojo project, as above, or Rojo has no
 
 The reply is `{ "file": "<absolute path>", "previous": "<what the file held before>" }`, so the
 caller can put it back. With `base`, it is refused unless the file still holds that text: edits were made to Studio's copy,
-and would take back whatever only the file has. Putting it back has the applied text as `base` for the same reason, and
-`isRestore`, which only changes the words of the refusal.
+and would take back whatever only the file has.
 
 `ledger/read` and `ledger/write` keep a per-place JSON record under
 `~/.tart/optimization/<placeId>.json` for the optimization pass — one object per script path.
@@ -625,9 +622,6 @@ timeline adds to the same sheet. `capture_view`'s job is only the layout of its 
 
 A result's `notice` is what wasn't done as asked. The text has it too; the server adds it to the reply of a script that
 returned something else.
-
-A `get_logs` result's `readTo` is how far it read that log, by the log's id (`{ [id] = cursor }`). The server takes it out,
-keeps it for that chat, and sends all it has as `_readTo` when a later call asks for `onlyNew`.
 
 A file's name has the number of the Studio process that wrote it. The server asks Windows which process is at the other end of
 the DataModel's own connection, so pictures that several Studios take at one moment aren't mixed up. A client that Studio
@@ -773,8 +767,8 @@ get namespaced by sanitized place name (`My_Game__insert_part`), plus a 4-char s
 two of them would collide — either two places sharing a name, or the same place open in two
 Studio windows (`My_Game_a3f1__insert_part`).
 
-A place's tools leave that list while it is closed. With `TART_LIST_OFFLINE=1` the server caches each place's last list in
-`%USERPROFILE%\.tart\tools.json` and keeps listing those; a call to one is an error that says to
+A place's tools leave that list while it is closed. The server caches each place's last list in
+`%USERPROFILE%\.tart\tools.json`, and `TART_LIST_OFFLINE=1` keeps listing those; a call to one is an error that says to
 open the place. That's off by default because a remembered place counts toward the naming, so every tool is renamed as
 soon as the server has ever seen a second one.
 

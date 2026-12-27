@@ -174,12 +174,9 @@ async function requireUntouched(approved: string): Promise<void> {
 async function buildIn(stage: string): Promise<void> {
 	// Root `prepare` builds the server and the plugin; --ignore-scripts would skip it.
 	// Same bare PATH problem as git above: npm sits beside this node, and rojo is usually Rokit's.
-	const beside = dirname(process.execPath);
-	// Elsewhere npm is a script for whichever node comes first.
-	const own = process.platform === "win32" ? [process.env.PATH, beside] : [beside, process.env.PATH];
-	const PATH = [...own, join(homedir(), ".rokit", "bin")].filter(Boolean).join(delimiter);
-	// Windows may call it Path. Of two names that differ in case alone, Node passes on the one in capitals.
-	await run("npm", ["ci", "--no-audit", "--no-fund"], { cwd: stage, env: { ...process.env, PATH }, timeout: BUILD_TIMEOUT_MS, shell: process.platform === "win32", windowsHide: true });
+	const PATH = [dirname(process.execPath), process.env.PATH, join(homedir(), ".rokit", "bin")].filter(Boolean).join(delimiter);
+	const env = process.platform === "win32" ? process.env : { ...process.env, PATH };
+	await run("npm", ["ci", "--no-audit", "--no-fund"], { cwd: stage, env, timeout: BUILD_TIMEOUT_MS, shell: process.platform === "win32", windowsHide: true });
 	if (!existsSync(join(stage, "server", "dist", "index.js"))) throw new Error("npm ci made no server/dist/index.js");
 }
 

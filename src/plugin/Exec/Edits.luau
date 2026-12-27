@@ -16,7 +16,7 @@ local function quoted(text: string): string
 	return `"{string.gsub(shown, '[\\"\n\r\t]', ESCAPES)}"`
 end
 
--- How often `text` is in `source`, overlaps included, and where the first one begins.
+-- How often `text` is in `source`, and where the first one begins.
 local function count(source: string, text: string): (number, number)
 	local matches, first, from = 0, 0, 1
 	while true do
@@ -24,7 +24,7 @@ local function count(source: string, text: string): (number, number)
 		if not at then return matches, first end
 		if matches == 0 then first = at end
 		matches += 1
-		from = at + 1
+		from = at + #text
 	end
 end
 

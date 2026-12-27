@@ -41,8 +41,8 @@ export class GameErrors {
 	private readonly reports = new Map<string, Report>();
 	/** Errors that replies have shown, some of them before their report got here. */
 	private readonly shown = new Set<string>();
-	/** The reports as a snippet's reply was last told of them, so the next one only hears of more. */
-	private told = new Map<string, Report>();
+	/** How many a snippet's reply has been told of, so the next one only hears of more. */
+	private told = 0;
 
 	/** Each report counts from the start of the test, so a repeated or late one does no harm. */
 	report(from: Session, sent: unknown): void {
@@ -66,9 +66,9 @@ export class GameErrors {
 
 	/** The same, only when there are more than the last time this was asked. */
 	news(reply: string): string | undefined {
-		// What was read after it was told counts in neither.
-		if (this.unseen(reply).total <= this.unseen(reply, this.told).total) return undefined;
-		this.told = new Map(this.reports);
+		const { total } = this.unseen(reply);
+		if (total <= this.told) return undefined;
+		this.told = total;
 		return this.line(reply);
 	}
 
@@ -78,12 +78,12 @@ export class GameErrors {
 		return lines.length > 0 && [...this.reports.values()].some(({ list }) => list.some((one) => isShownIn(lines, one)));
 	}
 
-	private unseen(reply: string, reports = this.reports): { thrown: Thrown[]; counts: string[]; total: number } {
+	private unseen(reply: string): { thrown: Thrown[]; counts: string[]; total: number } {
 		const shown = [...this.shown, ...errorsIn(reply)];
 		const thrown: Thrown[] = [];
 		const counts: string[] = [];
 		let total = 0;
-		for (const [where, report] of reports) {
+		for (const [where, report] of this.reports) {
 			const seen = report.list.filter((one) => isShownIn(shown, one));
 			const left = report.total - seen.reduce((sum, { count }) => sum + count, 0);
 			if (left <= 0) continue;

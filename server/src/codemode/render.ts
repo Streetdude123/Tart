@@ -5,7 +5,7 @@
  * 32-bit float prints as the number someone typed (0.3) and not as the double it became (0.30000001192092896).
  */
 
-import { clipText, overviewOf, wholeAt, type Clipped } from "../spill.js";
+import { clipText, overviewOf, type Clipped } from "../spill.js";
 import { Envelope, Unprintable } from "./wire.js";
 
 const MIN_TABLE_ROWS = 4;
@@ -80,7 +80,7 @@ function sharedPath(rows: readonly Fields[], column: string): string {
 	for (const row of rows) {
 		const cell = row[column];
 		if (typeof cell !== "string") return "";
-		while (prefix.length >= MIN_PREFIX_CHARS && !cell.startsWith(prefix)) prefix = prefix.slice(0, prefix.lastIndexOf(".", prefix.length - 2) + 1);
+		while (prefix && !cell.startsWith(prefix)) prefix = prefix.slice(0, prefix.lastIndexOf(".", prefix.length - 2) + 1);
 		if (prefix.length < MIN_PREFIX_CHARS) return "";
 	}
 	return /\s{2}|\n/.test(prefix) ? "" : prefix;
@@ -191,7 +191,7 @@ class Printer {
 
 	private put(text: string): void {
 		const room = this.room.chars - this.length;
-		this.parts.push(text.length > room ? text.slice(0, wholeAt(text, room)) : text);
+		this.parts.push(text.length > room ? text.slice(0, room) : text);
 		this.length += Math.min(text.length, room);
 		if (text.length > room) throw FULL;
 	}

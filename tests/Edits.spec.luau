@@ -16,11 +16,11 @@ Spec["a script in Studio is edited by the rule the server has for sent Luau"] = 
 	end
 end
 
--- Path.ResolveScript and what a script holds, for Playtest/Replacement.
+-- Path.Resolve and what a script holds, for Playtest/Replacement.
 local function reader(source: string): any
 	return loadPlugin("Playtest/Replacement", { modules = {
 		Edits = Edits,
-		Path = { ResolveScript = function(path: string): (any, string?)
+		Path = { Resolve = function(path: string): (any, string?)
 			if path ~= "Shop" then return nil, `nothing at {path}` end
 			return { Name = "Shop" }, nil
 		end },

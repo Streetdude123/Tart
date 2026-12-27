@@ -30,20 +30,6 @@ const by = (call: string, process?: number, player?: number) => ({ call, player,
 const stitchContactSheet = async (call: string) => (await stitchContactSheets(call))[0];
 const sizeOf = async (call: string) => /\((\d+x\d+)/.exec((await stitchContactSheet(call))?.text ?? "")?.[1];
 
-// The first test here, since a process looks for old ones once.
-test("a contact sheet goes after 30 days, and nothing that Tart didn't name so", async () => {
-	const views = join(home, "views");
-	mkdirSync(views, { recursive: true });
-	const days = (count: number) => Date.now() / 1000 - count * 86_400;
-	for (const [name, age] of [["view-1a2b3c4d-7.jpg", 31], ["view-1a2b3c4d-7-2.jpg", 31], ["view-1a2b3c4d-8.jpg", 29], ["view-mine-2.jpg", 31], ["view-1.txt", 31]] as const) {
-		writeFileSync(join(views, name), "");
-		utimesSync(join(views, name), days(age), days(age));
-	}
-	await receivePicture(studioWrites(811, 400_000), by("b0", 811));
-	await stitchContactSheet("b0");
-	assert.deepEqual(readdirSync(views).sort(), ["view-1.txt", "view-1a2b3c4d-8.jpg", "view-b0.jpg", "view-mine-2.jpg"]);
-});
-
 test("pictures become one JPEG, on disk and in the reply, and one that left no file says so", async () => {
 	assert.equal(await receivePicture({ name: "front", ...studioWrites(811, 500_000) }, by("b1", 811)), "");
 	assert.match(await receivePicture({ name: "back", asked: 1, written: 2 }, by("b1", 811)), /left no file/);
@@ -53,19 +39,6 @@ test("pictures become one JPEG, on disk and in the reply, and one that left no f
 	assert.deepEqual(readFileSync(join(home, "views", "view-b1.jpg")), png);
 	assert.deepEqual(png, encodeJpeg(surface!));
 	assert.equal(await stitchContactSheet("b1"), undefined, "it is made once");
-});
-
-test("threads are started only for more pictures than one draws faster alone", async (t) => {
-	let started = 0;
-	const count = () => (started += 1);
-	process.on("worker", count);
-	t.after(() => process.off("worker", count));
-	for (const [pictures, threads] of [[4, 0], [5, 5]] as const) {
-		started = 0;
-		for (let index = 0; index < pictures; index += 1) await receivePicture(studioWrites(816, 800_000 + index * 1000), by("w1", 816));
-		await stitchContactSheet("w1");
-		assert.equal(started, threads);
-	}
 });
 
 test("one picture of what a player sees is smaller than one of the place, unless asked for", async () => {

@@ -225,7 +225,7 @@ function Snippets.Tools(window: any, role: string, life: any, load: (path: strin
 			if not ok then value = waitUntil end
 		end
 		if ok then
-			ok, value, note = Runner.Run(value, { waitUntil = waitUntil, deadline = Deadline.Within(Scope.Deadline(), arguments.timeoutSeconds or 10), code = if arguments._readOnly then nil else arguments.code })
+			ok, value, note = Runner.Run(value, { waitUntil = waitUntil, deadline = Deadline.Within(Scope.Deadline(), arguments.timeoutSeconds or 10), code = arguments.code })
 		end
 		if note then value = `{value}\n{note}` end
 		if not arguments._quiet then

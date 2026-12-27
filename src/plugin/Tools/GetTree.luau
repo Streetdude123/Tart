@@ -3,7 +3,6 @@
 local Path = require(script.Parent.Parent.Path)
 local Query = require(script.Parent.Parent.Lib.Query)
 local Reply = require(script.Parent.Parent.Exec.Reply)
-local Scope = require(script.Parent.Parent.Exec.Scope)
 
 local DEFAULT_DEPTH = 3
 local DEFAULT_MAX_NODES = 300
@@ -70,8 +69,6 @@ type Walk = {
 	maxNodes: number,
 	depth: number,
 	visited: number,
-	-- How many instances of this root the lines and their +N stand for.
-	told: number,
 	skipped: number,
 }
 
@@ -99,7 +96,6 @@ local function addCollapsedLine(state: Walk, sameClass: { Instance }, depth: num
 	local names: { string } = {}
 	local below: number = 0
 	for _, instance in sameClass do
-		Scope.Breathe()
 		local count: number = if isFlat then 0 else countBelow(instance)
 		below += count
 		if not belowByName[instance.Name] then
@@ -108,8 +104,11 @@ local function addCollapsedLine(state: Walk, sameClass: { Instance }, depth: num
 		end
 		belowByName[instance.Name] += count
 	end
+	if state.visited >= state.maxNodes then
+		state.skipped += #sameClass + below
+		return
+	end
 	state.visited += 1
-	state.told += #sameClass + below
 
 	-- The few names shown are the ones worth opening.
 	local order: { [string]: number } = {}
@@ -133,17 +132,17 @@ local function addCollapsedLine(state: Walk, sameClass: { Instance }, depth: num
 	)
 end
 
+-- Every instance ends up on a line, in a line's +N, or in state.skipped.
 local function walk(state: Walk, instance: Instance, depth: number)
-	if state.visited >= state.maxNodes then return end
-	Scope.Breathe()
+	if state.visited >= state.maxNodes then
+		state.skipped += 1 + countBelow(instance)
+		return
+	end
 	state.visited += 1
-	state.told += 1
 
 	local indent: string = string.rep("  ", depth)
 	if depth >= state.depth then
-		local below: number = countBelow(instance)
-		state.told += below
-		table.insert(state.lines, `{indent}{labelOf(instance)}{unlisted(below)}`)
+		table.insert(state.lines, `{indent}{labelOf(instance)}{unlisted(countBelow(instance))}`)
 		return
 	end
 	table.insert(state.lines, `{indent}{labelOf(instance)}`)
@@ -165,7 +164,7 @@ local function walk(state: Walk, instance: Instance, depth: number)
 	for _, child in children do
 		local sameClass: { Instance } = childrenByClass[child.ClassName]
 		if #sameClass >= COLLAPSE.minRun then
-			if sameClass[1] == child and state.visited < state.maxNodes then
+			if sameClass[1] == child then
 				if isFlat == nil then isFlat = countBelow(instance) == #children end
 				addCollapsedLine(state, sameClass, depth + 1, isFlat :: boolean)
 			end
@@ -176,7 +175,6 @@ local function walk(state: Walk, instance: Instance, depth: number)
 		local twin = if isLeaf then leavesByLabel[label] else nil
 		if twin then
 			twin.count += 1
-			state.told += 1
 			state.lines[twin.line] = `{string.rep("  ", depth + 1)}{label} x{twin.count}`
 			continue
 		end
@@ -185,16 +183,6 @@ local function walk(state: Walk, instance: Instance, depth: number)
 		if isLeaf and #state.lines > lineCount then
 			leavesByLabel[label] = { count = 1, line = #state.lines }
 		end
-	end
-end
-
--- Every instance ends up on a line, in a line's +N, or in state.skipped.
-local function walkRoot(state: Walk, root: Instance)
-	state.told = 0
-	walk(state, root, 0)
-	-- One count of all of it, since asking each of the many that found no room is slow.
-	if state.visited >= state.maxNodes then
-		state.skipped += math.max(1 + countBelow(root) - state.told, 0)
 	end
 end
 
@@ -219,7 +207,6 @@ local function listMatches(state: Walk, root: Instance, className: string, maxDe
 	local kept: { [Instance]: boolean } = {}
 	local tooDeep: number, overBudget: number = 0, 0
 	for _, match in matches do
-		Scope.Breathe()
 		if maxDepth and levelsBelow(match, root) > maxDepth then
 			tooDeep += 1
 			continue
@@ -288,7 +275,6 @@ function Tool.Run(arguments: Arguments): Result
 		maxNodes = math.clamp(arguments.maxNodes or DEFAULT_MAX_NODES, 1, HARD_MAX_NODES),
 		depth = math.clamp(arguments.depth or DEFAULT_DEPTH, 1, 20),
 		visited = 0,
-		told = 0,
 		skipped = 0,
 	}
 
@@ -318,7 +304,7 @@ function Tool.Run(arguments: Arguments): Result
 			continue
 		end
 		local firstLine = #state.lines + 1
-		walkRoot(state, root)
+		walk(state, root, 0)
 		if #state.lines >= firstLine then
 			table.insert(blocks, table.concat(state.lines, "\n", firstLine))
 		else

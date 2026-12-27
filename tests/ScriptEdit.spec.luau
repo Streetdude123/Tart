@@ -26,7 +26,7 @@ local function open(typed: string, options: { [string]: any }?): any
 	studio.Edit = loadPlugin("Lib/ScriptEdit", {
 		modules = {
 			Edits = loadPlugin("Exec/Edits"),
-			Path = { ResolveScript = function(path: string): (any, string?)
+			Path = { Resolve = function(path: string): (any, string?)
 				if path == "ServerScriptService.Shop" then return shop, nil end
 				return nil, `no instance at "{path}"`
 			end },
@@ -81,9 +81,6 @@ Spec["an edit that doesn't fit changes nothing and says why"] = function()
 		local ok, problem = pcall(open("a", case[1]).Edit, case[2], { { "a", "b" } })
 		assert(not ok and string.find(problem, case[3], 1, true), problem)
 	end
-	-- What a FindFirstChild that found nothing hands on.
-	local ok, problem = pcall(open("a").Edit, nil, { { "a", "b" } })
-	assert(not ok and problem == "tart.Edit got nil for the script: there is no such instance", tostring(problem))
 end
 
 return Spec

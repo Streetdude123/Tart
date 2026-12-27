@@ -20,23 +20,13 @@ export type CameraHold = {
 
 local CameraHold = {}
 
--- `properties` is the order they are written in, both ways. `isEngines` tells a value that the engine set because of the
--- pose from a write of the game's.
-function CameraHold.new(
-	camera: any,
-	properties: { string },
-	isEngines: ((property: string, value: any, pose: Pose) -> boolean)?
-): CameraHold
+-- `properties` is the order they are written in, both ways.
+function CameraHold.new(camera: any, properties: { string }): CameraHold
 	local target: Pose? = nil
 	local own: Pose = {}
 	local posed: Pose = {}
 	local held = false
 	local writing = false
-
-	local function isPosed(property: string): boolean
-		local value = camera[property]
-		return value == posed[property] or isEngines ~= nil and isEngines(property, value, posed)
-	end
 
 	local function write(property: string, value: any)
 		writing = true
@@ -68,14 +58,14 @@ function CameraHold.new(
 		end
 		held = false
 		for _, property in properties do
-			if isPosed(property) then
+			if camera[property] == posed[property] then
 				camera[property] = own[property]
 			end
 		end
 	end
 
 	function self.Changed(property: string)
-		if not held or writing or isPosed(property) then
+		if not held or writing or camera[property] == posed[property] then
 			return
 		end
 		own[property] = camera[property]

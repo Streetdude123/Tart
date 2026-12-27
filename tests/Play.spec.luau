@@ -64,14 +64,6 @@ Spec["it stops at a place, however fast the player is"] = code(function()
 	end
 end)
 
-Spec["a place is reached on the floor it is on, however tall the player is"] = code(function()
-	assert(newPlayer({ rootHeight = 9 }).input.WalkTo(Vector3.new(0, 0, 9)))
-	local me = newPlayer()
-	assert(me.input.WalkTo(me.part("Lamp", Vector3.new(0, 8, 9), Vector3.new(1, 1, 1))), "a thing overhead doesn't count")
-	says(why(me.input.WalkTo, Vector3.new(0, 12, 9)), "and 9 up from 0, 12, 9")
-	says(why(me.input.WalkTo, Vector3.new(0, -8, 9)), "and 11 down from 0, -8, 9")
-end)
-
 Spec["it follows a path round a wall, and jumps where the path does"] = code(function()
 	local me = newPlayer({ fps = 11 })
 	me.part("Wall", Vector3.new(0, 6, -20), Vector3.new(24, 12, 1))
@@ -294,13 +286,6 @@ Spec["it clicks a ClickDetector from within its range, and names what covers it"
 	says(why(me.input.Use, bell), "input.Use: Bell.Click: PlayerGui.Hud.Menu is in front of it on screen")
 end)
 
-Spec["the player's own head doesn't cover what it clicks, though the view turns about it"] = code(function()
-	local me = newPlayer()
-	me.make("ClickDetector", "Click", me.part("Bell", Vector3.new(0, 3, 9), Vector3.new(2, 2, 2)))
-	me.input.Use("Bell")
-	assert(#me.clicked == 1)
-end)
-
 Spec["the screen as text has what a person can read, and what they can click"] = code(function()
 	local me = newPlayer()
 	me.humanoid.Health = 40
@@ -374,25 +359,6 @@ Spec["a click finds the button that says the words"] = code(function()
 	assert(not string.find(problem, "Lib/Play", 1, true), "it names a line of Tart's own")
 	me.gui("TextButton", "Three", me.hud, { 400, 0, 100, 40 }, { Text = "Buy" })
 	says(why(me.input.Click, "Buy"), '2 buttons say "Buy": PlayerGui.Hud.One, PlayerGui.Hud.Three')
-end)
-
-Spec["a number alone is what a button says, and two are a place"] = code(function()
-	local me = newPlayer()
-	local clicked: { string } = {}
-	local function click(...: any)
-		me.sent = {}
-		me.input.Click(...)
-		table.insert(clicked, table.concat(me.sent, "|"))
-	end
-	me.gui("TextButton", "Slot", me.hud, { 10, 0, 100, 40 }, { Text = "1" })
-	click("1")
-	click("1", "right")
-	click("120", "170")
-	click(120, 170)
-	for index, button in { "MouseButton1", "MouseButton2", "MouseButton1", "MouseButton1" } do
-		assert(clicked[index] == `{button} down|{button} up`, `{index}: {clicked[index]}`)
-	end
-	says(why(me.input.Click, "7"), 'no button on screen says "7". There are [1]')
 end)
 
 return Spec

@@ -47,10 +47,6 @@ export function isValidToken(candidate: unknown): boolean {
 	if (typeof candidate !== "string") return false;
 	// a token pasted into the panel often brings its trailing newline along
 	const given = Buffer.from(candidate.trim());
-	const matches = (own = token) => {
-		const known = Buffer.from(own);
-		return given.length === known.length && timingSafeEqual(given, known);
-	};
-	// Without its file the next session makes another, and Studio's windows go on with this one.
-	return matches() || matches(savedToken());
+	const own = Buffer.from(token);
+	return given.length === own.length && timingSafeEqual(given, own);
 }

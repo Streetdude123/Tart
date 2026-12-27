@@ -3,7 +3,6 @@
 -- Uses a ProximityPrompt or a ClickDetector as a player would, and says why when it can't.
 
 local GuiService = game:GetService("GuiService")
-local Players = game:GetService("Players")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local UserInputService = game:GetService("UserInputService")
 
@@ -175,8 +174,7 @@ local function inTheWay(at: Vector2, target: any): string?
 	local gui = Aim.Over(at)
 	if gui then return Aim.NameOf(gui) end
 	local ray = (workspace.CurrentCamera :: any):ViewportPointToRay(at.X, at.Y)
-	-- The mouse goes through the player's own character, which the view turns about, so after a turn it is in the middle.
-	local hit = workspace:Raycast(ray.Origin, ray.Direction * 1000, Thing.Past({ Players.LocalPlayer.Character :: any }, false))
+	local hit = workspace:Raycast(ray.Origin, ray.Direction * 1000)
 	if hit and (hit.Instance == target or hit.Instance:IsDescendantOf(target)) then return nil end
 	return if hit then Thing.Short(hit.Instance) else "nothing"
 end

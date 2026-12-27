@@ -11,7 +11,7 @@ local Runner = {
 	Record = nil :: ((code: string) -> Step?)?,
 }
 
-type Step = { Run: (chunk: Chunk, ...any) -> ...any, Finish: () -> (), note: string? }
+type Step = { Run: (chunk: Chunk, ...any) -> any, Finish: () -> (), note: string? }
 
 export type Chunk = (...any) -> ...any
 
@@ -25,17 +25,8 @@ export type Options = {
 	code: string?,
 }
 
--- Says that there was more than the first value. Not for numbers after a string: `return text:gsub(...)` is about the text.
-local function leftOut(first: any, ...: any): string?
-	local isMissed = false
-	for _, value in { ... } do
-		if type(first) ~= "string" or type(value) ~= "number" then isMissed = true end
-	end
-	return if isMissed then `first of {select("#", ...) + 1} values; return a table for all` else nil
-end
-
--- Returns ok plus either the chunk's first return value or what it raised, then what became of the changes of a chunk
--- that failed, or that one that didn't returned more. The rest goes to both chunks.
+-- Returns ok plus either the chunk's return value or what it raised, then what became of the changes of a chunk
+-- that failed. The rest goes to both chunks.
 -- Once this has said the code did not run, it never will. Threads the chunk leaves behind go on after it
 -- returns, and are stopped with it when the time is over.
 function Runner.Run(chunk: Chunk, options: Options, ...: any): (boolean, any, string?)
@@ -69,7 +60,7 @@ function Runner.Run(chunk: Chunk, options: Options, ...: any): (boolean, any, st
 			else `the time was over {spent}, before the code could start. Code did not run.`
 	end
 
-	local function run(...: any): ...any
+	local function run(...: any): any
 		if predicate then
 			while not told(predicate(...)) do
 				task.wait()
@@ -79,19 +70,14 @@ function Runner.Run(chunk: Chunk, options: Options, ...: any): (boolean, any, st
 		started = true
 		Scope.Begin()
 		step = if options.code and Runner.Record then Runner.Record(options.code) else nil
-		if step then return step.Run(chunk, ...) end
-		return chunk(...)
+		return if step then step.Run(chunk, ...) else (chunk(...))
 	end
 
-	local ok: boolean, produced: any, more: string? = false, nil, nil
-	local function keep(passed: boolean, ...: any)
-		ok, produced = passed, (...)
-		if passed then more = leftOut(...) end
-	end
+	local ok: boolean, produced: any = false, nil
 	local finished = Deadline.Gate()
 	local scope: Scope.Scope = Scope.Inner(deadline)
 	Scope.Spawn(scope, function(...: any): ()
-		keep(pcall(run, ...))
+		ok, produced = pcall(run, ...)
 		finished.Open()
 	end, ...)
 
@@ -99,7 +85,7 @@ function Runner.Run(chunk: Chunk, options: Options, ...: any): (boolean, any, st
 	if finished.Wait(deadline) then
 		Scope.Rest(scope, not ok)
 		Scope.Clean(scope)
-		return ok, produced, more or if step then step.note else nil
+		return ok, produced, if step then step.note else nil
 	end
 
 	abandoned = true

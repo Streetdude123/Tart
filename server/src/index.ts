@@ -16,23 +16,17 @@ import { localService, startMcp, type ToolService } from "./mcp.js";
 import { connectProxy, stopBridge } from "./proxy.js";
 import { isApplyingServerUpdate } from "./server-update.js";
 import { nextCallId } from "./bridge/calls.js";
-import { isAlive, sleep } from "./studio/processes.js";
 import { findServable } from "./studio/serving.js";
 
 const CONNECT_DELAY_MS = 100;
-const TURN_CHECK_MS = 50;
 const SPAWN_CONNECT_ATTEMPTS = 50;
 // A bridge that restarts itself is back within about a second, so give it that before starting another.
 const RETURN_CONNECT_ATTEMPTS = 15;
 const WMI_SPAWN_TIMEOUT_MS = 15_000;
-/** Each check looks at every file in dist/, for as long as the bridge runs. */
-const BUILD_CHECK_MS = 15_000;
-/** For the next bridge to load, before the one that started it makes way. */
-const LOADS_WITHIN_MS = 3_000;
+const BUILD_CHECK_MS = 5_000;
 
-/** Runs only the WebSocket bridge on ws://127.0.0.1:<port>, independent of any MCP client's stdio, once process `before` is gone. */
-async function runBridgeDaemon(before?: number): Promise<void> {
-	while (before && isAlive(before)) await sleep(TURN_CHECK_MS);
+/** Runs only the WebSocket bridge on ws://127.0.0.1:<port>, independent of any MCP client's stdio. */
+async function runBridgeDaemon(): Promise<void> {
 	loadOrCreateToken();
 	const manifest = new Manifest();
 	manifest.load();
@@ -52,59 +46,29 @@ async function runBridgeDaemon(before?: number): Promise<void> {
 
 	log(`bridge daemon pid ${process.pid} ready on ws://${config.host}:${config.port}`);
 
-	const endRestarts = restartOnNewBuild(registry, bridge);
 	registry.once("stop", (asker: WebSocket) => {
 		log("asked to stop");
-		const next = endRestarts();
-		bridge.close(async () => {
-			await endProcess(next);
-			process.exit(0);
-		});
+		bridge.close(() => process.exit(0));
 		for (const client of bridge.clients) if (client !== asker) client.terminate();
 		asker.close(TartCloseCode.Stopping);
 	});
-}
-
-/** One that waits to take over would do so just when the user wants none. */
-async function endProcess(starting: Promise<number | undefined> | undefined): Promise<void> {
-	const id = await starting;
-	if (!id) return;
-	try {
-		process.kill(id);
-	} catch {
-		// it has ended by itself
-	}
+	restartOnNewBuild(registry, bridge);
 }
 
 /**
  * Only the bridge decides when it restarts: it alone knows whether a playtest is running, and the
- * sessions sharing it can be from different builds. Starting the next takes seconds on Windows, more than the
- * sessions wait before they start one themselves, so this one answers until that is done. Returns how to end this, which
- * gives the process id of a next one that was started already.
+ * sessions sharing it can be from different builds.
  */
-function restartOnNewBuild(registry: SessionRegistry, bridge: WebSocketServer): () => Promise<number | undefined> | undefined {
-	let next: Promise<number | undefined> | undefined;
-	let isOver = false;
-	const isInUse = () => registry.isBusy() || isApplyingServerUpdate();
-	const timer = setInterval(async () => {
-		if (!build.isReplaced() || isInUse()) return;
+function restartOnNewBuild(registry: SessionRegistry, bridge: WebSocketServer): void {
+	const timer = setInterval(() => {
+		if (!build.isReplaced() || registry.isBusy() || isApplyingServerUpdate()) return;
 
 		clearInterval(timer);
 		log("dist/ holds a different build — restarting the bridge");
-		next = spawnBridgeDaemon(process.pid);
-		await next;
-		await sleep(LOADS_WITHIN_MS);
-		while (isInUse()) await sleep(TURN_CHECK_MS);
-		if (isOver) return;
-		bridge.once("close", () => process.exit(0));
+		bridge.once("close", () => void spawnBridgeDaemon().finally(() => process.exit(0)));
 		bridge.close();
 		for (const client of bridge.clients) client.terminate();
 	}, BUILD_CHECK_MS);
-	return () => {
-		isOver = true;
-		clearInterval(timer);
-		return next;
-	};
 }
 
 // `detached` alone isn't enough on Windows: MCP hosts end a conversation by killing its whole process
@@ -118,32 +82,30 @@ if ($result.ReturnValue -ne 0) { throw "Win32_Process.Create returned $($result.
 $result.ProcessId
 `;
 
-async function spawnBridgeOutsideTree(entry: string, args: string[]): Promise<number> {
+async function spawnBridgeOutsideTree(entry: string): Promise<void> {
 	const { stdout } = await promisify(execFile)(
 		"powershell.exe",
 		["-NoProfile", "-NonInteractive", "-Command", WMI_SPAWN_SCRIPT],
 		{
-			env: { ...process.env, TART_BRIDGE_COMMAND: `"${process.execPath}" "${entry}" ${args.join(" ")}` },
+			env: { ...process.env, TART_BRIDGE_COMMAND: `"${process.execPath}" "${entry}" --bridge` },
 			timeout: WMI_SPAWN_TIMEOUT_MS,
 			windowsHide: true,
 		},
 	);
 	log(`spawned Tart bridge daemon outside the client's process tree (pid ${stdout.trim()})`);
-	return Number(stdout);
 }
 
-/** One that comes after another waits for that one's process to end. Gives its own process id. */
-async function spawnBridgeDaemon(before?: number): Promise<number | undefined> {
+async function spawnBridgeDaemon(): Promise<void> {
 	const entry = fileURLToPath(import.meta.url);
-	const args = ["--bridge", ...(before ? [String(before)] : [])];
 	if (process.platform === "win32") {
 		try {
-			return await spawnBridgeOutsideTree(entry, args);
+			await spawnBridgeOutsideTree(entry);
+			return;
 		} catch (err) {
 			log("couldn't start the bridge through WMI, starting it as a child instead:", (err as Error).message);
 		}
 	}
-	const child = spawn(process.execPath, [entry, ...args], {
+	const child = spawn(process.execPath, [entry, "--bridge"], {
 		detached: true,
 		stdio: "ignore",
 		windowsHide: true,
@@ -151,7 +113,6 @@ async function spawnBridgeDaemon(before?: number): Promise<number | undefined> {
 	});
 	child.unref();
 	log(`spawned detached Tart bridge daemon (pid ${child.pid ?? "?"})`);
-	return child.pid;
 }
 
 async function connectWithin(attempts: number, onLost: () => void): Promise<ToolService> {
@@ -212,9 +173,8 @@ async function main(): Promise<void> {
 		console.log(await stopBridge());
 		return;
 	}
-	const asked = process.argv.indexOf("--bridge");
-	if (asked > 0) {
-		await runBridgeDaemon(Number(process.argv[asked + 1]));
+	if (process.argv.includes("--bridge")) {
+		await runBridgeDaemon();
 		return;
 	}
 
@@ -236,13 +196,11 @@ async function main(): Promise<void> {
 		return bridge;
 	});
 	await startMcp(link, refreshed());
-	log(`token at ${config.tokenPath}${config.listOfflineTools ? `, cached tools at ${config.manifestPath}` : ""}`);
+	log(`token at ${config.tokenPath}, cached tools at ${config.manifestPath}`);
 
 	const shutdown = () => process.exit(0);
 	process.on("SIGINT", shutdown);
 	process.on("SIGTERM", shutdown);
-	// All that some clients do to end a session, and all that is left of one that was killed.
-	process.stdin.once("end", shutdown);
 }
 
 main().catch((err) => {

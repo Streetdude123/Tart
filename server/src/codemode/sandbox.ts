@@ -20,55 +20,8 @@ const MAX_UNOPENED_CHARS = 32_000_000;
 const UNWIND_MS = 250;
 const MAX_REFUSALS = 20;
 
-/** Errors that say nothing of where. Any other is the script's own, or a tool's. */
-const ENGINE_ERRORS = new Set(["SyntaxError", "TypeError", "ReferenceError", "RangeError"]);
-
-/** A way to run a script. `proof` has to parse for it to be what the script means. */
-interface Wrapped {
-	source: string;
-	proof?: string | undefined;
-}
-
-const NOTHING_SAID = String.raw`[\s;]|//.*(?:[\n\r\u2028\u2029]|$)|/\*(?:(?!\*/)[^])*\*/`;
-/** What it captures is the bracket before the function, if there is one. */
-const STARTS_AS_FUNCTION = new RegExp(String.raw`^(?:${NOTHING_SAID})*(\((?:${NOTHING_SAID}|\()*)?(?:async\b|function\b|[\w$]+\s*=>|\([^()]*\)\s*(?::[^=]*)?=>)`);
-const IN_BRACKETS = new RegExp(`^(?:${NOTHING_SAID})*\\(([^]*)\\)(?:${NOTHING_SAID})*$`);
-const DECLARES = new RegExp(String.raw`^((?:${NOTHING_SAID})*(?:async\b(?:${NOTHING_SAID})*)?)function\b(\s*\*?\s*(?=\())?`);
-/** With what follows it, and without: the same characters at the end of a string are part of the function, and only the first of these then parses. */
-const ENDS = [/;\s*$/, new RegExp(`;(?:${NOTHING_SAID})*$`)];
-
-const CALLED = "given(tart)";
-const AWAITED = "given instanceof Promise ? given : undefined";
-
-function wrapFunction(code: string, runs: string): string {
-	return `(async function (__nothing__, __cleanup__) {\nreturn (async (given) => {const result = await (${runs});return result === undefined ? __nothing__ : result;})((${code}\n));\n})`;
-}
-
-/**
- * What only parses when `code` is one function and nothing else, or nothing if it can't be one. In brackets, what follows a declaration could call it:
- * as a method it can't be called there, and an arrow function never can. As a key it can't hold a comma.
- */
-function proofOfOne(code: string): string | undefined {
-	let one = code;
-	while (STARTS_AS_FUNCTION.exec(one)?.[1]) {
-		if (!IN_BRACKETS.test(one)) return undefined;
-		one = one.replace(IN_BRACKETS, "$1");
-	}
-	const method = one.replace(DECLARES, (_, before: string, nameless?: string) => before + (nameless === undefined ? "" : `${nameless}main`));
-	return `(() => ({[${one}\n]: 0, ${method === one ? "" : `${method}\n`}}))`;
-}
-
-/** One whole function would never run as a statement, and nobody would wait for one that is called at once. */
-function waysToRun(code: string): Wrapped[] {
-	const asScript = { source: `(async function (__nothing__, __cleanup__) {\n${code}\n;return __nothing__;\n})` };
-	const start = STARTS_AS_FUNCTION.exec(code);
-	if (!start) return [asScript];
-	const whole = ENDS.map((end) => code.replace(end, ""));
-	return [
-		...whole.map((one) => ({ source: wrapFunction(one, CALLED), proof: proofOfOne(one) })).filter(({ proof }) => proof !== undefined),
-		...(start[1] ? whole.map((one) => ({ source: wrapFunction(one, AWAITED) })) : []),
-		asScript,
-	];
+function wrapScript(code: string): string {
+	return `(async function (__nothing__, __cleanup__) {\n${code}\n;return __nothing__;\n})`;
 }
 
 /** Fallback TS type-stripper used only when QuickJS rejects a snippet with a SyntaxError. */
@@ -88,7 +41,7 @@ function renderLogArg(arg: unknown): string {
 }
 
 /** What `tart` has besides its tools. The names are the keys of `builtins` below. */
-export const TART_BUILTINS = ["status", "help", "search", "out", "places", "place", "open", "close", "sync", "roblox"] as const;
+export const TART_BUILTINS = ["status", "help", "search", "out", "places", "place", "open", "close", "sync"] as const;
 
 /** Gives a script `luau`, says when it is first looked at, and gets out of the way of one that sets its own. */
 const LEND_JS = `(json, told) => {
@@ -208,20 +161,11 @@ async function answerOf(id) {
 	return kind === "" ? parse(text) : openLater(id, names, kind === "snippet", text, words);
 }
 
-/** Each tool of Roblox's own server as a method. Called itself, it lists them. */
-const robloxIn = (place) => {
-	const call = (tool, args) => invoke("roblox", { tool, args }, place);
-	return new Proxy(call, { get: (_call, tool) => (typeof tool !== "string" || tool === "then" ? call[tool] : (args) => call(tool, args)) });
-};
 const optionsOf = (options) => (options && typeof options === "object" ? options : {});
 const builtins = {
 	status: () => invoke("tart_status"),
 	help: (asked, options) => invoke("tart_help", typeof asked === "object" && asked ? asked : { tool: asked, ...optionsOf(options) }),
-	out: (id, options) => {
-		const asked = typeof id === "object" && id ? { ...id } : { id: String(id ?? ""), ...optionsOf(options) };
-		if (asked.grep instanceof RegExp) asked.grep = asked.grep.source;
-		return invoke("tart_out", asked);
-	},
+	out: (id, options) => invoke("tart_out", typeof id === "object" && id ? id : { id: String(id ?? ""), ...optionsOf(options) }),
 	places: () => invoke("tart_places"),
 	place: (name) => bind(String(name)),
 	open: async (file, options) => {
@@ -232,7 +176,6 @@ const builtins = {
 	},
 	close: (options) => invoke("close", options),
 	sync: (options) => invoke("sync", options),
-	roblox: robloxIn(""),
 };
 builtins.search = builtins.help;
 
@@ -244,8 +187,8 @@ const missed = [];
 
 function bind(place, text) {
 	const named = () => place || "tart";
-	const own = place ? { ...builtins, name: place, text, close: (options) => invoke("close", options, place), sync: (options) => invoke("sync", options, place), roblox: robloxIn(place) } : builtins;
-	const names = () => [...(place ? ["close", "sync", "roblox"] : Object.keys(builtins)), ...new Set(Object.values(tools))];
+	const own = place ? { ...builtins, name: place, text, close: (options) => invoke("close", options, place), sync: (options) => invoke("sync", options, place) } : builtins;
+	const names = () => [...(place ? ["close", "sync"] : Object.keys(builtins)), ...new Set(Object.values(tools))];
 	const handle = new Proxy({}, {
 		ownKeys: names,
 		has: (_target, prop) => names().includes(prop),
@@ -268,7 +211,7 @@ function explained(error, main) {
 	if (!(error instanceof TypeError) || error.message !== "not a function") return error;
 	const source = String(main);
 	const name = missed.find((one) => source.includes("." + one + "("));
-	return name === undefined ? error : Object.assign(new TypeError("tart has no " + name + "(). It has: " + Object.keys(tart).join(", ")), { stack: error.stack });
+	return name === undefined ? error : new TypeError("tart has no " + name + "(). It has: " + Object.keys(tart).join(", "));
 }
 
 const NOTHING = Symbol("nothing");
@@ -314,8 +257,6 @@ export class Sandbox {
 	private broken: string | undefined;
 	private interrupted = false;
 	private tools = "";
-	/** How many the script has. */
-	private lines = 1;
 	private lastId = 0;
 	private refusals = 0;
 	/** How many `finally` blocks the script is in. */
@@ -340,7 +281,7 @@ export class Sandbox {
 			this.vm.newFunction("sleep", (delay) => this.sleep(this.vm.getNumber(delay))),
 			this.vm.newFunction("cleanup", (change) => void (this.cleaning += this.vm.getNumber(change))),
 			this.vm.newFunction("done", (ok, value) => {
-				this.result = this.vm.dump(ok) ? { packed: this.vm.getString(value), unopened: new Map(this.unopened) } : { error: this.describe(value) };
+				this.result = this.vm.dump(ok) ? { packed: this.vm.getString(value), unopened: new Map(this.unopened) } : { error: formatQuickJsError(this.vm, value) };
 			}),
 		];
 		const bootstrap = this.vm.unwrapResult(this.vm.evalCode(BOOTSTRAP_JS, "tart-bootstrap.js"));
@@ -353,7 +294,6 @@ export class Sandbox {
 		const { vm } = this;
 		this.state = new RunState(state);
 		this.tools = tools;
-		this.lines = code.split("\n").length;
 		const fail = (error: string): Outcome => ({ error, cut: this.interrupted || this.broken !== undefined || this.result === undefined, images: [] });
 		try {
 			this.state.enter();
@@ -413,40 +353,28 @@ export class Sandbox {
 
 	/** The script as a function, or what is wrong with it. */
 	private compile(code: string): QuickJSHandle | string {
-		const ways = waysToRun(code);
-		let problem = "";
-		for (const { source, proof } of ways) {
-			if (proof !== undefined && this.faultOf(proof) !== undefined) continue;
-			const main = this.parse(source);
-			if (typeof main !== "string") return this.withMarks(source, main);
-			problem = main;
-		}
 		// Raw JS first; Node's type stripper only runs when QuickJS rejects the syntax.
-		for (const { source, proof } of ways) {
-			if (proof !== undefined && this.faultOf(stripTsFallback(proof) ?? proof) !== undefined) continue;
-			const stripped = stripTsFallback(source);
-			const main = stripped === undefined ? "" : this.parse(stripped);
-			if (typeof main !== "string") return this.withMarks(stripped!, main);
+		let source = wrapScript(code);
+		let main = this.parse(source);
+		if (typeof main === "string") {
+			const problem = main;
+			source = stripTsFallback(source) ?? source;
+			main = this.parse(source);
+			if (typeof main === "string") return problem;
 		}
-		return problem;
-	}
-
-	private withMarks(source: string, main: QuickJSHandle): QuickJSHandle | string {
-		const marked = markCleanup(source, (changed) => this.faultOf(changed));
+		const marked = markCleanup(source, (changed) => {
+			const parsed = this.parse(changed);
+			if (typeof parsed === "string") return parsed;
+			parsed.dispose();
+			return undefined;
+		});
 		return marked === source ? main : this.parse(marked);
-	}
-
-	private faultOf(source: string): string | undefined {
-		const parsed = this.parse(source);
-		if (typeof parsed === "string") return parsed;
-		parsed.dispose();
-		return undefined;
 	}
 
 	/** `source` as a function, or what the parser has against it. It is a lone function expression, so evaluating it runs nothing. */
 	private parse(source: string): QuickJSHandle | string {
 		const evaluated = this.vm.evalCode(source, "tart-script.js");
-		return evaluated.error ? this.describe(evaluated.error) : evaluated.value;
+		return evaluated.error ? formatQuickJsError(this.vm, evaluated.error) : evaluated.value;
 	}
 
 	/** Over time, code gets a moment to reach its `finally`. How long it may stay there is for the other thread to say. */
@@ -534,7 +462,7 @@ export class Sandbox {
 		try {
 			work();
 			const jobs = this.runtime.executePendingJobs();
-			if (jobs.error) throw new Error(this.describe(jobs.error));
+			if (jobs.error) throw new Error(formatQuickJsError(this.vm, jobs.error));
 		} catch (err) {
 			this.broken ??= `The sandbox broke: ${(err as Error).message}`;
 		} finally {
@@ -542,16 +470,15 @@ export class Sandbox {
 			this.state.rest();
 		}
 	}
+}
 
-	/** What was thrown, in words. The line comes last, since hints go by how an error begins. */
-	private describe(thrown: QuickJSHandle): string {
-		const dumped = this.vm.dump(thrown);
-		if (typeof dumped !== "object" || dumped === null) return String(dumped);
+function formatQuickJsError(vm: QuickJSContext, errorHandle: Parameters<QuickJSContext["dump"]>[0]): string {
+	const dumped = vm.dump(errorHandle);
+	if (typeof dumped === "object" && dumped !== null) {
 		const record = dumped as { name?: unknown; message?: unknown; stack?: unknown };
 		const name = typeof record.name === "string" ? record.name : "Error";
 		const message = typeof record.message === "string" ? record.message : JSON.stringify(dumped);
-		const [, wrapped] = (this.lines > 1 && ENGINE_ERRORS.has(name) && /tart-script\.js:(\d+)/.exec(String(record.stack))) || [];
-		// The wrapper has a line before the script's first, and what the script leaves open is missed after its last.
-		return `${name}: ${message}${wrapped ? ` (line ${Math.min(Number(wrapped) - 1, this.lines)})` : ""}`;
+		return `${name}: ${message}`;
 	}
+	return String(dumped);
 }

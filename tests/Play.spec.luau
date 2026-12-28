@@ -568,7 +568,7 @@ Spec["a click finds the button that says the words"] = code(function()
 	says(why(me.input.Click, "Buy"), '2 buttons say "Buy": PlayerGui.Hud.One, PlayerGui.Hud.Three')
 end)
 
-Spec["a TextBox is clicked by all of its words, where no button has them"] = code(function()
+Spec["a TextBox is clicked by all of its words, before a button that only contains them"] = code(function()
 	local me = newPlayer()
 	local function clicks(words: string)
 		me.sent = {}
@@ -582,7 +582,8 @@ Spec["a TextBox is clicked by all of its words, where no button has them"] = cod
 	end
 	me.gui("TextButton", "Go", me.hud, { 10, 0, 100, 40 }, { Text = "Search here" })
 	me.gui("TextButton", "All", me.hud, { 200, 0, 100, 40 }, { Text = "Search all" })
-	says(why(me.input.Click, "Search"), '2 buttons say "Search": PlayerGui.Hud.Go, PlayerGui.Hud.All')
+	clicks("Search")
+	says(why(me.input.Click, "Sear"), '2 buttons say "Sear": PlayerGui.Hud.Go, PlayerGui.Hud.All')
 	me.gui("TextBox", "Code", me.hud, { 10, 200, 200, 40 }, { Text = "", PlaceholderText = "Code", Active = true })
 	me.gui("TextBox", "Other", me.hud, { 10, 300, 200, 40 }, { Text = "", PlaceholderText = "Code", Active = true })
 	says(why(me.input.Click, "Code"), '2 boxes say "Code": PlayerGui.Hud.Code, PlayerGui.Hud.Other')

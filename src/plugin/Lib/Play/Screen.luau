@@ -209,8 +209,8 @@ local function inWorld(): { Sign }
 	return signs
 end
 
--- What a person would click for `words`: the button that says so or has that name, or else the TextBox. A box takes all of
--- its words, so that one which only mentions a button isn't taken for it.
+-- What a person would click for `words`: the button that says just that or has that name, or else the TextBox, or else a
+-- button that says more. A box takes all of its words, so that one which only mentions a button isn't taken for it.
 function Screen.Button(words: string): Instance
 	if not string.find(words, "%S") then error("no words to find a button by", 0) end
 	local wanted = string.lower(words)
@@ -233,7 +233,7 @@ function Screen.Button(words: string): Instance
 		end
 		table.insert(all, `[{item.text}]`)
 	end
-	local found = if #exact > 0 then exact elseif #partly > 0 then partly else boxes
+	local found = if #exact > 0 then exact elseif #boxes > 0 then boxes else partly
 	if #found == 1 then return found[1] end
 	if #found == 0 then
 		error(`no button on screen says "{words}". There {if #all == 0 then "is none" else `are {short(table.concat(all, " "), 400)}`}`, 0)
